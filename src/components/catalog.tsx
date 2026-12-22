@@ -1,0 +1,464 @@
+"use client";
+
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useDeferredValue, useMemo, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import clsx from "clsx";
+import {
+  Bookmark,
+  ChevronDown,
+  CircleSlash,
+  FilterX,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
+import {
+  LevelBadge,
+  PageHeader,
+  TypeBadge,
+  TYPE_LABELS,
+  pluralRu,
+} from "@/components/bits";
+import { getDb } from "@/lib/db";
+import { matchScore } from "@/lib/search";
+import { TRACKS, getTrack, type TrackId } from "@/lib/tracks";
+import type { QuestionLevel, QuestionMeta, QuestionType } from "@/lib/types";
+import { useNow } from "@/lib/use-now";
+
+type CatalogProps = {
+  questions: QuestionMeta[];
+};
+
+type StatusFilter = "all" | "new" | "due" | "learning" | "mastered";
+
+const TYPE_OPTIONS: Array<{ value: "all" | QuestionType; label: string }> = [
+  { value: "all", label: "Все типы" },
+  ...(Object.keys(TYPE_LABELS) as QuestionType[]).map((type) => ({
+    value: type,
+    label: TYPE_LABELS[type],
+  })),
+];
+
+export function Catalog({ questions }: CatalogProps) {
+  const searchParams = useSearchParams();
+  const initialTrack = searchParams.get("track");
+  const initialType = searchParams.get("type");
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
+  const [track, setTrack] = useState<"all" | TrackId>(
+    TRACKS.some((item) => item.id === initialTrack) ? (initialTrack as TrackId) : "all",
+  );
+  const [type, setType] = useState<"all" | QuestionType>(
+    TYPE_OPTIONS.some((option) => option.value === initialType) ? (initialType as QuestionType) : "all",
+  );
+  const [level, setLevel] = useState<"all" | QuestionLevel>("all");
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const [mustKnowOnly, setMustKnowOnly] = useState(false);
+  const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
+  const [visible, setVisible] = useState(36);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const now = useNow();
+
+  const progress = useLiveQuery(() => getDb().progress.toArray(), [], undefined);
+  const bookmarks = useLiveQuery(() => getDb().bookmarks.toArray(), [], undefined);
+  const progressMap = useMemo(
+    () => new Map((progress ?? []).map((item) => [item.id, item])),
+    [progress],
+  );
+  const bookmarkSet = useMemo(
+    () => new Set((bookmarks ?? []).filter((item) => item.bookmarked === 1).map((item) => item.id)),
+    [bookmarks],
+  );
+
+  const trackCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const question of questions) map.set(question.track, (map.get(question.track) ?? 0) + 1);
+    return map;
+  }, [questions]);
+
+  const filtered = useMemo(() => {
+    const rows: Array<{ question: QuestionMeta; score: number; index: number }> = [];
+    questions.forEach((question, index) => {
+      if (track !== "all" && question.track !== track) return;
+      if (type !== "all" && question.type !== type) return;
+      if (level !== "all" && question.level !== level) return;
+      if (mustKnowOnly && !question.mustKnow) return;
+      if (bookmarkedOnly && !bookmarkSet.has(question.id)) return;
+
+      const record = progressMap.get(question.id);
+      if (status === "new" && record) return;
+      if (status === "due" && !(record && now && record.dueAt <= now)) return;
+      if (status === "mastered" && record?.status !== "mastered") return;
+      if (status === "learning" && (!record || record.status === "mastered")) return;
+
+      const info = getTrack(question.track);
+      const score = matchScore(
+        [
+          { text: question.question, weight: 5 },
+          { text: question.topic, weight: 3 },
+          { text: question.tags.join(" "), weight: 2 },
+          { text: `${info?.title ?? ""} ${info?.short ?? ""}`, weight: 1 },
+        ],
+        deferredQuery,
+      );
+      if (score === 0) return;
+      rows.push({ question, score, index });
+    });
+
+    const hasQuery = deferredQuery.trim().length > 0;
+    rows.sort((a, b) => (hasQuery ? b.score - a.score : a.index - b.index));
+    return rows.map((row) => row.question);
+  }, [
+    questions,
+    track,
+    type,
+    level,
+    status,
+    mustKnowOnly,
+    bookmarkedOnly,
+    deferredQuery,
+    progressMap,
+    bookmarkSet,
+    now,
+  ]);
+
+  const activeFilters =
+    track !== "all" ||
+    type !== "all" ||
+    level !== "all" ||
+    status !== "all" ||
+    mustKnowOnly ||
+    bookmarkedOnly ||
+    query.trim().length > 0;
+
+  const resetFilters = () => {
+    setQuery("");
+    setTrack("all");
+    setType("all");
+    setLevel("all");
+    setStatus("all");
+    setMustKnowOnly(false);
+    setBookmarkedOnly(false);
+    setVisible(36);
+  };
+
+  const shown = filtered.slice(0, visible);
+  const dueLabel = now ? "Пора повторить" : "Пора повторить";
+
+  return (
+    <div>
+      <PageHeader
+        kicker="База знаний"
+        title="База вопросов"
+        description={`${questions.length} ${pluralRu(questions.length, ["вопрос", "вопроса", "вопросов"])} для Senior Fullstack: JavaScript, React, Next.js, Node.js, базы данных, архитектура, system design, инженерия и English.`}
+      />
+
+      <div className="card-flat p-4 sm:p-5">
+        {/* Search */}
+        <div className="relative">
+          <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-faint" />
+          <input
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setVisible(36);
+            }}
+            type="search"
+            className="input !h-12 !rounded-xl !pl-11 !pr-11 text-[15px]"
+            placeholder="Поиск: замыкания, event loop, RSC, индексы, идемпотентность…"
+            aria-label="Поиск по базе вопросов"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-faint transition-colors hover:bg-surface-2 hover:text-fg"
+              aria-label="Очистить поиск"
+            >
+              <X size={16} />
+            </button>
+          )}
+        </div>
+
+        {/* Tracks */}
+        <div className="no-scrollbar -mx-1 mt-4 flex gap-1.5 overflow-x-auto px-1 pb-1">
+          <button
+            type="button"
+            onClick={() => {
+              setTrack("all");
+              setVisible(36);
+            }}
+            className={clsx(
+              "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors",
+              track === "all"
+                ? "border-fg bg-fg text-bg"
+                : "border-line bg-surface text-muted hover:border-line-strong hover:text-fg",
+            )}
+          >
+            Все треки
+            <span className={clsx("font-mono text-[10px]", track === "all" ? "opacity-70" : "text-faint")}>
+              {questions.length}
+            </span>
+          </button>
+          {TRACKS.map((item) => {
+            const active = track === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setTrack(item.id);
+                  setVisible(36);
+                }}
+                className={clsx(
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors",
+                  active
+                    ? "border-fg bg-fg text-bg"
+                    : "border-line bg-surface text-muted hover:border-line-strong hover:text-fg",
+                )}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: active ? "currentColor" : item.color }}
+                />
+                {item.navTitle}
+                <span className={clsx("font-mono text-[10px]", active ? "opacity-70" : "text-faint")}>
+                  {trackCounts.get(item.id) ?? 0}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Filters */}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((value) => !value)}
+            className="btn btn-secondary btn-sm lg:hidden"
+            aria-expanded={filtersOpen}
+          >
+            <SlidersHorizontal size={14} />
+            Фильтры
+            <ChevronDown size={14} className={clsx("transition-transform", filtersOpen && "rotate-180")} />
+          </button>
+
+          <div
+            className={clsx(
+              "w-full flex-wrap items-center gap-2 lg:flex lg:w-auto lg:flex-1",
+              filtersOpen ? "mt-2 flex lg:mt-0" : "hidden",
+            )}
+          >
+            <select
+              value={type}
+              onChange={(event) => {
+                setType(event.target.value as "all" | QuestionType);
+                setVisible(36);
+              }}
+              className="input !h-9 !w-auto !py-1.5 !pr-8 !text-xs font-semibold"
+              aria-label="Тип вопроса"
+            >
+              {TYPE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={level}
+              onChange={(event) => {
+                setLevel(event.target.value as "all" | QuestionLevel);
+                setVisible(36);
+              }}
+              className="input !h-9 !w-auto !py-1.5 !pr-8 !text-xs font-semibold"
+              aria-label="Уровень"
+            >
+              <option value="all">Любой уровень</option>
+              <option value="middle">Middle</option>
+              <option value="senior">Senior</option>
+            </select>
+            <select
+              value={status}
+              onChange={(event) => {
+                setStatus(event.target.value as StatusFilter);
+                setVisible(36);
+              }}
+              className="input !h-9 !w-auto !py-1.5 !pr-8 !text-xs font-semibold"
+              aria-label="Статус изучения"
+            >
+              <option value="all">Любой статус</option>
+              <option value="new">Новые</option>
+              <option value="due">{dueLabel}</option>
+              <option value="learning">В процессе</option>
+              <option value="mastered">Освоено</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => setMustKnowOnly((value) => !value)}
+              aria-pressed={mustKnowOnly}
+              className={clsx(
+                "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors",
+                mustKnowOnly
+                  ? "border-accent bg-accent-soft text-fg"
+                  : "border-line bg-surface text-muted hover:text-fg",
+              )}
+            >
+              Must know
+            </button>
+            <button
+              type="button"
+              onClick={() => setBookmarkedOnly((value) => !value)}
+              aria-pressed={bookmarkedOnly}
+              className={clsx(
+                "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors",
+                bookmarkedOnly
+                  ? "border-accent bg-accent-soft text-fg"
+                  : "border-line bg-surface text-muted hover:text-fg",
+              )}
+            >
+              <Bookmark size={13} className={bookmarkedOnly ? "fill-accent text-accent" : ""} />
+              Избранное
+            </button>
+          </div>
+
+          <div className="ml-auto flex items-center gap-2">
+            <span className="text-xs text-muted" aria-live="polite">
+              {progress === undefined ? "…" : `${filtered.length} ${pluralRu(filtered.length, ["вопрос", "вопроса", "вопросов"])}`}
+            </span>
+            {activeFilters && (
+              <button type="button" onClick={resetFilters} className="btn btn-ghost btn-sm !px-2">
+                <FilterX size={14} />
+                <span className="hidden sm:inline">Сбросить</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Results */}
+      {shown.length === 0 ? (
+        <div className="card-flat mt-4 flex flex-col items-center gap-3 px-6 py-14 text-center">
+          <CircleSlash size={24} className="text-faint" />
+          <h2 className="display text-xl font-bold">
+            {questions.length === 0 ? "База вопросов наполняется" : "Ничего не нашлось"}
+          </h2>
+          <p className="max-w-md text-sm text-muted">
+            {questions.length === 0
+              ? "Контент ещё не добавлен в этой сборке."
+              : "Попробуйте изменить запрос или сбросить фильтры. Поиск идёт по формулировке, теме и тегам."}
+          </p>
+          {activeFilters && questions.length > 0 && (
+            <button type="button" onClick={resetFilters} className="btn btn-secondary btn-sm">
+              Сбросить фильтры
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          <ul className="mt-4 grid gap-2.5">
+            {shown.map((question) => {
+              const record = progressMap.get(question.id);
+              const isBookmarked = bookmarkSet.has(question.id);
+              const isDue = Boolean(record && now && record.dueAt <= now);
+              return (
+                <li key={question.id}>
+                  <Link
+                    href={`/questions/${question.id}/`}
+                    className="card-flat group flex items-start gap-3.5 p-4 transition-all hover:border-line-strong hover:bg-elevated hover:shadow-[var(--shadow-card)] sm:p-5"
+                  >
+                    <span
+                      className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[11px] font-extrabold"
+                      style={{
+                        color: getTrack(question.track)?.color,
+                        backgroundColor: `color-mix(in srgb, ${getTrack(question.track)?.color ?? "#888"} 13%, transparent)`,
+                      }}
+                    >
+                      {getTrack(question.track)?.short}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+                        <span className="font-semibold text-fg">
+                          {getTrack(question.track)?.navTitle}
+                        </span>
+                        <span className="text-faint">·</span>
+                        <span>{question.topic}</span>
+                        {isBookmarked && (
+                          <Bookmark size={12} className="fill-accent text-accent" aria-label="В избранном" />
+                        )}
+                      </div>
+                      <p className="mt-1 text-[15.5px] font-semibold leading-snug text-fg transition-colors group-hover:text-accent sm:text-base">
+                        {question.question}
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        <LevelBadge level={question.level} />
+                        {(question.type !== "theory" || question.mustKnow) && (
+                          <TypeBadge type={question.type} />
+                        )}
+                        {question.mustKnow && question.type === "theory" && (
+                          <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-semibold text-fg">
+                            must know
+                          </span>
+                        )}
+                        {question.tags.slice(0, 3).map((tag) => (
+                          <span key={tag} className={clsx("text-[11px] text-faint")}>
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="hidden shrink-0 flex-col items-end gap-2 sm:flex">
+                      <StatusPill record={record} isDue={isDue} />
+                    </div>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+
+          {visible < filtered.length && (
+            <div className="mt-5 flex justify-center">
+              <button type="button" onClick={() => setVisible((value) => value + 36)} className="btn btn-secondary">
+                Показать ещё · осталось {filtered.length - visible}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function StatusPill({
+  record,
+  isDue,
+}: {
+  record:
+    | {
+        dueAt: number;
+        status: string;
+        lastResult?: string;
+      }
+    | undefined;
+  isDue: boolean;
+}) {
+  if (!record) {
+    return <span className="chip !py-0.5 !text-[10.5px]">Новый</span>;
+  }
+  if (isDue) {
+    return (
+      <span className="chip !border-accent/30 !bg-accent-soft !py-0.5 !text-[10.5px] !font-semibold !text-fg">
+        Пора повторить
+      </span>
+    );
+  }
+  if (record.status === "mastered") {
+    return (
+      <span className="chip !border-good/30 !bg-good-soft !py-0.5 !text-[10.5px] !font-semibold !text-good">
+        Освоено
+      </span>
+    );
+  }
+  return <span className="chip !border-info/25 !bg-info-soft !py-0.5 !text-[10.5px] !font-semibold !text-info">В процессе</span>;
+}
