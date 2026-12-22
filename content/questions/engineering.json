@@ -1,0 +1,1328 @@
+[
+  {
+    "id": "qa-test-pyramid-trophy",
+    "topic": "Пирамида тестов",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое пирамида тестов и трофей тестирования? Какие пропорции unit, integration и e2e вы считаете разумными для веб-приложения?",
+    "shortAnswer": "Пирамида — много быстрых unit-тестов, меньше интеграционных и совсем мало e2e. Трофей Кента Доддса ставит в центр интеграционные тесты: для фронтенда и продукта они ловят больше реальных поломок, чем проверка изолированных функций.",
+    "answer": "### Пирамида\n- Основание — **unit-тесты**: миллисекунды, нет сети и БД, проверяют логику и ветвления.\n- Середина — **integration**: несколько модулей вместе, реальная БД/HTTP/рендер компонента.\n- Вершина — **e2e**: браузер и весь стек, самый дорогой и медленный уровень, поэтому его мало.\n\nЦенность уровня растёт кверху, скорость и стабильность — книзу. Пропорции вроде 70/20/10 — эвристика Майка Кона; в статье «The Practical Test Pyramid» на martinfowler.com Хэм Воке показывает, что они зависят от проекта и рисков, а не являются нормативом.\n\n### Трофей\nКент Доддс для фронтенда ставит в центр **интеграционные** тесты: в основании статические проверки (TypeScript, линтер), затем небольшая прослойка unit, самая большая часть — интеграционные тесты (RTL), сверху немного e2e. Причина: тестировать компоненты по отдельности с моками дорого, а интеграция с реальным поведением даёт больше уверенности.\n\n### Что сказать интервьюеру\n- В монорепе: unit на доменную логику, integration на API + БД (Testcontainers) и компоненты (RTL), e2e на 10–20 критических пользовательских сценариев.\n- Смотреть не на проценты, а на стоимость обратной связи и риск: чем дороже ошибка, тем выше уровень теста.\n- e2e не дублирует все unit-кейсы: только то, что нельзя проверить ниже.\n\n```ts\n// unit: чистая функция, миллисекунды\nexpect(calcDiscount(cart, percent(10))).toBe(1800);\n\n// integration: HTTP + реальная БД, без браузера\nawait request(app).post(\"/orders\").send(order).expect(201);\n\n// e2e: один критический путь пользователя\nawait page.getByRole(\"button\", { name: \"Оформить заказ\" }).click();\nawait expect(page.getByText(\"Заказ оформлен\")).toBeVisible();\n```",
+    "pitfalls": [
+      "Называть «70/20/10» догмой и не объяснять, от чего зависят пропорции.",
+      "Считать e2e главным уровнем и писать туда все сценарии — медленный и флакующий CI.",
+      "Путать интеграционный тест с «тестом, где всё замокано»."
+    ],
+    "followUps": [
+      {
+        "q": "Почему на фронтенде интеграционных тестов больше, чем unit?",
+        "a": "Компонент ломается на стыке разметки, состояния и событий; RTL-тест рендерит его целиком и проверяет то, что видит пользователь, оставаясь быстрым (секунды)."
+      },
+      {
+        "q": "Чем интеграционный тест API отличается от e2e?",
+        "a": "Он поднимает приложение и реальную БД/зависимости, но без браузера и внешних сервисов; проверяет HTTP-контракт и сохранение данных, а e2e идёт через UI."
+      }
+    ],
+    "tags": [
+      "testing",
+      "test-pyramid",
+      "strategy"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: The Practical Test Pyramid",
+        "url": "https://martinfowler.com/articles/practical-test-pyramid.html"
+      },
+      {
+        "title": "Kent C. Dodds: Write tests. Not too many. Mostly integration.",
+        "url": "https://kentcdodds.com/blog/write-tests"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-behavior-vs-implementation",
+    "topic": "Тестирование поведения",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем тестирование поведения отличается от тестирования реализации и почему второе делает тесты хрупкими? Приведите пример.",
+    "shortAnswer": "Тест поведения проверяет наблюдаемый результат через публичный интерфейс: что увидел пользователь или что вернул API. Тест реализации опирается на внутренние вызовы и состояние, поэтому рефакторинг ломает тесты, хотя продукт работает.",
+    "answer": "### Разница\n**Поведение** — контракт наружу: пользователь ввёл текст → увидел результат; сервис получил запрос → вернул 422 и записал заказ. **Реализация** — как это сделано внутри: какой хук вызван, сколько раз дёрнулся `fetch`, какой приватный метод отработал.\n\n### Пример на React\n```tsx\n// Плохо: тест знает про внутренний хук и структуру состояния\nvi.mock(\"./useOrders\");\nrender(<OrdersPage />);\nexpect(useOrders).toHaveBeenCalledWith({ status: \"paid\" });\n\n// Хорошо: проверяем то, что видит пользователь\nrender(<OrdersPage />);\nexpect(await screen.findByRole(\"row\", { name: /заказ №42/i })).toBeInTheDocument();\nexpect(screen.getByRole(\"button\", { name: /оплатить/i })).toBeEnabled();\n```\n\n### Почему это важно\n- **Рефакторинг.** Переименовали хук, разбили компонент, добавили кеш — тесты поведения остаются зелёными, тесты реализации приходится переписывать.\n- **Ложная уверенность.** Мок `useOrders` вернул данные, тест зелёный, а реальный запрос падает из-за неверного URL.\n- **Моки внутренних модулей — тоже тест реализации.** Лучше замокать границу (HTTP через MSW, SDK, шлюз к БД), а не соседний хук.\n\n### Где проходит граница\nТестируйте через публичный API модуля, компонента или HTTP. Мокайте внешние системы, а не собственный код. Исключение — побочный эффект, который нельзя наблюдать снаружи (например, вызов платёжного провайдера): тогда мок на границе оправдан, и проверяется переданный контракт, а не факт вызова внутренней функции.",
+    "pitfalls": [
+      "Мокать внутренние хуки/модули и проверять факт вызова.",
+      "Проверять внутреннее состояние компонента или приватные поля класса.",
+      "Считать, что полная изоляция unit-теста всегда лучше реального рендера."
+    ],
+    "followUps": [
+      {
+        "q": "Как тестировать побочный эффект, который не виден в UI?",
+        "a": "Мокать внешнюю границу (SDK, HTTP-клиент, очередь) и проверять переданные данные; сам факт вызова — единственное, что остаётся наблюдать."
+      },
+      {
+        "q": "Не станут ли тесты поведения слишком медленными?",
+        "a": "Нет: RTL-тест компонента занимает десятки миллисекунд; медленными тесты делает не поведенческий подход, а браузер и реальные внешние сети."
+      }
+    ],
+    "tags": [
+      "testing",
+      "rtl",
+      "test-design"
+    ],
+    "sources": [
+      {
+        "title": "Kent C. Dodds: Testing Implementation Details",
+        "url": "https://kentcdodds.com/blog/testing-implementation-details"
+      },
+      {
+        "title": "Testing Library: Guiding Principles",
+        "url": "https://testing-library.com/docs/guiding-principles"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-test-data-fixtures",
+    "topic": "Тестовые данные и фикстуры",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как организовать тестовые данные и фикстуры, чтобы тесты были независимыми, читаемыми и не ломались от изменения схемы?",
+    "shortAnswer": "Каждый тест создаёт нужные данные сам через фабрики/билдеры с разумными дефолтами и уникальными значениями, а общие фикстуры используются только для неизменяемого окружения. Изоляция достигается транзакцией/очисткой или отдельной схемой на тест.",
+    "answer": "### Принципы\n- **Тест сам создаёт данные.** Он не зависит от строк, оставшихся от предыдущего теста или из общего сида.\n- **Фабрика + override.** Дефолты задаются в одном месте, тест переопределяет только важное:\n```ts\nlet seq = 0;\nexport const orderFactory = (over: Partial<Order> = {}): Order => ({\n  id: `ord_${++seq}`,\n  userId: userFactory().id,\n  status: \"pending\",\n  totalCents: 1990,\n  createdAt: new Date(\"2026-01-01T00:00:00Z\"),\n  ...over,\n});\n```\n- **Уникальность.** Email, логины и номера генерируйте с суффиксом (faker или счётчик), иначе уникальные индексы упадут при параллельном запуске.\n- **Фиксированное время.** Не `new Date()`, а константа или fake timers — иначе тесты плавают на границе месяца и часового пояса.\n\n### Фикстуры\nФикстура — заранее известное состояние: JSON-ответ API, файл, запись в БД, `storageState` для Playwright. Держите её рядом с тестом; общая фикстура оправдана, только если она действительно общая и стабильная. Для БД: миграции + транзакция с откатом вокруг теста или чистая схема на воркер. Для e2e — отдельная БД и сид через API, а не ручные `INSERT`.\n\n### Чего избегать\n- Общий «мега-сид» на весь набор: тесты зависят от порядка запуска.\n- Реальные продовые данные и PII в фикстурах.\n- Хардкод id `1`, `2`: в параллельных тестах они конфликтуют.\n- Генерация случайных данных без seed — падение не воспроизводится.",
+    "pitfalls": [
+      "Один общий набор данных для всех тестов и зависимость от порядка запуска.",
+      "Случайные данные без seed — падение воспроизводится через раз.",
+      "Копировать ответ продового API в фикстуру и не проверять, что схема актуальна."
+    ],
+    "followUps": [
+      {
+        "q": "Чистить БД после каждого теста или откатывать транзакцию?",
+        "a": "Быстрее откатывать транзакцию или использовать шаблон БД на воркер; для e2e — очистка через API или truncate перед сценарием."
+      },
+      {
+        "q": "Где хранить фикстуры для Playwright?",
+        "a": "В `tests/fixtures/*.json` и отдавать тесту через `test.extend`; аутентификацию готовить один раз в `storageState`."
+      }
+    ],
+    "tags": [
+      "testing",
+      "fixtures",
+      "test-data"
+    ],
+    "sources": [
+      {
+        "title": "Faker: Guide",
+        "url": "https://fakerjs.dev/guide/"
+      },
+      {
+        "title": "Playwright: Fixtures",
+        "url": "https://playwright.dev/docs/test-fixtures"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-vitest-mocks-snapshots",
+    "topic": "Vitest/Jest: моки и снапшоты",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как работают моки модулей в Vitest/Jest, чем vi.mock отличается от vi.spyOn и в чём опасность снапшот-тестов?",
+    "shortAnswer": "vi.mock/jest.mock поднимаются в начало файла и подменяют модуль для всех импортов, а vi.spyOn/jest.spyOn подменяют один метод объекта и легко восстанавливаются. Снапшоты дёшево писать, но легко «обновлять не глядя», поэтому они годятся для стабильных форматов, а не для проверки логики.",
+    "answer": "### Моки модулей\n`vi.mock(\"./api\")` (в Jest — `jest.mock`) поднимается (hoisting) над импортами, поэтому заменяет модуль ещё до того, как его получит тестируемый код. Фабрика не может напрямую ссылаться на внешние переменные — их заводят через `vi.hoisted`:\n```ts\nconst mocks = vi.hoisted(() => ({ send: vi.fn() }));\nvi.mock(\"./mailer\", () => ({ send: mocks.send }));\n\nimport { register } from \"./register\";\n\ntest(\"шлёт письмо\", async () => {\n  mocks.send.mockResolvedValue(undefined);\n  await register(\"a@b.c\");\n  expect(mocks.send).toHaveBeenCalledWith(\"a@b.c\");\n});\n```\nЧастичный мок:\n```ts\nvi.mock(\"./api\", async (importOriginal) => ({\n  ...(await importOriginal<typeof import(\"./api\")>()),\n  send: mocks.send,\n}));\n```\n\n### spyOn и vi.fn\n- `vi.fn()` — новая функция-шпион: `mockResolvedValue`, `mockImplementation`, `mockRejectedValueOnce`.\n- `vi.spyOn(obj, \"method\")` — оборачивает существующий метод, не ломая остальной модуль; `mockRestore()` возвращает оригинал.\n- `vi.restoreAllMocks()` в `afterEach` или `restoreMocks: true` в конфиге — иначе моки текут в следующие тесты.\n\n### Снапшоты\n`expect(value).toMatchSnapshot()` сравнивает значение с сохранённым файлом, `toMatchInlineSnapshot()` хранит его прямо в тесте. Плюс — дешёвая регрессия больших стабильных выводов (сообщения компилятора, сериализованные структуры). Опасность — при любом изменении разработчик жмёт `-u`, не читая diff, и снапшот фиксирует баг; большой HTML-снапшот нечитаем и ломается от безобидной правки. Для UI предпочитайте явные утверждения по роли и тексту, а снапшоты — точечно.",
+    "pitfalls": [
+      "Проверять факт вызова внутренних функций вместо результата.",
+      "Обновлять снапшоты автоматически, не просматривая дифф.",
+      "Забывать восстанавливать spyOn, и мок течёт в следующие тесты."
+    ],
+    "followUps": [
+      {
+        "q": "Почему фабрика vi.mock не видит переменные из теста?",
+        "a": "Из-за hoisting вызов поднимается над объявлениями; для общих моков используют `vi.hoisted`."
+      },
+      {
+        "q": "Чем toMatchSnapshot отличается от toMatchInlineSnapshot?",
+        "a": "Второй хранит снапшот прямо в файле теста, поэтому его видно на код-ревью."
+      }
+    ],
+    "tags": [
+      "vitest",
+      "jest",
+      "mocks",
+      "snapshots"
+    ],
+    "sources": [
+      {
+        "title": "Vitest: Mocking Guide",
+        "url": "https://vitest.dev/guide/mocking"
+      },
+      {
+        "title": "Vitest: Snapshot",
+        "url": "https://vitest.dev/guide/snapshot"
+      },
+      {
+        "title": "Jest: Mock Functions",
+        "url": "https://jestjs.io/docs/mock-functions"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-fake-timers-quiz",
+    "topic": "Fake timers",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Почему этот тест с fake timers зависает и как его исправить?",
+    "shortAnswer": "Тест зависнет: advanceTimersByTime(1000) вызывается синхронно, когда catch ещё не отработал и таймер не зарегистрирован. Нужно сначала дождаться микрозадач или использовать await vi.advanceTimersByTimeAsync(1000).",
+    "answer": "### Что происходит\n1. `retry(fn, 1000)` вызывает `fn()`. Промис отклоняется, но `catch` — продолжение после `await`, оно выполнится в микрозадаче, а не синхронно.\n2. Строка `vi.advanceTimersByTime(1000)` выполняется сразу, пока `setTimeout(resolve, 1000)` ещё не вызван. Двигать нечего.\n3. Дальше `await expect(promise)` отдаёт управление микрозадачам: `catch` запускается и ставит таймер на 1000 мс, но никто его больше не двигает. Промис никогда не резолвится → таймаут теста.\n\n### Как исправить\n```ts\nconst promise = retry(fn, 1000);\nawait vi.advanceTimersByTimeAsync(1000);\nawait expect(promise).resolves.toBe(\"ok\");\n```\n`advanceTimersByTimeAsync` (Vitest) двигает время и между шагами ждёт освобождения очереди микрозадач, поэтому таймер успевает появиться и сработать. Есть также `runAllTimersAsync` и `advanceTimersToNextTimerAsync`. В Jest аналогично: дождаться микрозадач перед `jest.advanceTimersByTime` или использовать `jest.advanceTimersByTimeAsync` в новых версиях. Fake timers подменяют `setTimeout`, `setInterval`, `Date` и т.п., но не делают промисы синхронными. В конце возвращайте реальные таймеры: `vi.useRealTimers()` в `afterEach`.\n\n### Почему не хватает просто await\n`vi.advanceTimersByTime` синхронен по контракту: он не обязан ждать, пока `catch` или `then` успеют поставить новый таймер. Асинхронный вариант делает это за вас.",
+    "code": "import { vi, test, expect } from \"vitest\";\n\nasync function retry<T>(fn: () => Promise<T>, delayMs: number): Promise<T> {\n  try {\n    return await fn();\n  } catch {\n    await new Promise((resolve) => setTimeout(resolve, delayMs));\n    return fn();\n  }\n}\n\ntest(\"повторяет запрос после ошибки\", async () => {\n  vi.useFakeTimers();\n  const fn = vi\n    .fn()\n    .mockRejectedValueOnce(new Error(\"network\"))\n    .mockResolvedValue(\"ok\");\n\n  const promise = retry(fn, 1000);\n  vi.advanceTimersByTime(1000);\n\n  await expect(promise).resolves.toBe(\"ok\");\n});",
+    "options": [
+      "Тест зависнет: к моменту вызова advanceTimersByTime таймер ещё не создан — catch выполнится позже, в микрозадаче",
+      "Тест пройдёт: advanceTimersByTime синхронно запускает и таймеры, и микрозадачи",
+      "Тест пройдёт, но повторный вызов произойдёт без задержки — fake timers игнорируют setTimeout внутри async-функций",
+      "Тест упадёт сразу: mockRejectedValueOnce нельзя сочетать с fake timers"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Думать, что advanceTimersByTime прокручивает микрозадачи и await-продолжения.",
+      "Забывать vi.useRealTimers() и ломать этим остальные тесты.",
+      "Тестировать retry с реальным setTimeout(1000) — тест станет медленным."
+    ],
+    "followUps": [
+      {
+        "q": "Чем runAllTimers отличается от advanceTimersByTime?",
+        "a": "runAllTimers выполняет все запланированные таймеры, включая рекурсивные, и может уйти в бесконечный цикл; advanceTimersByTime двигает время на фиксированный интервал."
+      },
+      {
+        "q": "Как тестировать debounce с fake timers?",
+        "a": "Вызвать функцию несколько раз, продвинуть время меньше задержки (вызова нет), затем на оставшуюся часть — ровно один вызов с последним аргументом."
+      }
+    ],
+    "tags": [
+      "vitest",
+      "fake-timers",
+      "async",
+      "testing"
+    ],
+    "sources": [
+      {
+        "title": "Vitest: vi.useFakeTimers",
+        "url": "https://vitest.dev/api/vi.html#vi-usefaketimers"
+      },
+      {
+        "title": "Jest: Timer Mocks",
+        "url": "https://jestjs.io/docs/timer-mocks"
+      },
+      {
+        "title": "Testing Library: Async Methods",
+        "url": "https://testing-library.com/docs/dom-testing-library/api-async"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-rtl-queries-userevent",
+    "topic": "React Testing Library",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как правильно искать элементы в React Testing Library, почему по роли лучше testid и чем userEvent отличается от fireEvent?",
+    "shortAnswer": "Ищите так, как пользователь: getByRole с доступным именем, затем label, placeholder, текст и только в крайнем случае testid. userEvent запускает полную последовательность событий браузера (focus, keydown, input) и асинхронен, а fireEvent лишь диспатчит одно событие.",
+    "answer": "### Приоритет запросов\n1. `getByRole(\"button\", { name: /сохранить/i })` — доступность и поведение; `name` берётся из текста, `aria-label`, `alt`, `title`.\n2. `getByLabelText(\"Email\")` — поля форм.\n3. `getByPlaceholderText`, `getByText`, `getByDisplayValue` — по ситуации.\n4. `getByTestId` — последний вариант, когда семантики нет (например, строки виртуального списка).\n\n`getBy*` бросает, если элемент не найден; `queryBy*` возвращает `null` (для проверки «элемента нет»); `findBy*` ждёт появления и возвращает промис. `within(container)` ограничивает поиск, `screen` — предпочтительный способ доступа.\n\n```tsx\nconst user = userEvent.setup();\nrender(<LoginForm onSubmit={onSubmit} />);\n\nawait user.type(screen.getByLabelText(\"Email\"), \"user@example.com\");\nawait user.click(screen.getByRole(\"button\", { name: /войти/i }));\n\nexpect(await screen.findByText(\"Неверный пароль\")).toBeInTheDocument();\nexpect(onSubmit).not.toHaveBeenCalled();\n```\n\n### userEvent vs fireEvent\n`fireEvent.click` просто вызывает обработчик — не будет нормальной фокусировки, `keydown`/`keyup`, проверки `disabled`. `userEvent` (v14) воспроизводит действия пользователя: pointer/mouse/keyboard-события, фокус, ввод текста. Поэтому `await user.click(...)`, `await user.type(...)`: без `await` проверки выполняются до завершения действия.\n\nДля асинхронного UI используйте `findBy*` или `waitFor` вокруг конкретного утверждения, а не вокруг всего подряд; `waitFor` не нужен для синхронного `getByText`.\n\n### Чего избегать\n- `fireEvent` вместо `userEvent` и забытый `await`.\n- `getByTestId` по умолчанию, проверка классов и DOM-структуры.\n- Несколько элементов с одинаковым текстом без `within` или уточнения роли: используйте `getAllBy*` или ищите по доступному имени.\n- `act()` вручную вокруг всего — RTL и userEvent уже оборачивают обновления.",
+    "pitfalls": [
+      "fireEvent вместо userEvent и забытый await.",
+      "getByTestId по умолчанию и проверка классов/DOM-структуры.",
+      "Несколько getByText для одного текста без within или уточнения роли."
+    ],
+    "followUps": [
+      {
+        "q": "Почему getByRole может не найти кнопку с иконкой?",
+        "a": "У иконки нет доступного имени: добавьте текст, aria-label или aria-labelledby — и заодно почините доступность."
+      },
+      {
+        "q": "Когда всё же нужен data-testid?",
+        "a": "Когда элемент не имеет роли и его нельзя однозначно назвать текстом или лейблом — например, строки виртуализированного списка."
+      }
+    ],
+    "tags": [
+      "rtl",
+      "testing-library",
+      "react",
+      "userevent"
+    ],
+    "sources": [
+      {
+        "title": "Testing Library: About Queries",
+        "url": "https://testing-library.com/docs/queries/about/"
+      },
+      {
+        "title": "Testing Library: user-event Intro",
+        "url": "https://testing-library.com/docs/user-event/intro"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-playwright-fixtures",
+    "topic": "Playwright: изоляция, fixtures и визуальные тесты",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как в Playwright добиться изоляции и переиспользования кода: зачем нужны fixtures, context, storageState и как организовать визуальное тестирование?",
+    "shortAnswer": "Playwright изолирует каждый тест своим browser context, поэтому состояние по умолчанию чистое. Общий setup выносят в fixtures через test.extend, авторизацию — один раз в storageState, а визуальные проверки держат на стабильном окружении с маскированием динамики и порогом различий.",
+    "answer": "### Изоляция\nНа каждый тест Playwright создаёт новый `context` (cookies, localStorage, кеш) и `page`, поэтому тесты не делят сессию и могут идти параллельно. Это дороже переиспользования страницы, но дешевле отладки порядкозависимых падений. Общие данные на весь прогон — только через `globalSetup` (миграции, сид), а не через «первый тест».\n\n### Fixtures\nФикстуры — зависимости теста, которые Playwright создаёт и убирает сам:\n```ts\nimport { test as base } from \"@playwright/test\";\n\ntype Fixtures = { checkoutPage: CheckoutPage; user: User };\n\nexport const test = base.extend<Fixtures>({\n  user: async ({ request }, use) => {\n    const user = await createUser(request);\n    await use(user);\n    await deleteUser(request, user.id);\n  },\n  checkoutPage: async ({ page, user }, use) => {\n    await page.goto(\"/login\");\n    await use(new CheckoutPage(page));\n  },\n});\n```\n`{ auto: true }` делает фикстуру обязательной для всех тестов. `request` — встроенная фикстура для API-подготовки данных. Page Object хранит локаторы и действия, но не утверждения.\n\n### Авторизация\n`storageState` сохраняет cookies и localStorage после логина (`await context.storageState({ path })`); проект или тест подключает его через `use: { storageState }`. Это убирает логин из каждого теста, но токены протухают: состояние лучше готовить в setup-проекте и обновлять по необходимости.\n\n### Визуальное тестирование\n`expect(page).toHaveScreenshot()` сравнивает скриншот с эталоном с учётом `maxDiffPixels`/`threshold`. Чтобы не ловить флаки: фиксированные viewport и шрифты (в Docker-образе Playwright), отключённые анимации, маскирование дат, аватаров и рекламы (`mask`), отдельные эталоны на платформу. Скриншоты — сигнал для ревью, а не замена функциональным проверкам; эталоны обновляйте осознанно.\n\n### Стабильность e2e\nЛокаторы — по роли и `data-testid`, автоожидания вместо `sleep`; трейсы и скриншоты при падении (`trace: \"on-first-retry\"`), `retries` в CI и `webServer` для поднятия приложения.",
+    "pitfalls": [
+      "Хранить авторизацию в одном общем тесте и зависеть от порядка запуска.",
+      "Сравнивать полные скриншоты на разных ОС и шрифтах без маскирования динамики.",
+      "Писать утверждения внутри Page Object и прятать туда бизнес-логику."
+    ],
+    "followUps": [
+      {
+        "q": "Чем test.extend лучше beforeAll?",
+        "a": "Фикстура типизирована, лениво создаётся только при использовании, убирает за собой и работает с параллельными тестами."
+      },
+      {
+        "q": "Почему скриншот-тесты падают только в CI?",
+        "a": "Другие шрифты и рендеринг; эталоны генерируйте в том же Docker-образе, что и CI."
+      }
+    ],
+    "tags": [
+      "playwright",
+      "e2e",
+      "fixtures",
+      "visual-testing"
+    ],
+    "sources": [
+      {
+        "title": "Playwright: Fixtures",
+        "url": "https://playwright.dev/docs/test-fixtures"
+      },
+      {
+        "title": "Playwright: Browser Contexts",
+        "url": "https://playwright.dev/docs/browser-contexts"
+      },
+      {
+        "title": "Playwright: Visual Comparisons",
+        "url": "https://playwright.dev/docs/test-snapshots"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-flaky-async-tests",
+    "topic": "Flaky-тесты и асинхронность",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему тесты становятся flaky и как тестировать асинхронный код и гонки так, чтобы результат был детерминированным?",
+    "shortAnswer": "Flaky-тест иногда падает без изменения кода: гонки, реальное время, общее состояние, сеть, анимации. Лечат не ретраями, а устранением источника недетерминизма: управляемые промисы, fake timers, изоляция, ожидание состояния вместо sleep.",
+    "answer": "### Типичные источники\n- **Гонки и незавершённые промисы:** забыт `await`, ответ приходит после проверки, два запроса перезаписывают состояние.\n- **Время и таймеры:** `Date.now()`, `setTimeout`, часовые пояса, «сегодня/вчера».\n- **Общее состояние:** один пользователь/заказ/порт/таблица на все тесты, зависимость от порядка.\n- **Сеть и окружение:** сторонний API, DNS, анимации, нестабильный `sleep`.\n- **Случайность:** `Math.random()`, UUID без seed, нестабильная сортировка.\n\n### Детерминированное тестирование async\nУправляйте моментом выполнения сами:\n```ts\nfunction deferred<T>() {\n  let resolve!: (v: T) => void, reject!: (e: unknown) => void;\n  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });\n  return { promise, resolve, reject };\n}\n\ntest(\"показывает загрузку, затем данные\", async () => {\n  const first = deferred<Order[]>();\n  const api = { list: vi.fn().mockReturnValueOnce(first.promise) };\n  render(<Orders api={api} />);\n\n  expect(screen.getByText(/загрузка/i)).toBeInTheDocument();\n  first.resolve([orderFactory()]);\n  expect(await screen.findByRole(\"row\", { name: /ord_/ })).toBeInTheDocument();\n});\n```\nДля таймеров — `vi.useFakeTimers()` и `advanceTimersByTimeAsync`/`runAllTimersAsync`; для сети в тестах — MSW с детерминированными обработчиками; для React — `await user.click`, `findBy*`, `waitFor` вокруг утверждения, а не вокруг действия. Гонки из двух запросов проверяйте, разрешая промисы в разном порядке и убеждаясь, что устаревший ответ игнорируется.\n\n### Что делать с flaky в CI\n1. Воспроизвести локально: несколько прогонов, `--repeat-each`, параллельный запуск.\n2. Найти причину и исправить код или тест.\n3. Временные ретраи (`retries: 1–2` в CI) — только чтобы не блокировать чужие PR, с тикетом и владельцем.\n4. Карантин с сроком и отслеживание доли flaky-прогонов.\n\nНе «лечить» `sleep(2000)` и слепым увеличением таймаутов: это маскирует проблему и замедляет CI.",
+    "pitfalls": [
+      "Лечить flaky увеличением sleep и ретраями без разбора.",
+      "Тестировать гонки реальными задержками вместо управляемых промисов.",
+      "Делить между тестами одну БД и пользователя, удивляясь нестабильности."
+    ],
+    "followUps": [
+      {
+        "q": "Как воспроизвести тест, который падает раз в 50 запусков?",
+        "a": "Гонять его в цикле локально и в CI с --repeat-each, включить трейсы и логи; параллельный запуск ускоряет поимку."
+      },
+      {
+        "q": "Чем waitFor в RTL отличается от sleep?",
+        "a": "Он повторяет проверку, пока условие не станет истинным или не истечёт таймаут, и не требует угадывать задержку."
+      }
+    ],
+    "tags": [
+      "testing",
+      "flaky",
+      "async",
+      "playwright"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: Eradicating Non-Determinism in Tests",
+        "url": "https://martinfowler.com/articles/nonDeterminism.html"
+      },
+      {
+        "title": "Playwright: Retries and Flaky Tests",
+        "url": "https://playwright.dev/docs/test-retries"
+      },
+      {
+        "title": "Testing Library: Async Methods",
+        "url": "https://testing-library.com/docs/dom-testing-library/api-async"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-contract-api-testing",
+    "topic": "API и контрактные тесты",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как тестировать API и контракты между сервисами: что проверять на уровне HTTP, зачем consumer-driven контракты и чем они отличаются от e2e?",
+    "shortAnswer": "API-тест поднимает приложение с реальной БД и проверяет HTTP-контракт: статусы, тело, валидацию, авторизацию, побочные эффекты. Контрактный тест фиксирует ожидания потребителя от поставщика и проверяется отдельно с каждой стороны, не поднимая всю систему.",
+    "answer": "### API-тесты\nПроверяйте через HTTP, а БД используйте как хранилище состояния: приложение + реальный PostgreSQL (Testcontainers), миграции, изоляция данных на тест. Мокайте только внешние сервисы.\n```ts\nconst res = await request(app)\n  .post(\"/orders\")\n  .set(\"Authorization\", `Bearer ${token}`)\n  .send({ items: [{ sku: \"A1\", qty: 2 }] })\n  .expect(201);\n\nexpect(res.body).toMatchObject({ status: \"pending\", totalCents: 3980 });\nconst row = await db.query(\"select status from orders where id = $1\", [res.body.id]);\nexpect(row.rows[0].status).toBe(\"pending\");\n```\nОбязательный минимум: 400/422 с деталями валидации, 401/403, 404, 409 и идемпотентность (повтор с тем же `Idempotency-Key` не создаёт дубль), граничные числа, пагинация, формат ошибок. Матрица входов — параметризованные тесты, а не копипаста.\n\n### Контрактные тесты\nConsumer-driven contract testing (Pact): потребитель записывает ожидания (запрос → минимально необходимый ответ с матчерами) в pact-файл и публикует в Pact Broker; провайдер в CI прогоняет эти контракты против своей реализации и публикует результат верификации. Ломающее изменение ловится в пайплайне провайдера до деплоя, без поднятия обоих сервисов.\n```ts\nawait provider\n  .given(\"заказ 42 существует\")\n  .uponReceiving(\"запрос заказа 42\")\n  .withRequest({ method: \"GET\", path: \"/orders/42\" })\n  .willRespondWith({ status: 200, body: like({ id: 42, status: \"paid\" }) })\n  .executeTest(async (mock) => {\n    const res = await fetch(`${mock.url}/orders/42`);\n    expect(await res.json()).toMatchObject({ id: 42 });\n  });\n```\nДля внутренних API альтернатива — проверка OpenAPI-схемы ответов в тестах: слабее consumer-driven, но дешевле и ловит расхождения полей. Контракты не заменяют e2e: они проверяют совместимость интерфейса, а не сценарий через несколько сервисов.\n\n### Что важно на интервью\nКонтракт — это про совместимость, а не про бизнес-логику. Его владелец — потребитель, а провайдер обязан проходить верификацию; перед деплоем проверяют `can-i-deploy`.",
+    "pitfalls": [
+      "Проверять API с замоканной БД и не замечать ошибки SQL и транзакций.",
+      "Дублировать все e2e-сценарии на уровне API и ждать от контрактов проверки бизнес-процесса.",
+      "Версионировать контракт «на словах», без публикации и верификации в CI."
+    ],
+    "followUps": [
+      {
+        "q": "Кто владеет контрактом?",
+        "a": "Потребитель описывает, что ему нужно; провайдер обязан пройти верификацию. Обе стороны видят результат в брокере."
+      },
+      {
+        "q": "Что делать, если провайдер ещё не задеплоен?",
+        "a": "Верификация идёт в CI провайдера до деплоя; canary-деплой запускают только после can-i-deploy."
+      }
+    ],
+    "tags": [
+      "api",
+      "contract-testing",
+      "pact"
+    ],
+    "sources": [
+      {
+        "title": "Pact: Documentation",
+        "url": "https://docs.pact.io/"
+      },
+      {
+        "title": "Martin Fowler: ContractTest",
+        "url": "https://martinfowler.com/bliki/ContractTest.html"
+      },
+      {
+        "title": "Playwright: API Testing",
+        "url": "https://playwright.dev/docs/api-testing"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-coverage-quiz",
+    "topic": "Покрытие тестами",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "В модуле оформления заказа 96% покрытия строк и 100% покрытия ветвей, но в продакшене сломался сценарий отмены оплаченного заказа. Какой вывод корректнее?",
+    "shortAnswer": "Coverage измеряет исполнение кода, а не качество проверок: тест без expect или без сценария отмены всё равно даёт высокий процент. Это полезный диагностический показатель, но не гарантия корректности.",
+    "answer": "### Что показывает coverage\nLine и branch coverage отвечают на вопрос «какие строки и ветки были выполнены тестами». Они не знают, проверяли ли вы результат и был ли тест про отмену оплаченного заказа. Пример:\n```ts\ntest(\"создаёт заказ\", async () => {\n  await createOrder({ items: [item] }); // строки выполнены, но ни одного expect\n});\n```\nТакой тест увеличивает покрытие, ничего не гарантируя. Баг в сценарии «отмена оплаченного заказа» — это пропущенное требование, а не невыполненная строка.\n\n### Где ловушка\n- **Цель ради метрики (закон Гудхарта):** появляются тесты без утверждений, тесты на геттеры и «обновление снапшотов».\n- **Исключения и игноры:** `/* istanbul ignore */`, `coverage.exclude` легко рисуют красивую цифру.\n- **Legacy:** высокий общий процент скрывает 0% в новом критичном модуле.\n- **Типы покрытия:** строки ≠ ветви ≠ функции; branch coverage полезнее, но семантику не проверяет.\n- **Мутации** — более честная проверка: Stryker вносит изменения в код и смотрит, падают ли тесты.\n\n### Как использовать разумно\n- Как диагностику: «где дыры и какой код не исполняется».\n- **Diff coverage** на PR (например, ≥ 80% изменённых строк) вместо глобального культа, с постепенным поднятием порогов:\n```ts\n// vitest.config.ts\ntest: {\n  coverage: {\n    provider: \"v8\",\n    thresholds: { lines: 80, branches: 70, functions: 80 },\n  },\n}\n```\n- Обсуждать риск, а не цифру: оплату, права и налоги тестируем глубже, чем конфиги.\n- Coverage не заменяет тесты поведения, контрактные и e2e-сценарии.",
+    "options": [
+      "Покрытие всегда бесполезно — метрику нужно убрать из CI",
+      "Нужно поднять покрытие до 100% — тогда этот баг был бы невозможен",
+      "Coverage показывает, какой код исполнялся тестами, но не какие сценарии и утверждения проверены; сценарий отмены мог отсутствовать, а строки выполнялись без проверки результата",
+      "100% покрытия ветвей гарантирует отсутствие дефектов в модуле"
+    ],
+    "correctOption": 2,
+    "pitfalls": [
+      "Гнаться за 100% и писать тесты без утверждений.",
+      "Исключать сложный код из отчёта, чтобы «позеленить» метрику.",
+      "Оценивать качество тестов только по проценту, без ревью сценариев и assertion'ов."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое mutation testing?",
+        "a": "Инструмент (Stryker, mutmut) меняет операторы и условия в коде и проверяет, что тесты падают; выжившие мутанты показывают слабые места тестов."
+      },
+      {
+        "q": "Какой порог coverage поставить в новом проекте?",
+        "a": "Начать с diff coverage на PR и порогов для новых модулей, а общий процент поднимать постепенно; жёсткий 100% на старте обычно вредит."
+      }
+    ],
+    "tags": [
+      "coverage",
+      "testing",
+      "metrics",
+      "vitest"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: TestCoverage",
+        "url": "https://martinfowler.com/bliki/TestCoverage.html"
+      },
+      {
+        "title": "Vitest: Coverage",
+        "url": "https://vitest.dev/guide/coverage"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-tdd",
+    "topic": "TDD",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда TDD реально полезен, а когда превращается в бюрократию? Опишите цикл и приведите пример, где он окупается.",
+    "shortAnswer": "TDD — цикл red → green → refactor, где тест пишется до кода и задаёт дизайн интерфейса. Он сильнее всего там, где требования можно сформулировать заранее: алгоритмы, парсеры, правила, воспроизведение бага; в исследовательских задачах и UI-экспериментах он часто мешает.",
+    "answer": "### Цикл\n1. **Red** — пишем маленький падающий тест на одно требование; запускаем и убеждаемся, что он падает по правильной причине.\n2. **Green** — минимальный код, чтобы тест прошёл, без «на будущее».\n3. **Refactor** — убираем дублирование в коде и тестах, тесты остаются зелёными.\n\n### Где окупается\n- Чёткие правила: скидки, тарифы, налоги, права доступа.\n- Баг-репорт: сначала тест, воспроизводящий баг, потом фикс.\n- Парсеры, конвертеры, алгоритмы с краевыми случаями.\n- Проектирование API: тест первым заставляет думать о вызывающем коде и именах.\n```ts\ntest(\"скидка 10% не применяется к подарочным картам\", () => {\n  const cart = cartWith({ items: [giftCard(1000), book(2000)] });\n  expect(applyDiscount(cart, percent(10)).totalCents).toBe(2800);\n});\n```\n\n### Где не стоит догматично\n- Spikes и прототипы: сначала выясняем, возможно ли решение.\n- Исследование UI и дизайна, где требования меняются после просмотра.\n- Legacy без тестовой инфраструктуры: сначала characterization-тесты на текущее поведение.\n- TDD не отменяет интеграционные тесты; «тест после кода» — тоже нормальный режим, если тесты осмысленные.\n\n### Что важно на интервью\nTDD — инструмент дизайна и уверенности, а не религия: он снижает стоимость изменений, но требует навыка писать маленькие тесты и не превращать их в копию реализации. Плохой TDD — когда тест проверяет приватные методы и мешает рефакторингу. Хороший признак — тест сначала не проходит, а после минимального кода проходит.",
+    "pitfalls": [
+      "Писать тест после кода и называть это TDD.",
+      "Пытаться сделать большой тест на всю фичу до её проектирования.",
+      "Догматично требовать TDD везде, включая прототипы и разведку."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое «fake it till you make it» в TDD?",
+        "a": "Сначала вернуть константу, чтобы тест стал зелёным, затем на следующем тесте заменить её настоящей логикой (triangulation)."
+      },
+      {
+        "q": "Как TDD влияет на дизайн?",
+        "a": "Тест первым показывает неудобный интерфейс: длинные цепочки вызовов, скрытые зависимости и лишние параметры видны до реализации."
+      }
+    ],
+    "tags": [
+      "tdd",
+      "testing",
+      "process"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: TestDrivenDevelopment",
+        "url": "https://martinfowler.com/bliki/TestDrivenDevelopment.html"
+      },
+      {
+        "title": "Kent Beck: Canon TDD",
+        "url": "https://tidyfirst.substack.com/p/canon-tdd"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-a11y-testing",
+    "topic": "Тестирование доступности",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как встроить проверки доступности в тесты и CI? Что ловит axe, а что он принципиально не может проверить?",
+    "shortAnswer": "Автоматика вроде axe-core ловит нарушения разметки: контраст, alt, подписи к полям, ARIA-атрибуты, но не проверяет осмысленность порядка фокуса и работу со скринридером. Её встраивают в компонентные тесты, e2e и CI, дополняя ручными проверками с клавиатуры.",
+    "answer": "### Что проверяет axe\nПравила уровня WCAG: наличие `alt`, связь `label` с полем, контраст текста, корректные ARIA-роли и атрибуты, уникальность `id`, `lang`, заголовки. По оценке Deque, автоматика находит заметную часть проблем, но не все — примерно половину. Не проверяются: логичность порядка фокуса, понятность текста, корректность чтения скринридером, удобство работы с клавиатуры в сложных виджетах.\n\n### Куда встроить\n- **Компонентные тесты (Vitest + jest-dom):** `toHaveAccessibleName`, `toBeInvalid`, `toHaveFocus`, плюс `jest-axe`:\n```tsx\nimport { axe, toHaveNoViolations } from \"jest-axe\";\nexpect.extend(toHaveNoViolations);\n\ntest(\"форма без нарушений axe\", async () => {\n  const { container } = render(<CheckoutForm />);\n  expect(await axe(container)).toHaveNoViolations();\n});\n```\n- **E2E (Playwright):** `@axe-core/playwright` — `new AxeBuilder({ page }).analyze()` на ключевых страницах, включая открытые модалки и состояния ошибок. В Playwright также есть `getByRole` и `ariaSnapshot` для проверки доступного дерева.\n- **CI:** отдельный шаг или тег `@a11y`, падение на `critical`/`serious`, отчёт с узлом и правилом.\n\n### Что не забыть\n- Проверка с клавиатуры: Tab-порядок, ловушка фокуса в модалке, возврат фокуса, `Escape`, видимый `:focus-visible`.\n- Уважение `prefers-reduced-motion`, масштабирование 200%, контраст в тёмной теме.\n- Динамика: `aria-live` для ошибок и тостов, `aria-busy` для загрузки.\n- Доступные имена кнопок-иконок и ссылок «подробнее».\n\nАвтотесты — регрессионный барьер, а не сертификат доступности. Для публичного продукта полезен аудит со скринридером и людьми с инвалидностью.",
+    "pitfalls": [
+      "Ставить aria-label ради зелёного axe и ломать семантику.",
+      "Проверять только стартовую страницу и забывать модалки, ошибки и меню.",
+      "Считать зелёный axe-тест доказательством полной доступности."
+    ],
+    "followUps": [
+      {
+        "q": "Почему axe пропустил пустую кнопку с иконкой?",
+        "a": "Если у иконки есть aria-label или title, формально имя есть; но если иконка декоративная и действия нет — это вопрос к смыслу, а не к правилу."
+      },
+      {
+        "q": "Как проверить ловушку фокуса в модальном окне?",
+        "a": "В e2e нажать Tab N раз и убедиться через toHaveFocus, что фокус не уходит за пределы диалога, а по Escape возвращается на триггер."
+      }
+    ],
+    "tags": [
+      "accessibility",
+      "a11y",
+      "axe",
+      "testing"
+    ],
+    "sources": [
+      {
+        "title": "W3C WAI: Evaluating Web Accessibility Overview",
+        "url": "https://www.w3.org/WAI/test-evaluate/"
+      },
+      {
+        "title": "Deque axe-core",
+        "url": "https://github.com/dequelabs/axe-core"
+      },
+      {
+        "title": "axe-core-npm: Playwright",
+        "url": "https://github.com/dequelabs/axe-core-npm/tree/develop/packages/playwright"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-output-bad-test",
+    "topic": "Что не так с тестом",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что не так с этим тестом? Выберите главную проблему.",
+    "shortAnswer": "Не хватает await у user.click, а синхронный getByText не ждёт появления ошибки. Нужно дождаться действия и использовать findByText (или waitFor), иначе проверка выполняется до завершения клика и рендера.",
+    "answer": "### Разбор ошибок\n1. **`user.click(...)` без `await`.** `userEvent` асинхронен: без ожидания тест идёт дальше до того, как клик и обработчик формы завершились. Должно быть `await user.click(...)`.\n2. **Синхронный `getByText` сразу после действия.** Ответ `onSubmit` приходит асинхронно (`mockResolvedValue`), ошибка рендерится после микрозадачи. `getByText` не ждёт и падает с «Unable to find element». Нужен `await screen.findByText(...)` или `waitFor` вокруг утверждения.\n3. **Проверка результата через текст** здесь допустима, но если это уведомление об ошибке, лучше поднять его роль (`role=\"alert\"`) и искать по роли: `await screen.findByRole(\"alert\")`.\n\n### Исправленный вариант\n```tsx\ntest(\"показывает ошибку при неверном пароле\", async () => {\n  const onSubmit = vi.fn().mockResolvedValue({ error: \"Неверный пароль\" });\n  const user = userEvent.setup();\n  render(<LoginForm onSubmit={onSubmit} />);\n\n  await user.type(screen.getByLabelText(\"Email\"), \"user@example.com\");\n  await user.type(screen.getByLabelText(\"Пароль\"), \"wrong\");\n  await user.click(screen.getByRole(\"button\", { name: /войти/i }));\n\n  expect(await screen.findByText(\"Неверный пароль\")).toBeInTheDocument();\n  expect(onSubmit).toHaveBeenCalledWith({\n    email: \"user@example.com\",\n    password: \"wrong\",\n  });\n});\n```\nЗапросы по `label` и роли — правильные, `mockResolvedValue` для асинхронного обработчика корректен. `waitFor` вокруг синхронного `getByText` не нужен и не помогает: он не сделает ожидание асинхронным для уже выполненной проверки. Вместо увеличения `timeout` ищите причину: незавершённый `await` или слишком ранний синхронный запрос.",
+    "code": "import { render, screen } from \"@testing-library/react\";\nimport userEvent from \"@testing-library/user-event\";\nimport { vi, test, expect } from \"vitest\";\nimport { LoginForm } from \"./LoginForm\";\n\ntest(\"показывает ошибку при неверном пароле\", async () => {\n  const onSubmit = vi.fn().mockResolvedValue({ error: \"Неверный пароль\" });\n  const user = userEvent.setup();\n  render(<LoginForm onSubmit={onSubmit} />);\n\n  await user.type(screen.getByLabelText(\"Email\"), \"user@example.com\");\n  await user.type(screen.getByLabelText(\"Пароль\"), \"wrong\");\n  user.click(screen.getByRole(\"button\", { name: /войти/i }));\n\n  expect(screen.getByText(\"Неверный пароль\")).toBeInTheDocument();\n});",
+    "options": [
+      "Всё в порядке: тест ищет поля по label, кнопку по роли и проверяет видимый текст ошибки",
+      "Ошибка в том, что mockResolvedValue нельзя использовать для onSubmit — нужен mockImplementation",
+      "Не хватает await у user.click, а синхронный getByText не ждёт появления ошибки: нужны await user.click(...) и await screen.findByText(...)",
+      "Ошибка в том, что getByLabelText не подходит для полей формы — нужен getByTestId"
+    ],
+    "correctOption": 2,
+    "pitfalls": [
+      "Забывать await перед user.type и user.click.",
+      "Проверять асинхронный результат синхронным getByText.",
+      "Увеличивать timeout вместо поиска незавершённого await."
+    ],
+    "followUps": [
+      {
+        "q": "Когда нужен waitFor, а когда findBy?",
+        "a": "Для одного утверждения об элементе достаточно findBy; waitFor нужен, когда ждут выполнения произвольного условия или нескольких утверждений."
+      },
+      {
+        "q": "Почему fireEvent был бы здесь не лучше?",
+        "a": "fireEvent.click не воспроизводит фокус и полную последовательность событий и тоже остаётся синхронным; проблема с ожиданием результата сохранилась бы."
+      }
+    ],
+    "tags": [
+      "rtl",
+      "userevent",
+      "async",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "Testing Library: user-event Intro",
+        "url": "https://testing-library.com/docs/user-event/intro"
+      },
+      {
+        "title": "Testing Library: Async Methods",
+        "url": "https://testing-library.com/docs/dom-testing-library/api-async"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-ci-pipeline-stages",
+    "topic": "CI-пайплайн",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как устроить CI-пайплайн для веб-приложения: какие этапы, как ускорить кешем и параллельными джобами, и что должно быть обязательным для мержа?",
+    "shortAnswer": "Сначала быстрые проверки — install, lint, typecheck, unit, затем build и более тяжёлые integration/e2e; независимые джобы идут параллельно, зависимости кешируются по lockfile. Обязательными required checks делают то, что защищает main, а деплой зависит от успеха всех проверок.",
+    "answer": "### Этапы\n1. **Install** — `npm ci` строго по lockfile, один раз; дальше артефакты или кеш.\n2. **Быстрые проверки** — lint, typecheck, unit (минуты, fail fast).\n3. **Build** — собрать один раз, артефакт передать дальше (`upload-artifact`/`download-artifact`), а не собирать в каждой джобе.\n4. **Integration** — API + БД, миграции (Testcontainers/сервис-контейнеры).\n5. **E2E** — Playwright против собранного приложения, шардирование по тестам.\n6. **Безопасность и качество** — `npm audit`/SCA, лицензии, при необходимости SAST.\n7. **Deploy** — только после зелёных обязательных джоб: в staging автоматически, в prod — по правилам окружения.\n\n```yaml\njobs:\n  test:\n    strategy:\n      matrix: { shard: [1, 2, 3, 4] }\n    steps:\n      - run: npx vitest run --shard=${{ matrix.shard }}/4\n```\nCheckout и установка зависимостей здесь опущены для краткости.\n\n### Ускорение\n- **Кеш**: зависимости по хешу lockfile (`cache: npm` в setup-node или `actions/cache`), кеш сборки (Next.js/Vitest) — только с надёжными ключами.\n- **Параллелизм**: независимые джобы (lint, typecheck, unit) запускаются одновременно; e2e делят на шарды; тяжёлые тесты — после `needs`.\n- **Concurrency**: отменять устаревшие прогоны на той же ветке или PR.\n- В монорепе — запуск тестов только для затронутых пакетов.\n\n### Обязательные проверки\nВ branch protection включайте только стабильные и быстрые проверки: lint, typecheck, unit, build, нужные integration/e2e. Не делайте обязательным flaky-джоб — сначала стабилизируйте. Требуйте актуальный прогон на последнем коммите и запрещайте мерж при падении. Деплой должен иметь `needs` на все проверки и на собираемый артефакт.",
+    "pitfalls": [
+      "Собирать проект в каждой джобе заново и ставить всё последовательно.",
+      "Кеш без привязки к lockfile — «зелёный» CI на старых зависимостях.",
+      "Делать обязательным флакующий e2e и приучать команду к красному main."
+    ],
+    "followUps": [
+      {
+        "q": "Почему npm ci, а не npm install в CI?",
+        "a": "npm ci ставит строго по lockfile, падает при рассинхроне и не меняет его — сборка воспроизводима."
+      },
+      {
+        "q": "Как ускорить e2e в 2–3 раза?",
+        "a": "Шардировать по воркерам и джобам, переиспользовать собранный артефакт и залогиненный storageState, поднимать приложение один раз."
+      }
+    ],
+    "tags": [
+      "ci",
+      "cd",
+      "github-actions",
+      "caching"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Workflow syntax for GitHub Actions",
+        "url": "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+      },
+      {
+        "title": "actions/setup-node",
+        "url": "https://github.com/actions/setup-node"
+      },
+      {
+        "title": "Playwright: Continuous Integration",
+        "url": "https://playwright.dev/docs/ci"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-github-actions-quiz",
+    "topic": "GitHub Actions",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "В workflow джоба deploy объявлена с needs: [lint, test] и if: always(). Что произойдёт с деплоем, если джоба test упадёт?",
+    "shortAnswer": "deploy запустится даже при упавшем test: при needs GitHub Actions по умолчанию подставляет success(), но явное if: always() заменяет это условие. Чтобы деплой зависел от тестов, нужно условие success() или убрать if.",
+    "answer": "### Как работают условия\nДжобы без `needs` стартуют параллельно. `needs: [lint, test]` задаёт порядок и по умолчанию условие `success()`: джоба запускается, только если все зависимости завершились успешно. Но если указать своё `if:`, оно **заменяет** дефолт. `always()` истинно всегда, поэтому deploy выполнится и при падении test (и даже при отмене workflow), если только его не остановит environment protection.\n\n```yaml\ndeploy:\n  needs: [lint, test]\n  if: github.ref == 'refs/heads/main' && success()\n  environment: production\n  # ...\n```\n`environment: production` с required reviewers приостановит джобу до подтверждения, но не заменит проверку успеха тестов. `if: failure()` полезен для уведомлений и дампов, `always()` — для шагов, которые должны выполниться всегда (например, загрузка отчётов), с осторожностью в деплое.\n\n### Базовые вещи GitHub Actions\n- `on` — триггеры: `push`, `pull_request`, `workflow_dispatch`, `schedule`.\n- `jobs.<id>.steps` — шаги с `uses` (готовые actions) или `run`.\n- `strategy.matrix` — копии джобы с разными параметрами; `needs` — зависимости; `needs.<id>.outputs` — передача значений.\n- `permissions` — права `GITHUB_TOKEN`; задавайте явно.\n- `secrets.*` — секреты; `pull_request` из форков их не получает.\n- `concurrency` — отмена устаревших прогонов.",
+    "code": "name: CI\non:\n  push:\n    branches: [main]\n\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm ci && npm run lint\n\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm ci && npm test\n\n  deploy:\n    needs: [lint, test]\n    if: always()\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - run: ./scripts/deploy.sh",
+    "options": [
+      "deploy запустится, потому что if: always() отменяет неявную проверку success() у джоб с needs",
+      "deploy не запустится: needs блокирует зависимые джобы при любой ошибке",
+      "deploy запустится только после ручного подтверждения через environment protection",
+      "Workflow станет невалидным: always() нельзя использовать вместе с needs"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Думать, что needs гарантирует безопасность при явном if: always().",
+      "Держать секреты в pull_request_target с чекаутом PR-кода.",
+      "Ставить деплой в один workflow без environment protection для прода."
+    ],
+    "followUps": [
+      {
+        "q": "Как запустить шаг только при упавших предыдущих?",
+        "a": "if: failure() на шаге или джобе; always() — когда шаг нужен при любом исходе, например сохранить артефакты."
+      },
+      {
+        "q": "Чем pull_request отличается от pull_request_target?",
+        "a": "Второй выполняется в контексте базовой ветки с доступом к секретам; безопасен только без чекаута и запуска кода из PR."
+      }
+    ],
+    "tags": [
+      "github-actions",
+      "ci",
+      "yaml",
+      "deployment"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Workflow syntax for GitHub Actions",
+        "url": "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+      },
+      {
+        "title": "GitHub Docs: Trigger a workflow",
+        "url": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow"
+      },
+      {
+        "title": "GitHub Docs: Using secrets in GitHub Actions",
+        "url": "https://docs.github.com/en/actions/how-tos/security-for-github-actions/security-guides/using-secrets-in-github-actions"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-output-bad-pipeline",
+    "topic": "Что не так с пайплайном",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что не так с этим CI-workflow? Выберите главную проблему.",
+    "shortAnswer": "deploy не зависит от lint и test: без needs джобы идут параллельно, и деплой может случиться при падающих тестах. Плюс триггер только push в main — PR остаются без проверок.",
+    "answer": "### Главная проблема — зависимости\nВсе три джобы стартуют одновременно. `if: github.ref == 'refs/heads/main'` проверяет только ветку, а не результат проверок, поэтому `deploy` может отправить в прод код, пока `test` ещё идёт или уже упал. Исправление:\n```yaml\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n  deploy:\n    needs: [lint, test]\n    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n    environment: production\n    permissions:\n      contents: read\n    steps: # ...\n```\n`needs` подразумевает `success()`: deploy пойдёт только после успешного завершения обеих джоб. `environment: production` добавляет защиту и подтверждение. Ещё лучше — собрать образ один раз в отдельной джобе и передать артефактом в deploy, а не пересобирать.\n\n### Вторичные замечания\n- **Нет `on: pull_request`** — PR не проверяются, CI появляется только после мержа в main.\n- **Дублирование:** lint и test заново делают checkout и install; кеш — хорошо, но можно вынести установку в общую джобу или кешировать `~/.npm` по lockfile.\n- **Версии actions по тегам** (`@v4`): для сторонних actions безопаснее пиновать commit SHA; `node-version` лучше брать из `.nvmrc` или `engines`, чтобы не расходилось с локальной.\n- **Нет `permissions` и `concurrency`:** задайте минимальные права токену и отмену устаревших прогонов.\n- `cache: npm` вместе с `npm ci` корректен: setup-node кеширует `~/.npm` по хешу lockfile.",
+    "code": "name: CI\non:\n  push:\n    branches: [main]\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 24\n          cache: npm\n      - run: npm ci\n      - run: npm run lint\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 24\n          cache: npm\n      - run: npm ci\n      - run: npm test\n  deploy:\n    runs-on: ubuntu-latest\n    if: github.ref == 'refs/heads/main'\n    steps:\n      - uses: actions/checkout@v4\n      - run: ./scripts/deploy.sh\n        env:\n          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}",
+    "options": [
+      "Всё в порядке: deploy ограничен веткой main, а значит тесты уже прошли",
+      "Ошибка в том, что cache: npm нельзя использовать вместе с npm ci",
+      "Джобы не могут идти параллельно без needs — workflow невалиден",
+      "У deploy нет needs: [lint, test], поэтому он стартует параллельно с проверками и может задеплоить код, даже если они упадут; кроме того, workflow не запускается на pull_request"
+    ],
+    "correctOption": 3,
+    "pitfalls": [
+      "Думать, что ограничение по ветке гарантирует успешность тестов.",
+      "Забыть on: pull_request и узнать о поломке только после мержа.",
+      "Деплоить без environment protection и без единого собранного артефакта."
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт, если упал lint, а у deploy только needs: [test]?",
+        "a": "Deploy запустится после успеха test: lint не входит в его зависимости. Поэтому перечисляйте все обязательные проверки."
+      },
+      {
+        "q": "Зачем concurrency в CI?",
+        "a": "При пуше новых коммитов старые прогоны на той же ветке отменяются, экономя минуты и не создавая гонку деплоев."
+      }
+    ],
+    "tags": [
+      "ci",
+      "github-actions",
+      "deployment",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Workflow syntax for GitHub Actions",
+        "url": "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+      },
+      {
+        "title": "GitHub Docs: Trigger a workflow",
+        "url": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow"
+      },
+      {
+        "title": "actions/setup-node",
+        "url": "https://github.com/actions/setup-node"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-trunk-based-review",
+    "topic": "Trunk-based, PR и code review",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Сравните trunk-based development и GitFlow. Почему маленькие PR и быстрый code review важнее, чем идеальная схема ветвления?",
+    "shortAnswer": "Trunk-based — короткие ветки (часы, не дни) и частые мержи в main, недоделанное прячется за feature flags; GitFlow — долгоживущие develop/release/hotfix для версионируемых релизов. Маленькие PR быстрее ревьюятся, реже конфликтуют и снижают риск.",
+    "answer": "### Сравнение\n| | Trunk-based | GitFlow |\n|---|---|---|\n| Ветки | main + короткие feature-ветки (< 1–2 дня) | develop, release/*, hotfix/*, feature/* |\n| Интеграция | постоянная, маленькими порциями | в конце ветки/релиза |\n| Релиз | тег/артефакт с main, feature flags | release-ветка, стабилизация |\n| Когда уместен | SaaS/веб с непрерывным деплоем | версионируемый продукт с несколькими поддерживаемыми версиями |\n| Риск | требует сильного CI и тестов | долгий merge hell, поздние конфликты, «заморозки» |\n\nИсследования DORA связывают trunk-based и маленькие батчи с высокой частотой деплоя и низким lead time; но это не догма: важны время жизни ветки и размер изменений.\n\n### Маленькие PR\n- **~200–400 строк diff** — ревьюер держит контекст и замечает логические ошибки, а не тонет в 2000 строках.\n- Один PR — одна причина изменения; рефакторинг и фича раздельно.\n- Описание: «зачем», ссылка на задачу, шаги проверки, скриншоты для UI.\n- Draft PR — нормально для ранней обратной связи.\n\n### Code review\n- Автоматика (lint, типы, тесты) — до человека; не тратьте ревью на форматирование.\n- Цель — корректность, читаемость, безопасность, тестируемость; вкусовщину помечайте `nit:` и не блокируйте.\n- SLA: первый ответ в течение рабочего дня; маленький PR ревьюится за 15–30 минут.\n- Автор выбирает ревьюеров и отвечает на каждый комментарий; спор решается по критериям, а не по должности.\n\n### Незаконченная фича\nЕсли работа не влезает в день-два, мержим в main за выключенный feature flag или отдельными рефакторинг-PR без изменения поведения. Trunk остаётся зелёным.\n\n```bash\ngit switch -c fix/order-total   # ветка живёт часы, а не недели\n# 1–2 небольших коммита, PR ≤ ~400 строк\ngit fetch origin && git rebase origin/main\n# после зелёного CI и ревью — squash-мерж в main\n```\n\n### Что ещё сказать\nБез быстрого CI и доверия к тестам trunk-based вырождается в частые поломки main. Поэтому схема ветвления вторична: первичны размер батча, скорость обратной связи и культура ревью.",
+    "pitfalls": [
+      "Держать ветку неделями и героически решать конфликты в конце.",
+      "PR на 2000 строк «потому что так быстрее».",
+      "Смешивать в PR рефакторинг, переименования и изменение поведения."
+    ],
+    "followUps": [
+      {
+        "q": "Как быть с незавершённой фичей в trunk-based?",
+        "a": "Мержить за выключенный feature flag: код в main, поведение не меняется, CI зелёный."
+      },
+      {
+        "q": "Что если ревьюер не отвечает два дня?",
+        "a": "Эскалировать по договорённости команды, но лучше уменьшить PR и распределять ревьюеров автоматически; долгий review — организационная проблема, а не повод для GitFlow."
+      }
+    ],
+    "tags": [
+      "git",
+      "code-review",
+      "trunk-based",
+      "process"
+    ],
+    "sources": [
+      {
+        "title": "Trunk Based Development",
+        "url": "https://trunkbaseddevelopment.com/"
+      },
+      {
+        "title": "Google Engineering Practices: Code Review",
+        "url": "https://google.github.io/eng-practices/review/"
+      },
+      {
+        "title": "DORA",
+        "url": "https://dora.dev/"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-feature-flags-canary",
+    "topic": "Feature flags и стратегии деплоя",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как безопасно выкатывать изменения: feature flags, canary и blue-green — чем они отличаются и что нужно настроить, чтобы это не превратилось в хаос?",
+    "shortAnswer": "Feature flag отделяет деплой кода от включения функции и позволяет выключить её без релиза. Canary направляет малую долю трафика на новую версию и расширяет её по метрикам, blue-green переключает трафик между окружениями и даёт мгновенный откат. Всё это требует совместимости схемы БД и мониторинга.",
+    "answer": "### Feature flags\nКод новой функции уже в проде, но закрыт флагом:\n```ts\nif (await flags.isEnabled(\"new-checkout\", { userId, role })) {\n  return <NewCheckout />;\n}\nreturn <LegacyCheckout />;\n```\nВиды: **release** (постепенное включение), **experiment** (A/B), **ops/kill switch** (быстро выключить фичу), **permission** (доступ ролям). Правила: у каждого флага владелец, дата удаления и тикет; проверка флага дешёвая и с безопасным дефолтом (`false` при недоступности сервиса флагов); не плодить вложенные флаги. Флаги, раскатанные на 100%, удаляйте — это долг.\n\n### Canary\n1. Деплоим новую версию рядом со старой.\n2. Направляем 1–5% трафика по пользователю, а не по запросу, чтобы не рвать сессии.\n3. Смотрим не средний CPU, а SLO-сигналы: долю ошибок, latency p95/p99, бизнес-конверсию, логи.\n4. Автоматика расширяет долю 5 → 25 → 50 → 100% или откатывает при выходе за порог.\nНужны метрика с разрезом по версии (`version`/`deployment`) и заранее заданные пороги; иначе canary — самообман.\n\n### Blue-green\nДва одинаковых окружения: blue (текущее) и green (новое). После проверок переключаем роутер или балансировщик на green, blue остаётся для быстрого отката. Дороже (двойные ресурсы) и требует совместимости БД и внешних состояний: миграция должна работать для обеих версий (expand-contract).\n\n### Общее\n- Деплой ≠ релиз: флаг и трафик решают, когда пользователь увидит изменение.\n- Rollback-план до выкатки и метрики, по которым откатываемся автоматически.\n- Изменения схемы — только обратно совместимые.",
+    "pitfalls": [
+      "Хардкодить флаг и забыть удалить после раскатки — флаг-долг и непредсказуемое поведение.",
+      "Включать canary без разреза метрик по версии или без автоотката.",
+      "Blue-green с несовместимой миграцией БД: откат ломает данные."
+    ],
+    "followUps": [
+      {
+        "q": "Как выключить фичу, если сервис фича-флагов недоступен?",
+        "a": "Локальный кеш последнего известного состояния и безопасный дефолт; kill switch должен быть в приоритете над экспериментами."
+      },
+      {
+        "q": "Чем canary отличается от A/B-теста?",
+        "a": "Canary — про снижение риска релиза: малая доля трафика и сравнение с контролем по надёжности; A/B — про продуктовую гипотезу и статистическую значимость."
+      }
+    ],
+    "tags": [
+      "deployment",
+      "feature-flags",
+      "canary",
+      "blue-green"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: Feature Toggles (aka Feature Flags)",
+        "url": "https://martinfowler.com/articles/feature-toggles.html"
+      },
+      {
+        "title": "Martin Fowler: CanaryRelease",
+        "url": "https://martinfowler.com/bliki/CanaryRelease.html"
+      },
+      {
+        "title": "Google SRE Workbook: Canarying Releases",
+        "url": "https://sre.google/workbook/canarying-releases/"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-rollback-migrations",
+    "topic": "Откаты и миграции БД",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как откатывать релизы, если в них были миграции БД? Почему нельзя полагаться на down-миграции и что такое expand-contract?",
+    "shortAnswer": "Код откатывается мгновенно к предыдущему артефакту или выключением флага, а схема БД — нет: обратная миграция может потерять данные. Поэтому миграции делают обратно совместимыми с предыдущей версией приложения через expand-contract в несколько релизов.",
+    "answer": "### Почему простой откат не работает\nПриложение откатилось к версии N-1, а схема осталась от N: если миграция удалила колонку или переименовала таблицу, старая версия падает. `down`-миграции опасны: `DROP COLUMN` необратим, а если данные уже записаны в новом формате, откат их теряет. Бэкап — восстановление на часы, а не откат релиза.\n\n### Expand-contract (parallel change) — на три релиза\n**1. Expand (релиз N):** добавить новое, не трогая старое.\n```sql\nALTER TABLE users ADD COLUMN email_normalized text;\nCREATE INDEX CONCURRENTLY idx_users_email_norm ON users (email_normalized);\n```\nВ PostgreSQL `ADD COLUMN` с константным `DEFAULT` — операция над метаданными (с 11-й версии); `CONCURRENTLY` нельзя выполнять внутри транзакции. Приложение пишет в оба поля, читает по старому.\n\n**2. Migrate (релиз N+1):** фоном или батчами бэкфилл старых строк, переключить чтение на новое поле, проверить сверку. Деплой только после того, как данные догнали.\n\n**3. Contract (релиз N+2):** старая версия уже нигде не работает — удалить старую колонку и код.\n\n### Практики\n- Каждая миграция безопасна для предыдущего релиза: только добавление nullable-колонок и новых таблиц, индексы `CONCURRENTLY`, `NOT VALID` + `VALIDATE CONSTRAINT` для внешних ключей и CHECK.\n- Тяжёлые операции — отдельно от деплоя приложения, с контролем блокировок.\n- Правило: откат приложения не требует отката БД. Перед деплоем проверяем, работает ли N-1 с новой схемой.\n- План отката: feature flag, предыдущий образ, переключение трафика; миграции с данными — forward-only.",
+    "pitfalls": [
+      "Писать необратимые миграции в том же релизе, что и код, и надеяться на down.",
+      "Запускать CREATE INDEX без CONCURRENTLY на большой таблице в пик.",
+      "Откатывать код, не проверив совместимость со схемой."
+    ],
+    "followUps": [
+      {
+        "q": "Что делать, если релиз N сломал запись данных?",
+        "a": "Остановить раскатку, выключить фичу флагом, переключить трафик на N-1; новые данные чинить точечно или бэкфиллом, не удаляя схему."
+      },
+      {
+        "q": "Почему down-миграции в проде почти не запускают?",
+        "a": "Риск потери данных и расхождения с реальным состоянием; безопаснее катить вперёд новой миграцией."
+      }
+    ],
+    "tags": [
+      "migrations",
+      "rollback",
+      "database",
+      "deployment"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: ParallelChange",
+        "url": "https://martinfowler.com/bliki/ParallelChange.html"
+      },
+      {
+        "title": "PostgreSQL: CREATE INDEX",
+        "url": "https://www.postgresql.org/docs/current/sql-createindex.html"
+      },
+      {
+        "title": "PostgreSQL: ALTER TABLE",
+        "url": "https://www.postgresql.org/docs/current/sql-altertable.html"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-docker-multistage",
+    "topic": "Docker для приложения",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как собрать эффективный Docker-образ для Node.js-приложения: слои и кеш, multi-stage, non-root, ENTRYPOINT и HEALTHCHECK?",
+    "shortAnswer": "Сначала копируем только манифесты зависимостей и ставим их — этот слой кешируется, пока не изменился lockfile. Multi-stage оставляет в финальном образе только артефакты и prod-зависимости, запуск — от non-root пользователя, сигналы — через exec-форму ENTRYPOINT.",
+    "answer": "### Слои и кеш\nКаждая инструкция — слой; кеш инвалидируется, начиная с первого изменённого слоя. Поэтому сначала `package*.json`, потом `npm ci`, и только затем исходники:\n```dockerfile\nFROM node:26-slim AS build\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npm run build && npm prune --omit=dev\n\nFROM node:26-slim AS runtime\nENV NODE_ENV=production\nWORKDIR /app\nCOPY --from=build --chown=node:node /app/node_modules ./node_modules\nCOPY --from=build --chown=node:node /app/dist ./dist\nCOPY --chown=node:node package.json ./\nUSER node\nEXPOSE 3000\nHEALTHCHECK --interval=30s --timeout=3s --retries=3 \\\n  CMD node -e \"fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"\nENTRYPOINT [\"node\", \"dist/server.js\"]\n```\n- `.dockerignore` исключает `node_modules`, `.git`, `.env`, `dist` — меньше контекст и риск утечки секретов.\n- Несколько стадий: `build` → `runtime`; в финальном образе нет devDependencies, исходников и компиляторов.\n- Меньше образ — меньше CVE: `node:26-slim` или distroless, фиксация версии базового образа.\n\n### Запуск\n- **USER node** (в официальном образе есть пользователь `node`) — контейнер не работает от root.\n- **ENTRYPOINT в exec-форме** (`[\"node\", \"dist/server.js\"]`) — PID 1 получает SIGTERM и корректно завершается; shell-форма `sh -c` сигналы не пробрасывает. `CMD` задаёт аргументы по умолчанию.\n- **HEALTHCHECK** — для Docker и Compose; в Kubernetes свои liveness/readiness probes, поэтому приложение отдаёт `/health` (без тяжёлых проверок) и `/ready`.\n- Секреты не передавайте через `ARG`/`ENV` на этапе сборки: они остаются в истории слоёв. Используйте BuildKit secrets (`RUN --mount=type=secret`) или runtime-env.\n\n### Кеш в CI\nСобирайте с `--cache-from`/`--cache-to` (registry или GitHub Actions cache), чтобы слои переиспользовались между запусками; не меняйте порядок инструкций без нужды.",
+    "pitfalls": [
+      "COPY . . до установки зависимостей — кеш зависимостей ломается на каждом изменении кода.",
+      "Запуск от root и sh -c как PID 1: сигналы не доходят, контейнер убивается по таймауту.",
+      "Секреты и .env в слоях образа или в ARG."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен healthcheck, если есть оркестратор?",
+        "a": "Docker и Compose по нему перезапускают unhealthy-контейнер и не отдают трафик; в Kubernetes используют отдельные probes, но эндпоинт тот же."
+      },
+      {
+        "q": "Почему npm ci в образе, а не копирование node_modules с хоста?",
+        "a": "Бинарные зависимости зависят от платформы (glibc/musl, arm64/amd64); установка внутри образа воспроизводима."
+      }
+    ],
+    "tags": [
+      "docker",
+      "containers",
+      "ci",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "Docker Docs: Multi-stage builds",
+        "url": "https://docs.docker.com/build/building/multi-stage/"
+      },
+      {
+        "title": "Docker Docs: Build cache",
+        "url": "https://docs.docker.com/build/cache/"
+      },
+      {
+        "title": "Dockerfile reference",
+        "url": "https://docs.docker.com/reference/dockerfile/"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-12-factor-secrets",
+    "topic": "12-factor, окружения и секреты",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как применять 12-factor к конфигурации и секретам: чем отличаются dev, staging и prod, как хранить секреты в CI и чего нельзя делать с переменными окружения?",
+    "shortAnswer": "Конфигурация хранится в окружении, а не в коде, и в каждом окружении своя; сборка одна и та же. Секреты не коммитятся и не попадают в образ, в CI хранятся в защищённом хранилище и передаются на деплое, а не на этапе сборки.",
+    "answer": "### 12-factor: конфигурация\nФактор III: конфигурация — в переменных окружения. Фактор V: dev/prod parity — одинаковый стек и процесс, отличается только конфиг и масштаб. Фактор X: dev, staging и prod — отдельные окружения, но максимально похожие; staging не должен быть «уменьшенной копией с другими версиями».\nПрактика:\n- Один артефакт (образ) продвигается из staging в prod без пересборки; отличие — переменные и секреты.\n- Схема конфига валидируется при старте (zod/envalid), приложение падает сразу, а не через час.\n- `NODE_ENV=production` — про оптимизации, а не про секреты. Никаких `if (env === \"prod\")` с зашитыми ключами.\n- Всё, что попадает в клиентский бандл (`NEXT_PUBLIC_*`, `VITE_*`), — публично.\n\n### Секреты в CI\n```yaml\npermissions:\n  contents: read\n  id-token: write   # для OIDC\njobs:\n  deploy:\n    environment: production\n    steps:\n      - run: ./deploy.sh\n        env:\n          DATABASE_URL: ${{ secrets.DATABASE_URL }}\n```\n- Секреты GitHub Actions шифруются и маскируются в логах, но `pull_request` из форков их не получает; `pull_request_target` с чекаутом PR-кода — опасная связка.\n- Предпочитайте OIDC (короткоживущие токены облака) долгоживущим ключам в secrets.\n- Минимальные `permissions` у `GITHUB_TOKEN`; environment protection для prod (ручное подтверждение, ограничение веток).\n- Ротация при утечке и аудит доступа; не печатать `env` и конфиг в логах и ошибках.\n\n### Чего нельзя\n- Хранить `.env` в репозитории (даже staging), секреты в Docker-слоях и `ARG`, передавать секреты в сборку фронтенда.\n- Держать разные имена переменных в окружениях и править конфиги руками на сервере (snowflake server).",
+    "pitfalls": [
+      "Коммитить .env или NEXT_PUBLIC_-секреты, которые видны в браузере.",
+      "Собирать отдельный образ под каждый env с зашитыми значениями.",
+      "Использовать pull_request_target и отдавать секреты PR из форков."
+    ],
+    "followUps": [
+      {
+        "q": "Почему секреты не передают через build args?",
+        "a": "ARG и ENV видны в docker history и слоях образа; для сборки используют BuildKit secrets, а лучше вообще не иметь секретов в момент сборки."
+      },
+      {
+        "q": "Чем staging должен отличаться от prod?",
+        "a": "Данными, масштабом и, возможно, внешними интеграциями (sandbox); версии кода, конфигурация приложения и способ деплоя — те же."
+      }
+    ],
+    "tags": [
+      "12-factor",
+      "secrets",
+      "ci",
+      "configuration"
+    ],
+    "sources": [
+      {
+        "title": "The Twelve-Factor App: Config",
+        "url": "https://12factor.net/config"
+      },
+      {
+        "title": "The Twelve-Factor App: Dev/prod parity",
+        "url": "https://12factor.net/dev-prod-parity"
+      },
+      {
+        "title": "GitHub Docs: Using secrets in GitHub Actions",
+        "url": "https://docs.github.com/en/actions/how-tos/security-for-github-actions/security-guides/using-secrets-in-github-actions"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-supply-chain",
+    "topic": "Supply chain security",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что входит в защиту цепочки поставок зависимостей: lockfile, аудит, Dependabot/Renovate, SBOM и закрепление GitHub Actions?",
+    "shortAnswer": "Цепочка поставок — это все зависимости, инструменты сборки и actions CI. Базовый набор: коммитить lockfile и ставить npm ci, регулярно обновлять зависимости через Dependabot или Renovate, проверять уязвимости, генерировать SBOM и закреплять сторонние actions по commit SHA с минимальными правами.",
+    "answer": "### Зависимости\n- **Lockfile в репозитории**, установка `npm ci`; PR с изменением lockfile ревьюится отдельно — это тоже код.\n- **Обновления:** Dependabot или Renovate, сгруппированные по экосистеме; авто-мерж только для patch-обновлений после зелёного CI.\n- **Аудит:** `npm audit --omit=dev` и SCA в CI; важен не «ноль алертов», а SLA на устранение по severity (critical — дни). Не подавляйте алерты без причины и срока.\n- **Минимизация:** меньше зависимостей, проверка пакетов на заброшенность и типозагрузку, `ignore-scripts` где возможно.\n\n### CI и сборка\n- Сторонние GitHub Actions — по полному commit SHA (`uses: org/action@<40-символьный sha> # v4`), потому что тег можно переписать.\n- `permissions: contents: read` по умолчанию, повышение точечно на уровне джобы; OIDC вместо статических ключей.\n- Не выполнять недоверенный код PR с секретами и токенами с правом записи.\n\n### SBOM\nSoftware Bill of Materials — машиночитаемый список компонентов и версий (CycloneDX, SPDX). Генерируется в CI (например, Syft или встроенными средствами), хранится с релизом; нужен для быстрого ответа «затронуты ли мы CVE в X». SBOM не защищает сам по себе, а даёт видимость.\n\n```yaml\n# dependabot.yml\nversion: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n    schedule: { interval: weekly }\n    groups:\n      minor-and-patch:\n        update-types: [\"minor\", \"patch\"]\n  - package-ecosystem: github-actions\n    directory: /\n    schedule: { interval: weekly }\n```\nРиски: десятки транзитивных пакетов на одну библиотеку, неподдерживаемые пакеты, скомпрометированные мейнтейнеры. Защита — быстрые обновления и видимость, а не запрет зависимостей. `npm audit fix --force` может принести мажорные ломающие изменения — применяйте осознанно.",
+    "pitfalls": [
+      "npm install в CI и lockfile, который расходится с package.json.",
+      "Закреплять action по тегу @v4 и давать write-all права.",
+      "Считать, что npm audit fix --force решает проблему: он может принести мажорные ломающие изменения."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем SBOM, если есть npm ls?",
+        "a": "SBOM — стандартный формат для обмена и сверки с CVE, включая системные пакеты и образы, а не только npm-дерево."
+      },
+      {
+        "q": "Как безопасно обновлять мажорные версии?",
+        "a": "Отдельными PR, после прохождения тестов и с планом отката; Renovate и Dependabot умеют группировать обновления и назначать ревьюеров."
+      }
+    ],
+    "tags": [
+      "supply-chain",
+      "security",
+      "sbom",
+      "dependencies"
+    ],
+    "sources": [
+      {
+        "title": "SLSA",
+        "url": "https://slsa.dev/"
+      },
+      {
+        "title": "Renovate Docs",
+        "url": "https://docs.renovatebot.com/"
+      },
+      {
+        "title": "GitHub Docs: Dependabot options reference",
+        "url": "https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-observability-logs",
+    "topic": "Логи и observability",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Каким должен быть хороший лог в продакшене: структура, уровни, correlation id и что нельзя писать в логи?",
+    "shortAnswer": "Логи — структурированные (JSON), с уровнями, временем, сервисом, trace/request id и понятным сообщением; пишутся в stdout как поток событий. В них не должно быть паролей, токенов, платёжных данных и лишних персональных данных.",
+    "answer": "### Структура и уровни\nПишите JSON-объект, а не склеенную строку: по полям можно искать и строить метрики.\n```ts\nlogger.info({ requestId, userId, orderId, amountCents }, \"order created\");\nlogger.error({ err, requestId, route }, \"payment provider failed\");\n```\nУровни: `debug` (локально или по флагу), `info` (бизнес-события), `warn` (деградация, ретрай), `error` (ошибка, требующая внимания). Не логируйте `error` на каждую ожидаемую 400/404 — иначе шум и ложные алерты. Лог — событие, а не отладочный `console.log`.\n\n### Correlation / trace id\n- На входе генерируйте или принимайте `X-Request-Id` (либо W3C `traceparent`) и прокидывайте через все вызовы и фоновые задачи.\n- В логах — `requestId`, `trace_id`, `span_id`; тогда по одному id собирается вся история запроса в Loki, Graylog или Datadog.\n- Используйте логгер с child-контекстом (pino, winston), а не глобальные переменные; в Node.js — `AsyncLocalStorage`.\n\n### Конфиденциальность\nНикогда не пишите: пароли и токены, `Authorization`/`Cookie` целиком, номера карт и CVV, полные тела запросов с персональными данными, секреты конфигурации. Email, телефон и имя — только если действительно нужны, с маскированием или хешем и понятной политикой хранения. Ошибки БД и HTTP-клиентов могут содержать строку подключения с паролем — санитизируйте.\n\n### Эксплуатация\n- Логи — поток в stdout/stderr; сбор и хранение — задача платформы (12-factor).\n- Сэмплирование и retention по стоимости; `debug` не включается глобально в проде, а точечно по пользователю или запросу на время.\n- Не логируйте весь объект `req`/`user`: только белый список полей.",
+    "pitfalls": [
+      "Писать console.log(JSON.stringify(user)) с персональными данными и токенами.",
+      "Логировать error на ожидаемые ошибки валидации.",
+      "Не прокидывать request id в фоновые задачи и воркеры."
+    ],
+    "followUps": [
+      {
+        "q": "Чем метрика лучше лога для алерта?",
+        "a": "Метрика — агрегат по всем запросам, дёшева и стабильна; лог — детали конкретного события. Алертят по метрикам и SLO, а лог используют для разбора."
+      },
+      {
+        "q": "Как логировать в микросервисах?",
+        "a": "Единый JSON-формат, общий trace id через заголовки, централизованный сбор; локальные файлы внутри контейнеров не нужны."
+      }
+    ],
+    "tags": [
+      "observability",
+      "logging",
+      "pii",
+      "opentelemetry"
+    ],
+    "sources": [
+      {
+        "title": "OpenTelemetry: Logs",
+        "url": "https://opentelemetry.io/docs/concepts/signals/logs/"
+      },
+      {
+        "title": "OWASP Cheat Sheet: Logging",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+      },
+      {
+        "title": "The Twelve-Factor App: Logs",
+        "url": "https://12factor.net/logs"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-metrics-tracing",
+    "topic": "Метрики и трассировка",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое RED и USE, почему средняя latency обманывает и как устроены гистограммы и проценты? Какую роль играют OpenTelemetry и spans?",
+    "shortAnswer": "RED (rate, errors, duration) описывает сервис с точки зрения запросов, USE (utilization, saturation, errors) — ресурсы. Смотреть нужно на перцентили через гистограммы, а не на средние. Трассировка связывает спаны одного запроса и показывает, где ушло время.",
+    "answer": "### RED и USE\n- **RED** для request-driven сервисов: **R**ate (rps), **E**rrors (доля ошибок), **D**uration (латентность).\n- **USE** для ресурсов (CPU, память, диск, пул соединений): **U**tilization, **S**aturation (очередь и ожидание), **E**rrors.\n- Плюс бизнес-метрики (заказы в минуту, конверсия) и насыщение (размер очереди, lag консьюмера).\n\n### Гистограммы и перцентили\nСредняя latency скрывает хвост: 95% запросов по 50 мс и 5% по 5 с дают «среднюю» около 300 мс, хотя каждый двадцатый пользователь ждёт 5 секунд. Поэтому смотрят p50/p90/p95/p99.\n```promql\nhistogram_quantile(0.95,\n  sum(rate(http_request_duration_seconds_bucket[5m])) by (le, route)\n)\n```\nГистограмма — счётчики по бакетам (`le`), из которых считается квантиль. Складывать уже посчитанные на инстансах p95 нельзя — нужно сначала сложить бакеты. Бакеты должны покрывать порог SLO (например, 0.1, 0.3, 0.5, 1, 2, 5 с). Метки — только низкой кардинальности (`route`, `method`, `status`), никогда `userId`/`requestId`, иначе взрыв кардинальности.\n\n### Трассировка и OpenTelemetry\nTrace — дерево span'ов одного запроса; у каждого span есть имя, длительность, статус, атрибуты и `trace_id`/`span_id`. Контекст передаётся между сервисами через W3C Trace Context (`traceparent`). OpenTelemetry — стандарт API/SDK и протокола OTLP для трейсов, метрик и логов; приложение инструментируется SDK или автоинструментацией, данные идут в Collector и затем в бэкенд (Jaeger, Tempo, Datadog). Сэмплирование (head или tail) снижает объём; tail-сэмплирование сохраняет все медленные и ошибочные трейсы.\n\n### Как использовать вместе\nМетрика показывает, «что горит» (p99 вырос), трасса — «где» (конкретный span БД или внешнего API), лог — «почему» (ошибка и контекст). В алертах — только метрики и SLO; трассы и логи подключают при разборе.",
+    "pitfalls": [
+      "Алертить по среднему и пропускать деградацию хвоста.",
+      "Складывать p95 разных инстансов и получать бессмысленное число.",
+      "Высококардинальные метки (user id, URL с id) и неограниченное сэмплирование трейсов."
+    ],
+    "followUps": [
+      {
+        "q": "Чем счётчик отличается от gauge и histogram?",
+        "a": "Counter только растёт (запросы, ошибки), gauge — мгновенное значение (память, соединения), histogram раскладывает наблюдения по бакетам и даёт квантили."
+      },
+      {
+        "q": "Зачем нужен OpenTelemetry Collector?",
+        "a": "Принимает OTLP, батчит, сэмплирует, обогащает и маршрутизирует телеметрию, чтобы приложение не зависело от конкретного вендора."
+      }
+    ],
+    "tags": [
+      "observability",
+      "metrics",
+      "prometheus",
+      "tracing",
+      "opentelemetry"
+    ],
+    "sources": [
+      {
+        "title": "Google SRE Book: Monitoring Distributed Systems",
+        "url": "https://sre.google/sre-book/monitoring-distributed-systems/"
+      },
+      {
+        "title": "Prometheus: Histograms and Summaries",
+        "url": "https://prometheus.io/docs/practices/histograms/"
+      },
+      {
+        "title": "OpenTelemetry: Traces",
+        "url": "https://opentelemetry.io/docs/concepts/signals/traces/"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-slo-alerts",
+    "topic": "SLO, error budget и алерты",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое SLI, SLO и error budget? Как настраивать алерты, чтобы они не шумели и реагировали на симптомы, а не на причины?",
+    "shortAnswer": "SLI — измеряемый показатель качества (доля успешных запросов, latency), SLO — целевой порог, error budget — допустимая доля ошибок. Алертят по выгоранию бюджета (burn rate) на симптомах, а причины вроде высокой CPU держат на дашбордах.",
+    "answer": "### SLI, SLO, error budget\n- **SLI** — отношение хороших событий к валидным: доля запросов без 5xx, доля ответов быстрее 300 мс. Считается на сервере или балансировщике.\n- **SLO** — целевое значение на окне: например, 99,9% успешных запросов за 30 дней. Это договор с бизнесом о допустимом риске.\n- **Error budget** — `1 − SLO`: при 99,9% за 30 дней это около 43 минут полностью недоступного сервиса (по доле ошибок). Бюджет расходуется — можно катить рискные изменения; бюджет на нуле — только исправления и стабилизация.\n\n### Алерты по burn rate\nАлертить на каждый пик — шум. Используют многорочное выгорание бюджета: во сколько раз быстрее обычного тратится бюджет.\n```promql\n# доля ошибок за 5 минут / допустимая доля ошибок (1 - SLO)\nsum(rate(http_requests_total{status=~\"5..\"}[5m]))\n/ sum(rate(http_requests_total[5m]))\n/ (1 - 0.999)\n```\n- Порог **14,4×** на окнах 1 ч и 5 мин — бюджет за 30 дней сгорит примерно за 2 дня: страница (page).\n- **6×** на 6 ч и 30 мин — тикет, не срочно.\n- **1×** на 3 дня — заметка на разбор.\nДлинное и короткое окна должны быть превышены вместе: короткое быстро «потушит» алерт после восстановления, длинное отсекает единичные всплески. Множители взяты из Google SRE Workbook, их подбирают под свой трафик.\n\n### Симптомы vs причины\n- **Page** — только по симптомам, которые видит пользователь: ошибки, latency, недоступность, выгорание бюджета.\n- **Причины** (CPU 95%, диск, OOM, очередь) — дашборды, тикеты или авто-масштабирование; алерт на причину ставят, только если она предсказывает симптом с запасом времени.\n- Гигиена: у алерта есть владелец, runbook и ссылка на дашборд; группировка и дедупликация, silence на плановые работы; регулярный пересмотр — «какие алерты сработали и ничего не сломали?» — удалить или понизить.",
+    "pitfalls": [
+      "Алерт на каждый скачок CPU и памяти и сотни писем в on-call.",
+      "Порог «средняя latency > X» без окон и перцентилей.",
+      "SLO, который никто не считает и не пересматривает; error budget без последствий."
+    ],
+    "followUps": [
+      {
+        "q": "Почему нужны два окна в алерте на burn rate?",
+        "a": "Длинное подтверждает, что проблема устойчива, короткое быстро снимает алерт после восстановления и не даёт ложных срабатываний на всплесках."
+      },
+      {
+        "q": "Что делать, когда бюджет исчерпан?",
+        "a": "Заморозить рискные релизы кроме фиксов, провести разбор и заняться надёжностью; либо осознанно пересмотреть SLO, если цель недостижима."
+      }
+    ],
+    "tags": [
+      "sre",
+      "slo",
+      "alerting",
+      "observability"
+    ],
+    "sources": [
+      {
+        "title": "Google SRE Book: Service Level Objectives",
+        "url": "https://sre.google/sre-book/service-level-objectives/"
+      },
+      {
+        "title": "Google SRE Workbook: Alerting on SLOs",
+        "url": "https://sre.google/workbook/alerting-on-slos/"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-incidents-postmortem",
+    "topic": "Инциденты и postmortem",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как проводить разбор инцидента (postmortem) без обвинений и что должно быть в документе, чтобы он реально менял систему?",
+    "shortAnswer": "Сначала тушат инцидент и восстанавливают сервис, затем собирают таймлайн и проводят blameless-разбор: ищут причины в системе и процессах, а не виноватых. Итог — конкретные действия с владельцами и сроками, которые проверяются на следующем обзоре.",
+    "answer": "### Во время инцидента\n- Роли: **Incident Commander** (координирует, не копается в коде), **Ops/техлид** (тушит), **Comms** (обновляет статус и стейкхолдеров). Для небольшого инцидента роли совмещаются.\n- Приоритет — снизить ущерб: откат, выключение feature flag, переключение трафика; диагноз — потом.\n- Фиксируйте временную линию: время обнаружения, действий, восстановления; канал инцидента, логи и трейсы сохраняются.\n\n### Blameless postmortem\nПринцип: люди не злонамеренны; если инженер нажал не ту кнопку, вопрос — почему система это позволила (нет подтверждения, права слишком широкие, нечитаемый дашборд). Это не про «никого не наказывать», а про то, чтобы правда не скрывалась. Разбор проводят через несколько дней, когда эмоции утихли, но детали помнят.\n\n```md\n# Postmortem: рост 5xx в checkout 2026-11-12\nСтатус: final · Severity: SEV-2 · Автор: ...\n## Влияние\n~8% заказов не проходили 25 минут; потеря ~N заказов.\n## Таймлайн (UTC)\n10:02 — алерт burn rate; 10:07 — откат деплоя; 10:27 — 5xx в норме.\n## Причины и факторы\n- Миграция ... + отсутствие canary ...\n- Алерт сработал только на 14.4× burn rate ...\n## Что сработало / что нет\n## Действия\n| Действие | Владелец | Срок | Тикет |\n```\nReview в течение 2–5 рабочих дней, документ публичен внутри компании.\n\n### Хорошие действия\n- Устраняют класс проблемы: автоматический откат по SLO, совместимая миграция, тест на сценарий, алерт на симптом.\n- 3–7 пунктов, у каждого владелец и дата; трекер и проверка на ежемесячном обзоре.\n- Меры «быть внимательнее» и «усилить code review» — не действия: их нельзя проверить.\n- Метрики здоровья процесса: время до обнаружения и восстановления, доля инцидентов с выполненными действиями.",
+    "pitfalls": [
+      "Искать виноватого и наказывать — следующий инцидент будут скрывать.",
+      "Огромный документ без владельцев и сроков, который никто не перечитывает.",
+      "Писать «виноват разработчик» вместо «почему процесс допустил ошибку»."
+    ],
+    "followUps": [
+      {
+        "q": "Кто должен писать postmortem?",
+        "a": "Автором может быть любой участник, лучше — тот, кто вёл инцидент; черновик собирают вместе, ревьюят техлид и SRE."
+      },
+      {
+        "q": "Что делать, если инцидент не привёл к заметному ущербу?",
+        "a": "Всё равно провести короткий разбор, если сработал алерт или был near miss: это дешёвый способ найти слабое место."
+      }
+    ],
+    "tags": [
+      "incidents",
+      "postmortem",
+      "sre",
+      "culture"
+    ],
+    "sources": [
+      {
+        "title": "Google SRE Book: Postmortem Culture",
+        "url": "https://sre.google/sre-book/postmortem-culture/"
+      },
+      {
+        "title": "Google SRE Workbook: Postmortem Culture",
+        "url": "https://sre.google/workbook/postmortem-culture/"
+      },
+      {
+        "title": "Google SRE Book: Being On-Call",
+        "url": "https://sre.google/sre-book/being-on-call/"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-load-testing-k6",
+    "topic": "Нагрузочное тестирование (k6)",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как провести нагрузочное тестирование через k6: какие типы тестов бывают, что такое VU и сценарии, и как связать результаты с CI?",
+    "shortAnswer": "k6 — инструмент нагрузочного тестирования, где сценарий пишется на JavaScript и исполняется на Go-рантайме. Задают сценарии (VU или arrival rate), проверяют пороги по latency и ошибкам и запускают smoke, load, stress и soak-тесты против отдельного стенда.",
+    "answer": "### Основы k6\nНагрузку создают виртуальные пользователи (VU), каждый в цикле выполняет `default`-функцию. Сценарии (`options.scenarios`) задают профиль: `constant-vus`, `ramping-vus`, `constant-arrival-rate` (запросы в секунду, а не VU), `shared-iterations`. Типы тестов:\n- **Smoke** — 1–2 VU, проверяем, что сценарий вообще работает.\n- **Load** — ожидаемая пиковая нагрузка на 10–30+ минут.\n- **Stress** — выше пика, ищем предел и деградацию.\n- **Soak** — долго на средней нагрузке: утечки памяти, соединения, рост очереди.\n- **Spike** — резкий скачок трафика (автоскейл, очередь).\n\n### Скрипт\n```js\nimport http from \"k6/http\";\nimport { check, sleep } from \"k6\";\n\nexport const options = {\n  stages: [\n    { duration: \"2m\", target: 50 },   // разгон\n    { duration: \"10m\", target: 50 },  // полка\n    { duration: \"1m\", target: 0 },    // спад\n  ],\n  thresholds: {\n    http_req_duration: [\"p(95)<500\", \"p(99)<1000\"],\n    http_req_failed: [\"rate<0.01\"],\n    checks: [\"rate>0.99\"],\n  },\n};\n\nexport default function () {\n  const res = http.get(`${__ENV.BASE_URL}/api/products`);\n  check(res, { \"status 200\": (r) => r.status === 200 });\n  sleep(1);\n}\n```\n`check` — функциональные проверки, метрики `http_req_duration`, `http_req_failed`, `iterations` встроены. При нарушении `thresholds` k6 завершается с ненулевым кодом — это можно использовать как шаг CI.\n\n### Практика\n- Тестируйте стенд, максимально похожий на прод (данные, инстансы, БД), не прод без согласования и ограничений.\n- Готовьте тестовых пользователей и токены заранее в `setup`, а не через UI.\n- Порог p95/p99 и допустимая доля ошибок должны быть заданы до запуска и опираться на SLO.\n- Результаты: облачный k6, Prometheus + Grafana или вывод в файл; смотрите и серверные метрики (CPU, БД, пул соединений), а не только клиентские.\n- Один VU — примерно один последовательный пользователь; `sleep` реалистичен, иначе получается завышенный RPS.\n- Нагрузка не заменяет профилирование: узкое место может быть в БД или блокировках.",
+    "pitfalls": [
+      "Запускать «просто 1000 VU» без целей, порогов и понимания профиля трафика.",
+      "Тестировать с пустой БД или маленьким датасетом — нереалистичные результаты.",
+      "Грузить прод без ограничений и превращать тест в инцидент."
+    ],
+    "followUps": [
+      {
+        "q": "Чем arrival-rate сценарий лучше constant-vus?",
+        "a": "Он держит заданное число запросов в секунду, даже если сервер тормозит, а constant-vus при деградации снижает RPS — сравнивать прогоны сложнее."
+      },
+      {
+        "q": "Почему порог по p95, а не по среднему?",
+        "a": "Нагрузка бьёт по хвостам: средняя может быть низкой при редких многомсекундных запросах, которые и портят опыт пользователей."
+      }
+    ],
+    "tags": [
+      "performance",
+      "load-testing",
+      "k6",
+      "ci"
+    ],
+    "sources": [
+      {
+        "title": "Grafana k6 Documentation",
+        "url": "https://grafana.com/docs/k6/latest/"
+      },
+      {
+        "title": "k6: Scenarios",
+        "url": "https://grafana.com/docs/k6/latest/using-k6/scenarios/"
+      },
+      {
+        "title": "k6: Thresholds",
+        "url": "https://grafana.com/docs/k6/latest/using-k6/thresholds/"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-cwv-budget-quiz",
+    "topic": "Core Web Vitals и бюджет производительности",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Какие пороги «хорошо» у Core Web Vitals в полевых данных на 75-м перцентиле и как это связано с Lighthouse в CI?",
+    "shortAnswer": "Хорошими считаются LCP ≤ 2,5 с, INP ≤ 200 мс и CLS ≤ 0,1 на 75-м перцентиле реальных загрузок. Lighthouse — лабораторная оценка; в CI её используют как регрессионный барьер вместе с бюджетом на вес и время.",
+    "answer": "### Пороги Core Web Vitals\n«Хорошо» на 75-м перцентиле пользователей (поле, CrUX):\n| Метрика | Хорошо | Плохо |\n|---|---|---|\n| LCP — Largest Contentful Paint | ≤ 2,5 с | > 4 с |\n| INP — Interaction to Next Paint | ≤ 200 мс | > 500 мс |\n| CLS — Cumulative Layout Shift | ≤ 0,1 | > 0,25 |\n\nFID заменён на INP (с марта 2024), LCP и CLS остались. TTFB (≤ 800 мс) и TBT — диагностические и лабораторные метрики, в тройку CWV не входят. 75-й перцентиль означает, что «хорошо» должно быть у трёх четвертей загрузок, а не в среднем.\n\n### Lab vs field\nLighthouse в CI — лабораторный замер: стабильные сеть и CPU, полезен для сравнения до/после и ловли регрессий, но не равен полевым данным. Поэтому в CI:\n- **Lighthouse CI** (`@lhci/cli autorun`) на ключевых страницах, несколько прогонов и медиана, assertions как ошибки сборки:\n```json\n{\n  \"ci\": {\n    \"collect\": { \"numberOfRuns\": 3, \"url\": [\"http://localhost:3000/\"] },\n    \"assert\": {\n      \"assertions\": {\n        \"categories:performance\": [\"error\", { \"minScore\": 0.9 }],\n        \"largest-contentful-paint\": [\"error\", { \"maxNumericValue\": 2500 }],\n        \"cumulative-layout-shift\": [\"error\", { \"maxNumericValue\": 0.1 }]\n      }\n    }\n  }\n}\n```\n- **Бюджеты производительности** — лимиты на размер JS/CSS/изображений, число запросов и время загрузки, заданные в конфиге (например, `size-limit` или бюджеты Lighthouse CI). Превышение — красный CI.\n- Проверяйте регрессии на PR и следите за полевыми CWV через RUM/CrUX: лабораторный score 95 не гарантирует реальные 2,5 с LCP на медленном мобильном.",
+    "options": [
+      "LCP ≤ 1 с, INP ≤ 100 мс, CLS ≤ 0,01",
+      "LCP ≤ 4 с, FID ≤ 100 мс, CLS ≤ 0,25",
+      "LCP ≤ 2,5 с, TTFB ≤ 200 мс, TBT ≤ 200 мс",
+      "LCP ≤ 2,5 с, INP ≤ 200 мс, CLS ≤ 0,1"
+    ],
+    "correctOption": 3,
+    "pitfalls": [
+      "Ориентироваться на средние значения и оценку Lighthouse вместо 75-го перцентиля поля.",
+      "Ставить порог только на общий Performance score, игнорируя LCP/CLS/INP и вес бандла.",
+      "Забывать про мобильные устройства и медленную сеть в лабораторных замерах."
+    ],
+    "followUps": [
+      {
+        "q": "Почему LCP в Lighthouse 2,0 с, а в поле 4,5 с?",
+        "a": "Лаборатория не воспроизводит реальные устройства, сети, кеш и персонализацию; смотрите RUM/CrUX и разбирайте худшие сегменты (мобильные, конкретные страны)."
+      },
+      {
+        "q": "Что такое performance budget в CI на практике?",
+        "a": "Набор лимитов (JS ≤ N КБ, LCP ≤ 2,5 с, запросов ≤ M) в конфиге; сборка падает при превышении, а бюджет пересматривается осознанно."
+      }
+    ],
+    "tags": [
+      "web-vitals",
+      "performance",
+      "lighthouse",
+      "ci"
+    ],
+    "sources": [
+      {
+        "title": "web.dev: Web Vitals",
+        "url": "https://web.dev/articles/vitals"
+      },
+      {
+        "title": "Lighthouse CI",
+        "url": "https://github.com/GoogleChrome/lighthouse-ci"
+      },
+      {
+        "title": "web.dev: Performance budgets 101",
+        "url": "https://web.dev/articles/performance-budgets-101"
+      }
+    ],
+    "track": "engineering",
+    "verifiedAt": "2026-12"
+  }
+]

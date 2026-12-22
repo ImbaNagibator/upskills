@@ -1,0 +1,905 @@
+[
+  {
+    "id": "node-vs-browser-event-loop",
+    "topic": "Event loop",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем event loop в Node.js отличается от event loop в браузере?",
+    "shortAnswer": "Оба рантайма используют V8 и одинаково работают с промисами и микрозадачами, но в Node цикл управляется libuv и состоит из фаз (timers, poll, check, close) без рендеринга. В браузере цикл — часть HTML-спецификации с очередями задач и отрисовкой кадров, а в Node есть process.nextTick, setImmediate и блокирующий poll.",
+    "answer": "### Общее\n- Оба рантайма используют V8 и одну модель микрозадач: промисы и `queueMicrotask` выполняются после текущего колбэка до следующей макрозадачи.\n- JS-код в обоих случаях однопоточный; конкурентность достигается за счёт асинхронного I/O.\n\n### Различия\n| | Браузер | Node.js |\n|---|---|---|\n| Основа | HTML-спецификация (WHATWG) | libuv: epoll / kqueue / IOCP |\n| Очереди | несколько очередей задач (task sources) + микротаски | фазы цикла + очередь nextTick + микрозадачи |\n| Отрисовка | style/layout/paint, `requestAnimationFrame`, `requestIdleCallback` | рендеринга и кадров нет |\n| Специальные API | `MessageChannel`, `setTimeout` | `process.nextTick`, `setImmediate` |\n| Микрозадачи | после каждой задачи и при опустошении стека | после каждого колбэка/фазы, nextTick раньше промисов |\n\nЦикл Node идёт по фазам: timers → pending callbacks → idle/prepare → poll → check (`setImmediate`) → close. Браузер выбирает следующую задачу из очередей и между задачами может отрисовать кадр: долгая задача портит FPS, а в Node блокирует I/O, таймеры и health-check.\n\n```js\n// Node: этих API нет в браузере\nprocess.nextTick(() => console.log('nextTick'));\nsetImmediate(() => console.log('immediate'));\n```\n\n**Вывод:** в браузере нет `setImmediate` и `process.nextTick`, а в Node нет `window`, DOM и кадров анимации; при этом семантика промисов в обоих рантаймах совпадает.",
+    "pitfalls": [
+      "Говорить, что event loop в Node и браузере одинаковый, игнорируя фазы libuv, nextTick и setImmediate.",
+      "Считать, что в Node есть аналог requestAnimationFrame или что цикл что-то рендерит.",
+      "Путать очередь process.nextTick с очередью микрозадач: nextTick выполняется раньше промисов.",
+      "Забывать, что долгая синхронная задача в браузере задерживает кадр, а в Node — таймеры и сетевой I/O."
+    ],
+    "followUps": [
+      {
+        "q": "Что выполняется после того, как синхронный стек опустел?",
+        "a": "Сначала дренируется очередь process.nextTick, затем очередь микрозадач (промисы, queueMicrotask), и только потом цикл переходит к следующей фазе."
+      },
+      {
+        "q": "Почему setTimeout(fn, 0) в Node может сработать позже, чем ожидается?",
+        "a": "Таймер обрабатывается только в фазе timers; если цикл занят или спит в poll до следующего таймера, задержка растёт, а минимальный порог в Node — 1 мс."
+      }
+    ],
+    "tags": [
+      "event-loop",
+      "libuv",
+      "v8",
+      "browser"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: The Node.js Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      },
+      {
+        "title": "MDN: JavaScript execution model",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-event-loop-phases",
+    "topic": "Event loop",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Перечислите фазы event loop в Node.js и объясните, что происходит в каждой.",
+    "shortAnswer": "Цикл libuv проходит фазы timers → pending callbacks → idle/prepare → poll → check → close callbacks. В timers выполняются созревшие setTimeout/setInterval, в poll — основной I/O и ожидание событий, в check — setImmediate, в close — колбэки закрытия; после каждого колбэка дренируются nextTick и микрозадачи.",
+    "answer": "```text\n┌ timers ─────────────┐  созревшие setTimeout / setInterval\n├ pending callbacks ──┤  отложенные системные I/O-колбэки\n├ idle, prepare ──────┤  внутренние нужды libuv\n├ poll ───────────────┤  новые I/O-события и почти все fs/net-колбэки; здесь цикл ждёт\n├ check ──────────────┤  setImmediate\n└ close callbacks ────┘  socket.destroy() и подобные 'close'\n```\n- **timers** — колбэки `setTimeout`/`setInterval`, у которых истёк порог. Порог не гарантирует точное время: колбэк ждёт своей фазы.\n- **pending callbacks** — часть системных колбэков, отложенных ядром (например, некоторые ошибки TCP).\n- **idle, prepare** — внутренние фазы libuv, в прикладном коде не используются.\n- **poll** — сердце цикла: забирает новые I/O-события и выполняет их колбэки. Если готовых событий и таймеров нет, цикл засыпает здесь до ближайшего таймера или нового I/O.\n- **check** — `setImmediate`. Внутри I/O-колбэка `setImmediate` гарантированно раньше `setTimeout(..., 0)`: check идёт сразу за poll, а timers — только на следующей итерации.\n- **close callbacks** — закрытие ресурсов (например, `'close'` у сокета).\n\nПосле **каждого** колбэка (начиная с Node 11) дренируются `process.nextTick`, затем микрозадачи промисов. Поэтому рекурсивный `nextTick` может навсегда занять цикл и не дать дойти до poll.\n\n```js\nconst fs = require('node:fs');\nfs.readFile(__filename, () => {\n  setImmediate(() => console.log('check: immediate'));\n  setTimeout(() => console.log('timers: timeout'), 0);\n});\n// Сначала check, потом timers\n```",
+    "pitfalls": [
+      "Назвать фазы в неверном порядке или забывать pending callbacks и close.",
+      "Утверждать, что setTimeout(fn, 0) всегда выполняется раньше setImmediate — внутри I/O-цикла это не так.",
+      "Считать, что poll — просто проверка очереди: на самом деле там цикл блокируется в ожидании I/O.",
+      "Не упоминать, что nextTick и микрозадачи выполняются после каждого колбэка, а не только между фазами."
+    ],
+    "followUps": [
+      {
+        "q": "Почему внутри fs.readFile setImmediate надёжно опережает setTimeout(0)?",
+        "a": "Колбэк readFile выполняется в poll; следующая фаза — check с setImmediate, а timers с setTimeout наступит только на следующей итерации цикла."
+      },
+      {
+        "q": "Когда poll блокирует цикл и когда просыпается?",
+        "a": "Если нет готовых колбэков и таймеров, цикл ждёт I/O-события до ближайшего таймера; запланированный setImmediate в check не даёт ему заснуть."
+      }
+    ],
+    "tags": [
+      "event-loop",
+      "libuv",
+      "phases"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: The Node.js Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      },
+      {
+        "title": "Node.js: Don't Block the Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-nexttick-microtasks",
+    "topic": "Event loop",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем process.nextTick отличается от микрозадач и макрозадач и почему это важно?",
+    "shortAnswer": "process.nextTick ставит колбэк в отдельную очередь Node, которая дренируется раньше промисов и queueMicrotask; микрозадачи выполняются сразу после каждого колбэка до следующей фазы, а макрозадачи (таймеры, I/O, setImmediate) — уже в фазах цикла. И nextTick, и микрозадачи могут навсегда занять цикл при рекурсивном добавлении.",
+    "answer": "### Уровни выполнения\n1. **Синхронный код** — выполняется сразу.\n2. **`process.nextTick`** — отдельная очередь Node; выполняется после текущего колбэка, но **до** промисов и до продолжения цикла.\n3. **Микрозадачи** — `Promise.then/catch/finally`, `queueMicrotask`, `await`; дренируются после nextTick-очереди и до следующей макро-задачи или фазы.\n4. **Макрозадачи** — таймеры, I/O, `setImmediate`, события: попадают в следующие фазы event loop.\n\n```js\nconsole.log('sync');\nsetTimeout(() => console.log('timeout'), 0);\nPromise.resolve().then(() => console.log('promise'));\nprocess.nextTick(() => console.log('nextTick'));\nqueueMicrotask(() => console.log('microtask'));\n// sync → nextTick → promise → microtask → timeout\n```\n\n### Зачем нужен nextTick\n`nextTick` позволяет «развернуть» выполнение: гарантировать, что пользовательский колбэк вызовется после завершения текущего стека (так делают многие API и эмиттеры). Но это не откладывание до следующего прохода цикла: колбэк выполняется в той же фазе, просто после текущей операции.\n\n### Ловушка starvation\n```js\nfunction spam() {\n  process.nextTick(spam); // цикл не дойдёт до poll и таймеров\n}\n```\nТо же произойдёт с рекурсивным `queueMicrotask` или бесконечной цепочкой `Promise.resolve().then(...)`. Чтобы реально отдать управление циклу, нужен макро-шаг: `setImmediate` (check) или `setTimeout(..., 0)`.\n\nВ браузере есть только микрозадачи и очереди задач; `process.nextTick` — особенность Node.",
+    "pitfalls": [
+      "Путать nextTick с микрозадачей и утверждать, что они выполняются вперемешку.",
+      "Думать, что nextTick выполняется в следующей фазе цикла, а не сразу после текущего колбэка.",
+      "Не упоминать риск starvation при рекурсивном nextTick или queueMicrotask.",
+      "Советовать setTimeout(0) для разгрузки стека вместо setImmediate: setTimeout зависит от порога таймера."
+    ],
+    "followUps": [
+      {
+        "q": "Когда nextTick лучше queueMicrotask?",
+        "a": "Когда нужно гарантировать порядок раньше промисов (внутренние API, совместимость с экосистемой); в обычном коде предпочтительнее стандартный queueMicrotask."
+      },
+      {
+        "q": "Выполнится ли nextTick, добавленный внутри другого nextTick, до промиса?",
+        "a": "Да, очередь nextTick дренируется до микрозадач, поэтому вложенные nextTick выполнятся раньше then."
+      }
+    ],
+    "tags": [
+      "event-loop",
+      "nexttick",
+      "microtasks",
+      "promises"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: The Node.js Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      },
+      {
+        "title": "MDN: Using microtasks in JavaScript",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide"
+      },
+      {
+        "title": "Node.js: process",
+        "url": "https://nodejs.org/api/process.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-output-order-basic",
+    "topic": "Event loop",
+    "level": "middle",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что выведет код и в каком порядке?",
+    "shortAnswer": "Сначала синхронные 1 и 6, затем очередь nextTick — 4, затем микрозадачи в порядке добавления — 3 и 5, и только потом в фазе timers срабатывает setTimeout — 2. Итого: 1, 6, 4, 3, 5, 2.",
+    "answer": "### Разбор\n1. Синхронно выполняются `console.log('1')` и `console.log('6')`: остальные вызовы только планируют колбэки.\n2. После опустошения стека Node дренирует очередь **nextTick** → `4`.\n3. Затем — очередь **микрозадач** (`Promise.then` и `queueMicrotask` в порядке постановки) → `3`, затем `5`.\n4. Только после этого event loop доходит до фазы **timers**, где срабатывает `setTimeout(..., 0)` → `2`.\n\n`setTimeout(..., 0)` — макрозадача: она не может обогнать ни nextTick, ни микрозадачи, даже если таймер уже «созрел». Порядок `3` и `5` определяется общей очередью микрозадач: `then` и `queueMicrotask` попадают в неё в порядке вызова.\n\nПроверка: `node file.js` → `1 6 4 3 5 2`.",
+    "code": "console.log('1');\nsetTimeout(() => console.log('2'), 0);\nPromise.resolve().then(() => console.log('3'));\nprocess.nextTick(() => console.log('4'));\nqueueMicrotask(() => console.log('5'));\nconsole.log('6');",
+    "options": [
+      "1, 6, 3, 5, 4, 2",
+      "1, 6, 4, 3, 5, 2",
+      "1, 6, 4, 5, 3, 2",
+      "1, 4, 6, 3, 5, 2"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Поставить 3 раньше 4, забыв, что очередь nextTick выполняется раньше промисов.",
+      "Поменять местами 3 и 5: queueMicrotask и then попадают в одну очередь в порядке вызова.",
+      "Поставить 2 раньше микрозадач, считая setTimeout(0) немедленным."
+    ],
+    "followUps": [
+      {
+        "q": "Что изменится, если заменить setTimeout(..., 0) на setImmediate?",
+        "a": "setImmediate относится к фазе check; при пустом цикле он тоже выполнится после nextTick и микрозадач, то есть останется последним."
+      },
+      {
+        "q": "Как получить вывод после всех таймеров?",
+        "a": "Запланировать setImmediate из колбэка setTimeout — тогда он уйдёт в следующий проход цикла, после timers."
+      }
+    ],
+    "tags": [
+      "event-loop",
+      "nexttick",
+      "promises",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: The Node.js Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      },
+      {
+        "title": "MDN: Using microtasks in JavaScript",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-libuv-threadpool",
+    "topic": "Архитектура Node.js",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое libuv thread pool, какие операции в нём выполняются и как им управлять?",
+    "shortAnswer": "libuv — кроссплатформенный слой асинхронного I/O; его пул потоков (по умолчанию 4, задаётся UV_THREADPOOL_SIZE) выполняет блокирующие вызовы без асинхронного API ОС: часть fs, dns.lookup через getaddrinfo, zlib и тяжёлую криптографию. Сетевые сокеты и таймеры обслуживает сам event loop, а не пул.",
+    "answer": "### Архитектура\nNode.js = V8 (исполнение JS) + libuv (event loop, асинхронный I/O, пул потоков) + C++ bindings и стандартная библиотека. Пул потоков нужен для блокирующих системных вызовов, которые нельзя сделать неблокирующими.\n\n### Что идёт через пул (примеры)\n- асинхронные операции `fs.*` (кроме `fs.watch`/`fs.watchFile` — у них свои механизмы);\n- `dns.lookup()` — `getaddrinfo` не имеет асинхронного API и блокирует поток; `dns.resolve*` работает через c-ares в цикле, не в пуле;\n- асинхронный `zlib`;\n- CPU-тяжёлая криптография: `crypto.pbkdf2`, `crypto.scrypt`, async `crypto.randomBytes`, генерация ключей.\n\n### Что НЕ через пул\n- TCP/UDP/HTTP-сокеты, pipes и `setTimeout` — неблокирующие, обрабатываются event loop через epoll/kqueue/IOCP;\n- `worker_threads` — отдельные V8-изоляты, а не потоки пула libuv;\n- синхронные версии (`readFileSync`, `pbkdf2Sync`) блокируют главный поток, а не пул.\n\n### Управление\nРазмер задаётся переменной окружения `UV_THREADPOOL_SIZE` до первого обращения к пулу (по умолчанию 4); менять `process.env` после старта ненадёжно, задавайте при запуске. Пул общий на процесс: если 4 долгих `pbkdf2` или `fs` заняли все потоки, остальные операции (включая `dns.lookup`) ждут в очереди.\n\n```bash\nUV_THREADPOOL_SIZE=8 node server.js\n```\n\nБольше потоков — больше параллелизма для блокирующих вызовов, но выше потребление памяти и конкуренция; CPU-bound задачи лучше решать через `worker_threads`.",
+    "pitfalls": [
+      "Говорить, что весь I/O, включая сеть, выполняется в thread pool.",
+      "Считать, что dns.lookup и dns.resolve устроены одинаково.",
+      "Пытаться менять UV_THREADPOOL_SIZE из кода после первых асинхронных операций.",
+      "Забывать, что синхронные fs/crypto API блокируют главный поток, а не пул."
+    ],
+    "followUps": [
+      {
+        "q": "Почему dns.lookup может стать бутылочным горлышком?",
+        "a": "Он использует блокирующий getaddrinfo в общем пуле libuv; если потоки заняты fs или crypto, резолвинг ждёт. Альтернатива — dns.resolve через c-ares или кеширование."
+      },
+      {
+        "q": "Чем worker_threads отличается от пула libuv?",
+        "a": "Пул libuv — потоки для блокирующих системных вызовов без JS-изолята; worker_threads — полноценные потоки с собственным V8-изолятом и event loop для выполнения JS."
+      }
+    ],
+    "tags": [
+      "libuv",
+      "thread-pool",
+      "architecture",
+      "dns"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Don't Block the Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop"
+      },
+      {
+        "title": "Node.js: Command-line options (UV_THREADPOOL_SIZE)",
+        "url": "https://nodejs.org/api/cli.html"
+      },
+      {
+        "title": "Node.js: DNS",
+        "url": "https://nodejs.org/api/dns.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-blocking-event-loop",
+    "topic": "Производительность",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как понять, что код блокирует event loop, и что делать с CPU-bound задачами?",
+    "shortAnswer": "Блокировка проявляется ростом задержек: таймеры и I/O ждут, пока синхронный код не вернёт управление; её видно по monitorEventLoopDelay и eventLoopUtilization. CPU-bound работу убирают из главного потока: дробят на чанки с yield через setImmediate, выносят в пул worker_threads или отдельный процесс, а sync-API заменяют асинхронными.",
+    "answer": "### Что блокирует цикл\n- синхронные API: `fs.readFileSync`, `crypto.pbkdf2Sync`, `zlib.gzipSync`, `child_process.execSync`;\n- тяжёлый CPU в обработчике: большой `JSON.parse`/`stringify`, сортировка миллионов элементов, сложные regex с катастрофическим бэктрекингом, криптография;\n- долгие циклы и синхронные ожидания.\n\nПока JS занят, цикл не попадает в poll: не читает новые запросы, не отвечает на health-check, таймеры опаздывают.\n\n### Как обнаружить\n```js\nconst { monitorEventLoopDelay, eventLoopUtilization } = require('node:perf_hooks');\nconst h = monitorEventLoopDelay({ resolution: 20 });\nh.enable();\nsetInterval(() => {\n  console.log('p99 lag, ms:', (h.percentile(99) / 1e6).toFixed(1));\n  h.reset();\n}, 5000).unref();\n```\n`monitorEventLoopDelay` даёт задержку цикла, `eventLoopUtilization()` — долю времени, когда цикл занят. Дополнительно используют `--cpu-prof`/`--prof` и APM-метрики.\n\n### Что делать\n1. **Не использовать sync-API** в обработке запросов.\n2. **Дробить работу** на чанки и отдавать управление через `setImmediate`, чтобы между чанками цикл обслуживал I/O.\n3. **Выносить CPU в `worker_threads`**: отдельный V8-изолят, обмен через `postMessage` (structured clone) или `SharedArrayBuffer`; воркеры дорогие, поэтому нужен пул (например, `piscina`) и лимит очереди.\n4. **`cluster` или отдельные процессы** — для масштабирования по ядрам и изоляции падений; память между процессами не разделяется.\n5. Тяжёлые native-операции по возможности отдавать в пул libuv или внешний сервис.\n\n```js\nconst { Worker } = require('node:worker_threads');\nconst worker = new Worker('./hash-worker.js', { workerData: payload });\nworker.once('message', (result) => console.log(result));\nworker.once('error', (err) => console.error(err));\n```",
+    "pitfalls": [
+      "Запускать worker_threads на каждый запрос без пула — старт воркера дорогой.",
+      "Считать, что async/await или try/catch спасут от блокировки синхронного цикла.",
+      "Оставлять fs.readFileSync или crypto-sync в hot path.",
+      "Не упоминать мониторинг задержки event loop и способы её измерить."
+    ],
+    "followUps": [
+      {
+        "q": "Почему yield через setImmediate лучше, чем setTimeout(..., 0)?",
+        "a": "setImmediate выполняется в фазе check сразу после poll без минимальной задержки таймера, поэтому чанки идут быстрее и предсказуемее."
+      },
+      {
+        "q": "Когда cluster вместо worker_threads?",
+        "a": "Когда нужно масштабировать независимые HTTP-воркеры по ядрам или изолировать падения процессов; worker_threads — для CPU-задач внутри процесса с передачей результата."
+      }
+    ],
+    "tags": [
+      "performance",
+      "event-loop",
+      "worker-threads",
+      "cpu-bound"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Don't Block the Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop"
+      },
+      {
+        "title": "Node.js: Performance measurement APIs",
+        "url": "https://nodejs.org/api/perf_hooks.html"
+      },
+      {
+        "title": "Node.js: Worker threads",
+        "url": "https://nodejs.org/api/worker_threads.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-output-order-io",
+    "topic": "Event loop",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код и в каком порядке?",
+    "shortAnswer": "Сначала синхронные 1 и 7, затем колбэк readFile в фазе poll — 2; после него nextTick 5, потом микрозадача 6; дальше фаза check — setImmediate 4, и только на следующей итерации timers — setTimeout 3. Итого: 1, 7, 2, 5, 6, 4, 3.",
+    "answer": "### Почему порядок детерминирован\n`fs.readFile` завершается в фазе **poll**. Внутри её колбэка:\n1. `console.log('2')` выполняется синхронно.\n2. Планируются `setTimeout` (фаза timers), `setImmediate` (check), `nextTick` и промис.\n3. После колбэка дренируется `nextTick` → `5`, затем микрозадачи → `6`.\n4. Цикл переходит в фазу **check** → `setImmediate` → `4`.\n5. Только на следующей итерации, в фазе **timers**, срабатывает `setTimeout(..., 0)` → `3`.\n\nИменно поэтому внутри I/O-колбэка `setImmediate` всегда раньше `setTimeout(0)`, хотя в главном модуле их порядок недетерминирован: зависит от того, успел ли истечь таймер до входа в poll.\n\nПроверка: `node file.js` → `1 7 2 5 6 4 3`.",
+    "code": "const fs = require('node:fs');\n\nconsole.log('1');\nfs.readFile(__filename, () => {\n  console.log('2');\n  setTimeout(() => console.log('3'), 0);\n  setImmediate(() => console.log('4'));\n  process.nextTick(() => console.log('5'));\n  Promise.resolve().then(() => console.log('6'));\n});\nconsole.log('7');",
+    "options": [
+      "1, 7, 2, 5, 6, 4, 3",
+      "1, 7, 2, 4, 3, 5, 6",
+      "1, 7, 2, 6, 5, 4, 3",
+      "1, 7, 2, 3, 4, 5, 6"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Поставить 4 раньше 5 и 6, забыв, что nextTick и микрозадачи дренируются сразу после колбэка, до перехода в check.",
+      "Поставить 3 раньше 4, перепутав фазы timers и check.",
+      "Утверждать, что порядок setTimeout и setImmediate недетерминирован — внутри I/O-колбэка он стабилен."
+    ],
+    "followUps": [
+      {
+        "q": "Почему в главном модуле порядок setImmediate и setTimeout(0) плавает?",
+        "a": "До входа в poll таймер может успеть истечь (тогда timers раньше), а может и нет — тогда check выполнится раньше; внутри I/O-колбэка таймер только планируется, поэтому check гарантированно первый."
+      },
+      {
+        "q": "Что выведется, если убрать fs.readFile и оставить код на верхнем уровне?",
+        "a": "Синхронные 1 и 7, затем 5 и 6, а 3 и 4 — в недетерминированном порядке между собой."
+      }
+    ],
+    "tags": [
+      "event-loop",
+      "phases",
+      "setimmediate",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: The Node.js Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      },
+      {
+        "title": "Node.js: Don't Block the Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-eventemitter",
+    "topic": "EventEmitter",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как работает EventEmitter и на какие особенности события 'error' и слушателей стоит обратить внимание?",
+    "shortAnswer": "EventEmitter — синхронная шина событий из node:events: on/once добавляют слушателей, emit вызывает их синхронно в порядке регистрации и возвращает, были ли слушатели. Событие 'error' без слушателя выбрасывается как исключение, а превышение лимита слушателей (10) даёт предупреждение об утечке.",
+    "answer": "### База\n```js\nconst { EventEmitter } = require('node:events');\nconst bus = new EventEmitter();\nbus.on('job', (id) => console.log('on', id));\nbus.once('job', (id) => console.log('once', id));\nbus.prependListener('job', () => console.log('first'));\nbus.emit('job', 1); // first, on 1, once 1\nbus.emit('job', 2); // first, on 2\n```\n- `emit` **синхронный**: слушатели вызываются в порядке добавления в том же стеке; возвращаемые ими промисы не ожидаются.\n- `once` снимает слушателя после первого вызова; есть `off`/`removeListener`, `removeAllListeners`, `listenerCount`, `eventNames`.\n- `prependListener` ставит слушателя в начало; `newListener` и `removeListener` — служебные события, на которые тоже можно подписаться (осторожно с рекурсией).\n\n### 'error' — особый случай\nЕсли у эмиттера нет слушателя `'error'`, то `emit('error', err)` **выбрасывает err как исключение** (в итоге может упасть процесс). Поэтому у любого объекта, который может породить ошибку, должен быть обработчик:\n```js\nbus.on('error', (err) => logger.error({ err }));\n```\nОшибка, выброшенная внутри слушателя, уходит синхронно в вызывающий код `emit`.\n\n### Утечки и лимит\nПо умолчанию больше 10 слушателей на одно событие дают `MaxListenersExceededWarning` — сигнал об утечке (например, подписка на каждый запрос без отписки). Лимит настраивается: `emitter.setMaxListeners(n)`, `events.setMaxListeners(n, target)`, `events.defaultMaxListeners`; `events.getEventListeners(emitter, name)` помогает диагностировать.\n\n### Async-слушатели\n`emit` не ждёт async-функции: отклонённый промис станет unhandledRejection, если его не обработать. Опция `captureRejections: true` превращает такие отказы в событие `'error'`. Для ожидания события есть `events.once(emitter, 'ready')` (промис, отклоняется на `'error'`) и `events.on(emitter, 'data')` (async-итератор).",
+    "pitfalls": [
+      "Не вешать обработчик 'error' и ронять процесс при первом же emit('error').",
+      "Думать, что emit дожидается async-слушателей или возвращает промис.",
+      "Игнорировать MaxListenersExceededWarning вместо поиска причины утечки слушателей.",
+      "Снимать once-слушателя вручную внутри него или путать порядок регистрации."
+    ],
+    "followUps": [
+      {
+        "q": "Чем events.once лучше ручного промиса вокруг on/off?",
+        "a": "Он сам снимает слушателей после события или ошибки, отклоняет промис на 'error' и поддерживает AbortSignal — без ручной уборки."
+      },
+      {
+        "q": "Почему EventEmitter не подходит для ожидания асинхронных результатов?",
+        "a": "emit синхронный и не собирает возвращённые промисы; для ожидания используют events.once, events.on или превращают события в поток."
+      }
+    ],
+    "tags": [
+      "eventemitter",
+      "events",
+      "error-handling",
+      "node-api"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Events",
+        "url": "https://nodejs.org/api/events.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-buffers",
+    "topic": "Бинарные данные",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое Buffer, чем он отличается от строки и на какие методы аллокации и разделения памяти обратить внимание?",
+    "shortAnswer": "Buffer — подкласс Uint8Array для сырых байтов вне V8-heap (с пулингом мелких буферов) с фиксированной длиной. Buffer.alloc создаёт обнулённый буфер, allocUnsafe — необнулённый (требует немедленной записи), subarray/slice делят память с исходником, а toString декодирует байты в строку.",
+    "answer": "### Что это\n`Buffer` — глобальный класс (импортировать не нужно), наследник `Uint8Array`. Это последовательность байтов фиксированной длины; память выделяется вне V8 heap (небольшие буферы — из общего пула). Длина измеряется в байтах, а не в символах: кириллица в UTF-8 занимает 2 байта, эмодзи — 4.\n\n```js\nconst a = Buffer.from('привет');      // копия из строки, utf8 по умолчанию\nconst b = Buffer.alloc(4);            // 4 нулевых байта\nconst c = Buffer.allocUnsafe(4);      // неинициализированная память — только если сразу заполнить\nconsole.log(a.length, Buffer.byteLength('привет')); // 12 12\na.toString('utf8');                   // 'привет'\na.toString('hex');                    // 'd0bfd180d0b8d0b2d0b5d182'\n```\n\n### Аллокация и безопасность\n- `Buffer.alloc(size[, fill])` — безопасный вариант: память зануляется или заполняется `fill`.\n- `Buffer.allocUnsafe(size)` — быстрее, но может содержать старые данные процесса. Использовать только при немедленной полной записи (например, для `fs.read`), иначе это утечка памяти или секретов.\n- `Buffer.from(...)` из строки или массива копирует; `Buffer.from(arrayBuffer[, byteOffset, length])` **разделяет** память с `ArrayBuffer`; `Buffer.from(buffer)` копирует.\n- Также есть `Buffer.concat(list[, totalLength])`, `Buffer.compare`, `buf.equals`, `buf.includes`, `buf.indexOf`.\n\n### Общая память\n`buf.subarray(start, end)` и `buf.slice(start, end)` возвращают представление на ту же память: изменение отразится в исходном буфере. Для независимой копии — `Buffer.from(buf.subarray(...))`. При создании `TypedArray` из `buf.buffer` учитывайте смещение: `new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)`.\n\n### Строки и стриминг\nМногобайтовый символ может разрезаться между чанками, и `chunk.toString()` даст символ-замену. В потоках используют `StringDecoder` из `node:string_decoder` или собирают буфер и декодируют после `Buffer.concat`. Кодировки: `utf8`, `utf16le`, `latin1`, `base64`, `base64url`, `hex`.",
+    "pitfalls": [
+      "Использовать allocUnsafe и не заполнить все байты — утечка содержимого памяти.",
+      "Считать, что slice/subarray копирует данные: это представление, мутации видны в исходнике.",
+      "Путать buf.length с длиной строки в символах.",
+      "Декодировать каждый чанк потока по отдельности и ломать многобайтовые символы."
+    ],
+    "followUps": [
+      {
+        "q": "Почему Buffer.allocUnsafe вообще существует?",
+        "a": "Аллокация из пула без зануления быстрее; она оправдана, когда буфер целиком заполняется, например при чтении из файла или сокета."
+      },
+      {
+        "q": "Как безопасно скопировать часть буфера?",
+        "a": "Buffer.from(buf.subarray(start, end)) создаст новый буфер с копией байтов; сам subarray — только представление."
+      }
+    ],
+    "tags": [
+      "buffer",
+      "binary",
+      "memory",
+      "encoding"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Buffer",
+        "url": "https://nodejs.org/api/buffer.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-streams-types",
+    "topic": "Streams",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие виды потоков есть в Node.js и чем Readable, Writable, Duplex и Transform отличаются друг от друга?",
+    "shortAnswer": "Readable — источник данных (data/end, read(), async iteration), Writable — приёмник (write/end, drain), Duplex — независимые чтение и запись (сокет), Transform — частный случай Duplex, где запись преобразуется в чтение (_transform). Потоки работают в байтовом или objectMode-режиме и не держат весь файл в памяти.",
+    "answer": "### Четыре вида\n| Вид | Назначение | Примеры |\n|---|---|---|\n| `Readable` | источник данных | `fs.createReadStream`, `http.IncomingMessage`, `process.stdin` |\n| `Writable` | приёмник | `fs.createWriteStream`, `http.ServerResponse` |\n| `Duplex` | независимые read и write | `net.Socket` |\n| `Transform` | Duplex, где результат чтения зависит от записи | `zlib.createGzip()`, `crypto.createCipheriv()` |\n\n`Readable` отдаёт данные в flowing-режиме (`on('data')`, `resume()`, `pipe()`) или в paused-режиме через `read()`. Современный способ — `for await (const chunk of readable)`, который уважает backpressure. `Writable` принимает `write(chunk, encoding, cb)` и завершается `end()`; важно подписываться на `'error'` и `'drain'`.\n\n```js\nconst fs = require('node:fs');\nconst { pipeline } = require('node:stream/promises');\nconst { createGzip } = require('node:zlib');\n\nawait pipeline(\n  fs.createReadStream('access.log'),\n  createGzip(),\n  fs.createWriteStream('access.log.gz'),\n);\n```\n\n### objectMode и highWaterMark\nПо умолчанию потоки оперируют `Buffer`/строками, а `highWaterMark` считается в байтах (64 КиБ). В `objectMode: true` по потоку можно передавать любые значения, кроме `null` (он означает конец), а `highWaterMark` считается в объектах (по умолчанию 16). Object mode удобен для записей БД или JSON-документов, но дороже по памяти.\n\n### Почему потоки, а не readFile\nПоток обрабатывает данные по мере поступления: память ограничена размером буфера, а не размером файла, и первый чанк можно обработать, не дожидаясь конца. Для трансформации пишут свой `Transform` с `_transform(chunk, encoding, callback)`.\n\n`readable.pipe(writable)` передаёт данные и учитывает backpressure, но не пробрасывает ошибки и не закрывает всю цепочку — поэтому в продакшене используют `pipeline` или `stream.compose`.",
+    "pitfalls": [
+      "Называть Transform отдельным видом, не связанным с Duplex.",
+      "Забывать про 'error' у потоков и оставлять цепочку висеть.",
+      "Считать objectMode бесплатным: highWaterMark в объектах и объёмные чанки увеличивают память.",
+      "Использовать только pipe() без обработки ошибок и очистки."
+    ],
+    "followUps": [
+      {
+        "q": "Когда использовать Duplex, а когда Transform?",
+        "a": "Duplex — когда чтение и запись независимы (сокет); Transform — когда нужно на лету преобразовывать входящий поток в исходящий (gzip, шифрование, парсинг)."
+      },
+      {
+        "q": "Что означает null в objectMode-потоке?",
+        "a": "Для Readable null — сигнал конца потока (EOF), поэтому в objectMode нельзя передавать null как обычное значение."
+      }
+    ],
+    "tags": [
+      "streams",
+      "readable",
+      "writable",
+      "transform"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Stream",
+        "url": "https://nodejs.org/api/stream.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-quiz-streams-write",
+    "topic": "Streams",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Writable.write(chunk) вернул false. Что это означает и как правильно поступить?",
+    "shortAnswer": "false — сигнал backpressure: внутренний буфер достиг highWaterMark, запись не потеряна, но продолжать её без ожидания 'drain' нельзя. Потребитель должен приостановиться до 'drain' (pipe и pipeline делают это автоматически).",
+    "answer": "### Что происходит\n`write(chunk)` возвращает `false`, когда объём буферизованных данных достиг `highWaterMark` (по умолчанию 64 КиБ для байтовых потоков и 16 объектов в objectMode). Данные при этом **приняты** потоком и будут записаны — это не ошибка и не признак закрытия.\n\n```js\nconst { once } = require('node:events');\n\nasync function writeAll(writable, chunks) {\n  for (const chunk of chunks) {\n    if (!writable.write(chunk)) {\n      await once(writable, 'drain');\n    }\n  }\n  writable.end();\n}\n```\n\n### Почему это важно\nЕсли игнорировать `false` и писать дальше (например, читая файл в цикле), непрочитанные данные копятся в памяти процесса вплоть до OOM. Ожидание `'drain'` (буфер опустел ниже порога) возвращает управление источнику.\n\n- `readable.pipe(writable)` сам ставит источник на паузу при `false` и возобновляет на `'drain'`.\n- `stream.pipeline` из `node:stream/promises` делает то же, плюс пробрасывает ошибки, уничтожает все потоки цепочки и поддерживает `AbortSignal`.\n- `for await` по Readable также соблюдает backpressure.\n\n### Что ещё учесть\n`write()` может вернуть `true` и при пустом буфере, но это не значит, что данные уже на диске или в сокете — лишь что буфер ниже порога. `highWaterMark` задаётся в конструкторе: `new Writable({ highWaterMark: 16 * 1024, write(chunk, enc, cb) { /* ... */ } })`.",
+    "options": [
+      "Внутренний буфер заполнен до highWaterMark; нужно дождаться события 'drain', прежде чем продолжать запись, иначе данные будут копиться в памяти.",
+      "Данные не записаны и потеряны — нужно повторить вызов write с тем же чанком.",
+      "Поток закрыт, и любые последующие вызовы write выбросят ошибку; нужно создать новый поток.",
+      "Запись завершилась ошибкой, которая будет передана в событие 'error' на следующем тике."
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать false ошибкой или сигналом закрытия потока.",
+      "Писать дальше без ожидания 'drain' и копить память.",
+      "Вручную подписываться на 'drain' вместо pipeline/pipe там, где это возможно.",
+      "Путать highWaterMark в байтах и в объектах для objectMode."
+    ],
+    "followUps": [
+      {
+        "q": "Что будет, если вызвать write после end()?",
+        "a": "Поток выбросит ERR_STREAM_WRITE_AFTER_END (или передаст ошибку в callback), а не вернёт false."
+      },
+      {
+        "q": "Почему pipeline надёжнее pipe?",
+        "a": "pipeline пробрасывает ошибки, уничтожает все потоки цепочки при сбое, гарантирует очистку и поддерживает AbortSignal; pipe ошибки не пересылает."
+      }
+    ],
+    "tags": [
+      "streams",
+      "backpressure",
+      "pipeline",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Stream",
+        "url": "https://nodejs.org/api/stream.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-error-handling",
+    "topic": "Ошибки",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как обрабатывать ошибки в Node.js: sync, async, unhandledRejection и uncaughtException?",
+    "shortAnswer": "Синхронные ошибки ловят try/catch, ошибки колбэков — по соглашению (err, result), промисы — через await/catch. unhandledRejection и uncaughtException — аварийные сигналы: по умолчанию процесс падает, а если их перехватить, состояние может быть неконсистентным, поэтому логируют, завершают работу и дают супервизору перезапустить процесс.",
+    "answer": "### Уровни обработки\n- **Синхронный код** — `try/catch/finally`; ошибку из колбэка `setTimeout` или события внешний try/catch не поймает, её обрабатывают внутри колбэка.\n- **Callback API** — соглашение `(err, result)`; ошибку проверяют и либо обрабатывают, либо передают дальше. В EventEmitter ошибка — событие `'error'` (без слушателя бросается исключение).\n- **Промисы и async** — `await` в try/catch или `.catch()`; не забывайте `return` перед промисом, иначе ошибка не попадёт в catch. Ошибка в `async`-колбэке, переданном в `on('event')`, становится rejected promise.\n- **Потоки** — одновременно `'error'` и `'close'`; `pipeline` уничтожает всю цепочку при сбое.\n\n### uncaughtException\nСобытие `process.on('uncaughtException')` приходит, когда исключение вылетело из колбэка в event loop. После этого процесс находится в **неопределённом состоянии**: незавершённые операции, повреждённые инварианты. Официальная рекомендация — не продолжать обслуживать запросы, а залогировать, выполнить синхронную очистку и завершиться с кодом 1, чтобы оркестратор перезапустил процесс. Для телеметрии есть `uncaughtExceptionMonitor` — он не меняет поведение.\n\n### unhandledRejection\nЕсли промис отклонён и к концу тика к нему не добавили обработчик, возникает `unhandledRejection`. В современных Node режим по умолчанию — `throw`: отказ превращается в uncaughtException, и без обработчика процесс падает с кодом 1. Слушатель `unhandledRejection` подавляет падение — используйте его для логирования, а не как способ продолжать работу. `rejectionHandled` сообщает, что отклонение всё же обработали позже.\n\n### Практика\n- Завершение по сигналу: перестать принимать соединения, дождаться in-flight запросов, закрыть пулы и соединения, затем `process.exitCode = 1` и дать циклу завершиться (или принудительный таймаут).\n- Не вызывать `process.exit()` посреди записи в stdout или файл — можно потерять буферы.\n- Различать операционные ошибки (сеть, таймаут, 4xx/5xx — обрабатываем и ретраим) и ошибки программиста (TypeError, инварианты — падаем).\n- Сохранять причину: `new Error('...', { cause: err })` или `AggregateError`.\n\n```js\nprocess.on('unhandledRejection', (reason) => {\n  logger.fatal({ err: reason }, 'unhandled rejection');\n  process.exitCode = 1;\n});\n```",
+    "pitfalls": [
+      "Продолжать обслуживать трафик после uncaughtException.",
+      "Ставить пустой обработчик unhandledRejection и считать, что проблема решена.",
+      "Пытаться поймать ошибку async-колбэка внешним try/catch.",
+      "Вызывать process.exit() сразу, теряя буферы логов и не завершая in-flight запросы."
+    ],
+    "followUps": [
+      {
+        "q": "Почему нельзя полагаться на try/catch вокруг setTimeout?",
+        "a": "Колбэк выполняется позже в event loop, вне стека try/catch; ошибка станет uncaughtException, поэтому try/catch нужен внутри самого колбэка."
+      },
+      {
+        "q": "Чем uncaughtExceptionMonitor отличается от uncaughtException?",
+        "a": "Monitor только уведомляет (удобно для логирования и метрик), не подавляет падение и не позволяет «спасти» процесс; uncaughtException с обработчиком предотвращает завершение, что опасно."
+      }
+    ],
+    "tags": [
+      "errors",
+      "uncaughtexception",
+      "unhandledrejection",
+      "process"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Process",
+        "url": "https://nodejs.org/api/process.html"
+      },
+      {
+        "title": "Node.js: Errors",
+        "url": "https://nodejs.org/api/errors.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-esm-cjs-diff",
+    "topic": "Модули",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем ESM отличается от CommonJS в Node.js: синтаксис, загрузка, this, __dirname и top-level await?",
+    "shortAnswer": "CommonJS — синхронная загрузка через require, module.exports, __dirname/__filename и нестрогий режим; ESM — статический синтаксис import/export, строгий режим, живые привязки, асинхронная графовая загрузка, top-level await и import.meta (url/dirname/filename). В ESM нет require и __dirname по умолчанию.",
+    "answer": "### Ключевые различия\n| | CommonJS | ESM |\n|---|---|---|\n| Загрузка | `require()`, синхронно | `import`, асинхронно, граф связывается до выполнения |\n| Экспорт | `module.exports` / `exports` | `export` / `export default`, **живые привязки** |\n| Расширения | `.cjs` или `.js` без `\"type\": \"module\"` | `.mjs` или `.js` при `\"type\": \"module\"` |\n| `this` на верхнем уровне | `module.exports` | `undefined` |\n| Переменные | `__dirname`, `__filename`, `require` | `import.meta.url`, `import.meta.dirname`, `import.meta.filename` |\n| Строгий режим | нет по умолчанию | всегда |\n| Top-level await | нет (нужна async IIFE) | да |\n| Разрешение путей | расширения опциональны, есть index.js | расширение обязательно, index.js не подставляется |\n\n```js\n// ESM\nimport { readFile } from 'node:fs/promises';\nconsole.log(import.meta.dirname); // каталог модуля\nexport const config = { retries: 3 };\n```\n\n```js\n// CJS\nconst { readFile } = require('node:fs/promises');\nconst path = require('node:path');\nexports.retries = 3;\n```\n\n### Живые привязки и статическая структура\nВ ESM `import` поднимается (hoisting) и связывается до выполнения кода: импорты доступны даже в строках выше текстуально, но модули исполняются в порядке графа. Экспортируемая переменная — живая: если модуль-источник изменил `let count`, импортирующий увидит новое значение. В CommonJS `require` возвращает снимок объекта `module.exports` на момент вызова (хотя изменения свойств того же объекта видны).\n\n### Top-level await\nВ ESM можно `await` на верхнем уровне: модуль становится асинхронным, а импортирующие его модули дожидаются завершения. Это влияет на совместимость: `require()` такого ESM-модуля не сможет выполниться синхронно (`ERR_REQUIRE_ASYNC_MODULE`).\n\n### Что выбрать\nESM — стандарт для нового кода и библиотек (стандартный синтаксис, top-level await, лучше tree-shaking). CJS остаётся в легаси и там, где нужен синхронный `require` или старые инструменты. Оба работают в одном проекте: `import` загружает CJS, а в свежих Node и `require()` умеет загружать синхронный ESM.",
+    "pitfalls": [
+      "Считать, что import — просто синтаксический сахар над require (это не так: живые привязки, hoisting, асинхронная загрузка).",
+      "Пытаться использовать __dirname и require в ESM без createRequire и import.meta.dirname.",
+      "Импортировать относительные файлы в ESM без расширения.",
+      "Забывать, что top-level await делает модуль асинхронным и ломает require(esm)."
+    ],
+    "followUps": [
+      {
+        "q": "Как получить require в ESM-модуле?",
+        "a": "Через createRequire(import.meta.url) из node:module; а __dirname и __filename доступны как import.meta.dirname и import.meta.filename."
+      },
+      {
+        "q": "Почему import поднимается над остальным кодом?",
+        "a": "ESM связывает импорты статически до выполнения: зависимости должны быть загружены и связаны до запуска тела модуля, поэтому import обрабатываются первыми."
+      }
+    ],
+    "tags": [
+      "esm",
+      "commonjs",
+      "modules"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Modules: ECMAScript modules",
+        "url": "https://nodejs.org/api/esm.html"
+      },
+      {
+        "title": "Node.js: Modules: CommonJS modules",
+        "url": "https://nodejs.org/api/modules.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-esm-cjs-interop",
+    "topic": "Модули",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как устроена совместимость ESM и CommonJS в Node.js: import CJS, require(esm), кеширование и циклические зависимости?",
+    "shortAnswer": "ESM импортирует CJS так: default — это module.exports, а именованные экспорты ищутся статическим анализом (cjs-module-lexer). require(esm) работает без флага, если в графе нет top-level await, и возвращает namespace. Кеш ESM — по URL модуля, CJS — по require.cache; циклы в CJS дают частичный exports, в ESM — живые привязки с риском TDZ.",
+    "answer": "### import CJS из ESM\n```js\n// cjs.cjs\nmodule.exports = function greet() { return 'hi'; };\nmodule.exports.version = 2;\n\n// esm.mjs\nimport greet, { version } from './cjs.cjs';\nconsole.log(greet(), version); // hi 2\n```\nNode исполняет CJS-модуль и отдаёт `default = module.exports`. Именованные экспорты ищутся статически через `cjs-module-lexer` по шаблонам вида `exports.foo = ...` и `module.exports.bar = ...`. Динамические конструкции (`Object.assign(exports, ...)`, вычисляемые имена) анализатор не видит — такие именованные импорты упадут. Встроенные модули (`node:fs`) поддерживают именованные импорты напрямую.\n\n### require(esm)\nВ Node 22.12+/23+ и в 24/26 `require()` умеет загружать ESM без флага и возвращает объект пространства имён (`default`, именованные экспорты). Ограничение: в графе модуля не должно быть **top-level await** — синхронный `require` не может его дождаться и бросает `ERR_REQUIRE_ASYNC_MODULE`; тогда нужен `await import()`. Признак ESM — `.mjs` или `\"type\": \"module\"` в ближайшем `package.json`.\n\n### Кеширование\n- CJS: `require.cache[resolvedFilename]`; повторный `require` возвращает тот же `module.exports`; удаление из кеша возможно, но опасно.\n- ESM: кеш по разрешённому **URL**, модуль загружается один раз на процесс; другой URL (например, с другим query) — другой экземпляр. `import.meta.resolve` даёт URL, `module.register`/лоадеры позволяют кастомизировать загрузку.\n\n### Циклические зависимости\n- **CJS**: `require('./b')` возвращает текущий, возможно неполный `module.exports` модуля B; если B позже перезапишет `module.exports`, A продолжит держать старый объект. Порядок зависит от того, кто кого требует первым.\n- **ESM**: связи статические и живые, модули исполняются в порядке графа. Обращение к `const`/`let`/`class` импортированного модуля до его инициализации даёт `ReferenceError` (TDZ); hoisted-функции доступны, `var` — `undefined`. Циклы разрывают вынесением общих зависимостей или ленивым `await import()`.\n\n### Вывод\nИнтероп работает в обе стороны, но смешивать стоит осознанно: библиотеки — ESM с корректными `exports`, CJS-потребители получат namespace через `require(esm)` или динамический `import()`.",
+    "pitfalls": [
+      "Ждать именованных импортов из CJS с динамическими экспортами.",
+      "Забывать, что require(esm) падает при top-level await в графе.",
+      "Считать, что кеш ESM и CJS общий или что кеш ESM ключуется по пути, а не по URL.",
+      "Считать, что циклы в ESM дают undefined, как в CJS: для let/const/class будет ReferenceError (TDZ)."
+    ],
+    "followUps": [
+      {
+        "q": "Почему named import из CJS может не работать, хотя default работает?",
+        "a": "Default — это всегда module.exports, а имена извлекаются статическим анализом исходника; вычисляемые или динамически добавляемые свойства анализатор не видит."
+      },
+      {
+        "q": "Как загрузить ESM с top-level await из CJS?",
+        "a": "Через динамический import() (он возвращает промис) — require(esm) в этом случае бросит ERR_REQUIRE_ASYNC_MODULE."
+      }
+    ],
+    "tags": [
+      "esm",
+      "commonjs",
+      "interop",
+      "circular",
+      "caching"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Modules: ECMAScript modules",
+        "url": "https://nodejs.org/api/esm.html"
+      },
+      {
+        "title": "Node.js: Modules: CommonJS modules",
+        "url": "https://nodejs.org/api/modules.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-quiz-type-stripping",
+    "topic": "TypeScript в Node.js",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Какой синтаксис TypeScript вызовет ошибку при запуске файла напрямую через `node file.ts` в Node.js 26 без сборки?",
+    "shortAnswer": "enum требует генерации JavaScript-кода (объекта со значениями), а встроенная поддержка TypeScript в Node 26 — это только type stripping: типы вырезаются, новый код не создаётся. Поэтому enum, namespace с runtime-кодом и parameter properties дают ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX.",
+    "answer": "### Как работает встроенный TypeScript\nС Node 22.18/23.6 type stripping включён по умолчанию, с 24.12 это стабильная функция; в Node 26 доступен только strip-only режим (`--experimental-transform-types` удалён в v26.0.0). Node заменяет типовые аннотации пробелами и исполняет оставшийся JavaScript: без `tsc`, без `tsconfig.json`, без проверки типов и без source maps.\n\n```ts\n// выполнится\ninterface User { id: number }\nconst user = { id: 1 } as const;\nimport type { Config } from './config.ts';\nfunction greet(u: User): string { return `id=${u.id}`; }\n\n// ошибка ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX\nenum Status { Active, Archived }\nclass A { constructor(private readonly x: number) {} }\nnamespace Runtime { export const x = 1; }\n```\n\n### Почему enum не проходит\n`enum` — не просто тип: в JavaScript должны появиться объект `Status` и его значения. Это генерация кода, а не стирание типов. Туда же относятся `namespace` с runtime-кодом, parameter properties (`constructor(private x: number)`), `import x = require(...)`, `export =` и декораторы.\n\n### Что делать\n- Писать erasable-синтаксис; в `tsconfig.json` включить `\"erasableSyntaxOnly\": true`, чтобы `tsc` ловил такие конструкции в CI.\n- Заменить enum на `const`-объект и union-тип:\n```ts\nexport const Status = { Active: 'active', Archived: 'archived' } as const;\nexport type Status = (typeof Status)[keyof typeof Status];\n```\n- Если нужен полный TypeScript (enum, decorators, paths, emit) — внешний транспилятор или загрузчик: `tsx`, `tsc` или сборщик.\n- Для типовых импортов обязателен `import type` (или `verbatimModuleSyntax`), иначе Node попытается импортировать тип как значение.\n\nПроверка типов остаётся задачей `tsc --noEmit` в CI — рантайм типы не проверяет.",
+    "options": [
+      "interface User { id: number }",
+      "enum Status { Active, Archived }",
+      "const user = { id: 1 } as const;",
+      "type UserId = string;"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Думать, что Node проверяет типы или читает tsconfig.json (paths, target).",
+      "Оставлять enum или parameter properties и ожидать, что type stripping их «проглотит».",
+      "Импортировать типы без import type и получать ошибку во время выполнения.",
+      "Считать, что в Node 26 всё ещё работает флаг --experimental-transform-types."
+    ],
+    "followUps": [
+      {
+        "q": "Почему импорт типов без ключевого слова type ломает запуск?",
+        "a": "Type stripping удаляет только явно помеченные type-only импорты; обычный import Node оставляет как значение и пытается разрешить несуществующий экспорт во время выполнения."
+      },
+      {
+        "q": "Где тогда проверять типы?",
+        "a": "Отдельным шагом CI: tsc --noEmit с erasableSyntaxOnly и verbatimModuleSyntax, а запуск и тесты — напрямую через node."
+      }
+    ],
+    "tags": [
+      "typescript",
+      "type-stripping",
+      "node-26",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Modules: TypeScript",
+        "url": "https://nodejs.org/api/typescript.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-quiz-exports-conditions",
+    "topic": "Модули",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "В package.json пакета указано: \"exports\": { \"./format\": { \"default\": \"./legacy.js\", \"import\": \"./modern.mjs\" } }. Какой файл загрузится при import { format } from 'pkg/format' в ESM?",
+    "shortAnswer": "Условия в exports проверяются в порядке записи, и выбирается первое подходящее. default подходит всегда, поэтому он перехватит запрос раньше import, и загрузится ./legacy.js; default должен идти последним.",
+    "answer": "### Как работают условия\n`exports` — карта подпутей пакета. Для каждого импорта Node ищет подходящий ключ, затем перебирает условия **в порядке их объявления** и берёт первое, которое подходит окружению: `import` (ESM), `require` (CJS), `node`, `node-addons`, `types` (для типов), `default` (подходит всегда), а также пользовательские условия из `--conditions=...`.\n\n```json\n{\n  \"name\": \"pkg\",\n  \"exports\": {\n    \"./format\": {\n      \"default\": \"./legacy.js\",\n      \"import\": \"./modern.mjs\"\n    }\n  }\n}\n```\nЗдесь `default` стоит первым, поэтому матчится всегда, а `import` уже не рассматривается: `import 'pkg/format'` получит `./legacy.js`. Правильно — от специфичных условий к общему:\n```json\n{\n  \"exports\": {\n    \"./format\": {\n      \"types\": \"./format.d.ts\",\n      \"import\": \"./modern.mjs\",\n      \"require\": \"./legacy.cjs\",\n      \"default\": \"./legacy.js\"\n    }\n  }\n}\n```\n\n### Зачем ещё exports и imports\n- **Инкапсуляция**: если `exports` задан, импортировать можно только перечисленные подпути; `pkg/internal.js` даст `ERR_PACKAGE_PATH_NOT_EXPORTED`. Это позволяет менять внутреннюю структуру без ломки потребителей.\n- **Подпути и паттерны**: `\"./*\": \"./src/*.js\"` или более конкретные ключи; сахар `\"exports\": \"./index.js\"` — сокращение для `\".\"`.\n- **`imports`**: поле для внутренних спецификаторов с `#`: `\"#config\": { \"node\": \"./config.node.js\", \"default\": \"./config.browser.js\" }`. Работает только внутри пакета, снаружи `#config` недоступен, поддерживает условия и ссылки на внешние пакеты.\n- **Самоссылка**: пакет может импортировать себя по имени, если определены `exports`.\n- **`main`** остаётся fallback для старых инструментов; современные Node и бандлеры читают `exports`.\n\n`exports` влияет и на `require`, и на `import`: в CJS выбираются условия `require`/`default`, в ESM — `import`/`default`.",
+    "options": [
+      "./modern.mjs, потому что условие import важнее default",
+      "./legacy.js, потому что условия проверяются сверху вниз и первое подходящее default побеждает",
+      "Оба файла загрузятся по очереди: сначала legacy.js, затем modern.mjs",
+      "Произойдёт ошибка, потому что порядок условий в exports не определён"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Ставить default первым — он перехватывает все запросы.",
+      "Думать, что порядок условий не важен или что import всегда приоритетнее.",
+      "Ожидать, что глубокий импорт pkg/internal.js продолжит работать после добавления exports.",
+      "Путать exports (внешние подпути) и imports (внутренние #-спецификаторы)."
+    ],
+    "followUps": [
+      {
+        "q": "Почему условие types ставят первым?",
+        "a": "TypeScript выбирает первое подходящее условие при разрешении типов; если default или import окажется раньше, типы для нужной ветки не найдутся."
+      },
+      {
+        "q": "Можно ли через imports сослаться на внешний пакет?",
+        "a": "Да, значение может быть спецификатором пакета, например \"#db\": \"pg\" — это удобно для подмены зависимости по условиям."
+      }
+    ],
+    "tags": [
+      "package-json",
+      "exports",
+      "esm",
+      "commonjs",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Packages",
+        "url": "https://nodejs.org/api/packages.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-als-context",
+    "topic": "Async context",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как передавать контекст запроса через асинхронный код: AsyncLocalStorage, async_hooks и типичные ошибки?",
+    "shortAnswer": "AsyncLocalStorage из node:async_hooks хранит store, привязанный к асинхронному контексту: run(store, fn) делает его доступным во всех промисах, таймерах и I/O, созданных внутри fn. Это стандартный способ для request-id в логах и трейсинга; низкоуровневый createHook не рекомендуется, а enterWith и колбэки, созданные вне run, — источники утечек и потери контекста.",
+    "answer": "### Зачем\nВ HTTP-сервере нужно протащить `requestId`, `traceId`, пользователя или транзакцию через middleware, логгер и десятки `await`, не передавая их параметром в каждую функцию. Для этого в Node есть `AsyncLocalStorage` (`node:async_hooks`) — аналог thread-local storage для асинхронного кода.\n\n### Как работает\nКонтекст захватывается в момент создания асинхронного ресурса (промиса, таймера, файловой операции) и становится текущим при выполнении его колбэка. Всё, что создано внутри `run`, наследует store; код вне `run` видит `undefined`.\n\n```js\nconst { AsyncLocalStorage } = require('node:async_hooks');\nconst als = new AsyncLocalStorage();\n\nhttp.createServer((req, res) => {\n  const store = { requestId: req.headers['x-request-id'] ?? crypto.randomUUID() };\n  als.run(store, async () => {\n    reqIdLog('start');            // видит store\n    await db.query('select 1');   // контекст сохраняется через await\n    setTimeout(() => {\n      reqIdLog('after timeout');  // тоже видит store\n      res.end('ok');\n    }, 10);\n  });\n}).listen(3000);\n\nfunction reqIdLog(msg) {\n  console.log(als.getStore()?.requestId ?? '-', msg);\n}\n```\n\n### API\n- `run(store, fn, ...args)` — выполнить fn с контекстом; возвращает результат fn, ошибка пробрасывается наружу.\n- `getStore()` — текущий store или `undefined`.\n- `snapshot()` и статический `bind(fn)` — сохранить контекст и выполнить функцию позже в нём (удобно для обработчиков, созданных вне запроса).\n- `AsyncResource` / `runInAsyncScope` — для собственных асинхронных абстракций и callback-based API, которые теряют контекст.\n- `enterWith(store)` — меняет контекст до конца текущего синхронного выполнения и дальше; легко «протекает» на соседние запросы, поэтому в серверах его избегают.\n\n### Подводные камни\n1. **Потеря контекста** в колбэках, зарегистрированных вне `run` (например, listeners пула соединений, созданного на старте): создавайте ресурс внутри контекста или используйте `snapshot()`/`AsyncResource`.\n2. **Worker threads** — свой изолят и свой ALS; контекст не перетекает между потоками, его передают явно в `workerData` или сообщении.\n3. **Утечки памяти**: долгоживущий store с телами запросов удерживается асинхронными ресурсами; храните минимум (id, лёгкие ссылки) и не мутируйте store между запросами.\n4. **Логирование**: логгер должен читать store в момент вызова (`getStore()`), а не кешировать его при создании.\n5. **`async_hooks.createHook`** — низкоуровневый и не рекомендованный API (экспериментальный, с накладными расходами); для контекста используйте ALS, для диагностики — `diagnostics_channel` и `process.getActiveResourcesInfo()`.\n\n### Стоимость\nALS поддерживается рантаймом и оптимизирован; накладные расходы невелики, но не бесплатны — используйте один общий экземпляр на приложение (или на домен), а не создавайте новый на каждый вызов.",
+    "pitfalls": [
+      "Использовать enterWith в HTTP-обработчике — контекст протекает на следующие запросы.",
+      "Ожидать, что ALS передаст контекст в worker_threads.",
+      "Хранить в store тяжёлые объекты запроса и получать утечку памяти.",
+      "Пытаться строить контекст на async_hooks.createHook вместо AsyncLocalStorage."
+    ],
+    "followUps": [
+      {
+        "q": "Почему контекст может потеряться в callback-based библиотеке?",
+        "a": "Если колбэк регистрируется вне run или библиотека не создаёт асинхронный ресурс под управлением Node, ALS не видит цепочку; помогают promisify, snapshot() или AsyncResource."
+      },
+      {
+        "q": "Чем snapshot() удобнее run() для отложенных вызовов?",
+        "a": "snapshot() захватывает текущий контекст и возвращает функцию, которая при вызове выполнит переданный колбэк именно в этом контексте, даже если вызов произойдёт позже в другом месте."
+      }
+    ],
+    "tags": [
+      "async-local-storage",
+      "async-hooks",
+      "observability",
+      "logging"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Asynchronous context tracking",
+        "url": "https://nodejs.org/api/async_context.html"
+      },
+      {
+        "title": "Node.js: Async hooks",
+        "url": "https://nodejs.org/api/async_hooks.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-test-runner",
+    "topic": "Тестирование",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как пользоваться встроенным test runner в Node.js: запуск, структура тестов, моки и покрытие?",
+    "shortAnswer": "node:test запускается командой node --test, сам находит файлы *.test.js/*-test.js и по умолчанию изолирует файлы процессами; тесты пишут через test/describe/it, ассерты — node:assert/strict, моки — t.mock или mock из node:test, включая фейковые таймеры. Покрытие включается флагом --experimental-test-coverage.",
+    "answer": "### Запуск\n```bash\nnode --test                       # автообнаружение тестовых файлов\nnode --test --test-name-pattern=\"parse\" \"src/**/*.test.ts\"\nnode --test --watch               # перезапуск при изменениях (экспериментально)\nnode --test --experimental-test-coverage --test-coverage-lines=80\n```\nNode сам находит файлы по шаблонам (`**/*.test.{js,mjs,cjs,ts}`, `**/test-*.js`, каталоги `test/` и др.). Каждый тестовый файл по умолчанию исполняется в отдельном дочернем процессе (`--test-isolation=process`), поэтому глобальные моки и модули не протекают между файлами. TypeScript-тесты работают напрямую благодаря type stripping.\n\n### Написание тестов\n```js\nconst { describe, it, test } = require('node:test');\nconst assert = require('node:assert/strict');\n\ntest('parseAmount округляет', async (t) => {\n  t.plan(1);\n  assert.equal(parseAmount('10.005'), 10.01);\n});\n\ndescribe('UserService', () => {\n  it('кэширует пользователя', async (t) => {\n    const findById = t.mock.fn(async () => ({ id: 1 }));\n    const svc = new UserService({ findById });\n    await svc.get(1);\n    await svc.get(1);\n    assert.equal(findById.mock.callCount(), 1);\n  });\n});\n```\nДоступны `test.skip`, `test.todo`, вложенные `t.test()`, хуки `before/after/beforeEach/afterEach`, таймауты, `t.signal` (AbortSignal для отмены), snapshot-ассерты. `t.mock` автоматически восстанавливается после теста; `t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })` вместе с `tick()`/`runAll()` проверяет таймеры и debounce без реального ожидания (стабильно с Node 23.1).\n\n### Отчёты и покрытие\nРепортёры: `--test-reporter=spec|tap|dot|junit|lcov`, можно несколько с `--test-reporter-destination`. Покрытие собирается через V8: `--experimental-test-coverage` (пока экспериментально), пороги `--test-coverage-lines/branches/functions`, glob-фильтры `--test-coverage-include/exclude`; отчёт печатается в spec/tap и доступен в lcov.\n\n### Ограничения\nНет встроенного транспилятора (кроме type stripping), DOM-окружения и снапшот-файлов в формате Jest. Test runner хорош для библиотек и сервисов без браузерной инфраструктуры; для сложных E2E используют Playwright или Vitest.",
+    "pitfalls": [
+      "Забывать, что node --test запускает файлы в отдельных процессах — глобальное состояние между ними не разделяется.",
+      "Использовать mock.timers без reset/контекста и влиять на другие тесты в файле.",
+      "Ожидать, что тест-раннер проверяет типы TypeScript.",
+      "Считать покрытие стабильным API: --experimental-test-coverage пока помечен экспериментальным."
+    ],
+    "followUps": [
+      {
+        "q": "Чем t.mock в контексте теста лучше глобального mock?",
+        "a": "t.mock связан с тестом и автоматически восстанавливается после его завершения, поэтому моки не протекают в следующие тесты файла."
+      },
+      {
+        "q": "Как запустить только один тест из файла?",
+        "a": "Через --test-name-pattern=\"имя\" (или test.only с флагом --test-only); шаблон матчит имена тестов и вложенных сабтестов."
+      }
+    ],
+    "tags": [
+      "testing",
+      "node-test",
+      "mocks",
+      "coverage"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Test runner",
+        "url": "https://nodejs.org/api/test.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-fetch-undici-abort",
+    "topic": "HTTP-клиент и отмена",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как в Node.js работать с fetch/undici и отменять асинхронные операции через AbortController?",
+    "shortAnswer": "Глобальный fetch в Node реализован через undici: соединения переиспользуются через dispatcher, настройки пула — через Agent/undici, на 4xx/5xx fetch не реджектит (смотрите response.ok). Отмена — AbortController/AbortSignal: signal передают в fetch, timers/promises, fs, pipeline, once; AbortSignal.timeout(ms) и AbortSignal.any([...]) упрощают таймауты и композицию.",
+    "answer": "### fetch и undici\n`fetch`, `Request`, `Response`, `Headers`, `FormData`, `Blob` — глобальные веб-стандартные API; внутри это undici (версию показывает `process.versions.undici`). `fetch` не бросает ошибку на HTTP 404/500 — проверяйте `response.ok` и `status`; реджект бывает при сетевых сбоях, невалидном URL и отмене.\n\n```js\nconst res = await fetch('https://api.example.com/items', {\n  headers: { accept: 'application/json' },\n  signal: AbortSignal.timeout(3000),\n});\nif (!res.ok) throw new Error(`HTTP ${res.status}`);\nconst data = await res.json();\n```\n- Пул соединений и keep-alive настраиваются через undici `Agent`/`Pool`, глобально — `setGlobalDispatcher(new Agent({ connections: 100 }))`; `fetch` также принимает опцию `dispatcher` (нестандартная, из undici).\n- Берите undici **той же мажорной версии**, что встроена в Node (в Node 26 — undici 8): dispatcher от старого undici может упасть с `invalid onError method` / `invalid onRequestStart method`. Либо импортируйте `fetch` и `Agent` из одного пакета `undici`, либо используйте встроенные возможности.\n- Прокси: `NODE_USE_ENV_PROXY=1` или `--use-env-proxy` заставляют встроенный fetch читать `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`; альтернатива — `EnvHttpProxyAgent`/`ProxyAgent` из undici.\n- `response.body` — это Web `ReadableStream`, а не Node `Readable`: для потоковой обработки `Readable.fromWeb(res.body)` или `for await (const chunk of res.body)`; для отправки тела потоком нужен `duplex: 'half'`.\n- Ретраи и таймауты fetch не делает сам — их добавляют обёрткой; `AbortSignal.timeout` не ретраит.\n\n### AbortController и AbortSignal\n```js\nconst ac = new AbortController();\nconst timer = setTimeout(() => ac.abort(new Error('deadline')), 1000);\ntry {\n  const res = await fetch(url, { signal: ac.signal });\n  // ...\n} catch (err) {\n  if (ac.signal.aborted) console.log('cancelled', ac.signal.reason);\n} finally {\n  clearTimeout(timer);\n}\n```\n- `ac.abort(reason)` переводит `signal.aborted` в `true`, сохраняет `signal.reason` (по умолчанию `DOMException` с именем `AbortError`) и однократно вызывает событие `'abort'`; повторный вызов — no-op.\n- `AbortSignal.timeout(ms)` возвращает сигнал, который сам отменится через ms с `DOMException` `TimeoutError`.\n- `AbortSignal.any([s1, s2])` — композитный сигнал: отменяется при отмене любого из входных (причина — от первого отменённого).\n- Отмену поддерживают: `fetch`, `fs/promises`, `timers/promises.setTimeout`, `events.once`, `stream.pipeline`, `addEventListener(..., { signal })`; многие операции сами снимают слушатель после завершения.\n- `signal.throwIfAborted()` удобно вызывать в начале собственного async-кода.\n\n### Подводные камни\n- При `abort()` без причины fetch реджектится `AbortError`, с переданной причиной — этим reason; `AbortSignal.timeout` даёт `TimeoutError`. Обрабатывайте оба и отличайте от сетевых ошибок.\n- Один долгоживущий сигнал на множество параллельных запросов копит слушатели (предупреждение MaxListeners) — на каждый запрос создавайте свой контроллер или `AbortSignal.any`.\n- После `abort` проверяйте `signal.aborted`, прежде чем начинать запись или побочные эффекты, и очищайте таймеры (`clearTimeout`).",
+    "pitfalls": [
+      "Считать, что fetch реджектит на 4xx/5xx, и не проверять response.ok.",
+      "Передавать встроенному fetch dispatcher от несовместимой версии undici.",
+      "Путать AbortError и TimeoutError и не различать отмену с сетевой ошибкой.",
+      "Ожидать, что response.body — это Node-поток Readable."
+    ],
+    "followUps": [
+      {
+        "q": "Почему нельзя полагаться на один AbortController для всех запросов?",
+        "a": "Отмена одного запроса отменит все связанные; плюс общий signal накапливает слушатели от параллельных операций. На каждый запрос — свой контроллер или композиция AbortSignal.any."
+      },
+      {
+        "q": "Как ограничить время запроса с fetch?",
+        "a": "Передать signal: AbortSignal.timeout(ms) или использовать свой AbortController с таймером, если нужна кастомная причина и очистка; при таймауте промис отклонится TimeoutError."
+      }
+    ],
+    "tags": [
+      "fetch",
+      "undici",
+      "abort-controller",
+      "http"
+    ],
+    "sources": [
+      {
+        "title": "Undici: Node.js HTTP/1.1 & HTTP/2 client",
+        "url": "https://undici.nodejs.org/"
+      },
+      {
+        "title": "MDN: AbortController",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortController"
+      },
+      {
+        "title": "MDN: AbortSignal.timeout()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-global-process",
+    "topic": "Глобальные объекты и process",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какие глобальные объекты есть в Node.js и что важно знать о process?",
+    "shortAnswer": "В Node есть globalThis (и legacy global), process, Buffer, console, таймеры, URL, fetch, AbortController, performance, TextEncoder/Decoder и др., но нет window и document. process даёт доступ к env, argv, cwd, platform, exitCode/exit, nextTick, памяти и событиям жизненного цикла; __dirname и require есть только в CJS, а в ESM — import.meta.",
+    "answer": "### Глобальные объекты\n`globalThis` — стандартный глобальный объект; `global` — его legacy-алиас в Node. Доступны без импорта:\n- `process`, `Buffer`, `console`;\n- таймеры `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask`;\n- веб-API: `fetch`, `Request`/`Response`/`Headers`, `URL`/`URLSearchParams`, `AbortController`/`AbortSignal`, `EventTarget`/`Event`, `TextEncoder`/`TextDecoder`, `structuredClone`, `atob`/`btoa`, `crypto` (WebCrypto), `performance`, `navigator`;\n- `__dirname`, `__filename`, `require`, `module`, `exports` — **только в CommonJS** (в ESM — `import.meta.dirname/filename/url` и `createRequire`). `window`, `document`, `localStorage` отсутствуют.\n\n### process: что используется каждый день\n```js\nprocess.argv;          // [node, script, ...args]\nprocess.env.NODE_ENV;  // переменные окружения (строки)\nprocess.cwd();         // текущая рабочая директория\nprocess.platform;      // 'darwin' | 'linux' | 'win32' ...\nprocess.versions;      // { node, v8, uv, openssl, undici, ... }\nprocess.hrtime.bigint(); // монотонное время, нс\nprocess.memoryUsage();   // rss, heapUsed, heapTotal, external\n```\n- **Код возврата**: `process.exitCode = 1` позволяет циклу завершиться штатно (дописать логи, закрыть соединения); `process.exit(1)` завершает немедленно и может обрезать незавершённый stdout или запись файлов, а `'exit'`-обработчики успевают выполнить только синхронный код.\n- **События жизненного цикла**: `'exit'` (только синхронная очистка), `'beforeExit'` (цикл пуст, можно запланировать работу), `'uncaughtException'`, `'unhandledRejection'`, `'warning'`, `'SIGINT'`/`'SIGTERM'` для graceful shutdown.\n- **Потоки**: `process.stdin`, `process.stdout`, `process.stderr`; для синхронной записи в крайнем случае `fs.writeSync(1, ...)`, но обычно достаточно `console` или `process.stdout.write`.\n- **Сигналы и IPC**: `process.kill(pid, 'SIGTERM')`; `process.send()` доступен только в дочерних процессах, запущенных через `child_process.fork`.\n- **Настройка поведения**: `process.env` читается при старте (некоторые параметры, например `UV_THREADPOOL_SIZE`, нужно задавать до запуска), `process.on('warning')` ловит предупреждения, `process.emitWarning()` создаёт своё.\n\n### Практика\nНе мутируйте `process.env` в рантайме для конфигурации, которую уже прочитали библиотеки; валидируйте env на старте и передавайте типизированный конфиг. Для CLI используйте `process.argv` или `util.parseArgs`. В ESM помните, что `require` и `__dirname` недоступны напрямую.",
+    "pitfalls": [
+      "Считать, что __dirname и require есть в ESM.",
+      "Вызывать process.exit() посреди асинхронной записи и терять данные или логи.",
+      "Ожидать, что изменение process.env после старта повлияет на уже прочитанные настройки (например, размер пула libuv).",
+      "Забывать, что process.argv содержит путь к node и путь к скрипту первыми элементами."
+    ],
+    "followUps": [
+      {
+        "q": "Чем process.exitCode отличается от process.exit()?",
+        "a": "exitCode только задаёт код возврата и даёт event loop завершиться штатно, выполнив оставшуюся работу; exit() немедленно прерывает процесс, и асинхронные операции или буферизованный вывод могут не завершиться."
+      },
+      {
+        "q": "Как в ESM получить путь к текущему файлу и каталогу?",
+        "a": "import.meta.filename и import.meta.dirname (или new URL('.', import.meta.url) для URL); require при необходимости — через createRequire(import.meta.url)."
+      }
+    ],
+    "tags": [
+      "globals",
+      "process",
+      "esm",
+      "node-api"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Global objects",
+        "url": "https://nodejs.org/api/globals.html"
+      },
+      {
+        "title": "Node.js: Process",
+        "url": "https://nodejs.org/api/process.html"
+      }
+    ],
+    "track": "nodejs",
+    "verifiedAt": "2026-12"
+  }
+]

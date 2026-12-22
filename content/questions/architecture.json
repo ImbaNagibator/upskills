@@ -1,0 +1,1490 @@
+[
+  {
+    "id": "arch-solid-srp",
+    "track": "architecture",
+    "topic": "\"SOLID: Single Responsibility\"",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "\"Что такое Single Responsibility Principle и как на практике понять, что класс или модуль его нарушает?\"",
+    "shortAnswer": "\"У модуля должна быть одна причина для изменения — один актор или группа стейкхолдеров, ради которой он меняется. Нарушение видно не по числу строк, а по тому, что разные люди и подсистемы заставляют один и тот же класс меняться.\"",
+    "answer": "### Суть\nSRP Роберта Мартина — это не «класс делает одну вещь» и не «в классе один метод», а **один актор — одна причина изменения**. Класс, который меняется по требованию бухгалтерии, маркетинга и DevOps одновременно, нарушает SRP: изменения конфликтуют, тесты хрупкие, ответственность размыта.\n\n### Пример на TypeScript\n```ts\nclass OrderService {\n  async create(dto: CreateOrderDto) {\n    const order = await this.db.insert(\"orders\", dto); // персистентность\n    await sendEmail(order.email, \"Спасибо за заказ\");  // уведомление\n    await renderPdfInvoice(order);                      // документ\n    return order;\n  }\n}\n```\nЗдесь три причины изменения: схема БД, шаблон письма и формат счёта. Разносим по осям изменений:\n```ts\nclass OrderService {\n  constructor(\n    private orders: OrderRepository,\n    private notifier: OrderNotifier,\n    private invoices: InvoiceRenderer,\n  ) {}\n  async create(cmd: CreateOrderCommand) {\n    const order = Order.create(cmd);\n    await this.orders.save(order);\n    await this.notifier.orderCreated(order);\n    return order;\n  }\n}\n```\nТеперь сервис меняется, только когда меняются бизнес-правила заказа.\n\n### Чрезмерное применение\n- **Дробление ради дробления**: `OrderValidator`, `OrderMapper`, `OrderSaver` с одним методом — навигация хуже, а причина изменения у них всё равно общая.\n- SRP важен и на уровне модуля: смешение доменов в одном пакете хуже, чем несколько методов в одном классе.\n- Число строк и методов — эвристика, а не закон. «Толстый» класс с одной причиной изменения нормален.\n\n### Trade-off\nРазделение по акторам уменьшает конфликтность изменений и упрощает тесты, но добавляет классы и связи. Ориентир — история изменений: если файл постоянно правят по разным поводам, границу пора пересмотреть.",
+    "pitfalls": [
+      "Свести SRP к «класс делает одну вещь» и считать нарушением число методов.",
+      "Не назвать критерий — актора или причину изменения.",
+      "Дробить всё на one-method классы, не проверяя, стало ли проще."
+    ],
+    "followUps": [
+      {
+        "q": "Как SRP связан с cohesion?",
+        "a": "SRP — про ось изменения, cohesion — про то, насколько содержимое модуля относится к одной роли; высокая cohesion обычно и даёт одну причину изменения. Q: Можно ли осознанно нарушать SRP в маленьком проекте? A: Да, если цена разделения выше выгоды. Но смешение БД, писем и бизнес-правил быстро перестаёт быть дешёвым."
+      }
+    ],
+    "tags": [
+      "solid",
+      "srp",
+      "design-principles"
+    ],
+    "sources": [
+      {
+        "title": "Clean Coder: The Single Responsibility Principle",
+        "url": "https://blog.cleancoder.com/uncle-bob/2014/05/08/SingleReponsibilityPrinciple.html"
+      },
+      {
+        "title": "Wikipedia: Single-responsibility principle",
+        "url": "https://en.wikipedia.org/wiki/Single-responsibility_principle"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-solid-ocp",
+    "track": "architecture",
+    "topic": "\"SOLID: Open/Closed\"",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Open/Closed Principle: как расширять поведение, не правя существующий код, и где здесь перегиб?\"",
+    "shortAnswer": "\"Код открыт для расширения и закрыт для модификации: новая вариация добавляется новым модулем или стратегией, а стабильный код не трогают. На практике это делают через полиморфизм и точки расширения, но делать расширяемым всё заранее — такая же ошибка, как и жёсткий switch на всё.\"",
+    "answer": "### Суть\nOCP означает: чтобы добавить новое поведение, мы добавляем новый код, а не редактируем старый. Достигается полиморфизмом, стратегиями, фабриками, иногда плагинами. Но «закрытость» не абсолютна: баги и изменения требований всё равно правят код.\n\n### Пример на TypeScript\n```ts\n// Было: новый тип клиента требует правки функции\nfunction discount(c: Customer): number {\n  if (c.kind === \"vip\") return c.total * 0.1;\n  if (c.kind === \"b2b\") return c.total * 0.2;\n  return 0;\n}\n\n// Стало: добавляем новый класс/запись, стабильный Checkout не трогаем\ninterface DiscountPolicy {\n  discountFor(total: number): number;\n}\nclass VipPolicy implements DiscountPolicy {\n  discountFor(total: number) { return total * 0.1; }\n}\n```\nПолитики можно собрать в реестр `Record<CustomerKind, DiscountPolicy>` — тогда добавление `b2b` не меняет `Checkout`.\n\n### Где перегиб\n- **Абстракция на каждую ветку if**: если вариантов два и оба меняются вместе, читаемый `switch` по union-типу проще и безопаснее.\n- **Плагинная архитектура «на вырост»**: лишние интерфейсы и фабрики трудно удалять, они усложняют отладку и навигацию.\n- OCP применяют к **реально ожидаемой** оси изменений: например, платежных провайдеров действительно становится больше, а цвет кнопки — нет.\n\n### Trade-off\nТочка расширения снижает цену будущих изменений, но добавляет косвенность и код. Практичный приём: несколько раз поправить код руками, увидеть третью вариацию и только тогда выделить абстракцию.",
+    "pitfalls": [
+      "Считать, что OCP требует интерфейс для каждого класса.",
+      "Не показать границу: какие изменения действительно вероятны.",
+      "Трактовать «закрыт для модификации» как абсолютный запрет менять код."
+    ],
+    "followUps": [
+      {
+        "q": "Чем OCP отличается от простой замены if на стратегию?",
+        "a": "Механика та же, но OCP требует реальной оси вариации: новая стратегия добавляется без правки клиента, а клиент зависит от абстракции. Q: Что такое правило трёх случаев? A: Эвристика: не выделять абстракцию, пока не появилось три реальных варианта использования; до этого дублирование или простой switch обычно дешевле."
+      }
+    ],
+    "tags": [
+      "solid",
+      "ocp",
+      "design-principles"
+    ],
+    "sources": [
+      {
+        "title": "Clean Coder: The Open Closed Principle",
+        "url": "https://blog.cleancoder.com/uncle-bob/2014/05/12/TheOpenClosedPrinciple.html"
+      },
+      {
+        "title": "Wikipedia: Open–closed principle",
+        "url": "https://en.wikipedia.org/wiki/Open%E2%80%93closed_principle"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-lsp-violation",
+    "track": "architecture",
+    "topic": "\"SOLID: Liskov Substitution (разбор кода)\"",
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "\"Посмотрите на код. Что не так с точки зрения SOLID и как это исправить?\"",
+    "shortAnswer": "\"Код компилируется, но в рантайме падает: Penguin реализует Bird, обещая умение летать, и бросает исключение. Это нарушение LSP — подтип нельзя использовать там, где ожидается базовый тип; контракт нужно разделить.\"",
+    "answer": "### Что происходит\n`migrate` принимает `Bird[]` и вызывает `fly()`. Для `Penguin` это бросает `Error`, хотя по типу `Bird` метод обязан вернуть строку. TypeScript проверит только форму методов и пропустит код, потому что контракт (что метод должен делать) компилятор не проверяет.\n\n### Какой принцип нарушен\n**Liskov Substitution Principle**: объект подтипа должен использоваться вместо объекта базового типа без нарушения корректности программы. `Penguin` ослабляет контракт — усиливает предусловия (требует «уметь летать» там, где базовый тип этого не требовал) и не выполняет обещанный результат. Классический пример — `Square extends Rectangle`, где `setWidth` ломает ожидания `Rectangle`.\n\n### Как исправить\n```ts\ninterface Bird { move(): string }\ninterface FlyingBird extends Bird { fly(): string }\n\nclass Sparrow implements FlyingBird {\n  move() { return \"move\"; }\n  fly() { return \"fly\"; }\n}\nclass Penguin implements Bird {\n  move() { return \"swim\"; }\n}\nfunction migrate(birds: FlyingBird[]) {\n  return birds.map((b) => b.fly());\n}\n```\nЕсли в домене все птицы летают, то `Penguin` — не `Bird`: модель должна следовать поведению, а не биологической классификации.\n\n### Trade-off\nДробление интерфейсов делает контракты честнее и безопаснее, но добавляет типы и может усложнить API. Не каждая иерархия требует разделения — если несовместимый вариант не нужен, не проектируйте его заранее.",
+    "pitfalls": [
+      "Считать, что исключение в переопределённом методе — допустимое расширение контракта.",
+      "Винить SRP или DIP вместо нарушения подстановочности.",
+      "Не предложить, как исправить контракт или модель."
+    ],
+    "followUps": [
+      {
+        "q": "Приведите классический пример нарушения LSP.",
+        "a": "Квадрат как наследник прямоугольника: если метод setWidth у прямоугольника не меняет высоту, а у квадрата меняет, клиент, который задаёт ширину и рассчитывает высоту, получает неверный результат. Q: Проверяет ли TypeScript соблюдение LSP? A: Нет, он проверяет совместимость типов по форме методов, но не контракты: исключение вместо результата или изменённую семантику компилятор не увидит."
+      }
+    ],
+    "tags": [
+      "solid",
+      "lsp",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "Wikipedia: Liskov substitution principle",
+        "url": "https://en.wikipedia.org/wiki/Liskov_substitution_principle"
+      },
+      {
+        "title": "Clean Coder: Solid Relevance",
+        "url": "https://blog.cleancoder.com/uncle-bob/2020/10/18/Solid-Relevance.html"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "options": [
+      "Всё в порядке: интерфейс Bird описывает общее поведение птиц, а исключение — допустимая реализация.",
+      "Нарушен SRP: Sparrow и Penguin должны быть в разных файлах.",
+      "Нарушен LSP: Penguin обещает контракт Bird, но бросает исключение, и клиент, работающий с Bird, ломается. Нужен отдельный контракт для летающих птиц, например FlyingBird, либо общий метод без обещания полёта.",
+      "Нарушен DIP: функция migrate зависит от конкретных классов."
+    ],
+    "correctOption": 2,
+    "code": "interface Bird { fly(): string }\n\nclass Sparrow implements Bird {\n  fly() { return \"fly\"; }\n}\n\nclass Penguin implements Bird {\n  fly(): string { throw new Error(\"Penguins cannot fly\"); }\n}\n\nfunction migrate(birds: Bird[]) {\n  return birds.map((b) => b.fly());\n}\n\nmigrate([new Sparrow(), new Penguin()]);"
+  },
+  {
+    "id": "arch-solid-isp",
+    "track": "architecture",
+    "topic": "\"SOLID: Interface Segregation\"",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Interface Segregation Principle: чем плох толстый интерфейс и как понять, что интерфейс пора разделить?\"",
+    "shortAnswer": "\"Клиент не должен зависеть от методов, которые он не использует. Толстый интерфейс вынуждает реализации делать заглушки или бросать ошибки и связывает клиентов с чужими изменениями — интерфейсы дробят по ролям клиентов, а не по числу методов.\"",
+    "answer": "### Суть\nISP говорит: не заставляйте клиента зависеть от методов, которые он не использует. «Толстый» интерфейс заставляет реализации писать no-op или `throw`, а изменения в методах, нужных другой группе клиентов, вынуждают пересобирать и перепроверять всех.\n\n### Пример на TypeScript\n```ts\n// Плохо: робот вынужден реализовывать еду и сон\ninterface Worker {\n  work(): void;\n  eat(): void;\n  sleep(): void;\n}\nclass Robot implements Worker {\n  work() {}\n  eat() { throw new Error(\"not supported\"); }\n  sleep() { throw new Error(\"not supported\"); }\n}\n\n// Лучше: интерфейсы по ролям клиентов\ninterface Workable { work(): void }\ninterface Feedable { eat(): void }\ninterface Sleeper { sleep(): void }\nclass Human implements Workable, Feedable, Sleeper {\n  work() {}\n  eat() {}\n  sleep() {}\n}\nclass Robot2 implements Workable {\n  work() {}\n}\n```\nВ TypeScript `implements` требует реализовать все члены, поэтому заглушки — главный признак нарушения. Другой пример — репозиторий с 20 методами, из которых конкретному use case нужен один `findById`.\n\n### Как понять, что пора делить\n- Реализация вынуждена делать пустые методы или бросать `UnsupportedOperation`.\n- Разные клиенты используют непересекающиеся группы методов.\n- Изменение метода для одного клиента ломает сборку/тесты другого.\n\n### Чрезмерное применение\nДробление до одного метода на интерфейс («интерфейс на каждый вызов») раздувает код и затрудняет навигацию. Группируйте по **роли клиента**, а не механически. Небольшие внутренние интерфейсы с 3–4 связанными методами — нормально. Trade-off: узкие контракты уменьшают связность клиентов, но увеличивают число типов.",
+    "pitfalls": [
+      "Делить интерфейсы механически по одному методу.",
+      "Не назвать заглушки и throw как признак нарушения.",
+      "Забыть, что причиной разделения являются роли клиентов, а не размер интерфейса сам по себе."
+    ],
+    "followUps": [
+      {
+        "q": "Как ISP связан с гексагональной архитектурой?",
+        "a": "Порты как раз описывают узкие потребности ядра: разные клиенты (use case) зависят только от нужных им методов, а адаптеры реализуют эти контракты. Q: Как ISP соотносится с LSP? A: ISP уменьшает «лишние» обязательства в контракте, а LSP требует, чтобы реализации этих обязательств соблюдали их семантику; вместе они делают подстановку безопасной."
+      }
+    ],
+    "tags": [
+      "solid",
+      "isp",
+      "design-principles"
+    ],
+    "sources": [
+      {
+        "title": "Wikipedia: Interface segregation principle",
+        "url": "https://en.wikipedia.org/wiki/Interface_segregation_principle"
+      },
+      {
+        "title": "Clean Coder: Solid Relevance",
+        "url": "https://blog.cleancoder.com/uncle-bob/2020/10/18/Solid-Relevance.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-solid-dip",
+    "track": "architecture",
+    "topic": "\"SOLID: Dependency Inversion\"",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "\"Dependency Inversion Principle: что именно инвертируется и как это выглядит в TypeScript?\"",
+    "shortAnswer": "\"Высокоуровневая политика и низкоуровневые детали зависят от абстракций, а не друг от друга; абстракция не зависит от деталей. В TypeScript это порт-интерфейс, принадлежащий домену, и адаптер в инфраструктуре, который этот порт реализует.\"",
+    "answer": "### Суть\nИнвертируется **направление зависимости в исходном коде** (и владение абстракцией), а не поток управления: в рантайме вызов по-прежнему идёт от бизнес-логики к базе. Бизнес-правила не должны импортировать драйвер БД, HTTP-клиент или ORM; они объявляют, что им нужно, в своих терминах.\n\n### Пример на TypeScript\n```ts\n// Плохо: домен знает про Postgres\nclass OrderService {\n  private repo = new PostgresOrderRepository();\n  async pay(id: string) {\n    const order = await this.repo.findById(id);\n    order.markPaid();\n    await this.repo.save(order);\n  }\n}\n\n// Хорошо: порт объявлен рядом с доменом\nexport interface OrderRepository {\n  findById(id: string): Promise<Order | undefined>;\n  save(order: Order): Promise<void>;\n}\n\nclass OrderService {\n  constructor(private readonly orders: OrderRepository) {}\n  async pay(id: string) {\n    const order = await this.orders.findById(id);\n    if (!order) throw new Error(\"Order not found\");\n    order.markPaid();\n    await this.orders.save(order);\n  }\n}\n```\nАдаптер `PostgresOrderRepository implements OrderRepository` живёт в инфраструктуре и зависит от домена, а не наоборот. Сборка графа — в composition root.\n\n### Что это даёт\n- Домен тестируется с in-memory fake без БД.\n- Можно заменить Postgres на другой адаптер или добавить кэш, не меняя сервис.\n- Направление импортов можно проверять архитектурными тестами.\n\n### Trade-off и перегибы\nDIP не требует интерфейс для каждого класса: если реализация одна, не планируется подмена и изоляция не нужна, прямая зависимость проще. Не путайте DIP с Dependency Injection: DI — техника передачи зависимостей, DIP — принцип направления зависимостей; DI помогает реализовать DIP, но не заменяет его.",
+    "pitfalls": [
+      "Говорить, что DI и DIP — одно и то же.",
+      "Не упомянуть, что абстракция принадлежит высокоуровневому модулю.",
+      "Оборачивать в интерфейс каждый класс без причины."
+    ],
+    "followUps": [
+      {
+        "q": "Где собирать зависимости в приложении?",
+        "a": "В composition root — точке входа процесса: там создаются конкретные адаптеры и передаются в сервисы; домен и прикладной слой о сборке не знают. Q: Значит ли DIP, что домен должен владеть всеми интерфейсами, включая логгер? A: Нет. Кросс-катные вещи вроде логгера могут оставаться сквозными; DIP применяют там, где зависимость от детали мешает правилам, тестам или замене."
+      }
+    ],
+    "tags": [
+      "solid",
+      "dip",
+      "design-principles"
+    ],
+    "sources": [
+      {
+        "title": "Wikipedia: Dependency inversion principle",
+        "url": "https://en.wikipedia.org/wiki/Dependency_inversion_principle"
+      },
+      {
+        "title": "Martin Fowler: Inversion of Control Containers and the Dependency Injection pattern",
+        "url": "https://martinfowler.com/articles/injection.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-dry-kiss-yagni",
+    "track": "architecture",
+    "topic": "DRY, KISS и YAGNI",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "\"Команда нашла одинаковый расчёт скидки в трёх сервисах и хочет вынести его в общую библиотеку. Какой ответ точнее всего соответствует DRY, KISS и YAGNI?\"",
+    "shortAnswer": "\"DRY — про дублирование знаний, а не строк: если правила меняются по одной причине, общий модуль уместен; если у сервисов разные причины и правила уже расходятся — локальные версии лучше. KISS и YAGNI напоминают не строить общий фреймворк, пока нет реальной потребности.\"",
+    "answer": "### DRY — это про знания, а не строки\nКаждое **знание** о системе должно иметь одно авторитетное представление. Две одинаковые функции, которые меняются по разным причинам, — не дублирование знания, а две разные бизнес-политики:\n```ts\n// Розничную и партнёрскую скидку считают одинаково,\n// но меняют разные владельцы и по разным поводам\nconst retailDiscount = (total: number) => total * 0.05;\nconst partnerDiscount = (total: number) => total * 0.05;\n\n// Общая здесь только арифметика — её и можно вынести\nconst percentOff = (total: number, pct: number) => total * pct;\n```\nА вот `DiscountEngine` с конфигами и плагинами, который «на всякий случай» объединит обе политики, — уже преждевременная абстракция: изменение одной политики начнёт ломать другую.\n\n### KISS и YAGNI\nKISS — выбирать простейшее решение, удовлетворяющее требованиям. YAGNI — не реализовывать то, что не нужно сегодня: универсальные поля, слои, «на будущее». Вместе они говорят: не стройте общий фреймворк скидок, пока нет нескольких реальных политик и общего владельца.\n\n### Trade-off\nПовторение дешевле неверной абстракции: дублированный код легко поправить в двух местах, а неправильную абстракцию — дорого. Сначала дождитесь второго-третьего случая и проверьте, меняются ли копии одинаково. KISS — не аргумент против тестов и границ, YAGNI — не оправдание отсутствию дизайна.",
+    "pitfalls": [
+      "Понимать DRY буквально: «в коде не должно быть одинаковых строк».",
+      "Путать KISS с «не думать» или YAGNI с отказом от тестов и выделения границ.",
+      "Не объяснить, как проверить, одно ли это знание или случайное совпадение."
+    ],
+    "followUps": [
+      {
+        "q": "Как понять, что перед вами дублирование знания?",
+        "a": "Спросите, кем и по какой причине меняются обе копии: если причина одна — это одно знание, если разные — совпадение. Q: Когда общая библиотека оправдана? A: Когда есть стабильный контракт, несколько реальных потребителей и ясный владелец; тогда версия, тесты и выпуск окупаются."
+      }
+    ],
+    "tags": [
+      "dry",
+      "kiss",
+      "yagni",
+      "design-principles"
+    ],
+    "sources": [
+      {
+        "title": "Wikipedia: Don't repeat yourself",
+        "url": "https://en.wikipedia.org/wiki/Don%27t_repeat_yourself"
+      },
+      {
+        "title": "Martin Fowler: Yagni",
+        "url": "https://martinfowler.com/bliki/Yagni.html"
+      },
+      {
+        "title": "Wikipedia: KISS principle",
+        "url": "https://en.wikipedia.org/wiki/KISS_principle"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "options": [
+      "DRY — про дублирование знаний, а не строк: если правила скидок меняются по одной причине, общий модуль уместен; если у сервисов разные причины и правила расходятся, лучше оставить локальные версии, пока не появится общая модель. KISS и YAGNI — не усложнять и не строить общий фреймворк на всякий случай.",
+      "Любое дублирование — нарушение DRY, поэтому код нужно немедленно вынести в общий пакет, даже если правила уже расходятся.",
+      "DRY, KISS и YAGNI противоречат друг другу, поэтому DRY в микросервисах не применяется.",
+      "KISS требует никогда не выносить код в абстракции, а YAGNI запрещает писать тесты для общей библиотеки."
+    ],
+    "correctOption": 0
+  },
+  {
+    "id": "arch-coupling-cohesion",
+    "track": "architecture",
+    "topic": "Связность и связанность",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "\"Как оценивать связность (cohesion) и связанность (coupling) модулей и почему это важнее числа слоёв?\"",
+    "shortAnswer": "\"Cohesion — насколько содержимое модуля относится к одной ответственности, coupling — насколько модули зависят от деталей друг друга. Хороший дизайн стремится к высокому cohesion и низкому coupling, но важнее направление и характер зависимостей, а не количество папок и слоёв.\"",
+    "answer": "### Что это\n- **Cohesion** — степень, в которой элементы модуля работают на одну задачу. Класс, который считает скидку, шлёт письма и рисует PDF, имеет низкую cohesion.\n- **Coupling** — степень зависимости модулей друг от друга. Хуже всего coupling по реализации и по изменчивым деталям: когда один модуль знает внутренние поля и таблицы другого.\n\n### Пример на TypeScript\n```ts\n// Плохо: высокая связанность с деталями, низкая cohesion\nclass OrderService {\n  async pay(id: string) {\n    const row = await this.pg.query(\"SELECT * FROM orders WHERE id = $1\", [id]);\n    const order = mapRow(row);\n    order.status = \"paid\";\n    await this.smtp.send(order.email, \"Оплачено\");\n    await this.pg.query(\"UPDATE orders SET status = 'paid' WHERE id = $1\", [id]);\n  }\n}\n```\nСервис знает SQL, схему, SMTP и правила статусов. Выше cohesion у модуля `orders`, который экспортирует узкий публичный API (`payOrder`), а БД, почта и HTTP подключаются через порты.\n\n### Как измерять на практике\n- **Локальность изменения**: правка одной фичи затрагивает одну папку/модуль, а не пять.\n- **Направление импортов**: домен не импортирует инфраструктуру, фичи не импортируют внутренности друг друга; циклы — красный флаг.\n- **Публичный API**: модуль экспортирует мало сущностей, остальное скрыто.\n- Архитектурные тесты (например, dependency-cruiser) фиксируют правила импортов.\n\n### Не догма\nПолностью устранить coupling нельзя: модули должны друг друга вызывать. Нужен баланс: тесные связи внутри модуля и узкий контракт наружу. Между bounded context'ами дублирование модели иногда дешевле общей абстракции. Микросервисы уменьшают coupling развёртывания, но добавляют сетевой coupling и проблемы согласованности данных. Метрики вроде `I = Ce / (Ca + Ce)` полезны как подсказка, но не как цель.",
+    "pitfalls": [
+      "Свести всё к «меньше импортов — лучше».",
+      "Не привести способ увидеть coupling/cohesion в реальном коде.",
+      "Считать микросервисы автоматически слабосвязанными."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое feature envy?",
+        "a": "Запах кода, когда метод одного класса слишком активно работает с данными другого класса — сигнал, что поведение стоит перенести туда, где лежат данные. Q: Как архитектурные тесты помогают контролировать coupling? A: Они запрещают импорты между слоями и модулями (например, `domain` не может импортировать `infrastructure`) и ломают CI при нарушении направления зависимостей."
+      }
+    ],
+    "tags": [
+      "coupling",
+      "cohesion",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Wikipedia: Coupling (computer programming)",
+        "url": "https://en.wikipedia.org/wiki/Coupling_(computer_programming)"
+      },
+      {
+        "title": "Wikipedia: Cohesion (computer science)",
+        "url": "https://en.wikipedia.org/wiki/Cohesion_(computer_science)"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-composition-vs-inheritance",
+    "track": "architecture",
+    "topic": "Композиция против наследования",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "\"Почему «композиция лучше наследования» — и когда наследование всё-таки уместно?\"",
+    "shortAnswer": "\"Композиция собирает поведение из частей, которые можно заменить в рантайме и тестировать отдельно, и не создаёт хрупких иерархий. Наследование оправдано для настоящего отношения «is-a» со стабильным контрактом, но не для переиспользования кода.\"",
+    "answer": "### Почему наследование ломается\nНаследование связывает подкласс с реализацией базового класса: изменение protected-метода или порядка вызовов в базе ломает наследников (fragile base class problem). Подкласс нельзя комбинировать с другим поведением, а глубокая иерархия превращает понимание одного метода в путешествие по пяти файлам.\n\n### Пример на TypeScript\n```ts\n// Плохо: переиспользование кода через наследование\nclass BaseService {\n  protected async retry<T>(fn: () => Promise<T>) { /* ... */ }\n  protected log(msg: string) { /* ... */ }\n}\nclass ReportService extends BaseService {\n  async build(id: string) { /* ... */ }\n}\n\n// Лучше: композиция и явные зависимости\nclass ReportService {\n  constructor(\n    private readonly repo: ReportRepository,\n    private readonly renderer: ReportRenderer,\n    private readonly logger: Logger,\n  ) {}\n  async build(id: string) { /* ... */ }\n}\n```\nПоведение retry можно обернуть декоратором, логгер передать снаружи, рендерер подменить в тесте. Никакой иерархии нет.\n\n### Когда наследование уместно\n- Отношение **is-a** с общим контрактом, где подтип действительно заменяет базовый (LSP).\n- Фреймворк предоставляет точку расширения (например, базовый класс с шаблонным методом и защищёнными хуками).\n- Небольшая закрытая иерархия с редкими изменениями базы; `extends Error` для своих ошибок.\nВажно: `implements` интерфейса — это не наследование реализации, оно как раз задаёт контракт без привязки к коду.\n\n### Trade-off\nКомпозиция добавляет объекты и связывание, но даёт гибкость и тестируемость. Не превращайте её в догму: заменять простой `extends` на фабрику из пяти объектов ради принципа не стоит. «Favor composition over inheritance» — правило по умолчанию, а не запрет.",
+    "pitfalls": [
+      "Отвечать лозунгом без примера хрупкого базового класса.",
+      "Путать implements интерфейса с наследованием реализации.",
+      "Уходить в композицию там, где достаточно простой функции или параметра."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое fragile base class problem?",
+        "a": "Ситуация, когда изменение базового класса неожиданно ломает поведение наследников, потому что подклассы полагаются на детали его реализации. Q: Чем mixin отличается от композиции? A: Mixin подмешивает методы в класс через наследование/копирование, снова связывая реализацию; композиция передаёт объект-часть и позволяет подменить его в рантайме."
+      }
+    ],
+    "tags": [
+      "oop",
+      "composition",
+      "inheritance",
+      "design-principles"
+    ],
+    "sources": [
+      {
+        "title": "Wikipedia: Composition over inheritance",
+        "url": "https://en.wikipedia.org/wiki/Composition_over_inheritance"
+      },
+      {
+        "title": "Refactoring Guru: Strategy",
+        "url": "https://refactoring.guru/design-patterns/strategy"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-factory-method-abstract-factory",
+    "track": "architecture",
+    "topic": "Factory Method и Abstract Factory",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Factory Method и Abstract Factory: в чём разница и когда фабрика — лишний слой?\"",
+    "shortAnswer": "\"Factory Method — способ создать объект через переопределяемый метод или функцию, чтобы клиент не зависел от конкретного класса; Abstract Factory — интерфейс для создания согласованного семейства объектов. Разница в масштабе: один продукт против семейства.\"",
+    "answer": "### Суть\n**Factory Method** (GoF) выносит создание продукта в отдельный метод, который подклассы переопределяют под свой тип; клиент работает с абстракцией. **Abstract Factory** создаёт сразу семейство согласованных продуктов, чтобы не смешать, например, кнопку из тёмной темы с чекбоксом из светлой.\n```ts\ninterface Button { render(): string }\ninterface Checkbox { check(): void }\ninterface UiFactory {\n  button(): Button;\n  checkbox(): Checkbox;\n}\nclass DarkFactory implements UiFactory {\n  button() { return { render: () => \"dark-button\" }; }\n  checkbox() { return { check: () => {} }; }\n}\n```\nНо в TypeScript чаще достаточно простой фабричной функции и union-типа:\n```ts\ntype Channel = \"email\" | \"sms\";\nfunction createNotifier(channel: Channel): Notifier {\n  switch (channel) {\n    case \"email\": return new EmailNotifier();\n    case \"sms\": return new SmsNotifier();\n  }\n}\n```\n`switch` по union исчерпывающий: добавили канал и забыли ветку — компилятор укажет на ошибку.\n\n### Когда фабрика — лишний слой\n- Один продукт и одна реализация: интерфейс, фабрика и создание ради «так принято».\n- Реализация известна в compile-time и не меняется.\n- Abstract Factory плодит по классу на каждый продукт, хотя продукты не связаны.\nФабрика полезна, когда выбор зависит от конфигурации или окружения, создание объекта сложное и его нужно скрыть от домена, или реализацию нужно подменить в тестах. Trade-off: гибкость и изоляция создания против косвенности; DI-контейнер или фабричная функция часто решают задачу проще.",
+    "pitfalls": [
+      "Считать, что Abstract Factory создаёт один объект, а Factory Method — только классы.",
+      "Не упомянуть простую фабричную функцию и union-типы в TypeScript.",
+      "Не сказать, когда фабрика становится overengineering."
+    ],
+    "followUps": [
+      {
+        "q": "Чем простая фабрика отличается от Factory Method из GoF?",
+        "a": "Простая фабрика — одна функция или класс с ветвлением по параметру; Factory Method — виртуальный метод, переопределяемый подклассами, чтобы клиент не зависел от конкретного продукта. Q: Как типизировать фабрику по ключу? A: Реестром вида `Record<Key, () => Product>` или объектом с `satisfies`, чтобы компилятор проверял полноту ключей."
+      }
+    ],
+    "tags": [
+      "gof",
+      "factory",
+      "creational"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Factory Method",
+        "url": "https://refactoring.guru/design-patterns/factory-method"
+      },
+      {
+        "title": "Refactoring Guru: Abstract Factory",
+        "url": "https://refactoring.guru/design-patterns/abstract-factory"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-builder",
+    "track": "architecture",
+    "topic": "Builder",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Паттерн Builder: какую проблему он решает, почему в TypeScript его иногда заменяют объектом параметров, и где он реально полезен?\"",
+    "shortAnswer": "\"Builder пошагово собирает сложный объект и отделяет конструирование от представления, убирая телескопические конструкторы. В TypeScript он полезен для длинных опциональных конфигураций, построителей запросов и валидации перед сборкой, но часто дешевле объект параметров или именованные функции.\"",
+    "answer": "### Проблема\nКонструктор с десятью опциональными параметрами превращается в «телескопический»: `new HttpClient(url, true, false, 5000, undefined, \"gzip\")` — легко перепутать порядок, а часть комбинаций невалидна. Builder собирает объект по шагам и проверяет инварианты в конце.\n```ts\nclass RequestBuilder {\n  private url = \"\";\n  private headers: Record<string, string> = {};\n  private timeoutMs = 3000;\n\n  to(url: string): this { this.url = url; return this; }\n  header(k: string, v: string): this { this.headers[k] = v; return this; }\n  timeout(ms: number): this { this.timeoutMs = ms; return this; }\n\n  build(): Request {\n    if (!this.url) throw new Error(\"url is required\");\n    return { url: this.url, headers: this.headers, timeoutMs: this.timeoutMs };\n  }\n}\nconst req = new RequestBuilder().to(\"/orders\").header(\"Accept\", \"application/json\").build();\n```\n### Где Builder реально полезен\n- Много опциональных частей и правила совместимости между ними.\n- Пошаговая сборка с проверкой на каждом шаге или в `build()`.\n- Построители запросов (Kysely, query builders), тестовые данные (test data builders), конфигурации клиентов.\n### Почему в TypeScript часто проще\n```ts\ntype RequestOptions = { url: string; headers?: Record<string, string>; timeoutMs?: number };\nconst req2: RequestOptions = { url: \"/orders\", timeoutMs: 3000 };\n```\nОбъект параметров с дефолтами типобезопасен, не требует мутабельного состояния и читается лучше. Fluent-цепочки уместны, когда важна последовательность шагов или DSL, а не просто набор полей.\n### Trade-off\nBuilder скрывает сложность создания, но добавляет класс и мутабельность: один экземпляр легко переиспользовать неправильно. Не нужен Director из GoF, если у вас нет нескольких сценариев сборки. Проверяйте инварианты в `build()` и делайте builder одноразовым.",
+    "pitfalls": [
+      "Не отличать Builder от Factory: цель Builder — пошаговая сборка, а не выбор класса.",
+      "Не сказать про валидацию инвариантов в build().",
+      "Не предложить более простую альтернативу в TypeScript."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое Director в GoF Builder и нужен ли он?",
+        "a": "Director задаёт порядок вызовов шагов builder'а для типового сценария. В прикладном коде он нужен редко: его роль часто выполняет функция-хелпер. Q: Как сделать builder неизменяемым? A: Каждый шаг возвращает новый экземпляр с обновлённым состоянием (copy-on-write) либо используется функция-конструктор с параметрами; тогда builder безопасно переиспользовать."
+      }
+    ],
+    "tags": [
+      "gof",
+      "builder",
+      "creational"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Builder",
+        "url": "https://refactoring.guru/design-patterns/builder"
+      },
+      {
+        "title": "TypeScript Handbook: Object Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/objects.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-prototype",
+    "track": "architecture",
+    "topic": "Prototype",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Prototype: когда клонирование объекта лучше создания нового и какие подводные камни у поверхностного копирования в TypeScript?\"",
+    "shortAnswer": "\"Prototype создаёт объекты копированием существующего экземпляра, когда создание с нуля дорого, сложно или зависит от текущего состояния. В TypeScript это явный clone() или structuredClone для данных, а главный риск — неглубокое копирование вложенных объектов и скрытых ссылок.\"",
+    "answer": "### Суть\nPrototype позволяет получить новый объект копией уже существующего, не зная его конкретного класса и не повторяя сложную инициализацию. Классические кейсы: шаблоны документов, предварительно загруженные конфигурации, дорогие объекты с кэшами, копирование состояния для undo/симуляций.\n```ts\ninterface Shape {\n  clone(): Shape;\n  area(): number;\n}\nclass Circle implements Shape {\n  constructor(private radius: number) {}\n  clone(): Shape { return new Circle(this.radius); }\n  area() { return Math.PI * this.radius ** 2; }\n}\nconst originals: Shape[] = [new Circle(10), new Circle(25)];\nconst copies = originals.map((s) => s.clone());\n```\nВ TypeScript для простых данных достаточно `structuredClone`:\n```ts\ntype Template = { name: string; items: Array<{ sku: string; qty: number }> };\nconst draft: Template = structuredClone(template);\n```\n### Подводные камни\n- **Поверхностное копирование.** `{ ...obj }` и `Object.assign` копируют только верхний уровень: `draft.items.push(...)` изменит и шаблон.\n- `structuredClone` не клонирует функции, DOM-узлы и теряет прототип класса; методы и приватные поля не переносятся.\n- `Map`, `Set`, `Date` требуют внимания: `structuredClone` их поддерживает, а spread — нет.\n- Клонирование сущности с идентификатором может быть ошибкой: у копии должна быть новая идентичность, иначе это тот же заказ.\n### Когда не стоит\nЕсли объект дёшево создать фабрикой или конструктором, клон добавляет скрытую связь и риск. Глубокое клонирование больших графов дорого; для неизменяемых структур лучше persistent/copy-on-write обновления. Trade-off: скорость и переиспользование состояния против неявных ссылок и сложности с инвариантами.",
+    "pitfalls": [
+      "Считать spread или Object.assign глубоким копированием.",
+      "Не сказать, что structuredClone теряет прототипы и не копирует функции.",
+      "Клонировать доменную сущность с сохранением того же идентификатора."
+    ],
+    "followUps": [
+      {
+        "q": "Чем поверхностное копирование отличается от глубокого?",
+        "a": "Поверхностное копирует только ссылки на вложенные объекты, поэтому изменения вложенных данных видны в обеих копиях; глубокое рекурсивно копирует всё дерево. Q: Когда копирование доменной сущности — ошибка? A: Когда у сущности есть идентичность: копия должна стать новым объектом с новым id или это тот же заказ, и клонирование маскирует это под «новый» объект."
+      }
+    ],
+    "tags": [
+      "gof",
+      "prototype",
+      "creational"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Prototype",
+        "url": "https://refactoring.guru/design-patterns/prototype"
+      },
+      {
+        "title": "MDN: structuredClone()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/structuredClone"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-singleton",
+    "track": "architecture",
+    "topic": "Singleton",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "\"Singleton: почему паттерн критикуют и что использовать вместо него в серверном TypeScript?\"",
+    "shortAnswer": "\"Singleton гарантирует единственный экземпляр и глобальную точку доступа, но прячет зависимости, протекает состояние между тестами и запросами и мешает масштабированию. В серверном коде обычно нужен один экземпляр на приложение через DI или модуль, а не глобальный getInstance().\"",
+    "answer": "### Проблема\n```ts\nclass Database {\n  private static instance: Database;\n  static getInstance() {\n    if (!Database.instance) Database.instance = new Database();\n    return Database.instance;\n  }\n}\n```\nКлассический Singleton выглядит удобно, но его проблемы — архитектурные:\n- **Скрытые зависимости.** По сигнатуре `new OrderService()` не видно, что сервис ходит в глобальную БД, почту и конфиг. Тесты требуют знать порядок инициализации.\n- **Общее мутабельное состояние.** В тестах и между запросами состояние протекает; тесты становятся зависимыми от порядка.\n- **Ложная единственность.** В Node модульный кэш и «единственный экземпляр» существуют только в пределах процесса. В кластере/нескольких подах их уже много; «единственный» счётчик или блокировка в памяти не работает.\n- **Жизненный цикл.** Request-scoped данные (пользователь, транзакция), положенные в singleton, утекают между запросами.\n\n### Что использовать вместо\n- **Composition root + DI**: создать один экземпляр при старте и передать через конструктор; в DI-контейнере явно указать lifetime `singleton`/`scoped`/`transient`.\n- **Модульная константа** для действительно глобального и stateless: пул соединений, логгер, метрики. Это прагматичный «синглтон» без `getInstance()`.\n- **Контекст запроса** для per-request состояния: объект `ctx` или `AsyncLocalStorage`.\n- **Распределённая единственность** — через внешний координатор: уникальный индекс в БД, advisory lock в PostgreSQL, Redis-lock/leader election, а не статическое поле.\n\n### Когда допустим\nНеизменяемая конфигурация, логгер, реестр метрик, пул соединений на процесс. Trade-off: глобальный доступ удобен, но цена — неявные связи и проблемы тестируемости; DI-«синглтон» сохраняет один экземпляр, но делает зависимость явной.",
+    "pitfalls": [
+      "Отвечать только «это антипаттерн» без объяснения причин.",
+      "Путать единственность в процессе с единственностью в распределённой системе.",
+      "Не предложить замену: composition root, DI-lifetime, уникальность в БД."
+    ],
+    "followUps": [
+      {
+        "q": "Чем singleton в DI-контейнере отличается от GoF Singleton?",
+        "a": "В DI-контейнере контейнер управляет жизненным циклом и передаёт экземпляр явно; GoF Singleton прячет создание за статическим методом и делает зависимость неявной. Q: Как тестировать код, который использует Singleton? A: Лучше сделать зависимость явной и подставить fake; иначе придётся сбрасывать глобальное состояние между тестами, а параллельные тесты будут конфликтовать."
+      }
+    ],
+    "tags": [
+      "gof",
+      "singleton",
+      "anti-pattern"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Singleton",
+        "url": "https://refactoring.guru/design-patterns/singleton"
+      },
+      {
+        "title": "Martin Fowler: Inversion of Control Containers and the Dependency Injection pattern",
+        "url": "https://martinfowler.com/articles/injection.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-adapter-facade",
+    "track": "architecture",
+    "topic": "Adapter и Facade",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Adapter и Facade: оба прячут чужой интерфейс — в чём разница и как их не перепутать?\"",
+    "shortAnswer": "\"Adapter приводит существующий интерфейс к ожидаемому клиентом, обычно адаптируя один класс ради совместимости. Facade даёт простой вход к сложной подсистеме из нескольких классов ради удобства; намерения разные — «чтобы работало с моим кодом» против «чтобы не знать внутренностей».\"",
+    "answer": "### Adapter — совместимость\nАдаптер нужен, когда есть готовый класс с неудобным интерфейсом (вендор, легаси, сторонняя библиотека), а наш код ожидает свой порт.\n```ts\ninterface PaymentGateway {\n  charge(amountCents: number, token: string): Promise<{ id: string }>;\n}\n\n// Сторонний SDK со своим API\nclass StripeSdk {\n  async createPaymentIntent(p: { amount: number; currency: string }) {\n    return { id: \"pi_123\", amount: p.amount };\n  }\n}\n\nclass StripeAdapter implements PaymentGateway {\n  constructor(private readonly sdk: StripeSdk) {}\n  async charge(amountCents: number, token: string) {\n    const intent = await this.sdk.createPaymentIntent({ amount: amountCents, currency: \"usd\" });\n    return { id: intent.id };\n  }\n}\n```\nАдаптер переводит данные и вызовы в обе стороны. Часто он же становится anti-corruption layer: домен не видит типов Stripe.\n\n### Facade — упрощение\nФасад объединяет несколько подсистем за одним вызовом:\n```ts\nclass CheckoutFacade {\n  constructor(\n    private inventory: Inventory,\n    private payments: PaymentGateway,\n    private shipping: Shipping,\n    private notifier: Notifier,\n  ) {}\n  async placeOrder(cmd: PlaceOrderCommand) {\n    await this.inventory.reserve(cmd.items);\n    const payment = await this.payments.charge(cmd.totalCents, cmd.token);\n    const shipment = await this.shipping.create(cmd.address);\n    await this.notifier.orderPlaced(cmd.email, shipment.id);\n    return { paymentId: payment.id, shipmentId: shipment.id };\n  }\n}\n```\nФасад не меняет интерфейсы подсистем и не прячет их навсегда — при необходимости подсистемы доступны напрямую.\n\n### Разница и риски\nAdapter — про несовместимые интерфейсы, один адаптируемый объект; Facade — про сложность, много объектов и сценарий. Оба добавляют слой. Фасад легко превращается в god object, если складывать туда бизнес-логику; адаптер для своего же кода с одним вызовом — лишняя церемония. Facade обычно тоньше: оркестрация и перевод, без собственных правил.",
+    "pitfalls": [
+      "Считать Adapter и Facade взаимозаменяемыми.",
+      "Превратить Facade в свалку бизнес-логики.",
+      "Не показать, как адаптер изолирует внешнюю библиотеку."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Facade отличается от Mediator?",
+        "a": "Facade — однонаправленный упрощённый вход к подсистеме, подсистемы о нём не знают; Mediator — двусторонний посредник, через который компоненты общаются и о котором они знают. Q: Как Adapter связан с Anti-Corruption Layer? A: ACL — это набор адаптеров и трансляторов на границе контекстов; Adapter — базовая механика, ACL добавляет защиту модели и языка."
+      }
+    ],
+    "tags": [
+      "gof",
+      "adapter",
+      "facade",
+      "structural"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Adapter",
+        "url": "https://refactoring.guru/design-patterns/adapter"
+      },
+      {
+        "title": "Refactoring Guru: Facade",
+        "url": "https://refactoring.guru/design-patterns/facade"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-decorator-proxy",
+    "track": "architecture",
+    "topic": "\"Decorator и Proxy (разбор кода)\"",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "\"Что выведет код и чем здесь Decorator отличается от Proxy?\"",
+    "shortAnswer": "\"Код выведет `retry:deploy, slack:deploy, email:deploy`: декораторы вызывают внутренний объект после своей логики, поэтому порядок идёт снаружи внутрь. Это Decorator — он добавляет поведение, сохраняя интерфейс; Proxy тоже реализует тот же интерфейс, но управляет доступом к субъекту.\"",
+    "answer": "### Что происходит\nОбёртки вложены как матрёшка: `RetryDecorator` → `SlackDecorator` → `EmailNotifier`. Каждый декоратор сначала пишет в лог, затем делегирует `inner.send(msg)`. Поэтому запись идёт от внешнего слоя к внутреннему: `retry:deploy, slack:deploy, email:deploy`.\n\n### Decorator\nДекоратор реализует тот же интерфейс, что и оборачиваемый объект, принимает его в конструктор и добавляет поведение до или после делегирования. Слои можно комбинировать и добавлять без правки базового класса (OCP). В TypeScript это часто функции:\n```ts\ntype Handler = (msg: string) => Promise<void>;\nconst withRetry = (next: Handler, attempts = 3): Handler => async (msg) => {\n  for (let i = 0; ; i++) {\n    try { return await next(msg); }\n    catch (e) { if (i + 1 >= attempts) throw e; }\n  }\n};\nconst withLogging = (next: Handler, log: string[]): Handler => async (msg) => {\n  log.push(`send:${msg}`);\n  await next(msg);\n};\n```\nПорядок обёрток — часть поведения: лог до `next` и после `next` дают разный результат.\n\n### Proxy\nProxy тоже реализует тот же интерфейс, но его цель — **контроль доступа** к субъекту: ленивая инициализация (virtual proxy), проверка прав (protection), кэширование, удалённый вызов, логирование. Прокси обычно сам создаёт или держит реальный субъект и решает, пускать ли к нему вызов, а не просто наслаивает поведение. Клиент часто не строит цепочку из прокси. Не путайте с встроенным `Proxy` в JavaScript — это метаобъект для перехвата операций над объектом, другое понятие.\n\n### Риски\nDecorator: глубокий стек хуже отлаживается, порядок слоёв неочевиден, retry поверх неидемпотентного вызова создаёт дубли. Proxy-кэш требует ключей и инвалидации. Trade-off: гибкость комбинирования против сложности отладки и неявного порядка.",
+    "pitfalls": [
+      "Не заметить порядок обёрток: вызов идёт снаружи внутрь.",
+      "Считать Proxy и Decorator одним и тем же, потому что интерфейс общий.",
+      "Спутать GoF Proxy с глобальным объектом Proxy в JavaScript."
+    ],
+    "followUps": [
+      {
+        "q": "Когда Decorator лучше наследования?",
+        "a": "Когда нужно комбинировать необязательные поведения в разном порядке и менять их в рантайме; наследование дало бы класс на каждую комбинацию. Q: Какие виды Proxy бывают? A: Virtual (ленивая загрузка), protection (права доступа), caching, remote (сетевой представитель), logging/smart reference."
+      }
+    ],
+    "tags": [
+      "gof",
+      "decorator",
+      "proxy",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Decorator",
+        "url": "https://refactoring.guru/design-patterns/decorator"
+      },
+      {
+        "title": "Refactoring Guru: Proxy",
+        "url": "https://refactoring.guru/design-patterns/proxy"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "options": [
+      "email:deploy, slack:deploy, retry:deploy",
+      "slack:deploy, retry:deploy, email:deploy",
+      "retry:deploy, email:deploy, slack:deploy",
+      "retry:deploy, slack:deploy, email:deploy"
+    ],
+    "correctOption": 3,
+    "code": "interface Notifier { send(msg: string): void }\n\nclass EmailNotifier implements Notifier {\n  constructor(private log: string[]) {}\n  send(msg: string) { this.log.push(`email:${msg}`); }\n}\n\nclass SlackDecorator implements Notifier {\n  constructor(private inner: Notifier, private log: string[]) {}\n  send(msg: string) {\n    this.log.push(`slack:${msg}`);\n    this.inner.send(msg);\n  }\n}\n\nclass RetryDecorator implements Notifier {\n  constructor(private inner: Notifier, private log: string[]) {}\n  send(msg: string) {\n    this.log.push(`retry:${msg}`);\n    this.inner.send(msg);\n  }\n}\n\nconst log: string[] = [];\nconst n = new RetryDecorator(new SlackDecorator(new EmailNotifier(log), log), log);\nn.send(\"deploy\");\nconsole.log(log.join(\", \"));"
+  },
+  {
+    "id": "arch-composite",
+    "track": "architecture",
+    "topic": "Composite",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Composite: как единообразно работать с листом и группой объектов и где здесь ловушка?\"",
+    "shortAnswer": "\"Composite представляет иерархию «часть–целое»: лист и контейнер реализуют один интерфейс, и клиент обходит дерево, не различая узлы и группы. Ловушка — операции, бессмысленные для листа, и стоимость/глубина обхода.\"",
+    "answer": "### Суть\nComposite позволяет клиенту обрабатывать отдельный объект и группу одинаково. Классика: файлы и папки, меню и подменю, дерево UI-компонентов, составные заказы и наборы скидок.\n```ts\ninterface PriceItem {\n  total(): number;\n}\nclass Product implements PriceItem {\n  constructor(private readonly price: number) {}\n  total() { return this.price; }\n}\nclass Bundle implements PriceItem {\n  constructor(private readonly children: PriceItem[]) {}\n  add(item: PriceItem) { this.children.push(item); }\n  total() { return this.children.reduce((sum, c) => sum + c.total(), 0); }\n}\nconst cart = new Bundle([\n  new Product(500),\n  new Bundle([new Product(200), new Product(300)]),\n]);\ncart.total(); // 1000\n```\nКлиент вызывает `total()` у корня и не знает про структуру. Рекурсия естественно обходит вложенность.\n\n### Ловушка прозрачности\nЧтобы интерфейс был общим, в него добавляют `add/remove`. У листа `Product` эти методы бессмысленны: остаётся либо no-op, либо `throw` — и клиент, ожидающий единый контракт, снова должен проверять тип. В TypeScript честнее иногда отказаться от полной прозрачности:\n```ts\ntype Node = { kind: \"item\"; price: number } | { kind: \"group\"; children: Node[] };\nfunction total(n: Node): number {\n  return n.kind === \"item\" ? n.price : n.children.reduce((s, c) => s + total(c), 0);\n}\n```\nЗдесь операции собраны в функциях, а не размазаны по классам, а union проверяется компилятором. Для сложных структур с разным поведением узлов удобнее GoF-классы.\n\n### Другие риски\n- Мутация дерева и закэшированные агрегаты: после `add` кэш `total` нужно инвалидировать, иначе получите старое значение.\n- Циклы и общие ссылки на дочерние узлы (узел в двух местах) ломают наивный обход.\n- Очень глубокое дерево — риск переполнения стека; обход делайте итеративным.\n### Trade-off\nЕдиный интерфейс упрощает клиентский код, но может смешивать роли листа и контейнера. Если иерархии нет или операции у узлов разные, Composite лишний.",
+    "pitfalls": [
+      "Не объяснить, зачем листу и контейнеру общий интерфейс.",
+      "Не упомянуть проблему лишних операций у листа и альтернативу через union.",
+      "Забыть про инвалидацию кэша агрегатов при мутации."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Composite отличается от Decorator?",
+        "a": "Decorator оборачивает один объект того же типа, чтобы добавить поведение; Composite хранит набор дочерних объектов и агрегирует результат по дереву. Q: Когда в TypeScript лучше discriminated union вместо общего интерфейса? A: Когда набор типов узлов стабилен, а операции разные; union с `switch` и проверкой `never` даёт типобезопасность без фиктивных методов."
+      }
+    ],
+    "tags": [
+      "gof",
+      "composite",
+      "structural"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Composite",
+        "url": "https://refactoring.guru/design-patterns/composite"
+      },
+      {
+        "title": "TypeScript Handbook: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-bridge-strategy",
+    "track": "architecture",
+    "topic": "Bridge и Strategy",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Bridge и Strategy часто выглядят одинаково: абстракция держит ссылку на интерфейс. Чем они различаются и когда какой выбирать?\"",
+    "shortAnswer": "\"Strategy — взаимозаменяемый алгоритм в одном измерении вариации, который выбирают в рантайме и подменяют. Bridge заранее разделяет две независимые иерархии — абстракцию и реализацию, — чтобы их можно было развивать и комбинировать без взрыва числа классов.\"",
+    "answer": "### Strategy — выбор алгоритма\n```ts\ninterface ShippingCost { calc(weightKg: number): number }\nclass PickupCost implements ShippingCost { calc() { return 0; } }\nclass CourierCost implements ShippingCost {\n  calc(weightKg: number) { return 300 + weightKg * 20; }\n}\nclass Checkout {\n  constructor(private readonly shipping: ShippingCost) {}\n  total(weightKg: number, goods: number) { return goods + this.shipping.calc(weightKg); }\n}\n```\nКлиент выбирает одну стратегию из нескольких взаимозаменяемых и может подменить её в рантайме. Ось вариации одна: способ расчёта доставки. Strategy легко заменить функцией-политикой или конфигом.\n\n### Bridge — разделение двух осей\n```ts\n// Ось 1 — канал доставки; ось 2 — тип уведомления\ninterface Sender { send(to: string, text: string): Promise<void> }\nabstract class Notification {\n  constructor(protected readonly sender: Sender) {}\n  abstract notify(to: string, data: unknown): Promise<void>;\n}\nclass UrgentNotification extends Notification {\n  notify(to: string, data: unknown) { return this.sender.send(to, `СРОЧНО: ${String(data)}`); }\n}\nclass DigestNotification extends Notification {\n  notify(to: string, data: unknown) { return this.sender.send(to, `Дайджест: ${String(data)}`); }\n}\n```\nТеперь `EmailSender`, `SmsSender`, `PushSender` комбинируются с `UrgentNotification` и `DigestNotification` без классов вида `UrgentEmailNotification`. Bridge вводится осознанно, когда обе стороны действительно имеют свои вариации.\n\n### Как различить\n- Strategy: «какой алгоритм применить», один интерфейс, клиент передаёт конкретную стратегию; абстракция-владелец обычно одна.\n- Bridge: «развести абстракцию и платформу/реализацию», у обеих сторон могут быть подтипы, абстракция делегирует реализации низкоуровневые операции. Strategy — частный случай Bridge с одной фиксированной абстракцией.\n### Trade-offs\nОба паттерна заменяют наследование композицией и добавляют интерфейс. Bridge оправдан, когда комбинации порождают M×N классов и обе оси будут расти; если ось одна или вариаций две, хватит Strategy или простой функции. Не называйте паттерн ради паттерна: важнее, какие оси изменений вы разводите.",
+    "pitfalls": [
+      "Сказать «они одинаковые» и остановиться на UML.",
+      "Не привести пример двух осей вариации для Bridge.",
+      "Не сказать про риск преждевременного усложнения."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Bridge отличается от Adapter?",
+        "a": "Adapter делает несовместимый существующий интерфейс совместимым задним числом; Bridge разделяет абстракцию и реализацию заранее, проектируя две иерархии. Q: Как Bridge связан с принципом Open/Closed? A: Новый канал или новый тип уведомления добавляется отдельным классом, и комбинации не требуют правки существующих классов."
+      }
+    ],
+    "tags": [
+      "gof",
+      "bridge",
+      "strategy",
+      "structural",
+      "behavioral"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Bridge",
+        "url": "https://refactoring.guru/design-patterns/bridge"
+      },
+      {
+        "title": "Refactoring Guru: Strategy",
+        "url": "https://refactoring.guru/design-patterns/strategy"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-state-machine",
+    "track": "architecture",
+    "topic": "\"State и конечный автомат\"",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"GoF State и прикладной конечный автомат: зачем превращать статус заказа в автомат и чем это лучше россыпи if/switch?\"",
+    "shortAnswer": "\"State инкапсулирует поведение, зависящее от состояния, в отдельные объекты-состояния, а конечный автомат явно описывает состояния, события и допустимые переходы. Для заказов, платежей и согласований это убирает невалидные переходы и делает правила видимыми; на двух состояниях автомат — лишняя церемония.\"",
+    "answer": "### Проблема\nКогда статус — просто строка, а правила размазаны по `if`/`switch` в сервисах, легко получить «оплату отменённого заказа» или «отгрузку неоплаченного». Новая команда добавляет ветку в пяти местах, и никто не может перечислить допустимые переходы.\n### Прикладной автомат на TypeScript\n```ts\ntype State = \"created\" | \"paid\" | \"shipped\" | \"cancelled\";\ntype Event = \"pay\" | \"ship\" | \"cancel\";\nconst transitions: Record<State, Partial<Record<Event, State>>> = {\n  created: { pay: \"paid\", cancel: \"cancelled\" },\n  paid: { ship: \"shipped\", cancel: \"cancelled\" },\n  shipped: {},\n  cancelled: {},\n};\nfunction next(state: State, event: Event): State {\n  const to = transitions[state][event];\n  if (!to) throw new Error(`Transition ${event} is not allowed from ${state}`);\n  return to;\n}\n```\nТаблица переходов — это документация и исполняемое правило в одном месте. В БД переход фиксируйте атомарно, проверяя текущее состояние:\n```sql\nUPDATE orders SET status = 'shipped'\nWHERE id = $1 AND status = 'paid'; -- 0 строк = переход уже невозможен\n```\nПобочные эффекты (письма, события) выполняйте после успешного перехода, лучше через outbox.\n\n### GoF State vs таблица\nКлассы-состояния (`CreatedState`, `PaidState` с методами `pay/ship/cancel`) оправданы, когда у каждого состояния богатое своё поведение и нужен полиморфизм. Для обычного workflow таблица или discriminated union проще, сериализуется в БД и легче тестируется. XState удобен для сложных сценариев с guard-условиями, вложенными состояниями и параллельными регионами, но тащить тяжёлую библиотеку ради двух статусов не стоит.\n### Trade-off\nАвтомат делает невалидные переходы явными и запрещает их по умолчанию, но добавляет код и требует дисциплины: guard-условия, миграция сохранённых значений, обработка конкурентных обновлений. Не моделируйте автоматом любое UI-состояние — только реальный жизненный цикл с правилами.",
+    "pitfalls": [
+      "Хранить статус строкой и проверять переходы вразнобой по коду.",
+      "Обновлять статус без условия на текущее состояние — гонки и повторные переходы.",
+      "Тащить тяжёлую библиотеку ради двух-трёх статусов."
+    ],
+    "followUps": [
+      {
+        "q": "Как обеспечить атомарность перехода при конкурентных запросах?",
+        "a": "Условным UPDATE по текущему статусу (проверка числа затронутых строк), оптимистичной версией или блокировкой строки; при 0 обновлённых строк переход отклоняется. Q: Где выполнять побочные эффекты после смены состояния? A: После успешного коммита перехода: через transactional outbox или постановку задачи; внутри транзакции не шлите письма и не вызывайте внешние API."
+      }
+    ],
+    "tags": [
+      "gof",
+      "state",
+      "state-machine",
+      "workflow"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: State",
+        "url": "https://refactoring.guru/design-patterns/state"
+      },
+      {
+        "title": "Stately: XState Documentation",
+        "url": "https://stately.ai/docs"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-observer",
+    "track": "architecture",
+    "topic": "Observer",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "\"Observer: как реализовать уведомления без утечек и неожиданных порядков вызова и почему в бэкенде чаще берут очередь или брокер, а не in-process подписчиков?\"",
+    "shortAnswer": "\"Observer даёт издателю слабую связь с подписчиками: они подписываются на события и получают уведомления при изменении состояния. В одном процессе это набор слушателей с функцией отписки; в распределённой системе те же свойства достигаются брокером, но добавляются доставка, порядок и идемпотентность.\"",
+    "answer": "### Суть\nИздатель не знает, кто на него подписан; подписчики реагируют на событие. Классика: доменные события, UI-события, `EventEmitter` в Node.js.\n```ts\ntype Listener<T> = (event: T) => void | Promise<void>;\n\nclass OrderEvents {\n  private listeners = new Set<Listener<{ orderId: string }>>();\n  subscribe(fn: Listener<{ orderId: string }>) {\n    this.listeners.add(fn);\n    return () => { this.listeners.delete(fn); }; // отписка\n  }\n  async emit(event: { orderId: string }) {\n    for (const fn of [...this.listeners]) {\n      try { await fn(event); }\n      catch (err) { console.error(\"listener failed\", err); }\n    }\n  }\n}\n```\nКопия `[...this.listeners]` защищает обход от изменения набора во время вызова, а возвращаемая функция отписки — обязательная часть контракта.\n\n### Частые проблемы\n- **Утечки.** Долгоживущий издатель держит ссылки на подписчиков; забыли отписаться — объекты не собираются GC. В React аналог — cleanup в `useEffect`.\n- **Синхронный вызов тормозит издателя** и связывает его с ошибками подписчиков. Нужна политика: изолировать ошибки, выполнять асинхронно, ставить в очередь.\n- **Порядок и реентрантность.** Подписчики вызываются в порядке регистрации, но при асинхронной доставке порядок не гарантирован; повторный `emit` внутри обработчика может зациклиться.\n- **Надёжность.** `EventEmitter` живёт в памяти процесса: при падении события теряются, при нескольких инстансах каждый имеет своих подписчиков.\n\n### В бэкенде\nВнутри процесса Observer удобен для доменных событий в рамках одной транзакции/операции. Между сервисами или для гарантированной доставки нужен брокер (Kafka, RabbitMQ, SQS): он даёт хранение и повтор, но требует outbox, идемпотентных консьюмеров и обработки порядка по ключу. Trade-off: слабая связь и расширяемость против неочевидного потока управления и сложной отладки; злоупотребление событиями превращает код в «event soup».",
+    "pitfalls": [
+      "Не сказать про отписку и утечки памяти.",
+      "Считать EventEmitter надёжной очередью сообщений.",
+      "Не обсудить ошибки подписчиков, порядок и реентрантность."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Observer отличается от Pub/Sub?",
+        "a": "Классический Observer обычно знает издателя и подписывается напрямую; Pub/Sub вводит брокер/канал, и издатели с подписчиками не знают друг о друге, что позволяет разнести их по процессам. Q: Как тестировать код с событиями? A: Подписываться на события в тесте и проверять факт и полезную нагрузку, либо подменять издателя шпионом; асинхронные события ждать через управляемый промис/очередь, а не фиксированный sleep."
+      }
+    ],
+    "tags": [
+      "gof",
+      "observer",
+      "events"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Observer",
+        "url": "https://refactoring.guru/design-patterns/observer"
+      },
+      {
+        "title": "Node.js Documentation: Events",
+        "url": "https://nodejs.org/api/events.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-command",
+    "track": "architecture",
+    "topic": "Command",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Command: зачем операцию превращать в объект и как это связано с CQRS и очередями задач?\"",
+    "shortAnswer": "\"Command инкапсулирует запрос как объект: параметры, получателя и выполнение, что позволяет ставить операции в очередь, логировать, повторять и отменять. В прикладном коде это обычно команда-объект с методом execute или сериализуемый DTO для обработчика, а не класс с undo.\"",
+    "answer": "### Суть\nCommand превращает действие в значение: его можно передать, сохранить, поставить в очередь, обернуть в транзакцию и повторить. Издатель (кнопка, HTTP-контроллер, планировщик) не знает, кто и как выполнит операцию.\n```ts\ninterface Command<R = void> {\n  execute(): Promise<R>;\n}\n\nclass PayOrder implements Command<void> {\n  constructor(\n    private readonly orders: OrderRepository,\n    private readonly payments: PaymentGateway,\n    private readonly orderId: string,\n    private readonly idempotencyKey: string,\n  ) {}\n  async execute() {\n    const order = await this.orders.get(this.orderId);\n    if (!order) throw new Error(\"Order not found\");\n    await this.payments.charge(order.totalCents, this.idempotencyKey);\n    order.markPaid();\n    await this.orders.save(order);\n  }\n}\n```\nInvoker может выполнить команду сразу, поставить в очередь (BullMQ, SQS), записать в аудит или повторно выполнить при сбое — не меняя саму команду. Декораторы добавляют логирование, ретраи, транзакцию.\n\n### Command и CQRS\nВ CQRS «команда» — это чаще сериализуемый DTO намерения (`{ type: \"PayOrder\", orderId, idempotencyKey }`), а не объект с зависимостями; обработчик (`PayOrderHandler`) находит команду по типу. Такие команды можно отправить через брокер и выполнить в другом процессе. Важно не путать команду с событием: команда — просьба что-то сделать (может быть отклонена), событие — свершившийся факт.\n\n### Undo и очереди\nВ GoF Command умеет `undo()` через хранение обратного действия — это нужно в редакторах (история правок). В бэкенде отмена — это скорее новая компенсирующая команда, а не «откат» уже отправленного письма. При доставке через очередь команда может выполниться повторно, поэтому ей нужен идемпотентный ключ.\n\n### Trade-off\nЕдиный интерфейс команд даёт middleware, аудит и очередь «бесплатно», но добавляет класс на каждую операцию и может привести к анемичным обработчикам-обёрткам. Если нет очередей, отмены или единой обвязки, обычная функция/use case проще. Не смешивайте Command из GoF, CQRS-команду и команду как задачу воркера — уточняйте контекст.",
+    "pitfalls": [
+      "Не отличать Command от события или простого DTO.",
+      "Не сказать про идемпотентность при повторной доставке.",
+      "Уйти в GoF undo, когда вопрос про серверные интеграции."
+    ],
+    "followUps": [
+      {
+        "q": "Чем команда отличается от события?",
+        "a": "Команда выражает намерение и адресована обработчику, её можно отклонить; событие — уже случившийся факт, который публикуется для всех заинтересованных. Q: Как реализовать отмену операции в бэкенде? A: Как отдельную компенсирующую команду (refund, cancel reservation), идемпотентную и с явным состоянием; а не как магический rollback."
+      }
+    ],
+    "tags": [
+      "gof",
+      "command",
+      "cqrs"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Command",
+        "url": "https://refactoring.guru/design-patterns/command"
+      },
+      {
+        "title": "Microservices.io: CQRS",
+        "url": "https://microservices.io/patterns/data/cqrs.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-chain-middleware",
+    "track": "architecture",
+    "topic": "\"Chain of Responsibility и Middleware\"",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Chain of Responsibility и middleware: как устроена обработка запроса цепочкой и как не превратить её в непредсказуемый конвейер?\"",
+    "shortAnswer": "\"Обработчик получает запрос и либо обрабатывает его, либо передаёт следующему по цепочке; в middleware это функция (ctx, next) вокруг запроса. Это убирает жёсткую связь отправителя с получателем, но порядок, короткие замыкания и ошибки становятся частью контракта.\"",
+    "answer": "### Суть\nChain of Responsibility развязывает отправителя и получателей: запрос идёт по цепочке, пока кто-то не обработает его или пока не кончится цепочка. В вебе это middleware: авторизация, логирование, трассировка, rate limiting, парсинг тела.\n```ts\ntype Ctx = { user?: { id: string }; body?: unknown };\ntype Middleware = (ctx: Ctx, next: () => Promise<void>) => Promise<void>;\n\nconst auth: Middleware = async (ctx, next) => {\n  if (!ctx.user) throw new Error(\"Unauthorized\");\n  await next(); // передаём дальше\n};\n\nconst timing: Middleware = async (ctx, next) => {\n  const started = performance.now();\n  try { await next(); }\n  finally { console.log(\"ms\", Math.round(performance.now() - started)); }\n};\n\nfunction compose(mws: Middleware[]) {\n  return (ctx: Ctx) =>\n    mws.reduceRight((next, mw) => () => mw(ctx, next), async () => {})();\n}\n```\n`timing` оборачивает всё, что глубже: до `next` — пре-логика, после — пост-логика. Порядок в массиве определяет поведение: auth до rate limit или наоборот — разные системы.\n\n### Грабли\n- **Забыли `await next()`** — следующие обработчики не выполнятся, а ошибка может потеряться; вызвали `next()` дважды — обработчик выполнится дважды.\n- **Ошибки.** Нужна политика: пробрасывать наверх, обрабатывать централизованно или превращать в ответ. `try/finally` вокруг `next` нужен для корректного замера и освобождения ресурсов.\n- **Короткое замыкание.** Обработчик может не вызвать `next` (например, 401 или кэш-ответ) — это штатно, но должно быть осознанным.\n- **Скрытый порядок.** Поведение зависит от порядка регистрации, который легко перепутать при рефакторинге; в больших приложениях цепочка из 15 middleware нечитаема.\n- **God middleware.** Если слой делает авторизацию, бизнес-логику и формирование отчёта — это уже не middleware, а сервис.\n### Классический GoF и распределённый вариант\nВ GoF обработчики — объекты со ссылкой `next` и методом `handle`; middleware — та же идея в функциональном виде. В распределённых системах цепочка продолжается в брокере (consumer → handler → DLQ), но там уже нет синхронного `next` и нужны идемпотентность и ретраи. Trade-off: переиспользование сквозных функций и гибкость против неявного потока управления; держите цепочку короткой и тестируйте порядок.",
+    "pitfalls": [
+      "Забыть await next() или вызвать next дважды.",
+      "Не обсудить порядок middleware и обработку ошибок.",
+      "Свалить бизнес-логику в middleware и получить непрозрачный конвейер."
+    ],
+    "followUps": [
+      {
+        "q": "Чем middleware отличается от декоратора?",
+        "a": "Декоратор оборачивает один объект и добавляет поведение, сохраняя интерфейс; middleware — элемент конвейера обработки запроса, который решает, передавать ли управление дальше, и может замкнуть цепочку. Q: Как тестировать middleware? A: Вызвать его с фейковым ctx и шпионом next, проверить вызов/невызов next, изменения ctx и проброс ошибки; порядок проверять интеграционным тестом на compose."
+      }
+    ],
+    "tags": [
+      "gof",
+      "chain-of-responsibility",
+      "middleware"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Chain of Responsibility",
+        "url": "https://refactoring.guru/design-patterns/chain-of-responsibility"
+      },
+      {
+        "title": "Node.js Documentation: Events",
+        "url": "https://nodejs.org/api/events.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-template-method",
+    "track": "architecture",
+    "topic": "Template Method",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Template Method: что фиксирует базовый класс, что оставляет подклассам, и почему в современном TypeScript его часто заменяют функциями высшего порядка?\"",
+    "shortAnswer": "\"Template Method задаёт скелет алгоритма в базовом методе, а отдельные шаги делегирует переопределяемым методам подклассов. Он удерживает инвариант порядка шагов, но наследование жёстко связывает подклассы с базой, поэтому часто уместнее передать шаги функциями или стратегиями.\"",
+    "answer": "### Суть\nБазовый класс описывает неизменный порядок шагов, а подклассы заполняют вариативные шаги. Это «голливудский принцип»: «не звоните нам, мы позвоним вам» — фреймворк вызывает ваш код в нужный момент.\n```ts\ntype Row = Record<string, string>;\n\nabstract class CsvImporter {\n  async run(source: string): Promise<void> {\n    const rows = this.parse(source);                    // шаг\n    const valid = rows.filter((r) => this.isValid(r));  // шаг\n    await this.save(valid);                             // можно переопределить\n  }\n  protected abstract parse(source: string): Row[];\n  protected abstract isValid(row: Row): boolean;\n  protected async save(rows: Row[]) {\n    console.log(\"saved\", rows.length);\n  }\n}\n\nclass UserImporter extends CsvImporter {\n  protected parse(source: string) { /* ... */ return []; }\n  protected isValid(row: Row) { return Boolean(row.email); }\n}\n```\nБазовый класс держит инвариант: парсинг всегда идёт до валидации, валидация — до сохранения. Подкласс не может случайно поменять порядок.\n\n### Где уместно\nФреймворки и библиотеки с жизненным циклом (hooks вызываются базой), импортёры/экспортёры с общим скелетом, тестовые базовые классы. Хороший вариант — тонкие хуки с дефолтными no-op и небольшим числом `abstract`-методов.\n\n### Проблемы наследования\n- **Fragile base class**: изменение порядка шагов или сигнатуры protected-метода ломает всех наследников.\n- **Одна ось вариации**: комбинировать два независимых поведения через наследование не выйдет.\n- Подклассы зависят от деталей реализации базы, тестировать их изолированно сложнее.\n### Альтернатива в TypeScript\n```ts\nasync function importCsv(source: string, steps: {\n  parse: (s: string) => Row[];\n  validate: (r: Row) => boolean;\n  save: (rows: Row[]) => Promise<void>;\n}) {\n  const rows = steps.parse(source);\n  await steps.save(rows.filter(steps.validate));\n}\n\nawait importCsv(text, {\n  parse: parseUsers,\n  validate: (r) => Boolean(r.email),\n  save: (rows) => repo.insertMany(rows),\n});\n```\nКомпозиция функций позволяет собрать шаги в рантайме и подменить любой из них. Trade-off: функции гибче и проще тестируются, наследование — компактнее в записи и естественно для фреймворков. Template Method vs Strategy: наследники фиксируются на этапе компиляции, стратегия подставляется в рантайме; их можно комбинировать.",
+    "pitfalls": [
+      "Не показать разницу между фиксированным скелетом и вариативными шагами.",
+      "Не сказать о хрупкости наследования.",
+      "Не предложить альтернативу через композицию или функции."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Template Method отличается от Strategy?",
+        "a": "Template Method использует наследование: шаги переопределяются в подклассах; Strategy использует композицию: алгоритм передаётся объектом и может меняться в рантайме. Q: Что такое Hollywood principle? A: «Не вызывайте нас — мы вызовем вас»: высокоуровневый код (фреймворк/база) управляет потоком и вызывает пользовательские хуки, а не наоборот."
+      }
+    ],
+    "tags": [
+      "gof",
+      "template-method",
+      "behavioral"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Template Method",
+        "url": "https://refactoring.guru/design-patterns/template-method"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-iterator",
+    "track": "architecture",
+    "topic": "Iterator",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Iterator: зачем скрывать способ обхода коллекции и как это устроено в TypeScript и JavaScript?\"",
+    "shortAnswer": "\"Iterator даёт последовательный доступ к элементам коллекции, не раскрывая её внутреннее представление, и позволяет нескольким обходам идти независимо. В JavaScript это протокол Iterable/Iterator — [Symbol.iterator] и next(), на котором работают for...of, spread, деструктуризация и генераторы.\"",
+    "answer": "### Суть и протокол\nIterator прячет структуру коллекции (массив, дерево, связный список, страницы API) и даёт единый способ перебрать элементы. В JS встроенный протокол:\n```ts\nclass Range {\n  constructor(private start: number, private end: number) {}\n  [Symbol.iterator](): Iterator<number> {\n    let current = this.start;\n    const end = this.end;\n    return {\n      next: () => current < end\n        ? { value: current++, done: false }\n        : { value: undefined, done: true },\n    };\n  }\n}\nfor (const n of new Range(1, 4)) console.log(n); // 1, 2, 3\n```\n`[Symbol.iterator]` возвращает *новый* итератор при каждом вызове, поэтому вложенные и параллельные обходы не мешают друг другу. `next()` возвращает `{ value, done }`; `return()` (опционально) вызывается при досрочном `break`, чтобы освободить ресурсы.\n\n### Генераторы и асинхронная ленивость\n```ts\nasync function* fetchAll<T>(\n  fetchPage: (cursor?: string) => Promise<{ items: T[]; next?: string }>,\n) {\n  let cursor: string | undefined;\n  do {\n    const page = await fetchPage(cursor);\n    yield* page.items;\n    cursor = page.next;\n  } while (cursor);\n}\nfor await (const user of fetchAll(fetchUsersPage)) { /* ... */ }\n```\nГенератор реализует итератор автоматически, а `for await...of` работает с async iterable — удобно для пагинации и потоковой обработки, когда нельзя загрузить всё в память. Для Node-стримов это ещё и backpressure.\n\n### Подводные камни\n- **Инвалидация при мутации.** Если коллекция изменилась во время обхода, результат не гарантирован; для массивов лучше не мутировать во время итерации.\n- **Сам итератор — iterable.** `[Symbol.iterator]() { return this; }` означает, что повторно обойти уже израсходованный итератор нельзя.\n- **Не всё стоит оборачивать.** Для массива из 10 элементов класс-итератор — оверинжиниринг; используйте `map/filter` или генератор.\n- **Бесконечные итераторы** требуют `take`/`break`, иначе цикл не завершится.\nTrade-off: ленивость и единый интерфейс обхода против скрытого состояния и сложности отладки; внешний итератор даёт ручной `next()` и несколько обходов, внутренний (`forEach`) — короче, но менее гибок.",
+    "pitfalls": [
+      "Не знать протокол [Symbol.iterator] и генераторы.",
+      "Не отличать внутренний итератор (forEach) от внешнего (next()).",
+      "Не сказать про ленивость, async-итераторы и инвалидацию при мутации."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое async iterator и for await...of?",
+        "a": "Async iterator возвращает промис с { value, done } из next(); for await...of последовательно ждёт каждый элемент и работает с async iterable — например, с пагинацией по сети или стримами. Q: Чем внутренний итератор отличается от внешнего? A: Внутренний сам управляет обходом и вызывает переданную функцию для каждого элемента (forEach); внешний отдаёт управление клиенту через next(), позволяя шагать вручную и прерывать обход."
+      }
+    ],
+    "tags": [
+      "gof",
+      "iterator",
+      "javascript"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Iterator",
+        "url": "https://refactoring.guru/design-patterns/iterator"
+      },
+      {
+        "title": "MDN: Iteration protocols",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Iteration_protocols"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-visitor",
+    "track": "architecture",
+    "topic": "Visitor",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Visitor: какую проблему он решает, почему его считают спорным и когда в TypeScript лучше обойтись discriminated union и switch?\"",
+    "shortAnswer": "\"Visitor позволяет добавлять новые операции к фиксированной иерархии типов, не меняя сами типы: элемент принимает посетителя и вызывает его метод для своего типа. Он полезен при стабильных типах и многих операциях, но платит двойной диспетчеризацией и хрупкостью при добавлении новых типов.\"",
+    "answer": "### Суть и двойная диспетчеризация\nVisitor выносит операции над объектами в отдельный класс-посетитель. Элемент реализует `accept(visitor)`, который вызывает `visitor.visitX(this)` — выбор операции зависит и от типа элемента, и от типа посетителя.\n```ts\ntype Expr =\n  | { kind: \"num\"; value: number }\n  | { kind: \"add\"; left: Expr; right: Expr };\n\ninterface ExprVisitor<R> {\n  num(value: number): R;\n  add(left: R, right: R): R;\n}\nfunction evaluate(e: Expr): number {\n  return fold(e, {\n    num: (value) => value,\n    add: (left, right) => left + right,\n  });\n}\nfunction fold<R>(e: Expr, v: ExprVisitor<R>): R {\n  switch (e.kind) {\n    case \"num\": return v.num(e.value);\n    case \"add\": return v.add(fold(e.left, v), fold(e.right, v));\n    default: { const _: never = e; return _; }\n  }\n}\n```\nВ классическом GoF `accept` живёт в каждом классе, а `Evaluator`/`Printer` реализуют `Visitor`. Добавили операцию — добавили посетителя, типы не трогали.\n\n### В чём спорность\n- **Добавление нового типа** требует изменить всех посетителей (новый `visitNewType`) — Visitor «открыт для операций, но закрыт для типов». Это выражение expression problem: чтобы добавить тип — нужна правка везде; без Visitor, наоборот, новая операция правит все `switch`.\n- **Инкапсуляция ломается**: чтобы посетитель работал с состоянием элемента, приходится открывать геттеры/внутренности или давать широкий API.\n- Классический Visitor с `accept` — многословен: интерфейс посетителя, методы `visitX` в каждом классе.\n### TypeScript-альтернативы\nDiscriminated union + `switch` с проверкой `never` (как выше) или простые отдельные функции над union дают ту же расширяемость по операциям без двойной диспетчеризации и лучше сужаются компилятором. Visitor в TS оправдан, когда типы действительно стабильны (AST языка, набор фигур, форматы экспорта документов), операций много и они разнесены по модулям; либо когда элемент должен сам контролировать, какие данные отдаёт посетителю.\n### Trade-off\nVisitor — операционно-ориентированный дизайн для стабильной иерархии; union + функции — типобезопасная альтернатива по умолчанию в TS. Не тащите паттерн ради демонстрации ООП; выбирайте по тому, что чаще меняется: типы или операции.",
+    "pitfalls": [
+      "Не объяснить двойную диспетчеризацию.",
+      "Не упомянуть expression problem: что легче добавлять — типы или операции.",
+      "Не сравнить с discriminated union и исчерпывающим switch в TypeScript."
+    ],
+    "followUps": [
+      {
+        "q": "Когда Visitor нарушает OCP?",
+        "a": "Когда добавляется новый тип элемента: придётся менять интерфейс посетителя и все его реализации, то есть править существующий код. Q: Как сделать switch исчерпывающим в TypeScript? A: В `default` присвоить значение в `never` (`const _: never = e`) — компилятор ошибкой укажет, если какой-то вариант union не обработан."
+      }
+    ],
+    "tags": [
+      "gof",
+      "visitor",
+      "typescript"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Visitor",
+        "url": "https://refactoring.guru/design-patterns/visitor"
+      },
+      {
+        "title": "TypeScript Handbook: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-repository-unit-of-work",
+    "track": "architecture",
+    "topic": "Repository и Unit of Work",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "\"Repository и Unit of Work: где граница между ними и когда Repository превращается в антипаттерн?\"",
+    "shortAnswer": "\"Repository даёт домену коллекцию-подобный доступ к агрегатам и прячет хранилище, Unit of Work отслеживает изменения и фиксирует их одной транзакцией. Repository стоит делать для доменных агрегатов, а не как generic-обёртку над каждой таблицей: иначе теряются возможности БД и появляется много бессмысленных методов.\"",
+    "answer": "### Роли\n**Repository** — коллекция доменных агрегатов (`get`, `save`, иногда выборка по доменным критериям): прячет SQL/ORM и возвращает агрегат, готовый к бизнес-операциям. **Unit of Work** — граница транзакции и отслеживание изменений: открывает её, предоставляет репозитории в рамках одного соединения/identity map и делает commit или rollback.\n```ts\ninterface OrderRepository {\n  get(id: OrderId): Promise<Order | undefined>;\n  save(order: Order): Promise<void>;\n}\n\nclass PayOrder {\n  constructor(private readonly uow: UnitOfWork) {}\n  async execute(orderId: OrderId) {\n    await this.uow.run(async (tx) => {\n      const order = await tx.orders.get(orderId);\n      if (!order) throw new NotFound(\"order\");\n      order.pay();\n      await tx.orders.save(order);              // сохраняем агрегат целиком\n      await tx.outbox.add(order.pullEvents());  // события — в той же транзакции\n    });\n  }\n}\n```\n`tx` — scoped-контекст: репозитории внутри работают через ту же транзакцию. В Node/TypeScript с `pg` или Kysely Unit of Work часто и есть `db.transaction(...)`, а репозитории просто принимают `tx`; городить классы необязательно. ORM может иметь свой Unit of Work/identity map, но полагаться на «магическое» сохранение не стоит.\n\n### Где Repository становится антипаттерном\n- **Generic BaseRepository** с CRUD на каждую таблицу: домен становится анемичным, а сложные выборки — десятками методов `findByStatusAndDate`.\n- **Репозиторий возвращает ORM-сущность или query builder** — домен снова зависит от персистентности.\n- **Репозиторий под каждый экран/отчёт**: сложные чтения лучше делать query service с DTO (сторона чтения CQRS), а не `OrderRepository.findDashboardSummary`.\n- **Ссылки между агрегатами объектами и каскадный `save`**: одна транзакция меняет один агрегат, остальные — по ID и отдельными шагами/событиями.\n- **Транзакция внутри репозитория**: тогда нельзя объединить несколько репозиториев; границей управляет use case/Unit of Work.\n\n### Trade-off\nРепозиторий изолирует домен, упрощает тесты и замену хранилища, но добавляет маппинг и риск потерять возможности БД (set-based операции, батчи). Для простого CRUD-админки репозиторий над каждой таблицей — лишняя церемония. Репозиторий одного bounded context не должен светить таблицы другого.",
+    "pitfalls": [
+      "Делать Generic Repository<T> с методами выборки на все случаи.",
+      "Не знать, кто открывает и закрывает транзакцию и как репозитории в неё попадают.",
+      "Возвращать ORM-сущности или query builder в доменный слой."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Repository отличается от DAO?",
+        "a": "DAO обычно ближе к данным/таблице, а Repository — к домену: он ведёт себя как коллекция агрегатов и возвращает объекты, готовые к бизнес-операциям, скрывая способ хранения. Q: Где применять CQRS-чтение вместо репозитория? A: В сложных экранах, поиске и отчётах с джойнами и проекциями: отдельный query service возвращает DTO и не раздувает доменный репозиторий методами под каждый запрос."
+      }
+    ],
+    "tags": [
+      "repository",
+      "unit-of-work",
+      "ddd",
+      "persistence"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: Repository",
+        "url": "https://martinfowler.com/eaaCatalog/repository.html"
+      },
+      {
+        "title": "Martin Fowler: Unit of Work",
+        "url": "https://martinfowler.com/eaaCatalog/unitOfWork.html"
+      },
+      {
+        "title": "Microservices.io: Aggregate",
+        "url": "https://microservices.io/patterns/data/aggregate.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-dependency-injection",
+    "track": "architecture",
+    "topic": "Dependency Injection",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "\"Dependency Injection: что это на самом деле, какие бывают виды и когда DI-контейнер только вредит?\"",
+    "shortAnswer": "\"DI — это передача зависимостей извне через конструктор, параметры или контекст, а не использование конкретного контейнера; цель — явные зависимости и возможность подмены. Контейнер удобен для сборки крупного приложения, но автовайринг, service locator и ошибки времени жизни усложняют отладку.\"",
+    "answer": "### Суть\nDependency Injection — это передача зависимостей извне. Класс не создаёт `new PostgresRepo()` и не берёт глобальный синглтон, а получает реализацию через конструктор или параметры. Зависимости становятся явными, а в тестах подставляются заглушки.\n```ts\nclass Checkout {\n  constructor(\n    private readonly payments: PaymentGateway,\n    private readonly clock: Clock,\n  ) {}\n  async pay(order: Order) {\n    if (!order.canPay(this.clock.now())) throw new Error(\"expired\");\n    return this.payments.charge(order.totalCents, order.token);\n  }\n}\n// composition root: граф зависимостей собирается один раз\nconst checkout = new Checkout(new StripeAdapter(sdk), systemClock);\n```\n### Виды\n- **Constructor injection** — основной способ в классах: зависимости видны в сигнатуре.\n- **Parameter injection** — передача в функцию или use case.\n- **Setter/interface injection** — для фреймворков с жизненным циклом, в прикладном коде нужен редко.\n- **DI-контейнер** (NestJS, tsyringe, Awilix, Inversify) строит граф автоматически и управляет временем жизни: singleton на процесс, scoped на запрос/транзакцию, transient на каждое внедрение.\n- В функциональном TypeScript DI — просто аргументы функций или каррированные фабрики; контейнер не обязателен.\n\n### Service locator и контейнер\nГлавный антипаттерн — **service locator**: `container.get(\"db\")` внутри класса прячет зависимость, тесты требуют собрать контейнер, а ошибка обнаруживается в рантайме. Это не инъекция, даже если используется DI-библиотека. Второй источник проблем — неявный автовайринг: граф сложно читать, циклические зависимости всплывают при старте.\n\n### Ошибки времени жизни\nRequest-scoped объект (пользователь, транзакция) не должен попадать в singleton — иначе состояние утечёт между запросами. Transient-зависимость внутри singleton создаётся один раз и перестаёт быть transient. Проверяйте scope при конфигурации контейнера и покрывайте тестами параллельные запросы.\n\n### Практика и trade-off\nНебольшой или средний проект: ручной composition root в `main.ts`/`app.ts` — явно, читаемо, без магии. Контейнер оправдан при десятках слоёв и scoped-контексте, в зрелом фреймворке (NestJS) или плагинной архитектуре. Различайте DI (техника передачи), DIP (направление зависимостей к абстракциям) и IoC (инверсия управления потоком/жизненным циклом): DI помогает реализовать DIP, но не заменяет его. Цена DI — обвязка и лишние интерфейсы; выгода — тестируемость и явность.",
+    "pitfalls": [
+      "Считать DI синонимом DI-контейнера.",
+      "Использовать service locator вместо инъекции через конструктор.",
+      "Не обсудить время жизни зависимостей и циклические зависимости."
+    ],
+    "followUps": [
+      {
+        "q": "Чем DI отличается от DIP?",
+        "a": "DI — техника: зависимости передаются извне; DIP — принцип: высокоуровневый код зависит от абстракций, а не от деталей. DI — один из способов реализовать DIP, но DI возможен и без инверсии зависимостей. Q: Как избежать циклических зависимостей? A: Разорвать цикл интерфейсом, событием или вынести общую часть в отдельный модуль; если A и B вызывают друг друга напрямую — это сигнал о неверной границе."
+      }
+    ],
+    "tags": [
+      "di",
+      "ioc",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: Inversion of Control Containers and the Dependency Injection pattern",
+        "url": "https://martinfowler.com/articles/injection.html"
+      },
+      {
+        "title": "Wikipedia: Dependency inversion principle",
+        "url": "https://en.wikipedia.org/wiki/Dependency_inversion_principle"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-retry-circuit-breaker",
+    "track": "architecture",
+    "topic": "\"Retry with Backoff и Circuit Breaker\"",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "\"Сервис дергает внешний платёжный API, тот периодически отвечает 5xx и таймаутами. Команда хочет «просто добавить retry». Какой набор мер надёжнее и почему?\"",
+    "shortAnswer": "\"Повторять только транзиентные ошибки, с экспоненциальной задержкой и jitter, ограничив число попыток и общий дедлайн; добавить таймауты на попытку и circuit breaker, чтобы не бить в лежащую зависимость. Для платежей обязателен идемпотентный ключ, иначе retry создаст двойное списание.\"",
+    "answer": "### Что не так с «просто retry»\nНеконтролируемые повторы усиливают нагрузку на уже деградировавшую зависимость (retry storm), а повтор неидемпотентного платежа создаёт двойное списание. Транзиентные ошибки (таймаут, 5xx, 429 с `Retry-After`) и бизнес-отказы (недостаточно средств, неверный token, 4xx) надо различать: вторые повторять бессмысленно и вредно.\n\n### Как собрать правильно\n```ts\nasync function chargeWithResilience(key: string, amountCents: number) {\n  const breaker = breakers.get(\"payments\");\n  for (let attempt = 0; attempt < 4; attempt++) {\n    try {\n      return await breaker.fire(() =>\n        withTimeout(() => payments.charge({ key, amountCents }), 2000),\n      );\n    } catch (e) {\n      if (!isTransient(e) || attempt === 3) throw e;\n      const backoff = Math.min(2000, 100 * 2 ** attempt);\n      await sleep(Math.random() * backoff); // full jitter\n    }\n  }\n  throw new Error(\"unreachable\");\n}\n```\n- **Таймаут** на каждую попытку: зависший вызов не должен держать соединение и воркер.\n- **Backoff + jitter**: экспоненциальная задержка снижает нагрузку, случайный разброс разводит клиентов по времени и предотвращает синхронные волны.\n- **Лимит попыток и общий дедлайн**: retry не должен превышать бюджет запроса; для фоновых задач — отдельный лимит.\n- **Идемпотентный ключ**: платёжный провайдер должен вернуть тот же результат при повторе; ключ генерируется до первой попытки и хранится.\n- **Circuit breaker**: после серии ошибок размыкается и быстро отклоняет вызовы, давая зависимости восстановиться; через cooldown пропускает пробный запрос (half-open). Нужны метрики и алерт на открытое состояние.\n\n### Trade-off\nRetry повышает успешность при кратковременных сбоях, но увеличивает хвостовую задержку и нагрузку; breaker и таймауты защищают, но требуют настройки и дают ложные срабатывания при слишком чувствительных порогах. Для некритичных операций иногда достаточно одного повтора и graceful degradation (показать «попробуйте позже»).",
+    "pitfalls": [
+      "Ретраить без идемпотентности и без ограничения попыток.",
+      "Не различать транзиентные и бизнес-ошибки.",
+      "Не упомянуть jitter, общий дедлайн и нагрузку на зависимость."
+    ],
+    "followUps": [
+      {
+        "q": "Почему retry без backoff опасен?",
+        "a": "Клиенты повторяют одновременно и с той же частотой, создавая пиковую нагрузку на уже перегруженный сервис; экспоненциальная задержка с jitter разводит повторы по времени и снижает давление. Q: Какие состояния у circuit breaker? A: Closed — вызовы проходят; Open — вызовы сразу отклоняются; Half-open — пропускается ограниченное число пробных вызовов, и по их результату breaker возвращается в Closed или снова в Open."
+      }
+    ],
+    "tags": [
+      "resilience",
+      "retry",
+      "circuit-breaker",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "AWS Builders' Library: Timeouts, retries, and backoff with jitter",
+        "url": "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/"
+      },
+      {
+        "title": "Martin Fowler: CircuitBreaker",
+        "url": "https://martinfowler.com/bliki/CircuitBreaker.html"
+      },
+      {
+        "title": "Microsoft Azure Architecture Center: Retry pattern",
+        "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/retry"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "options": [
+      "Повторять любой упавший запрос без задержки до успеха, чтобы не терять платежи.",
+      "Повторять только идемпотентные или безопасные операции с экспоненциальной задержкой и jitter, ограничив число попыток; добавить таймаут на попытку и circuit breaker, чтобы перестать бить в лежащий сервис, а для платежей — идемпотентный ключ.",
+      "Добавить circuit breaker без таймаутов и retry — он сам обработает все ошибки.",
+      "Увеличить таймаут до минуты и повторять запрос 10 раз подряд: тогда точно дождёмся ответа."
+    ],
+    "correctOption": 1
+  },
+  {
+    "id": "arch-outbox-idempotency",
+    "track": "architecture",
+    "topic": "\"Transactional Outbox и идемпотентность\"",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "\"Transactional Outbox и идемпотентность: почему «exactly once» — иллюзия и как собрать надёжную доставку событий из БД?\"",
+    "shortAnswer": "\"«Ровно один раз» в распределённой системе недостижимо: при сбое нельзя одновременно гарантировать доставку и отсутствие дублей, поэтому работают с at-least-once доставкой и идемпотентной обработкой. Transactional Outbox атомарно пишет бизнес-изменение и событие в одну БД-транзакцию, а отдельный relay публикует событие и допускает повторы.\"",
+    "answer": "### Проблема dual write\nЗаписать заказ в БД и опубликовать событие в брокер — две системы. Если опубликовать до коммита, а транзакция упадёт, появится фантомное событие; если после — при падении между шагами событие потеряется. Атомарной транзакции «БД + брокер» по умолчанию нет.\n\n### Transactional Outbox\nСобытие пишется в таблицу `outbox` **в той же транзакции**, что и бизнес-изменение:\n```ts\nawait db.tx(async (tx) => {\n  const res = await tx.query(\n    \"UPDATE orders SET status = 'paid' WHERE id = $1 AND status = 'created'\",\n    [orderId],\n  );\n  if (res.rowCount !== 1) throw new Error(\"order not in created state\");\n  await tx.query(\n    \"INSERT INTO outbox (id, type, payload, created_at) VALUES ($1, 'OrderPaid', $2, now())\",\n    [eventId, JSON.stringify({ orderId, eventId })],\n  );\n});\n```\nОтдельный **relay** (polling воркер с `SELECT ... FOR UPDATE SKIP LOCKED` или CDC через Debezium/WAL) читает новые записи, публикует их в брокер и помечает отправленными. Если процесс упал после отправки, но до пометки, событие уйдёт повторно — это нормально, доставка **at-least-once**.\n\n### Idempotent consumer\nПовторы делают обработку идемпотентной. В той же транзакции, что и побочный эффект, консьюмер записывает `eventId` в таблицу обработанных:\n```sql\nBEGIN;\nINSERT INTO processed_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING;\n-- если строка не вставилась — событие уже обработано, выходим без эффекта\nUPDATE payments SET status = 'captured' WHERE order_id = $2 AND status = 'pending';\nCOMMIT;\n```\nХранилище ключей должно быть в той же БД, что и эффект, иначе снова dual write. Альтернатива — естественная идемпотентность (статусные переходы, upsert по бизнес-ключу).\n\n### Почему exactly once — иллюзия\nМежду «доставлено» и «обработано» есть сбой; выбор между потерей и дублем делается на стороне системы. Kafka-транзакции/idempotent producer дают exactly-once внутри цепочки Kafka, но внешние эффекты (HTTP, почта, платёж) всё равно требуют идемпотентности. На практике говорят **effectively once**: at-least-once + идемпотентность.\n\n### Trade-offs\nOutbox добавляет таблицу и relay (задержка публикации, мониторинг лага, очистка старых строк), зато сохраняет целостность и переживает сбои. Не кладите в события большие полезные нагрузки — ссылайтесь на данные (claim check). Для некритичных уведомлений без outbox иногда проще смириться с потерей или дублем.",
+    "pitfalls": [
+      "Обещать exactly-once без оговорок и без идемпотентности.",
+      "Публиковать событие до или после коммита без outbox/CDC.",
+      "Не сказать, как и где консьюмер дедуплицирует события."
+    ],
+    "followUps": [
+      {
+        "q": "Чем polling relay отличается от CDC?",
+        "a": "Polling периодически читает таблицу outbox и требует индекса и блокировок вида SKIP LOCKED; CDC читает журнал изменений БД (например, через Debezium) и доставляет их почти в реальном времени, но добавляет инфраструктурную зависимость. Q: Нужно ли хранить обработанные id вечно? A: Нет: достаточно окна, большего максимального срока повторной доставки/ретраев; старые записи можно чистить фоновой задачей, иначе таблица растёт бесконечно."
+      }
+    ],
+    "tags": [
+      "outbox",
+      "idempotency",
+      "exactly-once",
+      "events"
+    ],
+    "sources": [
+      {
+        "title": "Microservices.io: Transactional outbox",
+        "url": "https://microservices.io/patterns/data/transactional-outbox.html"
+      },
+      {
+        "title": "AWS Prescriptive Guidance: Transactional outbox pattern",
+        "url": "https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html"
+      },
+      {
+        "title": "Martin Fowler: Idempotent Receiver",
+        "url": "https://martinfowler.com/articles/patterns-of-distributed-systems/idempotent-receiver.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-saga-consistency",
+    "track": "architecture",
+    "topic": "\"Saga, согласованность и распределённые транзакции\"",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "\"Оформление заказа затрагивает заказы, платежи и склад в разных сервисах. Какое утверждение о согласованности и Saga точнее?\"",
+    "shortAnswer": "\"Сильная согласованность между сервисами дорога: 2PC держит блокировки и зависит от координатора. Saga выполняет локальные транзакции по очереди и при сбое запускает компенсирующие действия, давая eventual consistency, но не атомарный откат: промежуточные состояния видны, а компенсации должны быть идемпотентны.\"",
+    "answer": "### Strong vs eventual\n**Strong consistency** (в распределённом смысле — линеаризуемость/сериализуемость) означает, что после подтверждённой записи все последующие чтения видят новое значение. Это дорого: 2PC (two-phase commit) держит блокировки до голосования всех участников, зависит от координатора и падает вместе с ним, увеличивая задержку и снижая доступность. **Eventual consistency** гарантирует, что при отсутствии новых обновлений реплики/сервисы сойдутся; между этим есть окно неопределённости, и UI должен показывать состояние «в обработке».\n\n### Saga\nSaga разбивает бизнес-транзакцию на цепочку локальных ACID-транзакций, каждая из которых публикует событие или отправляет команду следующему шагу. При сбое выполняются **компенсирующие действия** — семантически противоположные операции (refund, release reservation), а не откат исходных.\n```ts\n// Оркестрация (упрощённо)\ntry {\n  await payments.charge(orderId, idempotencyKey);\n  await inventory.reserve(orderId);\n  await orders.markPaid(orderId);\n} catch (err) {\n  await inventory.release(orderId).catch(logError); // идемпотентно\n  await payments.refund(orderId, idempotencyKey).catch(logError);\n  await orders.markFailed(orderId, String(err));\n}\n```\n- **Orchestration**: центральный координатор явно управляет шагами и компенсациями — проще видеть и отлаживать поток, но появляется точка логики и ответственности.\n- **Choreography**: сервисы реагируют на события друг друга без координатора — меньше связности, но поток сложнее понять и восстановить после сбоя.\nКомпенсации должны быть **идемпотентными и повторяемыми**, с ретраями и outbox; координатор/участники должны переживать падение (состояние саги персистится).\n\n### Подводные камни\n- Компенсация — не rollback: возврат денег оставляет след в аудите, отправленное письмо не отозвать. Планируйте, какие шаги вообще компенсируемы, а какие требуют резервирования/семантических блокировок.\n- Промежуточные состояния видны другим: заказ «оплачен, но не зарезервирован». Проектируйте статусы и идемпотентные чтения.\n- Нет изоляции ACID: возможны аномалии чтения промежуточных данных; помогают статусы, резервы и идемпотентность.\n- Saga усложняет систему: иногда проще модульный монолит с одной БД и локальными транзакциями или паттерн «сначала заказ в одном сервисе, остальное — асинхронно».\n\n### Trade-off\nSaga даёт масштабируемость и доступность без глобальных блокировок, но требует проектировать компенсации, идемпотентность, наблюдаемость и восстановление после сбоев. 2PC уместен в узких сценариях с короткими транзакциями и управляемой инфраструктурой, но в общем случае микросервисов это тяжёлый и хрупкий выбор.",
+    "pitfalls": [
+      "Считать компенсацию полным откатом как в ACID.",
+      "Не сказать про идемпотентность компенсаций и видимые промежуточные состояния.",
+      "Не различать orchestration и choreography."
+    ],
+    "followUps": [
+      {
+        "q": "Чем компенсирующая транзакция отличается от rollback?",
+        "a": "Rollback отменяет незафиксированные изменения внутри одной транзакции; компенсация — новая зафиксированная операция, обратная по смыслу (возврат, отмена резерва), которая не стирает историю и должна быть идемпотентной. Q: Saga orchestration или choreography — когда что? A: Orchestration — для сложных многошаговых процессов, где нужны явный контроль, тайм-ауты и компенсации; choreography — для простых потоков из 2–3 шагов и слабой связности событий, когда команда готова к более сложной отладке."
+      }
+    ],
+    "tags": [
+      "saga",
+      "consistency",
+      "distributed-transactions",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "Microservices.io: Saga",
+        "url": "https://microservices.io/patterns/data/saga.html"
+      },
+      {
+        "title": "Microsoft Azure Architecture Center: Saga",
+        "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/saga"
+      },
+      {
+        "title": "Microsoft Azure Architecture Center: Compensating Transaction",
+        "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "options": [
+      "Нужно использовать распределённую транзакцию two-phase commit между сервисами: это единственный способ сохранить strong consistency.",
+      "Saga гарантирует атомарность как в ACID: либо все шаги выполнились, либо система автоматически вернулась в исходное состояние без компенсаций.",
+      "Внутри каждого сервиса — локальная ACID-транзакция; между ними — Saga из локальных транзакций с компенсирующими действиями и eventual consistency. Длинные блокировки и блокирующий координатор делают 2PC плохим выбором для долгих бизнес-процессов и высокодоступных сервисов.",
+      "Eventual consistency означает, что данные в итоге могут быть любыми, поэтому проверять ничего не нужно."
+    ],
+    "correctOption": 2
+  },
+  {
+    "id": "arch-cqrs-event-sourcing",
+    "track": "architecture",
+    "topic": "CQRS и Event Sourcing",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"CQRS и Event Sourcing: что это по отдельности, почему их часто путают и когда они окупаются?\"",
+    "shortAnswer": "\"CQRS разделяет модели записи и чтения: команды меняют состояние, запросы читают из проекций. Event Sourcing хранит состояние как последовательность событий-фактов, а текущее состояние получается свёрткой. Это независимые паттерны: CQRS можно применять без Event Sourcing и наоборот, хотя вместе они встречаются часто.\"",
+    "answer": "### CQRS\nCQRS (Command Query Responsibility Segregation) разделяет обработку команд и запросов. В простейшем виде это разные handler'ы и DTO для записи и чтения в одном процессе и одной БД; на масштабе — отдельные read-модели (проекции), которые обновляются по событиям.\n- Запись: валидация, инварианты, агрегаты; команда возвращает результат или id.\n- Чтение: денормализованные представления под конкретные экраны, быстрые запросы без загрузки агрегатов.\nЦена: дублирование моделей, eventual consistency проекций, лаг, необходимость пересборки. CQRS не требует микросервисов и отдельных баз — начните с разделения обработчиков и запросов.\n\n### Event Sourcing\nВместо хранения текущего состояния в строке хранится append-only журнал событий агрегата (`OrderCreated`, `OrderPaid`, `OrderShipped`). Состояние — свёртка событий:\n```ts\ntype OrderEvent =\n  | { type: \"OrderCreated\"; total: number }\n  | { type: \"OrderPaid\" };\ntype State = { status: \"created\" | \"paid\"; total: number };\n\nfunction apply(state: State, e: OrderEvent): State {\n  switch (e.type) {\n    case \"OrderCreated\": return { status: \"created\", total: e.total };\n    case \"OrderPaid\": return { ...state, status: \"paid\" };\n  }\n}\nconst state = events.reduce(apply, { status: \"created\", total: 0 });\n```\nСобытия — факты, их не меняют и не удаляют. Оптимистичная конкурентность: `UNIQUE(stream_id, version)`, при добавлении события проверяется ожидаемая версия. Для скорости хранят снапшоты состояния; при изменении правил старые события версионируются и «апгрейдятся» (upcasting) при чтении.\n\n### Почему путают и когда применять\nEvent Sourcing часто идёт вместе с CQRS: запись — события, чтение — проекции, построенные из этих событий. Но CQRS может работать на обычной реляционной таблице, а Event Sourcing возможен без разделения чтения и записи. Event Sourcing даёт полный аудит, возможность восстановить состояние на любой момент и естественные доменные события; цена — сложность: проекции и их лаг, пересборка, эволюция схем событий, удаление по GDPR, тестирование, обучение команды.\n\n### Trade-off\nНе применяйте CQRS/ES к простому CRUD: административные справочники и типовые формы в этом не нуждаются. CQRS-light (разделить команды и запросы, не плодить хранилища) и обычные таблицы с outbox-событиями дают большую часть пользы без цены Event Sourcing. Выбирайте ES, когда журнал событий — реальная ценность: финансы, аудит, сложные домены с временной логикой, интеграция через события.",
+    "pitfalls": [
+      "Считать CQRS обязательным разделением на микросервисы и отдельные БД.",
+      "Не отличать Event Sourcing от Event-Driven Architecture и очереди сообщений.",
+      "Не упомянуть версионирование событий, снапшоты и eventual consistency проекций."
+    ],
+    "followUps": [
+      {
+        "q": "Чем доменное событие отличается от интеграционного?",
+        "a": "Доменное событие — факт внутри bounded context, часть его языка и модели; интеграционное событие — стабильный публичный контракт для других контекстов, часто отдельный DTO, который не должен ломаться при рефакторинге домена. Q: Как масштабировать проекции и пересобирать их? A: Проекции — отдельные подписчики с чекпоинтами, идемпотентные и масштабируемые по партициям; пересборка — новый набор проекций с нуля/с снапшота с последующим переключением чтения, без влияния на запись."
+      }
+    ],
+    "tags": [
+      "cqrs",
+      "event-sourcing",
+      "events",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: CQRS",
+        "url": "https://martinfowler.com/bliki/CQRS.html"
+      },
+      {
+        "title": "Microservices.io: Event sourcing",
+        "url": "https://microservices.io/patterns/data/event-sourcing.html"
+      },
+      {
+        "title": "Microsoft Azure Architecture Center: Event Sourcing",
+        "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-layered-hex-clean",
+    "track": "architecture",
+    "topic": "\"Слоистая, гексагональная и чистая архитектура\"",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "\"В гексагональной/чистой архитектуре где должен находиться интерфейс OrderRepository и от чего он зависит?\"",
+    "shortAnswer": "\"Интерфейс OrderRepository — это порт, объявленный в ядре (домен или прикладной слой) в терминах домена; адаптер в инфраструктуре реализует его и зависит от порта. Такое направление зависимостей защищает бизнес-логику от БД, HTTP и фреймворков.\"",
+    "answer": "### Три стиля и общая идея\nВсе три стиля решают одну задачу — не дать бизнес-логике зависеть от БД, HTTP и фреймворка, — но по-разному формулируют границу.\n- **Слоистая**: presentation → application/service → domain → data/infrastructure. Просто и привычно, хорошо для CRUD и небольших сервисов. Риск: домен зависит от ORM, контроллеры лезут в репозитории, слои «протекают».\n- **Гексагональная (порты и адаптеры, Алистер Кокберн)**: ядро в центре, снаружи — адаптеры (HTTP, CLI, очередь, БД, внешние API). Ядро объявляет порты (интерфейсы), адаптеры их реализуют. Один и тот же use case можно вызвать из HTTP, cron или теста.\n- **Чистая архитектура (Роберт Мартин)**: концентрические слои — сущности → use cases → interface adapters → frameworks & drivers; правило зависимостей: зависимости направлены только внутрь. По сути, та же гексагональная идея с явным слоем use case и акцентом на сущности.\n\n### Где OrderRepository\nПорт объявляется там, где его использует ядро:\n```ts\n// modules/orders/application/ports.ts (или domain)\nexport interface OrderRepository {\n  get(id: OrderId): Promise<Order | undefined>;\n  save(order: Order): Promise<void>;\n}\n\n// modules/orders/application/payOrder.ts\nexport class PayOrder {\n  constructor(private readonly orders: OrderRepository) {}\n  async execute(id: OrderId) {\n    const order = await this.orders.get(id);\n    if (!order) throw new NotFound(\"order\");\n    order.pay();\n    await this.orders.save(order);\n  }\n}\n\n// modules/orders/infrastructure/prismaOrderRepository.ts\nexport class PrismaOrderRepository implements OrderRepository {\n  constructor(private readonly prisma: PrismaClient) {}\n  async get(id: OrderId) { /* маппинг строки в агрегат */ }\n  async save(order: Order) { /* маппинг агрегата в строки */ }\n}\n```\nЗависимость `infrastructure → application`, а не наоборот. Общий `shared`-пакет с моделью данных для всех сервисов нарушает автономию контекстов и приводит к общей схеме, которую все боятся менять.\n\n### Как не превратить в культ папок\nМинимальная структура модуля: `domain/` (сущности, value objects, доменные события), `application/` (use cases, порты), `infrastructure/` (адаптеры БД/HTTP/очередей), `api/` или `adapters/http` (контроллеры, DTO). Но если в модуле 50 строк и логика — это просто `UPDATE статуса`, то 4 папки и 6 интерфейсов дороже пользы. Признаки переусложнения: `IOrderService` для одного класса, маппинг ради маппинга, порт для каждой функции, 10 слоёв на одну сущность. Границы должны быть оправданы сложностью домена, ожидаемыми изменениями и требованиями к тестируемости; проверяйте направление импортов линтером/архитектурными тестами, иначе правила останутся на бумаге.\n\n### Trade-off\nИзоляция ядра даёт тестируемость без БД, возможность заменить хранилище/транспорт и защиту от смены фреймворка, но стоит обвязки, маппинга и дисциплины. Начните с простых слоёв и выделяйте порты там, где действительно нужна подмена или защита домена; углубляйте архитектуру по мере роста сложности.",
+    "pitfalls": [
+      "Не объяснить правило зависимостей: они направлены к ядру, а не от него.",
+      "Назвать разницу только в названиях папок.",
+      "Не сказать, когда слои и порты избыточны."
+    ],
+    "followUps": [
+      {
+        "q": "Чем порт отличается от обычного интерфейса репозитория?",
+        "a": "Порт — это интерфейс на границе ядра, владеет им ядро и формулирует его в своих терминах; адаптер снаружи реализует порт. Интерфейс репозитория — частный случай порта. Q: Где в гексагональной архитектуре живёт транзакция? A: Границей транзакции управляет прикладной слой/Unit of Work через порт; конкретная реализация (SQL BEGIN/COMMIT, транзакция ORM) — в адаптере инфраструктуры."
+      }
+    ],
+    "tags": [
+      "layered",
+      "hexagonal",
+      "clean-architecture",
+      "ports-and-adapters",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "Alistair Cockburn: Hexagonal Architecture",
+        "url": "https://alistair.cockburn.us/hexagonal-architecture/"
+      },
+      {
+        "title": "The Clean Code Blog: The Clean Architecture",
+        "url": "https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html"
+      },
+      {
+        "title": "Martin Fowler: Presentation Domain Data Layering",
+        "url": "https://martinfowler.com/bliki/PresentationDomainDataLayering.html"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "options": [
+      "В инфраструктурном слое рядом с реализацией на Prisma: интерфейс нужен только для работы с базой данных.",
+      "В контроллере: контроллер решает, какую БД использовать, и передаёт готовый интерфейс вниз.",
+      "В общем shared-пакете для всех сервисов, чтобы у каждой части была единая модель данных.",
+      "В ядре (домен или прикладной слой): это порт, описывающий потребность ядра в терминах домена; адаптер в инфраструктуре реализует порт и зависит от него."
+    ],
+    "correctOption": 3
+  },
+  {
+    "id": "arch-event-driven-sync-async",
+    "track": "architecture",
+    "topic": "\"Event-driven, синхронные и асинхронные интеграции\"",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Синхронные и асинхронные интеграции: когда лучше HTTP/gRPC-вызов, когда событие через брокер, и чем платить за каждый выбор?\"",
+    "shortAnswer": "\"Синхронный вызов проще, когда нужен ответ сейчас, и сразу возвращает ошибку, но связывает доступность и задержку сервисов. Асинхронное событие развязывает по времени и нагрузке, но приносит eventual consistency, дубли, порядок и необходимость идемпотентности; выбор диктуют требования к согласованности и UX.\"",
+    "answer": "### Синхронный вызов\nREST/gRPC-вызов уместен для запросов и команд, где пользователю нужен немедленный результат: прочитать данные, проверить права, выполнить команду с ответом. Плюсы: простая трассировка, понятная обработка ошибок, немедленная согласованность. Минусы: **временная связанность** — если зависимость медленная или лежит, вызывающий тоже тормозит или падает; цепочка синхронных вызовов умножает задержку и вероятность отказа. Нужны таймауты, ограничение ретраев, circuit breaker, деградация.\n```ts\n// Синхронно: клиент ждёт, а доступность платежей влияет на наш запрос\nconst payment = await payments.charge(orderId, idempotencyKey);\n```\n\n### Асинхронные события и сообщения\nИздатель публикует событие/команду в брокер (Kafka, RabbitMQ, SQS) и не ждёт; потребители обрабатывают, когда могут. Плюсы: развязка по времени и нагрузке (пики сглаживаются очередью), fan-out (одно событие — много подписчиков), независимое масштабирование и деплой. Минусы: eventual consistency, доставка at-least-once и дубли, порядок только в пределах партиции/ключа, сложнее отладка и end-to-end трассировка, нужны DLQ, мониторинг лага и идемпотентные консьюмеры. Пользователю нельзя сразу вернуть результат — нужен статус «в обработке», polling или push (SSE/WebSocket).\n```ts\n// Асинхронно: принимаем намерение, отвечаем 202 и обрабатываем в воркере\nawait outbox.add({ type: \"OrderPaymentRequested\", orderId });\nreturn { status: \"pending\" };\n```\n\n### Гибрид и event-driven стиль\nЧастый паттерн: синхронный API принимает команду и валидирует её, а побочные эффекты (письма, индексация, биллинг, интеграции) идут асинхронно. Event-driven архитектура — больше, чем очередь: события являются первоклассными фактами, издатели не знают подписчиков, контракты событий версионируются. Различайте **очередь** (сообщение забирается одним консьюмером и удаляется после ack) и **лог событий** (Kafka: сообщения хранятся, можно перечитать, есть партиции и порядок в пределах ключа).\n\n### Trade-offs\nСинхронность проще для понимания и отладки, но хрупка к отказам и плохо переносит длинные операции; асинхронность устойчивее и масштабируемее, но требует дисциплины: идемпотентность, outbox, DLQ, наблюдаемость, версионирование событий. Не делайте асинхронным всё «потому что модно»: запросы для UI и команды, где нужен ответ, обычно остаются синхронными, а тяжёлые и побочные — асинхронными.",
+    "pitfalls": [
+      "Считать асинхронность бесплатной и всегда лучшей.",
+      "Не упомянуть дубли, порядок, идемпотентность и DLQ.",
+      "Строить длинные синхронные цепочки без таймаутов и circuit breaker."
+    ],
+    "followUps": [
+      {
+        "q": "Чем очередь сообщений отличается от лога событий (Kafka)?",
+        "a": "Очередь доставляет сообщение одному потребителю и удаляет после подтверждения; лог хранит события на диске, допускает несколько независимых групп потребителей и перечитывание с offset, а порядок гарантирует в пределах партиции. Q: Как сделать синхронное взаимодействие устойчивым? A: Таймауты на каждый вызов, ограниченные ретраи с backoff только для транзиентных ошибок, circuit breaker, bulkhead/ограничение конкурентности, fallback или деградация и мониторинг."
+      }
+    ],
+    "tags": [
+      "event-driven",
+      "sync",
+      "async",
+      "integration"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: What do you mean by «Event-Driven»?",
+        "url": "https://martinfowler.com/articles/201701-event-driven.html"
+      },
+      {
+        "title": "Microsoft Azure Architecture Center: Event-driven architecture style",
+        "url": "https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/event-driven"
+      },
+      {
+        "title": "Microservices.io: Messaging",
+        "url": "https://microservices.io/patterns/communication-style/messaging.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-monolith-microservices",
+    "track": "architecture",
+    "topic": "\"Монолит, модульный монолит и микросервисы\"",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "\"У команды из 8 разработчиков продукт с одной БД и модульным кодом, деплой раз в неделю. Когда имеет смысл выделять микросервисы?\"",
+    "shortAnswer": "\"Когда появились реальные границы (bounded contexts), команды и нагрузки, которые мешают независимо менять и масштабировать части, и есть силы на автоматизацию, наблюдаемость и распределённые сбои. До этого модульный монолит с явными границами дешевле и быстрее; микросервисы — не цель, а инструмент.\"",
+    "answer": "### Монолит\nОдин депло — один процесс и обычно одна БД. Плюсы: быстрый старт разработки, локальные транзакции и сильная согласованность «бесплатно», простые отладка и деплой, один репозиторий. Минусы при росте: связность кода, релиз «всего сразу», одни и те же команды мешают друг другу, масштабируется только всё приложение целиком.\n\n### Модульный монолит\nТот же один деплой и одна БД, но код разделён на модули по bounded context с явными публичными API и запретом импортировать внутренности (проверяется архитектурными тестами/линтером).\n```ts\n// modules/orders/public.ts — единственная точка входа модуля\nexport { createOrder, cancelOrder } from \"./application/useCases\";\nexport type { OrderId } from \"./domain/order\";\n\n// modules/billing НЕ импортирует modules/orders/infrastructure или внутренние классы\n```\nМодули можно позже выделить в сервисы, когда появится причина: у них уже есть границы и контракты. Важно: общие таблицы и общие ORM-модели между модулями стирают границу — модуль не должен писать в таблицы другого модуля. Feature-sliced подход на фронтенде (слои `shared → entities → features → pages` и правила импортов) — родственная идея модульных границ для UI.\n\n### Микросервисы\nНезависимые деплой, масштабирование, выбор технологий и владение данными; команды автономны. Цена — то, что раньше делала БД и язык функций: сеть (задержки, частичные отказы, таймауты), распределённые транзакции (Saga, outbox, eventual consistency), версионирование контрактов, service discovery, наблюдаемость и трейсинг через границы, инфраструктура и эксплуатация, локальная разработка. Fowler называет это **microservice premium**: продуктивность и скорость поначалу падают, пока система и команда не доросли до распределённой сложности.\n\n### Когда выделять\n- есть реальные границы домена и разные темпы изменений;\n- часть системы нужно масштабировать или деплоить независимо;\n- команды мешают друг другу в одном релизе;\n- есть автоматизация, мониторинг, зрелые практики.\nНачинайте с модульного монолита; первый сервис выделяйте по границе контекста, а не по техническому слою (не «сервис базы данных» и не «сервис по таблице»). Переход делайте по Strangler Fig: новая реализация рядом, трафик постепенно переключается. Если сервисы всё равно деплоятся вместе или имеют общую БД, независимости нет — только лишняя сложность.\n\n### Trade-off\nМодульный монолит даёт простоту транзакций и эксплуатации при сохранении границ; микросервисы — организационную и эксплуатационную независимость ценой распределённых проблем. Правильный ответ на собеседовании — не «микросервисы», а «зависит от ограничений: команда, нагрузка, границы, зрелость операций».",
+    "pitfalls": [
+      "Не назвать цену распределённых систем.",
+      "Выделять сервисы по слоям или таблицам, а не по границам домена.",
+      "Не упомянуть модульный монолит и постепенный переход (Strangler Fig)."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое microservice premium?",
+        "a": "Плата за микросервисы: рост сложности эксплуатации, распределённые сбои и транзакции, инфраструктура — из-за чего продуктивность сначала падает, и выигрыш появляется только на достаточном масштабе. Q: Как понять, что модуль пора выделить в отдельный сервис? A: Есть независимый жизненный цикл и нагрузка, выделенная команда-владелец, чёткая граница данных и реальная боль от совместного деплоя; если причина только «так модно» — рано."
+      }
+    ],
+    "tags": [
+      "microservices",
+      "monolith",
+      "modular-monolith",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: Microservices",
+        "url": "https://martinfowler.com/articles/microservices.html"
+      },
+      {
+        "title": "Martin Fowler: MicroservicePremium",
+        "url": "https://martinfowler.com/bliki/MicroservicePremium.html"
+      },
+      {
+        "title": "Martin Fowler: MonolithFirst",
+        "url": "https://martinfowler.com/bliki/MonolithFirst.html"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "options": [
+      "Когда появились реальные границы (bounded contexts), команды или нагрузки, которым мешают независимые изменения и масштабирование монолита, и есть ресурсы на автоматизацию, наблюдаемость и распределённые сбои; до этого модульный монолит с чёткими границами дешевле.",
+      "Всегда: микросервисы — современная архитектура, монолит устарел и не масштабируется.",
+      "Когда нужно 100 микросервисов по одному на таблицу — это автоматически даст слабую связность.",
+      "Когда в проекте больше одного фронтенда — backend обязательно делить на микросервисы."
+    ],
+    "correctOption": 0
+  },
+  {
+    "id": "arch-ddd-acl",
+    "track": "architecture",
+    "topic": "\"DDD на практике и Anti-Corruption Layer\"",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "\"DDD на практике: bounded context, ubiquitous language, aggregate, entity и value object, доменные события и anti-corruption layer — как применять это, не уходя в наукообразие?\"",
+    "shortAnswer": "\"DDD начинается с языка и границ: в bounded context одна модель и один словарь, агрегат — единица инвариантов и транзакции, entity отличается идентичностью, value object — значением, доменные события фиксируют факты, anti-corruption layer изолирует чужую модель. Это инструменты для сложного домена, а не обязательный набор папок.\"",
+    "answer": "### Язык и границы\n**Bounded context** — граница, внутри которой термины имеют одно значение. «Заказ» в продажах (состав, скидки, оплата) и «заказ» в доставке (маршрут, вес, окно доставки) — разные модели. Не пытайтесь сделать одну универсальную сущность `Order` на всю компанию: контексты обмениваются событиями/командами и переводят модели на границе. **Ubiquitous language** — единый словарь бизнеса и кода: если бизнес говорит «бронь», в коде `Reservation`, а не `BookingRecord`. Конфликт терминов обычно означает, что вы нашли границу контекста или недоговорились с бизнесом.\n\n### Entity, value object, aggregate\n```ts\n// Value Object: без идентичности, равенство по значению, инварианты в конструкторе\nclass Money {\n  private constructor(readonly amount: number, readonly currency: \"USD\" | \"EUR\") {}\n  static of(amountMinor: number, currency: \"USD\" | \"EUR\") {\n    if (!Number.isInteger(amountMinor)) throw new Error(\"minor units only\");\n    return new Money(amountMinor, currency);\n  }\n  add(other: Money): Money {\n    if (other.currency !== this.currency) throw new Error(\"currency mismatch\");\n    return new Money(this.amount + other.amount, this.currency);\n  }\n}\n\n// Entity/Aggregate Root: идентичность и инварианты\nclass Order {\n  private lines: OrderLine[] = [];\n  private status: \"draft\" | \"placed\" | \"paid\" = \"draft\";\n  private readonly events: DomainEvent[] = []; // OrderLine, total() и DomainEvent опущены\n  constructor(readonly id: OrderId) {}\n  addLine(sku: Sku, price: Money, qty: number) {\n    if (this.status !== \"draft\") throw new Error(\"order is locked\");\n    this.lines.push(new OrderLine(sku, price, qty));\n  }\n  place() {\n    if (this.lines.length === 0) throw new Error(\"empty order\");\n    this.status = \"placed\";\n    this.events.push(new OrderPlaced(this.id, this.total()));\n  }\n}\n```\n- **Entity** различается идентичностью (даже с теми же полями это два разных заказа).\n- **Value Object** — неизменяемое значение (`Money`, `Email`, `Address`): валидирует себя при создании, равен по полям, его можно безопасно передавать и кэшировать. В TS — `readonly`-поля и приватный конструктор/фабрика.\n- **Aggregate** — кластер сущностей и value objects с корнем, через который идут все изменения. Инварианты внутри агрегата поддерживаются в одной транзакции; другие агрегаты ссылаются только по ID. Делайте агрегаты маленькими: огромный `Order` со всеми платежами и доставками создаёт конфликты и блокировки.\n- **Domain events** — факты в прошедшем времени (`OrderPaid`), возникают при изменении агрегата, публикуются после успешной фиксации (для интеграции — через outbox). Не путайте с интеграционными событиями-контрактами для других сервисов.\n\n### Anti-Corruption Layer\nКогда домен общается с legacy, чужим контекстом или внешним API, не позволяйте их терминам и структурам проникать в модель. ACL — слой адаптеров и трансляторов на границе:\n```ts\n// Внешний склад присылает свои \"StockItem\"; наш домен работает с Reservation\nclass WarehouseAcl {\n  constructor(private readonly api: LegacyWarehouseClient) {}\n  async reserve(order: Order): Promise<Reservation> {\n    const res = await this.api.createHold({\n      docNo: order.id.value,\n      qty: order.totalQty(),\n    });\n    return new Reservation(res.holdId, res.expiresAt);\n  }\n}\n```\nACL переводит имена, единицы, коды ошибок, защищает от изменений вендора и позволяет тестировать домен без него. Цена — дополнительный слой и маппинг, которые нужно поддерживать. ACL не нужен, если вы контролируете обе стороны и модели уже совпадают.\n\n### Когда DDD не нужен\nCRUD-приложения, справочники, простые интеграционные сервисы не требуют агрегатов, value objects и богатой модели. Начните с DDD-lite: выпишите язык и границы контекстов, разделите модули, не тащите тактические паттерны туда, где логика — это сохранение формы. И наоборот: в сложном домене (биржи, логистика, биллинг с множеством правил) явная модель окупается. Trade-off: ясность и защита инвариантов против маппинга, церемоний и порога входа для команды.",
+    "pitfalls": [
+      "Считать DDD набором папок или обязательным для любого проекта.",
+      "Делать один огромный агрегат на всю систему и ссылаться между агрегатами объектами.",
+      "Не показать ACL и смешение языков разных контекстов."
+    ],
+    "followUps": [
+      {
+        "q": "Как выбрать границы агрегата?",
+        "a": "По инвариантам, которые должны быть согласованы в одной транзакции, и по частоте изменений: всё, что меняется вместе и защищает общее правило, — внутри; остальное — отдельные агрегаты по ID. Q: Чем Value Object отличается от DTO? A: Value Object — часть доменной модели с инвариантами и поведением (Money.add), равен по значению; DTO — структура для передачи данных через границу без доменных правил."
+      }
+    ],
+    "tags": [
+      "ddd",
+      "bounded-context",
+      "aggregate",
+      "anti-corruption-layer"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: BoundedContext",
+        "url": "https://martinfowler.com/bliki/BoundedContext.html"
+      },
+      {
+        "title": "Martin Fowler: UbiquitousLanguage",
+        "url": "https://martinfowler.com/bliki/UbiquitousLanguage.html"
+      },
+      {
+        "title": "Microservices.io: Anti-corruption layer",
+        "url": "https://microservices.io/patterns/refactoring/anti-corruption-layer.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-api-evolution",
+    "track": "architecture",
+    "topic": "\"Контракты API, обратная совместимость и эволюция схем\"",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "\"Публичный REST API используют мобильные приложения и партнёры. Какое изменение контракта безопаснее для обратной совместимости?\"",
+    "shortAnswer": "\"Безопасно добавлять необязательное поле или новый эндпоинт, помечая старое как deprecated и удаляя только после периода параллельной поддержки и проверки метриками. Ломающие изменения — переименование или удаление поля, смена типа или семантики, новые обязательные поля — требуют новой версии или нового контракта.\"",
+    "answer": "### Что ломает контракт\nПотребитель зависит от имён полей, типов, формата, семантики, статусов и ошибок. Ломающие изменения: удаление или переименование поля, смена типа/единиц/формата (число → строка, копейки → рубли), перенос поля, новый обязательный параметр или поле, ужесточение валидации, изменение кодов ответа и формы ошибки, изменение смысла поля при том же имени. Добавление **необязательного** поля и нового эндпоинта обычно безопасно, если клиенты игнорируют неизвестные поля (стоит зафиксировать это в контракте и тестах).\n\n### Стратегия эволюции\n- **Expand → migrate → contract**: сначала добавляем новое рядом со старым, поддерживаем оба варианта, переводим потребителей, затем удаляем старое.\n- **Версионирование**: URL (`/v1`, `/v2`) или медиатип; новая версия для ломающих изменений, старая живёт ограниченное время. Версионирование не отменяет необходимость обратной совместимости внутри мажорной версии.\n- **Депrecation с телеметрией**: заголовки `Deprecation`/`Sunset`, документация, письма партнёрам, метрики запросов по версии/клиенту. Удаляем, когда старым полем действительно перестали пользоваться.\n- **Контрактные тесты и OpenAPI-diff в CI**: consumer-driven contracts (Pact) или сравнение схем ловит случайные ломающие изменения до релиза.\n- **Фича-флаги и rollout**: новая схема ответа или поведение включаются флагом для части пользователей (canary), с kill switch и мониторингом ошибок по версии клиента; флаги релиза и экспериментов отличаются от операционных kill switch и имеют срок жизни — удаляйте их после раскатки.\n\n### Эволюция схемы БД\nНельзя переименовывать колонку «в один шаг»: старый и новый код какое-то время работают одновременно.\n```sql\nALTER TABLE orders ADD COLUMN total_cents bigint;                -- expand\nUPDATE orders SET total_cents = round(total_price * 100) WHERE total_cents IS NULL;\n-- деплой кода, читающего total_cents и пишущего оба поля\nALTER TABLE orders ALTER COLUMN total_cents SET NOT NULL;         -- contract\nALTER TABLE orders DROP COLUMN total_price;                       -- только после проверки\n```\nБольшие таблицы требуют батчевого backfill и осторожности с блокировками; добавление колонки с дефолтом и NOT NULL — отдельная операция.\n\n### Trade-off\nДолгая поддержка старых контрактов дорога; ломать внутренние API, где деплой скоординирован, можно проще. Для публичного API цена ошибки — сломанные приложения партнёров и репутация, поэтому нужны телеметрия, автоматические проверки контрактов и постепенная раскатка, а не «предупредили в чате».",
+    "pitfalls": [
+      "Считать смену типа или новое обязательное поле безопасным изменением.",
+      "Не упомянуть expand→contract, телеметрию использования и feature flags.",
+      "Не сказать, как поймать ломающее изменение до релиза (контрактные тесты/OpenAPI diff)."
+    ],
+    "followUps": [
+      {
+        "q": "Как feature flag связан с миграцией контракта?",
+        "a": "Флаг включает новый формат/поведение для части клиентов, позволяет откатиться и сравнить метрики; после раскатки и отказа от старого контракта флаг удаляется, чтобы не копить флаговый долг. Q: Что такое consumer-driven contract testing? A: Потребители фиксируют ожидания к API в виде контрактных тестов, а провайдер проверяет свои изменения против них в CI, не поднимая всю систему целиком."
+      }
+    ],
+    "tags": [
+      "api",
+      "backward-compatibility",
+      "schema-evolution",
+      "feature-flags",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: Feature Toggles (aka Feature Flags)",
+        "url": "https://martinfowler.com/articles/feature-toggles.html"
+      },
+      {
+        "title": "Martin Fowler: ContractTest",
+        "url": "https://martinfowler.com/bliki/ContractTest.html"
+      },
+      {
+        "title": "PostgreSQL Documentation: ALTER TABLE",
+        "url": "https://www.postgresql.org/docs/current/ddl-alter.html"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "options": [
+      "Переименовать поле totalPrice в total в том же API и сразу удалить старое поле — старые клиенты обновятся сами.",
+      "Сменить тип поля с числа на строку и сделать его обязательным — это не ломающее изменение, если предупредить партнёров в чате.",
+      "Добавить новое необязательное поле или эндпоинт и помечать старое как deprecated; удалять и ужесточать контракт только после периода параллельной поддержки, опираясь на метрики использования и версионирование. Ломающие изменения — новая версия или новый контракт.",
+      "Включить новую схему ответа за фича-флагом сразу для всех и удалить старую ветку через неделю без мониторинга."
+    ],
+    "correctOption": 2
+  },
+  {
+    "id": "arch-observability-by-design",
+    "track": "architecture",
+    "topic": "Observability by design",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Observability by design: что заложить в архитектуру заранее, чтобы разбирать инциденты, а не гадать?\"",
+    "shortAnswer": "\"Наблюдаемость проектируют вместе с сервисом: структурированные логи с correlation/trace id, метрики с понятными SLI, распределённые трейсы через границы сервисов и очередей, плюс алерты на симптомы для пользователя. Она должна отвечать на вопросы «что сломалось, у кого и что делать», а не просто собирать больше данных.\"",
+    "answer": "### Три столпа и зачем каждый\n- **Логи** — структурированный JSON с уровнем, временем, сервисом, версией релиза, trace/request id, id сущности (заказ, пользователь) и понятным сообщением. Без структуры логи не ищутся; без id их нельзя сопоставить с метриками и трейсами. Не логируйте пароли, токены, платёжные данные и PII.\n- **Метрики** — числа с низкой кардинальностью: для сервисов RED (rate, errors, duration), для ресурсов USE (utilization, saturation, errors). Гистограммы важнее средних: p95/p99 задержки показывают хвосты. Обязательны бизнес-метрики (заказы в минуту, ошибки оплат, глубина очереди, лаг outbox). Не кладите `userId`/`orderId` в лейблы — кардинальность взорвёт хранилище.\n- **Трейсы** — распределённый контекст через HTTP, gRPC и сообщения: trace id и parent span id передаются в заголовках, для очередей — в метаданных сообщения/outbox. Без проброса контекста трейс рвётся на границе. OpenTelemetry даёт вендор-нейтральную инструментацию (авто-инструментация HTTP, pg, Redis + ручные span'ы для бизнес-операций).\n```ts\n// Сквозной контекст с самого края\napp.use((req, res, next) => {\n  const traceId = req.headers[\"x-request-id\"] ?? randomUUID();\n  const log = logger.child({ traceId, release: process.env.RELEASE, route: req.path });\n  res.setHeader(\"x-request-id\", traceId);\n  runWithContext({ traceId, log }, next);\n});\n```\n\n### Наблюдаемость как свойство архитектуры\n- **Сквозной id** рождается на границе и доходит до БД, очередей и внешних вызовов; для асинхронных шагов — через сообщение.\n- **События жизненного цикла**: DLQ, глубина очереди, лаг проекций/outbox, открытый circuit breaker, ошибки фоновых задач, переключения фича-флагов и деплои — всё это должно быть видно в метриках/логах, иначе инцидент обнаруживается пользователями.\n- **SLI/SLO и алерты на симптомы**: «доля успешных оплат ниже X», «p95 оформления заказа выше Y», а не «CPU выше 80%». CPU-алерт без связи с пользователем создаёт шум и усталость от алертов. На причины алертим, только если есть действие из runbook.\n- **Health/readiness/liveness** разделены: readiness убирает инстанс из балансировки, liveness перезапускает зависший процесс; health-эндпоинт не должен ходить в тяжёлые зависимости на каждый чек.\n- **Стоимость и шум**: сэмплирование трейсов (head/tail-based), уровни логов по окружениям, retention, бюджеты на observability; лучше меньше сигналов, но с контекстом и владельцем, чем дашборд, в который никто не смотрит.\n\n### Trade-off\nИнструментирование требует времени, а storage и кардинальность стоят денег; чрезмерная инструментация замедляет сервис и создаёт шум. Для старта достаточно структурированных логов с trace id, RED-метрик, одного распределённого трейсинга и SLO-алертов на ключевые пользовательские сценарии; расширяйте по мере роста числа сервисов. Наблюдаемость — часть дизайна, а не задача «добавить Sentry/Grafana в конце».",
+    "pitfalls": [
+      "Свести всё к «поставить Grafana и Sentry».",
+      "Не упомянуть передачу trace context через асинхронные шаги и очереди.",
+      "Алертить на причины (CPU), а не на симптомы для пользователя."
+    ],
+    "followUps": [
+      {
+        "q": "Чем метрики отличаются от логов и трейсов?",
+        "a": "Метрики — агрегированные числа для дашбордов и алертов; логи — дискретные события с деталями; трейсы — путь одного запроса через сервисы. Вместе они позволяют заметить проблему, локализовать её и разобрать конкретный случай. Q: Как связать логи, метрики и трейсы при разборе инцидента? A: По общему trace/request id и exemplars: алерт по метрике → пример трейса → спаны с ошибкой → логи с тем же trace id и временем; версия релиза и флаг помогают сопоставить с изменениями."
+      }
+    ],
+    "tags": [
+      "observability",
+      "opentelemetry",
+      "sre",
+      "metrics",
+      "tracing"
+    ],
+    "sources": [
+      {
+        "title": "OpenTelemetry: Observability Primer",
+        "url": "https://opentelemetry.io/docs/concepts/observability-primer/"
+      },
+      {
+        "title": "Google SRE Book: Monitoring Distributed Systems",
+        "url": "https://sre.google/sre-book/monitoring-distributed-systems/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-adr-design-answer",
+    "track": "architecture",
+    "topic": "\"ADR и ответ на «спроектируйте архитектуру»\"",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "\"Как ответить на «спроектируйте архитектуру сервиса» и не переусложнить решение? Где здесь ADR?\"",
+    "shortAnswer": "\"Начните с требований и ограничений: пользователи, нагрузки, согласованность, сроки, команда, существующие системы. Затем предложите минимально достаточную архитектуру, явно назовите 2–3 варианта с trade-offs и зафиксируйте ключевые решения в ADR; сложность добавляйте только под названную причину.\"",
+    "answer": "### Как вести ответ на дизайн-вопрос\n1. **Уточните требования и ограничения**: кто пользователи и главные сценарии; ожидаемые нагрузки (RPS, объём данных, рост); latency/availability; нужна ли сильная согласованность или деньги/идемпотентность; интеграции; команда, сроки, бюджет, существующие системы и операционная зрелость. Не начинайте с «микросервисов на Kafka».\n2. **Нарисуйте минимальную архитектуру**: клиент → API → сервис/модуль → хранилище; выделите границы контекстов (например, заказы, платежи, доставка), контракты API, выбор sync/async, кэш, фоновые обработчики, отказоустойчивость и наблюдаемость. Проговорите поток данных для 1–2 ключевых сценариев.\n3. **Явно назовите trade-offs и отвергнутые варианты**: «модульный монолит в одном процессе и одна БД — проще транзакции; выделять платежи в сервис рано, пока нет отдельной нагрузки и команды». Интервьюер оценивает не картинку, а мышление, вопросы и умение объяснить «почему».\n4. **Покажите эволюцию**: MVP на модульном монолите с managed БД и очередью → появление реальной потребности → выделение сервиса по границе контекста через Strangler Fig. Это не «боюсь микросервисов», а управление сложностью.\n5. **Не переусложняйте**: каждый компонент — операционная цена (деплой, мониторинг, отказы, обновления, найм). Не добавляйте кэш, read-replica, event sourcing, service mesh, пока не названа проблема, которую они решают, и метрика, по которой вы поймёте, что стало лучше. «Simple» не значит «легко»: локальные транзакции и один процесс снимают целый класс проблем.\n\n### Architecture Decision Record\nADR — короткий документ, фиксирующий **почему** выбрано решение и его последствия. Он живёт рядом с кодом (`docs/adr/`), нумеруется и не переписывается задним числом: новое решение оформляется новым ADR со статусом `supersedes` старого.\n```md\n# 7. Transactional outbox для событий заказов\nСтатус: accepted, 2026-12-01\nКонтекст: заказ и событие в разных системах; двойная запись теряет события при сбое.\nРешение: пишем событие в outbox в транзакции с заказом, публикуем relay-воркером.\nАльтернативы: публикация из приложения (теряет события), CDC (тяжелее на старте).\nПоследствия: + надёжность, at-least-once; − таблица, relay, нужна идемпотентность консьюмеров.\n```\nADR не должен превращаться в 40-страничный RFC: контекст, решение, альтернативы, последствия. Он помогает новым людям понять, почему всё так, и не ломать осознанные компромиссы.\n\n### Trade-off\nДокументация решений тратит время, но экономит месяцы на пересмотре одних и тех же споров и объяснении «почему не микросервисы». ADR фиксирует значимые, трудно обратимые решения (хранилище, границы сервисов, sync/async, контракты), а не каждую переменную. Архитектура — не раз и навсегда, а ответ на текущие ограничения; пересматривайте решения, когда меняются требования.",
+    "pitfalls": [
+      "Сразу рисовать микросервисы и Kafka без вопросов о требованиях.",
+      "Не назвать альтернативы и их цену.",
+      "Описать только «как», без «почему» и последствий решения."
+    ],
+    "followUps": [
+      {
+        "q": "Что должно быть в ADR, а что лишнее?",
+        "a": "Контекст, решение, рассмотренные альтернативы и последствия (плюсы/минусы, риски) — это ядро; лишним будет пересказ кода, пошаговая инструкция и детали, которые меняются чаще самого решения. Q: Как решить, когда микросервисы оправданы? A: Когда есть реальные границы домена, независимые команды/нагрузки и боль от совместного деплоя, а также автоматизация и наблюдаемость; иначе модульный монолит дешевле."
+      }
+    ],
+    "tags": [
+      "adr",
+      "architecture-decisions",
+      "design-interview",
+      "trade-offs"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: ArchitectureDecisionRecord",
+        "url": "https://martinfowler.com/bliki/ArchitectureDecisionRecord.html"
+      },
+      {
+        "title": "ADR: Architecture Decision Records",
+        "url": "https://adr.github.io/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

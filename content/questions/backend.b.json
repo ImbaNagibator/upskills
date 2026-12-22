@@ -1,0 +1,936 @@
+[
+  {
+    "id": "api-authn-vs-authz",
+    "track": "backend",
+    "topic": "Аутентификация и авторизация",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем аутентификация отличается от авторизации и где в архитектуре проверять права?",
+    "shortAnswer": "Аутентификация отвечает, кто ты, а авторизация — что тебе разрешено делать с конкретным ресурсом. Сначала проверяется личность, затем права на каждом запросе к серверу; скрытие кнопок в интерфейсе защитой не является.",
+    "answer": "### Суть\n**Аутентификация (AuthN)** отвечает на вопрос «кто ты»: проверяет пароль, passkey, сессию, токен, MFA. **Авторизация (AuthZ)** отвечает «что тебе можно»: какие действия и с какими объектами разрешены этому субъекту.\n\n### Как не путать\n- `401 Unauthorized` по смыслу означает «не аутентифицирован»: токен отсутствует, просрочен или невалиден.\n- `403 Forbidden` — личность подтверждена, но прав на действие или ресурс нет.\n- Скрытая кнопка в UI — только UX. Кнопку можно не отрисовать, но запрос всё равно отправить напрямую.\n\n### Где проверять\n1. На границе (gateway/middleware) — аутентификация: валидация сессии или токена, подстановка `req.user = { id, tenantId }`.\n2. На каждом ресурсе — авторизация по объекту: владелец, тенант, policy. Проверку лучше встраивать в запрос к данным, а не делать отдельным `if` после выборки.\n3. Принцип deny-by-default: нет явного разрешения — отказ.\n\n```ts\n// после аутентификации\nconst project = await db.project.findFirst({\n  where: { id: req.params.id, tenantId: req.user.tenantId },\n});\nif (!project) return res.status(404).end();\n```",
+    "pitfalls": [
+      "Считать, что скрытая кнопка или проверка роли на фронтенде — это авторизация.",
+      "Проверять только наличие валидного токена, но не права на конкретный объект.",
+      "Путать 401 и 403: отдавать 403 без аутентификации или 500 на просроченный токен."
+    ],
+    "followUps": [
+      {
+        "q": "В чём разница между 401 и 403?",
+        "a": "401 означает, что клиент не аутентифицирован или токен невалиден/просрочен; 403 — аутентификация пройдена, но прав на действие или ресурс нет."
+      },
+      {
+        "q": "Достаточно ли проверять роль из JWT?",
+        "a": "Нет: роль в токене может устареть, а главное — она не отвечает за доступ к конкретному объекту. Роль используют как грубый фильтр, а владение или связь с ресурсом проверяют на сервере по данным."
+      }
+    ],
+    "tags": [
+      "auth",
+      "authorization",
+      "security",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "OWASP Cheat Sheet Series: Authentication Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html"
+      },
+      {
+        "title": "OWASP Cheat Sheet Series: Authorization Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-password-hashing",
+    "track": "backend",
+    "topic": "Хранение паролей",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как правильно хранить пароли пользователей и какие параметры выбрать для bcrypt или Argon2id?",
+    "shortAnswer": "Пароли никогда не хранят в открытом виде или в обратимом шифровании: только солёный адаптивный хеш (Argon2id, bcrypt или scrypt). Для каждого пароля генерируется уникальная соль, а cost подбирается так, чтобы проверка занимала сотни миллисекунд на целевом железе.",
+    "answer": "### Почему не подходят быстрые хеши\nMD5, SHA-1 и даже SHA-256 без адаптивной стоимости перебираются на GPU миллиардами вариантов в секунду. Шифрование пароля обратимо, а ключ где-то хранится — это не замена хешу.\n\n### Что использовать\n- **Argon2id** — предпочтительный выбор для новых систем (RFC 9106): memory-hard, параметры `memoryCost`, `timeCost`, `parallelism`.\n- **bcrypt** — зрелая альтернатива с параметром cost. Учитывает только первые 72 байта пароля, поэтому длинные пароли либо ограничивают, либо предварительно хешируют (bcrypt-sha256).\n- **scrypt** — тоже memory-hard, но на практике чаще выбирают Argon2id.\n\n### Соль и стоимость\n- Соль — случайные 16+ байт на каждый пароль, хранится открыто рядом с хешем. Она делает rainbow-таблицы бесполезными и не даёт одинаковым паролям давать одинаковый хеш.\n- Cost подбирают бенчмарком под продовое железо: проверка пароля должна занимать порядка 100–500 мс, а не 5 мс и не 5 секунд.\n- Алгоритм, параметры и соль хранят в одной строке с хешем; при входе, если параметры устарели, хеш пересчитывают с новыми (rehash on login).\n- Pepper (опционально) хранят отдельно в KMS или секрет-менеджере, а не в БД.\n\n```ts\nimport { hash, verify } from \"@node-rs/argon2\";\n\nconst passwordHash = await hash(password, {\n  memoryCost: 65536, // 64 MiB — подбирается бенчмарком\n  timeCost: 3,\n  parallelism: 4,\n});\nconst ok = await verify(passwordHash, password);\n```\nПроверку делают через проверенную библиотеку с constant-time сравнением. Дополнительно: rate limiting логина, проверка паролей по утечкам, MFA или passkeys.",
+    "pitfalls": [
+      "Использовать быстрый хеш вроде SHA-256 или хранить пароль в обратимом шифровании.",
+      "Одна глобальная соль вместо уникальной случайной соли для каждого пароля.",
+      "Игнорировать ограничение bcrypt в 72 байта и слишком низкий cost.",
+      "Ставить слишком высокий cost без rate limiting, превращая логин в DoS-вектор."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужна соль, если она не секрет?",
+        "a": "Соль уникальна для каждого пароля и не секретна: она не даёт использовать заранее посчитанные rainbow-таблицы и делает одинаковые пароли разными по хешу."
+      },
+      {
+        "q": "Что делать, если параметры хеширования устарели?",
+        "a": "При следующем успешном входе пересчитать хеш с актуальными параметрами и сохранить новый. Пользователю при этом не нужно менять пароль."
+      },
+      {
+        "q": "Можно ли зашифровать пароль вместо хеширования?",
+        "a": "Нет: шифрование обратимо, и утечка ключа раскроет все пароли. Нужен необратимый адаптивный хеш."
+      }
+    ],
+    "tags": [
+      "passwords",
+      "hashing",
+      "argon2",
+      "bcrypt",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "OWASP Cheat Sheet Series: Password Storage Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html"
+      },
+      {
+        "title": "RFC 9106: Argon2 Memory-Hard Function for Password Hashing",
+        "url": "https://datatracker.ietf.org/doc/html/rfc9106"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-session-vs-jwt",
+    "track": "backend",
+    "topic": "Сессии и JWT",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Серверные сессии или JWT: что выбрать, как отзывать доступ и зачем refresh token rotation?",
+    "shortAnswer": "Сессия хранит состояние на сервере и даёт непрозрачный идентификатор в cookie — её легко отозвать, но нужен стор. JWT проверяется по подписи без похода в БД, зато до истечения срока его не отозвать. На практике используют короткий access JWT и серверный refresh token с ротацией и детектом повторного использования.",
+    "answer": "### Два подхода\n- **Серверная сессия**: браузер получает непрозрачный случайный id в cookie, состояние лежит в Redis или БД. Плюсы: мгновенный отзыв, logout со всех устройств. Минусы: поход в хранилище на каждый запрос и общий стор при масштабировании.\n- **JWT**: подписанный набор claims, сервер проверяет подпись и не обращается к хранилищу. Плюс: stateless, удобно для микросервисов. Минусы: нельзя отозвать до истечения `exp`, claims (например, роли) устаревают, payload только закодирован base64url и читается всеми, токен крупнее.\n\n### Практичная гибридная схема\n- **Access token** — JWT с TTL 5–15 минут, передаётся в `Authorization: Bearer`.\n- **Refresh token** — долгоживущий, хранится в HttpOnly-cookie и в БД или Redis (только хеш). При каждом обновлении выполняется **rotation**: старый токен атомарно погашается, выдаётся новый.\n- **Reuse detection**: повторное использование уже погашенного refresh-токена означает кражу — отзываем всё семейство токенов, то есть сессию.\n- Для немедленного отзыва access-токенов добавляют `token_version` пользователя или denylist по `jti`; при частых проверках это возвращает часть stateful-издержек.\n\n```ts\nconst session = await sessions.consume(refreshToken); // атомарно: старый становится невалидным\nif (!session) return revokeTokenFamily(refreshToken);\nconst next = await issueTokens(session.userId, session.familyId);\n```\nПри проверке JWT фиксируют алгоритм (никакого `alg: none` и доверия заголовку), проверяют подпись, `iss`, `aud`, `exp`, `nbf`; ключи ротируют через JWKS с `kid`.",
+    "pitfalls": [
+      "Хранить долгоживущий JWT в localStorage и обещать мгновенный отзыв доступа.",
+      "Писать в JWT секреты или PII, забывая, что payload — это лишь base64url.",
+      "Доверять алгоритму из заголовка токена или не проверять `aud` и `iss`.",
+      "Делать denylist для каждого access-токена без оценки нагрузки на хранилище."
+    ],
+    "followUps": [
+      {
+        "q": "Как отозвать JWT немедленно?",
+        "a": "Короткий TTL плюс denylist по `jti` либо `token_version` пользователя, который проверяется вместе с подписью. Это компромисс: возвращается запрос в хранилище."
+      },
+      {
+        "q": "Зачем нужен refresh token, если есть access token?",
+        "a": "Он позволяет держать access-токен короткоживущим: при истечении клиент получает новый по refresh-токену, который хранится безопаснее и может быть отозван на сервере."
+      }
+    ],
+    "tags": [
+      "jwt",
+      "sessions",
+      "refresh-token",
+      "auth",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "RFC 7519: JSON Web Token (JWT)",
+        "url": "https://datatracker.ietf.org/doc/html/rfc7519"
+      },
+      {
+        "title": "RFC 9700: Best Current Practice for OAuth 2.0 Security",
+        "url": "https://datatracker.ietf.org/doc/html/rfc9700"
+      },
+      {
+        "title": "OWASP Cheat Sheet Series: Session Management Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-client-token-storage",
+    "track": "backend",
+    "topic": "Хранение токенов на клиенте",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Где безопаснее хранить токены веб-приложения и почему?",
+    "shortAnswer": "localStorage и sessionStorage читаются любым JavaScript на origin, поэтому любая XSS крадёт токены. Практичный компромисс — короткий access-токен в памяти, а refresh-токен в HttpOnly, Secure, SameSite-cookie с защитой от CSRF; при этом XSS всё равно нужно предотвращать.",
+    "answer": "### Почему не localStorage\n`localStorage` и `sessionStorage` доступны любому JavaScript на origin. Одна XSS-уязвимость или скомпрометированная зависимость — и токены можно отправить на сервер атакующего. Шифрование в JS-бандле не помогает: ключ лежит рядом и доступен тому же скрипту. `sessionStorage` очищается при закрытии вкладки, но от XSS не защищает.\n\n### Разумный компромисс\n- **Refresh token** — в `HttpOnly; Secure; SameSite=Lax` (или `Strict`) cookie с узким `Path=/auth/refresh`; при возможности с префиксом `__Host-`.\n- **Access token** — короткоживущий, в памяти приложения. При перезагрузке страницы он обновляется через refresh-cookie; это сокращает окно для XSS, но не устраняет его.\n- Запросы с cookie требуют анти-CSRF мер: SameSite, CSRF-токен или double submit, проверка `Origin`.\n- Для SPA вход лучше строить на OAuth 2.0 Authorization Code + PKCE, без client secret в браузере.\n\n### Что важно помнить\n`HttpOnly` защищает от чтения токена через `document.cookie`, но браузер автоматически прикрепляет cookie к запросам, поэтому появляется риск CSRF. Выбор хранилища не лечит XSS: нужны CSP, экранирование, доверенные зависимости. Заголовок `Authorization` браузер сам не прикрепляет, поэтому CSRF ему не страшен, но XSS читает его так же легко.",
+    "options": [
+      "В localStorage: данные сохраняются между перезагрузками и недоступны для JavaScript, поэтому XSS их не украдёт",
+      "Access-токен держать в памяти приложения, а refresh-токен — в HttpOnly, Secure, SameSite-cookie; XSS закрывать CSP, а cookie-запросы защищать от CSRF",
+      "В sessionStorage: он изолирован от JavaScript и автоматически очищается при закрытии вкладки, поэтому безопаснее cookie",
+      "В localStorage, зашифрованном AES-ключом, который лежит рядом в JS-бандле: без сервера прочитать токен нельзя"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Считать, что HttpOnly-cookie полностью решает проблему XSS.",
+      "Считать localStorage или sessionStorage недоступными для JavaScript.",
+      "Забыть про CSRF-защиту после переноса refresh-токена в cookie."
+    ],
+    "followUps": [
+      {
+        "q": "Почему access-токен в памяти не панацея?",
+        "a": "XSS может выполнить запрос от имени приложения или дождаться нужного момента. Это лишь сокращает окно и риск кражи refresh-токена, но не заменяет защиту от XSS."
+      },
+      {
+        "q": "Чем CSRF-риск cookie отличается от XSS-риска localStorage?",
+        "a": "При XSS атакующий читает токен и действует напрямую; при CSRF он не читает ответ, а заставляет браузер жертвы отправить запрос с автоматически прикреплённой cookie."
+      }
+    ],
+    "tags": [
+      "tokens",
+      "xss",
+      "csrf",
+      "cookies",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Document: cookie",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Document/cookie"
+      },
+      {
+        "title": "OWASP Cheat Sheet Series: HTML5 Security Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html"
+      },
+      {
+        "title": "OWASP Cheat Sheet Series: Cross-Site Request Forgery Prevention Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-csrf-cors",
+    "track": "backend",
+    "topic": "CSRF и CORS",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как работает CSRF, почему CORS не защищает от него и какие меры защиты нужны?",
+    "shortAnswer": "CSRF заставляет браузер жертвы автоматически прикрепить cookie к подделанному запросу на чужой сайт. CORS лишь ограничивает чтение ответа cross-origin JavaScript, а не отправку запроса; защита — SameSite-cookie, CSRF-токен или double submit, проверка Origin и отказ от изменения состояния через GET.",
+    "answer": "### Механика CSRF\nПользователь залогинен, браузер хранит cookie сессии. Сайт `evil.example` заставляет браузер отправить запрос на `bank.example` (форма, `<img>`, fetch), и браузер автоматически прикрепляет cookie. Сервер видит валидную сессию и выполняет действие, хотя пользователь его не инициировал.\n\n### Почему CORS не защищает\nCORS ограничивает, **что cross-origin JavaScript может прочитать** в ответе, а не отправку запроса. Простые запросы (form POST, `<img>`, `text/plain`) уходят без preflight. Даже если ответ нельзя прочитать, побочный эффект уже произошёл. Наоборот, ошибка CORS (отражение `Origin` при `Allow-Credentials: true`) сама открывает чтение ответов.\n\n### Защита\n- `SameSite=Lax` или `Strict` для cookie сессии. `Lax` пропускает top-level GET-переходы, поэтому менять состояние через GET нельзя.\n- **Synchronizer token**: случайный токен привязан к сессии, передаётся в форме или заголовке `X-CSRF-Token` и проверяется на сервере.\n- **Double submit**: токен в cookie и в заголовке или теле. Наивная версия уязвима, если атакующий может ставить cookie на поддомене, поэтому значение подписывают HMAC.\n- Проверка `Origin` или `Sec-Fetch-Site` для изменяющих запросов, CORS allowlist, JSON вместо простых content-type.\n- Для API с токеном в `Authorization` CSRF не возникает, но остаётся XSS.",
+    "pitfalls": [
+      "Утверждать, что CORS защищает от CSRF, и ограничиваться настройкой Allow-Origin.",
+      "Полагаться только на SameSite=Lax и при этом менять данные через GET.",
+      "Делать наивный double submit без подписи и без учёта поддоменов.",
+      "Хранить CSRF-токен в localStorage и считать его привязанным к сессии."
+    ],
+    "followUps": [
+      {
+        "q": "В чём разница SameSite=Lax и Strict?",
+        "a": "Strict не отправляет cookie при любом cross-site переходе, даже по обычной ссылке. Lax отправляет cookie при top-level GET-навигации, но не при cross-site POST и fetch, поэтому безопасен для изменяющих запросов."
+      },
+      {
+        "q": "Почему проверка Origin не всегда достаточна?",
+        "a": "У части запросов (например, same-origin GET, старые клиенты) заголовка Origin может не быть. Тогда её дополняют Sec-Fetch-Site, CSRF-токеном и SameSite, а не полагаются на один признак."
+      }
+    ],
+    "tags": [
+      "csrf",
+      "cors",
+      "cookies",
+      "samesite",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "OWASP Cheat Sheet Series: Cross-Site Request Forgery Prevention Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html"
+      },
+      {
+        "title": "MDN: Cross-Origin Resource Sharing (CORS)",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS"
+      },
+      {
+        "title": "MDN: Set-Cookie",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-oauth2-oidc-sso",
+    "track": "backend",
+    "topic": "OAuth 2.0, OIDC и SSO",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Объясни роли OAuth 2.0 и OIDC, поток authorization code + PKCE, почему отказались от implicit и как устроен SSO.",
+    "shortAnswer": "OAuth 2.0 — про делегированную авторизацию с ролями resource owner, client, authorization server и resource server; OIDC надстраивает аутентификацию и ID-токен. Для входа используют authorization code + PKCE с точным redirect_uri; implicit устарел, потому что токены попадали в URL. SSO — общая сессия у IdP, которой приложения доверяют по OIDC или SAML.",
+    "answer": "### Роли OAuth 2.0\n- **Resource owner** — пользователь, владелец данных.\n- **Client** — приложение: confidential на сервере или public в браузере и мобильном.\n- **Authorization server** — IdP, который аутентифицирует пользователя и выдаёт токены.\n- **Resource server** — API, принимающий access token и проверяющий scope.\n\nOAuth 2.0 — про делегированную **авторизацию** (scope, access token), а не про вход. Аутентификацию добавляет **OpenID Connect**: ID token (JWT с `iss`, `sub`, `aud`, `exp`, `nonce`), discovery-документ и JWKS.\n\n### Authorization Code + PKCE\n1. Клиент редиректит на `/authorize` с `client_id`, точным `redirect_uri`, `state` и `nonce`.\n2. Пользователь входит у IdP; AS возвращает `code` на `redirect_uri`.\n3. Клиент обменивает `code` + `code_verifier` на токены по backchannel. PKCE не даёт использовать перехваченный code без verifier; сегодня рекомендован и для public, и для confidential клиентов.\n4. Клиент проверяет подпись и claims ID token, `nonce` и `state`, после чего заводит собственную сессию.\n\n### Почему не implicit\nВ implicit токены возвращались сразу в URL-fragment: они попадали в историю браузера, были доступны JavaScript и сторонним скриптам, а клиент не аутентифицировался. Поток устарел, как и ROPC с передачей пароля прямо в приложение.\n\n### SSO\nЕдиный IdP хранит сессию пользователя, а приложения доверяют ему по OIDC или SAML 2.0. Пользователь входит один раз, каждое приложение получает свою сессию. Logout бывает локальным или единым (SLO); провижининг пользователей — отдельная задача (например, SCIM).",
+    "pitfalls": [
+      "Называть OAuth аутентификацией и использовать access token как удостоверение личности.",
+      "Выбирать implicit flow для SPA, потому что он «быстрее».",
+      "Принимать любой redirect_uri или не проверять state и nonce.",
+      "Не валидировать подпись, issuer и audience ID-токена."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен параметр state?",
+        "a": "Он связывает ответ authorization server с исходным запросом клиента и защищает от подмены (CSRF) в OAuth-потоке; при возврате клиент сверяет state с сохранённым значением."
+      },
+      {
+        "q": "Чем ID token отличается от access token?",
+        "a": "ID token — JWT для клиента, который подтверждает личность пользователя и читается клиентом. Access token — предъявительский ключ для доступа к API, его содержимое клиенту не нужно разбирать."
+      },
+      {
+        "q": "Зачем PKCE, если есть client secret?",
+        "a": "PKCE защищает код авторизации, перехваченный у public-клиента или через утечку redirect. Для confidential-клиентов его тоже рекомендуют как дополнительный слой."
+      }
+    ],
+    "tags": [
+      "oauth2",
+      "oidc",
+      "pkce",
+      "sso",
+      "auth"
+    ],
+    "sources": [
+      {
+        "title": "RFC 6749: The OAuth 2.0 Authorization Framework",
+        "url": "https://datatracker.ietf.org/doc/html/rfc6749"
+      },
+      {
+        "title": "RFC 7636: Proof Key for Code Exchange by OAuth Public Clients",
+        "url": "https://datatracker.ietf.org/doc/html/rfc7636"
+      },
+      {
+        "title": "OpenID Connect Core 1.0",
+        "url": "https://openid.net/specs/openid-connect-core-1_0.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-rbac-abac-rebac",
+    "track": "backend",
+    "topic": "Модели авторизации",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Сравни RBAC, ABAC и ReBAC. Как проверять права правильно и почему роль в токене — не вся авторизация?",
+    "shortAnswer": "RBAC даёт права по ролям, ABAC принимает решения по атрибутам и политикам, ReBAC — по связям между субъектом и ресурсом. Любая модель должна проверяться на сервере для каждого действия и объекта; роль из токена годится лишь как первичный фильтр, а владение объектом проверяется отдельно.",
+    "answer": "### Три модели\n| Модель | На чём решение | Плюсы | Минусы |\n|---|---|---|---|\n| **RBAC** | роль → permissions | просто, понятно, легко администрировать | «role explosion», не выражает владение конкретным объектом |\n| **ABAC** | атрибуты субъекта, ресурса, действия и окружения + политики | гибко: регион, время, чувствительность, сумма | сложнее тестировать и отлаживать, нужны актуальные атрибуты |\n| **ReBAC** | связи в графе (`owner`, `editor`, `member_of`, `parent`) | естественно для шаринга, иерархий, папок и команд | сложнее запросы и поддержание консистентности |\n\n### Как применять\n- RBAC удобен как грубый слой: `admin`, `manager`, `viewer`, scope роли в организации или тенанте.\n- ABAC и policy-движки (OPA/Rego, Cedar или собственный слой) — когда правило зависит от контекста и атрибутов.\n- ReBAC (подход Zanzibar) — для совместного редактирования, вложенных ресурсов и доступа через родителя.\n\nНа практике чаще гибрид: роль определяет класс действий, а доступ к конкретному объекту проверяется по владельцу, ACL или связи. Проверка выполняется на сервере (PEP рядом с сервисом или данными, единый policy decision point), deny-by-default. Роль из JWT — только первичный фильтр: она может устареть и не знает про конкретный объект.\n\nОтдельно проверяют **function-level** доступ (можно ли вызывать эндпоинт) и **object-level** (можно ли трогать этот объект). Тесты — матрица ролей, объектов и действий, включая негативные кейсы.",
+    "pitfalls": [
+      "Проверять роль только на фронтенде или только по факту наличия токена.",
+      "Хранить одну роль в JWT и не обновлять её при отзыве прав.",
+      "Проверять доступ к списку, но забывать объектный доступ к конкретной записи.",
+      "Строить ABAC на устаревших или подконтрольных клиенту атрибутах."
+    ],
+    "followUps": [
+      {
+        "q": "Где хранить и применять политики ABAC?",
+        "a": "Обычно в едином policy decision point (например, OPA) или в сервисе как код; точка принуждения — рядом с API или данными, а атрибуты подтягиваются из доверенных источников."
+      },
+      {
+        "q": "Что такое Zanzibar-подход?",
+        "a": "Модель ReBAC, где права хранятся как отношения между пользователями и объектами и вычисляются по графу связей с наследованием через группы и родительские ресурсы."
+      }
+    ],
+    "tags": [
+      "authorization",
+      "rbac",
+      "abac",
+      "rebac",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "OWASP Cheat Sheet Series: Authorization Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+      },
+      {
+        "title": "OWASP API Security Top 10 2023",
+        "url": "https://owasp.org/API-Security/editions/2023/en/0x11-t10/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-idor-bola",
+    "track": "backend",
+    "topic": "IDOR и BOLA",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что не так с обработчиком и к какой категории риска OWASP API Security это относится?",
+    "shortAnswer": "Обработчик проверяет только аутентификацию, но не принадлежность счёта текущему пользователю или тенанту. Любой залогиненный пользователь может подставить чужой id и получить чужой счёт — это BOLA (IDOR), API1:2023 в OWASP API Security Top 10. Исправление — ограничивать выборку владельцем или тенантом в самом запросе.",
+    "code": "// GET /api/invoices/:id\napp.get(\"/api/invoices/:id\", requireAuth, async (req, res) => {\n  const invoice = await db.invoice.findUnique({\n    where: { id: req.params.id },\n  });\n  if (!invoice) return res.status(404).json({ error: \"Not found\" });\n  res.json(invoice);\n});",
+    "options": [
+      "SQL-инъекция: значение id попадает в запрос без параметризации",
+      "BOLA/IDOR: проверена только аутентификация, но не то, что счёт принадлежит текущему пользователю или тенанту; перебор id отдаёт чужие данные",
+      "CSRF: запрос не защищён токеном, поэтому сторонний сайт может читать счета пользователя",
+      "Mass assignment: обработчик возвращает все поля модели, включая скрытые"
+    ],
+    "correctOption": 1,
+    "answer": "### Что происходит\n`requireAuth` проверяет только личность: любой залогиненный пользователь получает `req.user`. Запрос `findUnique({ where: { id: req.params.id } })` ищет счёт по глобальному id и не проверяет, принадлежит ли он этому пользователю или его тенанту. Достаточно перебрать id — и вернутся чужие счета. Это **BOLA (Broken Object Level Authorization)**, он же IDOR, категория API1:2023 в OWASP API Security Top 10.\n\n### Как исправить\nОграничение владельца нужно встроить в сам запрос, а не проверять после выборки, чтобы проверку нельзя было забыть:\n\n```ts\napp.get(\"/api/invoices/:id\", requireAuth, async (req, res) => {\n  const invoice = await db.invoice.findFirst({\n    where: { id: req.params.id, tenantId: req.user.tenantId },\n  });\n  if (!invoice) return res.status(404).json({ error: \"Not found\" });\n  res.json(invoice);\n});\n```\nЕсли доступ бывает и по шарингу, условие расширяют через ACL или связи, но по умолчанию — только владелец или тенант. UUID делает перебор сложнее, но не заменяет проверку. Ответ `404` на чужой объект не раскрывает его существование. Проверять нужно и вложенные ресурсы (`/invoices/:id/items/:itemId`), скачивание файлов, экспорт и GraphQL. В тестах — сценарий «пользователь A запрашивает объект пользователя B» для каждого эндпоинта.",
+    "pitfalls": [
+      "Считать, что UUID или длинный идентификатор заменяет проверку прав.",
+      "Проверять владельца после выборки, но забыть про другой эндпоинт или вложенный ресурс.",
+      "Отвечать 403 на чужой id, раскрывая существование объекта."
+    ],
+    "followUps": [
+      {
+        "q": "Чем BOLA отличается от BFLA?",
+        "a": "BOLA — пользователь вызывает доступную ему функцию, но получает чужой объект. BFLA — пользователь вызывает функцию или эндпоинт, которые ему вообще не разрешены (например, админский)."
+      },
+      {
+        "q": "Как тестировать IDOR?",
+        "a": "Создать два аккаунта или тенанта и для каждого эндпоинта с id проверить, что первый не может прочитать, изменить или удалить объект второго; отдельно проверить вложенные ресурсы, файлы и массовые операции."
+      }
+    ],
+    "tags": [
+      "idor",
+      "bola",
+      "owasp",
+      "authorization",
+      "api-security"
+    ],
+    "sources": [
+      {
+        "title": "OWASP API Security Top 10 2023: API1 Broken Object Level Authorization",
+        "url": "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/"
+      },
+      {
+        "title": "OWASP Cheat Sheet Series: Authorization Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-multi-tenancy-isolation",
+    "track": "backend",
+    "topic": "Multi-tenancy изоляция",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как изолировать данные тенантов в multi-tenant SaaS и где чаще всего происходит утечка?",
+    "shortAnswer": "Тенанта определяют по аутентифицированному контексту, а не по пользовательскому вводу, и каждый запрос к данным ограничивают его tenant_id. Модель изоляции выбирают из trade-off между общей схемой с RLS, схемой на тенанта и отдельной БД; утечки обычно из-за забытого фильтра, общего кеша без namespace или фоновых задач без tenant-контекста.",
+    "answer": "### Модели изоляции\n- **Shared schema + `tenant_id`** в каждой таблице: дешевле всего, много тенантов, но нужна железная дисциплина фильтрации и есть noisy neighbor.\n- **Schema per tenant**: баланс между изоляцией и стоимостью, но миграции по всем тенантам сложнее.\n- **Database per tenant**: максимальная изоляция и контроль, дороже в эксплуатации; для крупных или регулируемых клиентов.\n\n### Как не допустить утечек\n1. `tenantId` берётся из проверенной сессии или токена, а не из тела, query или произвольного заголовка.\n2. Каждый запрос к данным ограничен тенантом: через репозиторий или декоратор либо через Row-Level Security. RLS в PostgreSQL — страховка на уровне БД:\n\n```sql\nALTER TABLE invoices ENABLE ROW LEVEL SECURITY;\nCREATE POLICY tenant_isolation ON invoices\n  USING (tenant_id = current_setting('app.tenant_id')::uuid);\n\n-- в начале транзакции:\nSET LOCAL app.tenant_id = '...';\n```\nПриложению нужна роль без `BYPASSRLS`, а `SET LOCAL` обязателен, иначе в пуле соединений контекст «протечёт» к следующему запросу. RLS не отменяет проверки в коде.\n3. Кеши (Redis, CDN), поисковые индексы и S3-префиксы включают `tenant_id` в ключ или путь; иначе один тенант получит данные другого.\n4. Фоновые задачи, события и вебхуки несут `tenant_id`; воркер проверяет его и не работает «от имени системы» без необходимости.\n5. Тесты на cross-tenant доступ и аудит логов.\n\n### Где чаще всего ломается\nЗабытый фильтр в одном из эндпоинтов или отчётов, JOIN без условия по тенанту, общий кеш без namespace, фоновый пересчёт по всем строкам и `tenantId`, взятый из `req.body`.",
+    "pitfalls": [
+      "Брать tenant_id из тела запроса или заголовка, которому можно доверять только после проверки.",
+      "Использовать общий кеш или CDN без tenant_id в ключе.",
+      "Включить RLS, но подключаться ролью-владельцем с BYPASSRLS.",
+      "Запускать фоновые задачи по всем тенантам без изоляции контекста."
+    ],
+    "followUps": [
+      {
+        "q": "Как RLS работает с пулом соединений?",
+        "a": "Контекст задают через `SET LOCAL` внутри транзакции: после её завершения настройка сбрасывается, и следующее соединение из пула не унаследует чужой tenant_id."
+      },
+      {
+        "q": "Плюсы и минусы tenant_id в JWT?",
+        "a": "Плюс — не нужно каждый раз искать тенанта в БД. Минус — при переносе пользователя или смене тенанта токен устаревает, поэтому тенанта либо перепроверяют, либо держат короткий TTL."
+      }
+    ],
+    "tags": [
+      "multi-tenancy",
+      "isolation",
+      "rls",
+      "postgres",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL Documentation: Row Security Policies",
+        "url": "https://www.postgresql.org/docs/current/ddl-rowsecurity.html"
+      },
+      {
+        "title": "OWASP Cheat Sheet Series: Authorization Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-owasp-api-top10",
+    "track": "backend",
+    "topic": "OWASP API Security Top 10",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Обычный пользователь нашёл эндпоинт DELETE /api/admin/users/:id и успешно удалил чужой аккаунт, хотя не был администратором. Какая категория OWASP API Security Top 10 (2023) описывает этот риск?",
+    "shortAnswer": "Это Broken Function Level Authorization (BFLA, API5:2023): обычному пользователю доступна административная функция, потому что на сервере не проверено право на её вызов. BOLA — про доступ к чужому объекту внутри разрешённой функции, а здесь запрещено само действие.",
+    "answer": "### Ответ\nЭто **Broken Function Level Authorization (BFLA, API5:2023)**: функция администрирования доступна обычному пользователю, потому что на сервере не проверена роль или право на вызов эндпоинта. Скрытие кнопки в интерфейсе ничего не защищает.\n\nВажно не путать с **BOLA (API1:2023)**: там функция доступна, но не проверено, что конкретный объект принадлежит пользователю. Здесь же запрещено само действие.\n\n### OWASP API Security Top 10 (редакция 2023)\n1. Broken Object Level Authorization\n2. Broken Authentication\n3. Broken Object Property Level Authorization (mass assignment и excessive data exposure)\n4. Unrestricted Resource Consumption\n5. Broken Function Level Authorization\n6. Unrestricted Access to Sensitive Business Flows\n7. Server Side Request Forgery\n8. Security Misconfiguration\n9. Improper Inventory Management (забытые версии API, shadow API)\n10. Unsafe Consumption of APIs\n\nСписок специфичен именно для API и не совпадает с OWASP Top 10 для веб-приложений; редакция периодически обновляется. Защита от BFLA — серверная проверка прав на каждом маршруте, deny-by-default, инвентаризация эндпоинтов и тесты вида «роль X вызывает админский метод».",
+    "options": [
+      "Broken Object Level Authorization (BOLA)",
+      "Broken Function Level Authorization (BFLA)",
+      "Unrestricted Access to Sensitive Business Flows",
+      "Improper Inventory Management"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Считать, что OWASP Top 10 для веб-приложений и API — один и тот же список.",
+      "Защищать админские эндпоинты только скрытием маршрута или кнопки в UI.",
+      "Путать BFLA с BOLA: в первом случае запрещена сама функция, во втором — чужой объект."
+    ],
+    "followUps": [
+      {
+        "q": "Чем API3:2023 отличается от API1:2023?",
+        "a": "API1 (BOLA) — доступ к чужому объекту; API3 (BOPLA) — доступ к лишним свойствам объекта: mass assignment при записи и excessive data exposure при чтении."
+      },
+      {
+        "q": "Что такое Improper Inventory Management?",
+        "a": "Категория про неучтённые и устаревшие версии API, staging- и shadow-эндпоинты, которые остаются доступными, но не получают обновлений безопасности и мониторинга."
+      }
+    ],
+    "tags": [
+      "owasp",
+      "api-security",
+      "bfla",
+      "authorization",
+      "top10"
+    ],
+    "sources": [
+      {
+        "title": "OWASP API Security Top 10 2023",
+        "url": "https://owasp.org/API-Security/editions/2023/en/0x11-t10/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-sql-nosql-injection",
+    "track": "backend",
+    "topic": "SQL- и NoSQL-инъекции",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что не так с этим кодом и какой вариант исправляет уязвимость?",
+    "shortAnswer": "Запрос собирается конкатенацией пользовательского ввода, поэтому возможна SQL-инъекция. Исправление — параметризация: передать email отдельным параметром ($1) в pool.query, чтобы драйвер отправил SQL и данные раздельно; валидация и чёрные списки лишь дополняют её.",
+    "code": "// PostgreSQL, node-postgres\napp.get(\"/api/users\", async (req, res) => {\n  const sql = `SELECT id, email FROM users WHERE email = '${req.query.email}' AND active = true`;\n  const { rows } = await pool.query(sql);\n  res.json(rows);\n});",
+    "options": [
+      "Достаточно удалить из req.query.email кавычки и слово DROP: это отсечёт SQL-инъекцию",
+      "Нужно передать значение отдельным параметром: pool.query('SELECT id, email FROM users WHERE email = $1 AND active = true', [req.query.email]), чтобы драйвер не смешивал данные с SQL",
+      "Нужно обернуть email в encodeURIComponent перед подстановкой в строку запроса",
+      "Нужно проверять email регулярным выражением на формат: это делает запрос безопасным без других изменений"
+    ],
+    "correctOption": 1,
+    "answer": "### В чём уязвимость\nСтрока запроса собирается конкатенацией с `req.query.email`. При `email=' OR '1'='1` условие становится истинным для всех строк, а payload может выполнять и другие операторы. Запрос уходит в `pool.query` как готовая SQL-строка, поэтому защита ORM здесь не участвует.\n\n### Как исправить\nПередать значение параметром — драйвер отправит SQL и данные раздельно:\n\n```ts\nconst { rows } = await pool.query(\n  \"SELECT id, email FROM users WHERE email = $1 AND active = true\",\n  [req.query.email],\n);\n```\nВалидация формата email — полезный дополнительный слой, но не замена параметризации. `encodeURIComponent` и чёрные списки слов не работают. Имена таблиц, колонок и `ORDER BY` параметризовать нельзя — их выбирают из allowlist. В raw-запросах ORM параметризацию тоже нужно использовать явно.\n\n### NoSQL\nВ MongoDB опасность похожая:\n\n```js\ndb.users.find({ email: req.body.email, password: req.body.password });\n```\nЕсли клиент пришлёт `{\"email\": {\"$ne\": null}, \"password\": {\"$gt\": \"\"}}` и парсер пропустит объекты, фильтр может совпасть с чужим пользователем. Защита: строгая валидация типов (например, Zod: `z.string()`), запрет ключей с `$` и точкой, отказ от построения фильтров из сырых объектов, минимальные права БД-пользователя.",
+    "pitfalls": [
+      "Считать экранирование кавычек или чёрный список слов надёжной защитой.",
+      "Думать, что ORM или ODM автоматически защищает любые raw-запросы.",
+      "Пропускать в NoSQL-фильтр объект целиком, доверяя JSON-парсеру.",
+      "Пытаться параметризовать имя колонки или ORDER BY вместо allowlist."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли параметризовать ORDER BY?",
+        "a": "Нет, идентификаторы не становятся параметрами. Направление сортировки и имя колонки выбирают из фиксированного allowlist, а значения передают параметрами."
+      },
+      {
+        "q": "Что такое second-order SQL-инъекция?",
+        "a": "Вредоносное значение безопасно сохраняется в БД, а затем подставляется в конкатенацию при другом запросе или отчёте. Поэтому параметризация нужна везде, а не только на входе."
+      }
+    ],
+    "tags": [
+      "sql-injection",
+      "nosql",
+      "security",
+      "parameterization"
+    ],
+    "sources": [
+      {
+        "title": "OWASP Cheat Sheet Series: SQL Injection Prevention Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html"
+      },
+      {
+        "title": "OWASP Cheat Sheet Series: NoSQL Security Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/NoSQL_Security_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-mass-assignment",
+    "track": "backend",
+    "topic": "Mass assignment",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Что не так с обработчиком выше?",
+    "shortAnswer": "В update целиком передаётся req.body, поэтому клиент может прислать role, isAdmin или balance и изменить поля, которые ему менять нельзя. Это mass assignment (over-posting), относящийся к OWASP API3:2023 Broken Object Property Level Authorization; исправление — явная схема и белый список полей.",
+    "code": "// PATCH /api/users/me\napp.patch(\"/api/users/me\", requireAuth, async (req, res) => {\n  const user = await db.user.update({\n    where: { id: req.user.id },\n    data: req.body,\n  });\n  res.json(user);\n});",
+    "options": [
+      "IDOR: пользователь может обновить чужой аккаунт, потому что id берётся из тела запроса",
+      "Mass assignment: req.body целиком уходит в update, поэтому можно передать role: \"admin\" или balance и изменить поля, которые пользователю менять нельзя",
+      "SQL-инъекция: объект из тела запроса попадает в SQL-запрос без параметризации",
+      "Open redirect: ответ res.json(user) перенаправляет пользователя на подконтрольный URL"
+    ],
+    "correctOption": 1,
+    "answer": "### Ответ\n`data: req.body` — это **mass assignment (over-posting)**: клиент может передать любые поля модели, которые не должен менять, например `role: \"admin\"`, `isAdmin`, `balance`, `tenantId`, `emailVerified`. `where` берётся из сессии, поэтому чужой аккаунт здесь не меняется, но повышение привилегий реально. В OWASP API Security это относят к **Broken Object Property Level Authorization (API3:2023)** вместе с excessive data exposure.\n\n### Как исправить\nПринимать только разрешённые поля через явную схему и маппинг:\n\n```ts\nconst input = updateProfileSchema.parse(req.body); // например, только name и avatar\nawait db.user.update({\n  where: { id: req.user.id },\n  data: { name: input.name, avatar: input.avatar },\n});\n```\n- Не передавать `req.body` целиком и не делать `{ ...user, ...req.body }`.\n- Схема валидации должна отбрасывать или отклонять неизвестные ключи; явный маппинг надёжнее.\n- Смена роли, баланса и подтверждение email — только отдельные эндпоинты с проверкой прав администратора.\n- Ответ тоже сериализовать по белому списку, чтобы не отдавать `passwordHash` и внутренние поля.\n\nПроверка: отправить в PATCH лишние поля и убедиться, что они не изменились, а лучше — что запрос отклонён с 400.",
+    "pitfalls": [
+      "Прокидывать req.body в ORM и считать, что Zod или ORM сами всё защитят без явного маппинга.",
+      "Думать, что раз эндпоинт PATCH /me, то поля тела безопасны.",
+      "Отдавать в ответе всю модель целиком, включая passwordHash и внутренние флаги."
+    ],
+    "followUps": [
+      {
+        "q": "Чем excessive data exposure отличается от mass assignment?",
+        "a": "Mass assignment — про запись: сервер принимает лишние поля от клиента. Excessive data exposure — про чтение: сервер возвращает больше полей, чем нужно клиенту."
+      },
+      {
+        "q": "Достаточно ли Zod-схемы со стандартным поведением?",
+        "a": "По умолчанию Zod отбрасывает неизвестные ключи, но лучше всё равно явно перечислять поля в data и использовать отдельные схемы для пользователя и администратора, чтобы не зависеть от настроек библиотеки."
+      }
+    ],
+    "tags": [
+      "mass-assignment",
+      "owasp",
+      "validation",
+      "api-security"
+    ],
+    "sources": [
+      {
+        "title": "OWASP Cheat Sheet Series: Mass Assignment Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html"
+      },
+      {
+        "title": "OWASP API Security Top 10 2023: API3 Broken Object Property Level Authorization",
+        "url": "https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-ssrf-safe-redirects",
+    "track": "backend",
+    "topic": "SSRF и безопасные редиректы",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем опасны SSRF и open redirect и как безопасно валидировать URL, который ввёл пользователь?",
+    "shortAnswer": "SSRF заставляет сервер сходить по подконтрольному URL во внутреннюю сеть или облачные метаданные, а open redirect превращает доверенный домен в трамплин для фишинга и кражи OAuth-кодов. Защита — allowlist схем и хостов, проверка IP после DNS-резолва, запрет или перепроверка редиректов, а для редиректов — разбор URL парсером и сверка origin.",
+    "answer": "### SSRF\nСервер по просьбе пользователя делает HTTP-запрос (вебхук, импорт аватара, превью ссылки, генерация PDF), и атакующий подставляет внутренний адрес: `http://127.0.0.1:8080/admin`, `http://169.254.169.254/` (метаданные облака), IP из RFC1918, IPv6 `::1`. Ответ может вернуться пользователю или проявиться по времени и ошибкам (blind SSRF).\n\n**Защита:** allowlist схем (обычно только `https`) и хостов; разбор через `new URL()`; запрет нестандартных портов и `userinfo`; резолв DNS и проверка всех полученных IP на приватные, loopback и link-local диапазоны; запрет автоматических редиректов или проверка каждого перехода; сетевой egress-прокси и ограничение исходящего трафика; IMDSv2 и минимальные IAM-права. Проверка строки на `localhost` обходится decimal-IP, `127.0.0.1@evil`, DNS rebinding и редиректом.\n\n### Open redirect\n`res.redirect(req.query.next)` позволяет увести пользователя на фишинговый сайт с доверенного домена, а иногда украсть OAuth-код или токен.\n\n```ts\nconst origin = \"https://app.example.com\";\nconst target = new URL(String(req.query.next ?? \"/\"), origin);\nif (target.origin !== origin) return res.status(400).end();\nres.redirect(target.pathname + target.search);\n```\nНельзя проверять `startsWith(\"https://trusted.com\")` — подойдёт `trusted.com.evil.com`. Разбирайте URL парсером и сравнивайте origin; отклоняйте `//evil.com` и обратные слэши; для внешних ссылок показывайте промежуточную страницу.",
+    "pitfalls": [
+      "Считать, что чёрный список «localhost» защищает от SSRF.",
+      "Следовать редиректам внешнего сервера без повторной проверки адреса.",
+      "Проверять redirect-URL через startsWith вместо разбора парсером и сравнения origin.",
+      "Возвращать пользователю тело ответа внутреннего сервиса или подробные ошибки."
+    ],
+    "followUps": [
+      {
+        "q": "Почему DNS rebinding ломает проверку по имени хоста?",
+        "a": "Проверка имени и фактическое подключение происходят в разные моменты: DNS может сначала вернуть публичный IP, а при повторном запросе — внутренний. Поэтому проверять нужно IP, с которым реально устанавливается соединение."
+      },
+      {
+        "q": "Как защитить вебхуки от SSRF?",
+        "a": "Ограничить исходящие запросы прокси или сетевыми политиками, проверять IP после резолва, не следовать редиректам, использовать отдельную сеть без доступа к метаданным и внутренним сервисам."
+      }
+    ],
+    "tags": [
+      "ssrf",
+      "open-redirect",
+      "url-validation",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "OWASP Cheat Sheet Series: Server Side Request Forgery Prevention Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html"
+      },
+      {
+        "title": "OWASP Cheat Sheet Series: Unvalidated Redirects and Forwards Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-rate-limiting-stuffing",
+    "track": "backend",
+    "topic": "Rate limiting и credential stuffing",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Логин сервиса атакуют credential stuffing: много попыток с разными логинами и паролями с большого числа IP. Какая стратегия защиты наиболее адекватна?",
+    "shortAnswer": "Нужно ограничивать попытки по нескольким измерениям — аккаунту, IP, устройству и глобально, — храня счётчики в распределённом хранилище с атомарным обновлением. Дополняют это экспоненциальной задержкой, ответом 429 с Retry-After, проверкой утечек, MFA и мониторингом аномалий, не блокируя аккаунты навсегда.",
+    "answer": "### Почему не только IP\nCredential stuffing использует ботнет, residential-прокси и списки логин-пароль из утечек: каждое имя пользователя пробуется редко, но суммарно запросов много, а IP постоянно меняются. Лимит «5 попыток с IP» не остановит распределённую атаку и будет мешать пользователям за общим NAT.\n\n### Рабочая стратегия\n- Лимиты по нескольким измерениям: логин или аккаунт, IP, устройство и fingerprint, ASN и глобальный лимит на логин. Счётчики — в общем хранилище (Redis) с атомарным обновлением:\n\n```lua\nlocal n = redis.call(\"INCR\", KEYS[1])\nif n == 1 then redis.call(\"EXPIRE\", KEYS[1], ARGV[1]) end\nreturn n\n```\n- Алгоритмы: fixed window прост, но даёт всплеск на границе; sliding window и token bucket или leaky bucket ровнее. Для аккаунта — экспоненциальная задержка после неудач.\n- При превышении — `429 Too Many Requests` с `Retry-After`. Не блокировать аккаунт навсегда (это DoS-вектор), а временно тормозить и уведомлять пользователя.\n- Не раскрывать, существует ли аккаунт: одинаковый ответ и примерно одинаковое время на неверный логин и пароль.\n- Дополнительно: проверка паролей по утечкам (HIBP через k-anonymity), MFA или passkeys, капча и WAF при аномалиях, мониторинг и алерты на рост ошибок входа, отдельные лимиты на OTP, сброс пароля и регистрацию.",
+    "options": [
+      "Ограничить 5 попытками в минуту по IP — этого достаточно против распределённой атаки",
+      "Считать лимиты по аккаунту или логину, IP и устройству (и глобально), использовать распределённые счётчики с атомарным обновлением, экспоненциальную задержку, 429 с Retry-After, MFA, проверку утечек и мониторинг аномалий",
+      "После трёх ошибок навсегда блокировать аккаунт — это решает атаку и безопасно для пользователей",
+      "Хранить счётчики в памяти инстанса и возвращать 403 на каждую неудачную попытку"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Ограничивать только по IP: распределённая атака и общий NAT ломают такую защиту.",
+      "Хранить счётчики в памяти процесса: при нескольких инстансах лимит не работает.",
+      "Навсегда блокировать аккаунт после нескольких ошибок, создавая DoS-вектор.",
+      "Отвечать по-разному для существующего и несуществующего пользователя, раскрывая аккаунты."
+    ],
+    "followUps": [
+      {
+        "q": "Почему fixed window хуже sliding window?",
+        "a": "На границе двух окон можно отправить почти двойной лимит запросов. Sliding window и token bucket сглаживают нагрузку и точнее ограничивают скорость."
+      },
+      {
+        "q": "Почему нельзя просто блокировать аккаунт после N ошибок?",
+        "a": "Атакующий сможет намеренно блокировать чужие аккаунты. Лучше временная задержка или пауза, уведомление владельцу и дополнительные факторы входа."
+      },
+      {
+        "q": "Как не раскрыть существование аккаунта при логине?",
+        "a": "Возвращать одинаковое сообщение и близкое по времени поведение для неверного пароля и несуществующего логина, а также не раскрывать эту разницу в сбросе пароля и регистрации."
+      }
+    ],
+    "tags": [
+      "rate-limiting",
+      "credential-stuffing",
+      "redis",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "OWASP Cheat Sheet Series: Credential Stuffing Prevention Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html"
+      },
+      {
+        "title": "OWASP API Security Top 10 2023: API4 Unrestricted Resource Consumption",
+        "url": "https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-secrets-management",
+    "track": "backend",
+    "topic": "Секреты и конфигурация",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как безопасно хранить секреты и конфигурацию сервиса в 2026 году?",
+    "shortAnswer": "Конфигурацию отделяют от секретов: секреты не коммитят в git и не зашивают в образ, а выдают приложению в рантайме из секрет-менеджера или KMS с коротким сроком жизни, ротацией и минимальными правами. Конфигурацию валидируют на старте, секреты не логируют и не отдают во фронтенд.",
+    "answer": "### Принципы\n- **Конфигурация** (адреса, фича-флаги, лимиты) отделяется от **секретов** (ключи API, пароли БД, JWT signing keys).\n- Секреты не хранят в git, `.env` в репозитории, Docker-образе, build args, логах и frontend-бандле.\n\n### Где хранить\n- В секрет-менеджере: Vault, AWS Secrets Manager или SSM, GCP Secret Manager, Kubernetes External Secrets с CSI-томом или SDK. Приложение получает секрет в рантайме, а доступ выдаётся по identity сервиса (IAM-роль, Workload Identity, ServiceAccount).\n- В CI — короткоживущие токены через OIDC-федерацию, без статических ключей в переменных.\n- Динамические креды к БД (Vault) с коротким TTL снижают цену утечки.\n- Автоматическая ротация, версионирование, аудит доступа, шифрование при хранении и передаче.\n- `process.env` — простой 12-factor вариант, но переменные видны дочерним процессам и могут попасть в crash dump или лог; секреты не логируют, настраивают redaction.\n\n### Конфигурация\n- Валидация на старте (Zod или envalid): обязательные переменные, типы, fail fast.\n- Разные значения для окружений; дефолты только безопасные; никаких секретов в `NEXT_PUBLIC_*` и `REACT_APP_*` — они попадают в бандл.\n- JWT-ключи: JWKS с `kid`, старый ключ остаётся для проверки, пока живы выданные токены.\n- При утечке: отозвать и ротировать секрет, проверить аудит и инвалидировать сессии; секрет-сканеры в CI и pre-commit.",
+    "pitfalls": [
+      "Хранить .env с секретами в репозитории, потому что он приватный.",
+      "Пробрасывать секрет через NEXT_PUBLIC_ или REACT_APP_-переменную во фронтенд.",
+      "Использовать один долгоживущий ключ на все сервисы и окружения.",
+      "Логировать конфиг и окружение целиком при старте приложения."
+    ],
+    "followUps": [
+      {
+        "q": "Переменные окружения или файлы секретов?",
+        "a": "Переменные проще и стандартны для 12-factor, но видны процессам и могут утечь в дампы и логи. Файлы с правами 0400 или выдача из секрет-менеджера в память безопаснее для чувствительных ключей."
+      },
+      {
+        "q": "Как ротировать ключи подписи JWT без разлогина всех?",
+        "a": "Публиковать новый ключ в JWKS с новым `kid`, подписывать новые токены им, а старый ключ оставлять в JWKS для проверки до истечения всех выданных токенов."
+      }
+    ],
+    "tags": [
+      "secrets",
+      "configuration",
+      "kms",
+      "vault",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "OWASP Cheat Sheet Series: Secrets Management Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+      },
+      {
+        "title": "The Twelve-Factor App: Config",
+        "url": "https://12factor.net/config"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-queues-outbox-idempotency",
+    "track": "backend",
+    "topic": "Очереди, фоновые задачи и outbox",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как гарантировать надёжную обработку фоновых задач и событий: at-least-once, идемпотентность, DLQ и transactional outbox?",
+    "shortAnswer": "Большинство очередей дают at-least-once, поэтому дубли возможны и обработчик должен быть идемпотентным по ключу идемпотентности или уникальному ограничению в БД. Сбойные сообщения после ретраев уходят в DLQ, а согласованность записи в БД и публикации события обеспечивает transactional outbox.",
+    "answer": "### Гарантии доставки\n- **at-most-once** — можно потерять сообщение;\n- **at-least-once** — не теряем, но возможны дубли (типично для SQS, RabbitMQ и Kafka на практике);\n- **exactly-once** end-to-end — почти всегда «at-least-once + идемпотентный потребитель и дедупликация»; специальные транзакции брокера работают только в его границах.\n\nAck или visibility timeout подтверждает успешную обработку: если воркер упал, сообщение вернётся и придёт повторно.\n\n### Идемпотентность\n- У сообщения или задачи есть ключ идемпотентности (`event_id`, `job_id`).\n- Потребитель в одной транзакции с бизнес-действием вставляет ключ в таблицу с уникальным индексом; повторная вставка означает «уже обработано» — выходим без побочного эффекта.\n- Внешние вызовы тоже идемпотентны (`Idempotency-Key` у платёжного провайдера).\n- Redis-дедупликация с TTL — только оптимизация: при падении или eviction можно обработать повторно.\n\n### Ретраи и DLQ\nЭкспоненциальная задержка с jitter и ограничение числа попыток. «Ядовитые» сообщения, которые падают всегда, после N попыток уходят в **DLQ**, откуда есть алерт и возможность ручного разбора или повторной публикации. Бесконечные ретраи блокируют очередь и маскируют баг.\n\n### Transactional outbox\nПроблема dual write: запись в БД и публикация в брокер — две системы, между ними можно упасть. Решение — в одной локальной транзакции писать бизнес-изменение и событие в таблицу `outbox`:\n\n```sql\nBEGIN;\nUPDATE orders SET status = 'paid' WHERE id = $1;\nINSERT INTO outbox (id, topic, payload) VALUES (gen_random_uuid(), 'order.paid', $2);\nCOMMIT;\n```\nОтдельный relay или CDC-процесс (например, Debezium) читает outbox, публикует события и помечает отправленные. Публикация at-least-once, поэтому потребитель дедуплицирует. Порядок событий по одному ключу обеспечивается партиционированием.",
+    "pitfalls": [
+      "Обещать exactly-once end-to-end только потому, что брокер умеет транзакции.",
+      "Считать, что ретраи безопасны для неидемпотентного обработчика.",
+      "Сначала коммитить в БД, потом публиковать событие без outbox: при сбое публикации событие теряется.",
+      "Ретраить «ядовитое» сообщение бесконечно, не отправляя его в DLQ и не алертя."
+    ],
+    "followUps": [
+      {
+        "q": "Почему outbox лучше прямой публикации после коммита?",
+        "a": "Между коммитом и публикацией можно упасть, и событие потеряется. Outbox пишется в той же транзакции, что и изменение данных, а relay гарантирует доставку хотя бы один раз."
+      },
+      {
+        "q": "Почему Redis Pub/Sub не подходит как надёжная очередь?",
+        "a": "Он не хранит сообщения: если подписчик отключён или упал, сообщение теряется. Для надёжных задач нужны Streams с подтверждениями или специализированный брокер."
+      },
+      {
+        "q": "Как выбрать ключ идемпотентности?",
+        "a": "Это стабильный идентификатор бизнес-операции или события: номер заказа, event_id, ключ, сгенерированный отправителем один раз. Он не должен меняться при ретраях."
+      }
+    ],
+    "tags": [
+      "queues",
+      "outbox",
+      "idempotency",
+      "dlq",
+      "backend"
+    ],
+    "sources": [
+      {
+        "title": "microservices.io: Transactional Outbox",
+        "url": "https://microservices.io/patterns/data/transactional-outbox.html"
+      },
+      {
+        "title": "Debezium Documentation: Outbox Event Router",
+        "url": "https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-redis-cache-invalidation",
+    "track": "backend",
+    "topic": "Redis, кеширование и инвалидация",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как использовать Redis для кеша, rate limiting и очередей и как не отдавать пользователям устаревшие данные?",
+    "shortAnswer": "Redis — быстрый in-memory стор: строки с TTL для кеша, атомарные INCR и Lua для rate limiting, списки или Streams для очередей. Кеш инвалидируют после успешного коммита в БД, добавляют TTL с джиттером и версионируют ключи, а источником истины оставляют БД.",
+    "answer": "### Redis в трёх ролях\n- **Кеш**: строки и JSON по ключу с TTL; хеши для объектов, sorted sets для рейтингов.\n- **Rate limiting**: атомарные `INCR` и `EXPIRE` (лучше одним Lua-скриптом), sliding window на sorted sets. Без атомарности параллельные запросы превысят лимит.\n- **Очереди**: списки (`LPUSH`/`BRPOP`) для простых задач, Redis Streams с consumer groups и `XACK` для надёжного потребления. `Pub/Sub` не хранит сообщения: подписчик отключился — сообщение потеряно. Для критичных задач с DLQ обычно берут специализированный брокер.\n\n### Кеширование и инвалидация\n- **Cache-aside**: приложение читает кеш, при промахе идёт в БД и пишет значение в кеш. Источник истины — БД.\n- Инвалидация **после успешного коммита** в БД: удаление до коммита создаёт гонку, когда параллельный читатель успевает положить старое значение.\n- TTL с небольшим случайным jitter, чтобы ключи не истекали одновременно; TTL — страховка от пропущенной инвалидации, а не основная стратегия.\n- Ключи с версией и тенантом: `tenant:42:invoice:7:v3`; версия позволяет сбросить группу ключей.\n- **Cache stampede**: множество запросов одновременно пересчитывают истёкший ключ. Помогают блокировка на пересчёт, `stale-while-revalidate` или вероятностное раннее обновление.\n- Redis может потерять данные (eviction по `maxmemory`, рестарт), поэтому не делайте его единственным хранилищем критичного состояния без персистентности и репликации.\n\n```ts\nconst key = `tenant:${tenantId}:user:${id}`;\nconst cached = await redis.get(key);\nif (cached) return JSON.parse(cached);\nconst user = await db.user.findFirst({ where: { id, tenantId } });\nawait redis.set(key, JSON.stringify(user), { EX: 300 + Math.floor(Math.random() * 60) });\n```",
+    "pitfalls": [
+      "Удалять кеш до коммита в БД и получать гонку со старым значением.",
+      "Ставить одинаковый TTL без jitter и без инвалидации при записи.",
+      "Использовать KEYS * в продакшене и блокировать Redis.",
+      "Считать Pub/Sub надёжной очередью или Redis — единственным источником истины."
+    ],
+    "followUps": [
+      {
+        "q": "Почему кеш инвалидируют после коммита, а не до?",
+        "a": "Если удалить ключ до коммита, параллельный запрос успеет прочитать старую строку из БД и положить её в кеш уже после инвалидации. После коммита такого окна нет."
+      },
+      {
+        "q": "Что такое cache stampede и как его лечить?",
+        "a": "Это одновременный пересчёт горячего ключа после истечения TTL. Лечится блокировкой на один пересчёт, stale-while-revalidate или вероятностным ранним обновлением."
+      }
+    ],
+    "tags": [
+      "redis",
+      "caching",
+      "invalidation",
+      "rate-limiting",
+      "queues"
+    ],
+    "sources": [
+      {
+        "title": "Redis Docs: INCR",
+        "url": "https://redis.io/docs/latest/commands/incr/"
+      },
+      {
+        "title": "Redis Docs: Key eviction",
+        "url": "https://redis.io/docs/latest/develop/reference/eviction/"
+      },
+      {
+        "title": "Amazon Builders' Library: Caching challenges and strategies",
+        "url": "https://aws.amazon.com/builders-library/caching-challenges-and-strategies/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-observability",
+    "track": "backend",
+    "topic": "Наблюдаемость",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что должно быть в наблюдаемости сервиса: structured logs, correlation id, метрики RED/USE и трассировка OpenTelemetry?",
+    "shortAnswer": "Наблюдаемость строится на трёх сигналах: структурированных логах с correlation и trace id, метриках RED (rate, errors, duration) для запросов и USE (utilization, saturation, errors) для ресурсов, а также распределённых трейсах через OpenTelemetry. Всё связывается общим trace context, чтобы от алерта перейти к конкретному запросу.",
+    "answer": "### Три сигнала\n- **Логи** — структурированный JSON: время, уровень, сервис, окружение, версия, сообщение, `trace_id` и `span_id`, `request_id`, идентификатор пользователя или тенанта (без PII и секретов). Correlation id генерируется на входе (шлюз или первый сервис) и передаётся дальше заголовком (`traceparent` или `X-Request-Id`) через HTTP и очереди. Логи централизованно собирают, настраивают redaction и retention.\n- **Метрики** — числа с низкой кардинальностью. Для запросов: **RED** — Rate (RPS), Errors (доля ошибок), Duration (гистограммы, смотрим p95 и p99, а не среднее). Для ресурсов: **USE** — Utilization, Saturation, Errors (CPU, память, пул соединений, очередь). В метки нельзя класть `user_id`, `email`, `request_id` — взорвётся кардинальность.\n- **Трейсы** — распределённые спаны с контекстом OpenTelemetry: SDK и автоинструментация, W3C Trace Context, экспорт через OTel Collector в Jaeger или Tempo; сэмплирование head или tail. Контекст должен пробрасываться через HTTP-клиенты, фоновые задачи и сообщения.\n\n### Как этим пользоваться\nАлерты ставят на симптомы: рост ошибок, latency, насыщение ресурсов, SLO и error budget, а не только на CPU. Цепочка разбора: алерт → дашборд → трейс → логи конкретного запроса. Полезны exemplars, связывающие метрики с трейсами, health-эндпоинты и отдельный аудит действий пользователей.",
+    "pitfalls": [
+      "Писать неструктурированные логи без trace id и correlation id.",
+      "Оценивать latency по среднему вместо p95 и p99.",
+      "Добавлять user_id или request_id в метки метрик и получать взрыв кардинальности.",
+      "Включить трейсинг, но не пробрасывать контекст в асинхронные задачи и очереди."
+    ],
+    "followUps": [
+      {
+        "q": "Чем RED отличается от USE?",
+        "a": "RED описывает сервис с точки зрения запросов: rate, errors, duration. USE описывает ресурсы: utilization, saturation, errors — и подходит для CPU, памяти, пулов и очередей."
+      },
+      {
+        "q": "Почему нельзя класть request_id в метку метрики?",
+        "a": "Каждый уникальный request_id создаёт новую временную серию, хранилище метрик разрастается, а запросы и алерты становятся медленными и дорогими. Для идентификаторов есть логи и трейсы."
+      },
+      {
+        "q": "Как связать логи и трейсы?",
+        "a": "В структурированные логи пишут trace_id и span_id из активного контекста OpenTelemetry, а метрики могут ссылаться на трейсы через exemplars."
+      }
+    ],
+    "tags": [
+      "observability",
+      "opentelemetry",
+      "metrics",
+      "logging",
+      "tracing"
+    ],
+    "sources": [
+      {
+        "title": "OpenTelemetry Documentation: Signals",
+        "url": "https://opentelemetry.io/docs/concepts/signals/"
+      },
+      {
+        "title": "Google SRE Book: Monitoring Distributed Systems",
+        "url": "https://sre.google/sre-book/monitoring-distributed-systems/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-stateless-shutdown-scaling",
+    "track": "backend",
+    "topic": "Stateless-масштабирование и отказоустойчивость",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как подготовить сервис к горизонтальному масштабированию, rolling deploy и multi-region: при чём тут stateless, readiness/liveness и graceful shutdown?",
+    "shortAnswer": "Инстанс делают stateless: сессии, файлы и кеш выносят в общие хранилища, тогда любой инстанс обслуживает любой запрос. Readiness управляет включением в балансировщик, liveness перезапускает зависший процесс, а по SIGTERM сервис перестаёт брать трафик и дожидается активных запросов; в multi-region главные ограничения — лаг репликации и конфликты записи.",
+    "answer": "### Stateless и масштабирование\nИнстанс не хранит состояние между запросами: сессии — в Redis или БД, файлы — в S3, кеш — во внешнем Redis, фоновые задачи — в очереди с блокировками, а не в памяти. Тогда любой инстанс обслуживает любой запрос, балансировщик распределяет трафик, а масштабирование сводится к запуску реплик. Sticky sessions обычно не нужны. Узким местом часто становится БД: пул соединений (PgBouncer), реплики для чтения, кеш.\n\n### Probes\n- **Liveness** — процесс жив и не завис; при провале оркестратор перезапускает контейнер. Не должен проверять внешние зависимости, иначе их сбой вызовет лавину рестартов.\n- **Readiness** — инстанс готов принимать трафик (прогрелся, применил миграции, доступны нужные зависимости); при провале исключается из балансировки.\n- **Startup** — для медленного старта, чтобы liveness не убил приложение раньше времени.\n\n### Graceful shutdown\nПо `SIGTERM`: readiness → false, прекращаем принимать новые соединения, дожидаемся активных запросов и сообщений, закрываем пулы. Таймаут приложения должен быть меньше `terminationGracePeriodSeconds`. Новые запросы при этом уходят на другие реплики; ретраи должны быть безопасны (идемпотентность).\n\n### Multi-region\n- **Active-passive**: один регион пишет, второй — резервная реплика; failover проще, но асинхронная репликация даёт RPO > 0 и потерю последних данных.\n- **Active-active**: запись в обоих регионах, сложнее с конфликтами (last-write-wins теряет обновления), нужны стратегия разрешения конфликтов и продуманная маршрутизация.\n- Асинхронная репликация даёт replication lag и устаревшее чтение; для read-your-writes читают с primary или привязывают сессию. Multi-region также усложняет кеши, секреты, резидентность данных и стоит дорого — он нужен не всем.",
+    "pitfalls": [
+      "Проверять в liveness доступность БД, вызывая каскадные перезапуски при её сбое.",
+      "Делать process.exit() по SIGTERM и обрывать активные запросы.",
+      "Хранить сессии в памяти и считать sticky sessions полноценным решением.",
+      "Считать асинхронную реплику источником истины без учёта лага и read-your-writes."
+    ],
+    "followUps": [
+      {
+        "q": "Чем readiness отличается от liveness?",
+        "a": "Liveness отвечает, жив ли процесс, и при провале контейнер перезапускают. Readiness отвечает, готов ли инстанс принимать трафик, и при провале его временно исключают из балансировки, не перезапуская."
+      },
+      {
+        "q": "Что происходит с in-flight запросами при SIGTERM?",
+        "a": "Сервис перестаёт принимать новые соединения, но даёт текущим запросам завершиться в пределах таймаута, после чего закрывает ресурсы и выходит. Оркестратор должен дать на это достаточно времени."
+      },
+      {
+        "q": "Почему active-active сложнее active-passive?",
+        "a": "В active-active запись идёт в оба региона, поэтому возможны конфликтующие обновления и нужна стратегия их разрешения, а также маршрутизация и контроль задержек. В active-passive есть один писатель, но выше RTO/RPO при failover."
+      }
+    ],
+    "tags": [
+      "scaling",
+      "stateless",
+      "kubernetes",
+      "graceful-shutdown",
+      "multi-region"
+    ],
+    "sources": [
+      {
+        "title": "Kubernetes Docs: Configure Liveness, Readiness and Startup Probes",
+        "url": "https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/"
+      },
+      {
+        "title": "Kubernetes Docs: Pod Lifecycle",
+        "url": "https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/"
+      },
+      {
+        "title": "The Twelve-Factor App: Processes",
+        "url": "https://12factor.net/processes"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

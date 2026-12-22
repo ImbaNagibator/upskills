@@ -1,0 +1,1478 @@
+[
+  {
+    "id": "web-render-critical-path",
+    "track": "browser",
+    "topic": "Критический путь рендеринга",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что происходит от ввода URL до первого пикселя? Опиши критический путь рендеринга и основные способы его сократить.",
+    "shortAnswer": "Браузер разрешает DNS, устанавливает соединение и получает HTML, затем строит DOM и CSSOM, формирует render tree, считает layout и переходит к paint и composite. Сокращают путь за счёт раннего обнаружения ресурсов, критического CSS, defer/async для JS и уменьшения числа блокирующих запросов.",
+    "answer": "### Навигация\n1. DNS-запрос → TCP-соединение → TLS-рукопожатие (для HTTPS) → HTTP-запрос документа.\n2. Пока HTML парсится, preload scanner параллельно находит ресурсы в разметке.\n3. Из HTML строится DOM; `<link rel='stylesheet'>` блокирует рендер (но не парсинг), а `<script>` без `defer`/`async` останавливает и парсинг.\n\n### Построение кадра\n- DOM + CSSOM → render tree (только видимые узлы).\n- Layout: рассчитываются размеры и позиции.\n- Paint: формируются команды отрисовки.\n- Composite: слои собираются GPU в итоговый кадр.\n\n### Как сокращать\n- Инлайнить критический CSS, остальной CSS грузить неблокирующе.\n- JS подключать с `defer` (порядок сохраняется), `async` (независимые скрипты) или как модуль.\n- `preload` для LCP-картинки и критичного шрифта, `preconnect` к API/CDN.\n- Снижать TTFB и объём HTML, убирать лишние блокирующие запросы.\n\n```html\n<link rel='preload' as='image' href='/hero.avif' fetchpriority='high'>\n<style>/* критический CSS */</style>\n<script src='/app.js' defer></script>\n```",
+    "pitfalls": [
+      "Называть CSSOM блокирующим парсинг HTML: он блокирует рендер, но не парсер.",
+      "Говорить, что браузер узнаёт о ресурсах только после построения DOM, и забывать про preload scanner.",
+      "Считать, что `defer` и `async` одинаково сохраняют порядок выполнения скриптов."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `defer`-скрипт всё ещё может задержать `DOMContentLoaded`?",
+        "a": "`DOMContentLoaded` ждёт выполнения всех отложенных скриптов, поэтому тяжёлый `defer`-бандл откладывает это событие."
+      },
+      {
+        "q": "Когда `preload` вредит?",
+        "a": "Когда грузит неиспользуемый или низкоприоритетный ресурс и отнимает канал у действительно критичного."
+      }
+    ],
+    "tags": [
+      "rendering",
+      "critical-path",
+      "performance"
+    ],
+    "sources": [
+      {
+        "title": "web.dev: Critical rendering path",
+        "url": "https://web.dev/articles/critical-rendering-path"
+      },
+      {
+        "title": "MDN: Populating the page: how browsers work",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Performance/Guides/How_browsers_work"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-reflow-vs-repaint",
+    "track": "browser",
+    "topic": "Reflow и repaint",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем reflow (layout) отличается от repaint и какие изменения требуют только перерисовки? Что такое layout thrashing?",
+    "shortAnswer": "Reflow пересчитывает геометрию и положение элементов, repaint перерисовывает пиксели без изменения геометрии. Layout thrashing — чередование записей стилей и чтения layout-свойств, из-за которого браузер синхронно пересчитывает layout на каждой итерации.",
+    "answer": "### Reflow (layout)\nТребуется, когда меняется геометрия или раскладка: `width`, `height`, `margin`, `padding`, `border`, `font-size`, `display`, `position`, добавление/удаление узлов. Сюда же относятся чтения `offsetWidth`, `offsetHeight`, `getBoundingClientRect()` после изменения стилей. Пересчёт может затронуть соседей и весь документ.\n\n### Repaint\nМеняется только внешний вид: `color`, `background`, `box-shadow`, `visibility`, `outline`. Layout не нужен, но пиксели перерисовываются.\n\n### Composite\n`transform` и `opacity` у промотированного слоя часто обрабатываются композитором без layout и paint, поэтому анимации делают на них.\n\n### Layout thrashing\nЧтение layout-свойства сразу после записи стиля заставляет браузер синхронно пересчитать layout. В цикле это даёт квадратичный рост работы:\n\n```js\n// плохо: запись → чтение на каждой итерации\nfor (const el of items) {\n  el.style.width = el.offsetWidth + 10 + 'px';\n}\n\n// лучше: сначала все чтения, потом все записи\nconst widths = items.map((el) => el.offsetWidth);\nitems.forEach((el, i) => { el.style.width = widths[i] + 10 + 'px'; });\n```\n\nПомогают батчинг через `requestAnimationFrame`, кеширование измерений и `content-visibility: auto` для больших списков.",
+    "pitfalls": [
+      "Менять `display` вместо `visibility`, когда нужно лишь скрыть отрисовку: `display: none` вызывает reflow, а `visibility: hidden` — только repaint.",
+      "Мерить `getBoundingClientRect()` в цикле после изменения стилей и удивляться лагам.",
+      "Думать, что изменение `left` и `transform` одинаково дешевы для браузера."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `transform: translateX()` дешевле изменения `left`?",
+        "a": "`left` меняет layout и требует reflow, а `transform` обычно выполняется композитором на GPU-слое."
+      },
+      {
+        "q": "Может ли изменение `visibility` вызвать layout?",
+        "a": "Обычно нет: элемент сохраняет место в раскладке, поэтому это repaint, а не reflow."
+      }
+    ],
+    "tags": [
+      "rendering",
+      "reflow",
+      "repaint",
+      "layout-thrashing"
+    ],
+    "sources": [
+      {
+        "title": "web.dev: Avoid large, complex layouts and layout thrashing",
+        "url": "https://web.dev/articles/avoid-large-complex-layouts-and-layout-thrashing"
+      },
+      {
+        "title": "MDN: Reflow",
+        "url": "https://developer.mozilla.org/en-US/docs/Glossary/Reflow"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-containing-block-layers",
+    "track": "browser",
+    "topic": "Containing block, stacking context и слои",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как определяются containing block, stacking context и compositing layers? Как они связаны с `position`, `z-index` и `transform`?",
+    "shortAnswer": "Containing block задаёт систему координат для позиционированных элементов, stacking context — локальный порядок наложения, внутри которого работает `z-index`, а compositing layer — отдельная текстура GPU. `transform`, `opacity`, `filter`, `isolation` и `will-change` могут создавать и stacking context, и слой.",
+    "answer": "### Containing block\n- Для `static`/`relative` — ближайший блок-контейнер.\n- Для `absolute` — ближайший предок с `position` не `static`, а также с `transform`, `filter`, `perspective`, `contain` или `will-change` этих свойств.\n- Для `fixed` — viewport, но если у предка есть `transform`/`filter`/`perspective`/`contain`, то этот предок.\n\n```css\n.parent { transform: translateX(0); } /* новый containing block и stacking context */\n.parent .fixed { position: fixed; inset: 0; } /* теперь привязан к .parent, а не к viewport */\n```\n\n### Stacking context\nСоздают: корень, `position` не `static` с `z-index` не `auto`, `fixed`/`sticky`, flex/grid-дети с `z-index` не `auto`, `opacity < 1`, `transform`, `filter`, `isolation: isolate`, `mix-blend-mode`, `contain: layout|paint`. `z-index` сравнивается только внутри одного stacking context: родитель с `z-index: 1` не даст ребёнку с `z-index: 9999` перекрыть элемент с `z-index: 2` на уровне выше.\n\n### Compositing layers\nБраузер может промотировать элемент в отдельную текстуру: так анимации `transform`/`opacity` идут в compositor-потоке без main thread. Промоушен провоцируют `will-change: transform`, `translateZ(0)`, `position: fixed`, видео, 3D-трансформации. Слоёв не должно быть слишком много: каждый расходует память GPU и ухудшает композитинг.",
+    "pitfalls": [
+      "Думать, что `z-index` работает вне stacking context и глобально сравнивает все элементы.",
+      "Забывать, что `transform` у родителя меняет containing block для `position: fixed` и ломает «фиксацию к окну».",
+      "Бесконтрольно раздавать `will-change: transform` и получать десятки слоёв и лишнюю память."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `opacity: 0.99` создаёт stacking context, а `opacity: 1` — нет?",
+        "a": "По спецификации любое значение меньше 1 выделяет элемент в отдельный stacking context; 1 — значение по умолчанию и контекст не создаёт."
+      },
+      {
+        "q": "Как проверить, какие элементы попали в отдельные слои?",
+        "a": "В DevTools: панель Layers (Chrome) или 3D-вид композитинга в инструментах браузера."
+      }
+    ],
+    "tags": [
+      "css",
+      "stacking-context",
+      "compositing",
+      "containing-block"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Containing block",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_display/Containing_block"
+      },
+      {
+        "title": "MDN: Stacking context",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_positioned_layout/Stacking_context"
+      },
+      {
+        "title": "web.dev: Stick to compositor-only properties and manage layer count",
+        "url": "https://web.dev/articles/stick-to-compositor-only-properties-and-manage-layer-count"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-event-propagation",
+    "track": "browser",
+    "topic": "Всплытие и погружение событий",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Что выведет консоль при клике по кнопке `#child`?",
+    "code": "<div id='parent'>\n  <button id='child'>OK</button>\n</div>\n<script>\n  const parent = document.querySelector('#parent');\n  const child = document.querySelector('#child');\n\n  parent.addEventListener('click', () => console.log('parent bubble'));\n  child.addEventListener('click', (e) => {\n    e.preventDefault();\n    console.log('child bubble');\n  });\n  parent.addEventListener('click', () => console.log('parent capture'), true);\n</script>",
+    "shortAnswer": "Событие идёт от корня вниз в capture-фазе, затем срабатывает на цели и всплывает обратно. `preventDefault()` отменяет только действие по умолчанию, поэтому вывод: parent capture → child bubble → parent bubble.",
+    "answer": "Событие проходит три фазы: capture (от `window` к цели), target и bubble (от цели вверх). Флаг `true` третьим аргументом `addEventListener` регистрирует обработчик на capture-фазе, поэтому обработчик родителя срабатывает раньше обработчика кнопки.\n\nПорядок в примере:\n1. `parent capture` — погружение от родителя к цели.\n2. `child bubble` — обработчик на самой кнопке.\n3. `parent bubble` — всплытие обратно к родителю.\n\n`e.preventDefault()` не останавливает распространение: он лишь отменяет действие браузера по умолчанию (для кнопки в форме — отправку, для ссылки — переход). Для остановки распространения нужен `e.stopPropagation()`, а чтобы заблокировать и остальные обработчики на том же элементе — `e.stopImmediatePropagation()`.\n\nПоля `event.target` (реальный источник) и `event.currentTarget` (элемент, на котором висит обработчик) различаются; в делегировании удобно использовать `event.target.closest('...')`. Не все события всплывают: `focus`, `blur`, `mouseenter`, `load` не bubble, для них берут `focusin`/`focusout` или capture-фазу.",
+    "options": [
+      "parent capture → child bubble → parent bubble",
+      "child bubble → parent bubble → parent capture",
+      "parent capture → parent bubble (preventDefault останавливает всплытие)",
+      "parent bubble → parent capture → child bubble"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Думать, что `preventDefault()` останавливает распространение события.",
+      "Забывать, что capture-обработчик родителя вызывается раньше обработчика цели.",
+      "Путать `event.target` и `event.currentTarget` в делегировании."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `stopPropagation()` отличается от `stopImmediatePropagation()`?",
+        "a": "Первый запрещает дальнейшее движение по цепочке, второй ещё и не даёт выполниться остальным обработчикам на том же элементе."
+      },
+      {
+        "q": "Почему `focus` и `blur` не всплывают?",
+        "a": "По спецификации они не bubble; для делегирования используют `focusin`/`focusout` или capture-фазу."
+      }
+    ],
+    "tags": [
+      "events",
+      "dom",
+      "propagation"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Event.stopPropagation()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Event/stopPropagation"
+      },
+      {
+        "title": "MDN: Event.preventDefault()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Event/preventDefault"
+      },
+      {
+        "title": "DOM Standard: Events",
+        "url": "https://dom.spec.whatwg.org/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-event-delegation-custom-event",
+    "track": "browser",
+    "topic": "Делегирование событий и CustomEvent",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое делегирование событий? Как использовать `CustomEvent` и в каких случаях делегирование не сработает?",
+    "shortAnswer": "Делегирование — один обработчик на контейнере вместо обработчиков на каждом потомке: событие всплывает, а нужный элемент находится через `closest()`. `CustomEvent` позволяет отправить своё событие с `detail` и опциями `bubbles`, `composed`, `cancelable`.",
+    "answer": "### Делегирование\nОбработчик вешается на общий контейнер и ловит события потомков за счёт всплытия. Это экономит память, работает для динамически добавленных элементов и упрощает очистку.\n\n```js\nlist.addEventListener('click', (e) => {\n  const btn = e.target.closest('[data-action]');\n  if (!btn || !list.contains(btn)) return;\n  handle(btn.dataset.action, btn);\n});\n```\n\nОграничения: не работает для не-всплывающих событий (`focus`, `blur`, `mouseenter`, `load`); ломается, если потомок вызывает `stopPropagation()`; в Shadow DOM `event.target` ретранслируется на хост (retargeting), поэтому нужен `composedPath()`. Также стоит проверять, что найденный `closest` элемент действительно внутри контейнера.\n\n### CustomEvent\nПозволяет отправлять собственные события с произвольными данными:\n\n```js\nconst event = new CustomEvent('cart:add', {\n  detail: { productId: 42, qty: 1 },\n  bubbles: true,      // дойдёт до контейнера\n  composed: true,     // выйдет из Shadow DOM\n  cancelable: true,   // можно отменить через preventDefault()\n});\nel.dispatchEvent(event);\n```\n\n`dispatchEvent` синхронный: обработчики выполняются сразу, а возвращаемое значение `false`, если событие отменили. `detail` доступен в `event.detail`; для обмена с worker данные всё равно клонируются.",
+    "pitfalls": [
+      "Ловить `e.target` без проверки: внутри кнопки может оказаться `<span>` или иконка.",
+      "Ждать, что не-всплывающее событие (`focus`, `mouseenter`, `load`) дойдёт до контейнера.",
+      "Забыть `composed: true`, если кастомное событие должно выйти из Shadow DOM."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `stopPropagation()` на вложенном элементе ломает делегирование?",
+        "a": "Событие не дойдёт до контейнера, и его обработчик ничего не увидит."
+      },
+      {
+        "q": "Что возвращает `dispatchEvent()`?",
+        "a": "`false`, если событие отменили через `preventDefault()`, иначе `true`; вызов синхронный."
+      }
+    ],
+    "tags": [
+      "events",
+      "delegation",
+      "custom-event",
+      "dom"
+    ],
+    "sources": [
+      {
+        "title": "MDN: CustomEvent",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/CustomEvent"
+      },
+      {
+        "title": "MDN: EventTarget.addEventListener()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-event-default-action",
+    "track": "browser",
+    "topic": "preventDefault и всплытие",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Пользователь кликает по ссылке. Что выведет консоль, сработает ли второй обработчик и произойдёт ли переход?",
+    "code": "<a id='link' href='/docs'>Docs</a>\n<script>\n  const link = document.getElementById('link');\n\n  link.addEventListener('click', (e) => {\n    e.preventDefault();\n    e.stopPropagation();\n    console.log('handler');\n  });\n\n  document.addEventListener('click', () => console.log('document'));\n  link.addEventListener('click', () => console.log('second listener'));\n</script>",
+    "shortAnswer": "Обработчик отменит переход через `preventDefault()` и остановит всплытие до `document`, но второй обработчик на самой ссылке выполнится. Вывод: `handler`, затем `second listener`; перехода не будет.",
+    "answer": "`stopPropagation()` останавливает движение события к другим узлам, но не мешает остальным обработчикам на том же элементе — для этого нужен `stopImmediatePropagation()`. `preventDefault()` отменяет действие по умолчанию (переход по `href`), не влияя на фазы события.\n\nЧто происходит по шагам:\n1. Срабатывает первый обработчик ссылки → `handler`.\n2. Второй обработчик той же ссылки → `second listener`.\n3. Событие не всплывает к `document`, поэтому `document` в консоли не появляется.\n4. Переход не выполняется: у события `defaultPrevented === true`.\n\n```js\nlink.addEventListener('click', (e) => {\n  e.preventDefault();      // отменяет переход\n  e.stopPropagation();     // блокирует всплытие, но не этот же элемент\n});\n```\n\nЕсли нужно отменить и другие обработчики на ссылке, используют `e.stopImmediatePropagation()`. Отменять действие стоит осознанно: например, `preventDefault()` на `submit` отключает нативную валидацию формы, если обработчик не проверяет `form.checkValidity()`.",
+    "options": [
+      "handler, second listener; перехода нет, document не сработал",
+      "handler, document; перехода нет, второй обработчик ссылки не вызывается",
+      "handler; перехода нет, second listener не вызывается, document не сработал",
+      "handler, second listener, document; перехода нет"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать, что `stopPropagation()` отменяет переход по ссылке.",
+      "Думать, что после `stopPropagation()` не сработают другие обработчики на том же элементе.",
+      "Забывать, что `preventDefault()` не влияет на порядок вызова обработчиков."
+    ],
+    "followUps": [
+      {
+        "q": "Когда `preventDefault()` в обработчике `click` будет проигнорирован?",
+        "a": "Если слушатель зарегистрирован с `{ passive: true }` или событие не является cancelable."
+      },
+      {
+        "q": "Что будет, если обработчик выбросит исключение до `preventDefault()`?",
+        "a": "Действие по умолчанию не отменится, но остальные слушатели события всё равно продолжат выполняться."
+      }
+    ],
+    "tags": [
+      "events",
+      "prevent-default",
+      "stop-propagation",
+      "dom"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Event.stopPropagation()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Event/stopPropagation"
+      },
+      {
+        "title": "MDN: Event.preventDefault()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Event/preventDefault"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-passive-listeners",
+    "track": "browser",
+    "topic": "Passive listeners",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Зачем нужен `{ passive: true }` для `touchstart` и `wheel` и какие компромиссы он создаёт?",
+    "shortAnswer": "Пассивный слушатель сообщает браузеру, что не вызовет `preventDefault()`, поэтому прокрутка стартует сразу, не дожидаясь выполнения JS, — это убирает задержки и дёргание на мобильных. Взамен внутри такого обработчика нельзя отменить жест.",
+    "answer": "### Проблема\nКогда на `touchstart`/`touchmove`/`wheel` висит слушатель, браузер обязан дождаться его выполнения, прежде чем начать прокрутку: обработчик может вызвать `preventDefault()` и заблокировать скролл. Если обработчик тяжёлый, прокрутка «залипает» и теряет кадры.\n\n### Решение\n`{ passive: true }` — контракт: обработчик не будет вызывать `preventDefault()`. Браузер запускает прокрутку сразу, а слушатель выполняет только наблюдение.\n\n```js\nwindow.addEventListener('wheel', () => {\n  // только аналитика/наблюдение, без preventDefault()\n}, { passive: true });\n```\n\nВызов `preventDefault()` внутри пассивного слушателя игнорируется, а в консоли появится предупреждение. Для `touchstart`/`touchmove` на `window`, `document` и `body` браузеры часто включают passive по умолчанию, но явное указание надёжнее.\n\n### Компромисс\nДля собственного жеста (свайп-меню, drag, кастомный скролл) нужен не-пассивный слушатель, и тогда нативный скролл придётся блокировать через `touch-action: none` в CSS или `overscroll-behavior`. Если `preventDefault()` не нужен, всегда выбирайте passive; это дешёвая оптимизация отзывчивости (INP).",
+    "pitfalls": [
+      "Ставить `{ passive: true }` и пытаться отменить жест через `preventDefault()` — вызов молча проигнорируется.",
+      "Делать все слушатели passive подряд, включая те, где действительно нужна отмена скролла или pinch-zoom.",
+      "Ждать от passive ускорения любого JS-кода: он влияет именно на ожидание прокрутки и обработку жестов."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `wheel`-слушатель на `document` может ухудшить INP?",
+        "a": "Пока браузер ждёт его завершения перед прокруткой, следующий кадр задерживается; пассивный слушатель снимает это ожидание."
+      },
+      {
+        "q": "Где ещё важен passive?",
+        "a": "В `touchmove` для бесконечного скролла и в сторонних виджетах, встраивающих свои обработчики прокрутки."
+      }
+    ],
+    "tags": [
+      "events",
+      "passive",
+      "scrolling",
+      "performance"
+    ],
+    "sources": [
+      {
+        "title": "MDN: addEventListener — passive",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener#passive"
+      },
+      {
+        "title": "Chrome for Developers: Scrolling intervention",
+        "url": "https://developer.chrome.com/blog/scrolling-intervention"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-dom-observers",
+    "track": "browser",
+    "topic": "Mutation, Intersection и Resize Observer",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "MutationObserver, IntersectionObserver и ResizeObserver: чем отличаются и когда какой использовать?",
+    "shortAnswer": "MutationObserver асинхронно сообщает об изменениях DOM-дерева, IntersectionObserver — о пересечении с viewport или другим элементом, ResizeObserver — об изменении размеров элемента. Все три работают батчами и избавляют от опроса и синхронных чтений layout.",
+    "answer": "### MutationObserver\nСледит за изменениями DOM: `childList`, `subtree`, `attributes`, `attributeFilter`, `characterData`. Пришёл на смену устаревшим DOM mutation events. Колбэк вызывается асинхронно (микрозадачей) со списком мутаций. Используется для редакторов, виджетов и синхронизации с внешними библиотеками. Важно не менять DOM бесконечно в собственном колбэке и отключать наблюдатель через `disconnect()`.\n\n### IntersectionObserver\nСообщает, когда элемент появляется в зоне видимости или пересекает заданный `root` с учётом `rootMargin` и `threshold`. Применяют для ленивой загрузки изображений, бесконечного скролла, показа рекламы и анимаций появления. В отличие от `scroll`-слушателей не вызывает layout на каждом кадре.\n\n```js\nconst io = new IntersectionObserver((entries) => {\n  for (const entry of entries) {\n    if (!entry.isIntersecting) continue;\n    loadImage(entry.target);\n    io.unobserve(entry.target);\n  }\n}, { rootMargin: '200px' });\n```\n\n### ResizeObserver\nРеагирует на изменение размеров конкретного элемента, а не окна. Колбэк получает `contentRect` и `borderBoxSize`. Нужен для адаптивных компонентов, canvas и виртуальных списков. Нельзя синхронно менять размеры в колбэке так, чтобы это вызывало новый resize по кругу, иначе браузер выдаст ошибку `ResizeObserver loop completed with undelivered notifications`. Для размеров окна по-прежнему используют `window.resize` или media queries.",
+    "pitfalls": [
+      "Использовать `scroll`-слушатель и `getBoundingClientRect()` для ленивой загрузки вместо IntersectionObserver.",
+      "Бесконечно изменять DOM внутри MutationObserver или размеры внутри ResizeObserver.",
+      "Думать, что IntersectionObserver измеряет видимость с учётом перекрытия другими элементами: он считает геометрическое пересечение."
+    ],
+    "followUps": [
+      {
+        "q": "Когда IntersectionObserver не подходит для «реальной» видимости?",
+        "a": "Он не знает о перекрытии элемента другим контентом или `opacity: 0`; для этого нужны дополнительные проверки или `elementFromPoint`."
+      },
+      {
+        "q": "Почему колбэк MutationObserver не вызывает layout thrashing?",
+        "a": "Он вызывается асинхронно после доставки микрозадач, а не синхронно в момент мутации, и не требует немедленного чтения геометрии."
+      }
+    ],
+    "tags": [
+      "dom",
+      "observers",
+      "intersection-observer",
+      "resize-observer"
+    ],
+    "sources": [
+      {
+        "title": "MDN: MutationObserver",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver"
+      },
+      {
+        "title": "MDN: Intersection Observer API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Intersection_Observer_API"
+      },
+      {
+        "title": "MDN: Resize Observer API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Resize_Observer_API"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-http-methods-idempotency",
+    "track": "browser",
+    "topic": "HTTP-методы и идемпотентность",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Что верно про безопасность (safe) и идемпотентность HTTP-методов?",
+    "shortAnswer": "Безопасные методы не меняют состояние (GET, HEAD, OPTIONS, TRACE), идемпотентные — дают тот же эффект при повторе (GET, HEAD, PUT, DELETE, OPTIONS, TRACE). POST не идемпотентен, а PATCH идемпотентен не гарантированно.",
+    "answer": "RFC 9110 разделяет два свойства методов:\n- **Safe (безопасные)** не меняют состояние на сервере: `GET`, `HEAD`, `OPTIONS`, `TRACE`.\n- **Idempotent (идемпотентные)** — повторный одинаковый запрос даёт тот же эффект на состояние сервера, что и один: `GET`, `HEAD`, `PUT`, `DELETE`, `OPTIONS`, `TRACE`. Ответы при этом могут отличаться: второй `DELETE` вернёт `404`.\n- `POST` не безопасен и не идемпотентен: два `POST /orders` создадут два заказа.\n- `PATCH` не гарантирует идемпотентность: зависит от операций (`JSON Patch` с добавлением в массив — нет, `JSON Merge Patch` обычно идемпотентен).\n\nИдемпотентность важна для ретраев: `GET`/`PUT`/`DELETE` можно повторять при сетевом таймауте, `POST` — только с ключом идемпотентности (`Idempotency-Key`) на стороне API.\n\n```http\nPUT /users/42     # создать или заменить пользователя с известным id\nPOST /users       # создать нового; id назначит сервер\nDELETE /users/42  # повтор не создаёт новый эффект\n```\n\nБезопасность не означает «без побочных эффектов вообще»: `GET` может писать логи или счётчики, но не должен менять бизнес-состояние.",
+    "options": [
+      "GET и HEAD безопасны; PUT и DELETE идемпотентны, но не безопасны; POST не идемпотентен",
+      "Все методы, кроме POST, одновременно безопасны и идемпотентны",
+      "PUT не идемпотентен, потому что заменяет ресурс целиком",
+      "Идемпотентность означает, что повторный запрос вернёт тот же статус и байты ответа"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать, что идемпотентность гарантирует идентичный ответ, а не одинаковый эффект на состояние.",
+      "Повторять POST при таймауте без ключа идемпотентности и получать дубли заказов.",
+      "Путать безопасные методы с идемпотентными: PUT и DELETE идемпотентны, но не безопасны."
+    ],
+    "followUps": [
+      {
+        "q": "Почему PUT считают идемпотентным, хотя он заменяет ресурс?",
+        "a": "Повторная замена по тому же URI оставляет ресурс в том же состоянии; важен итоговый эффект, а не количество запросов."
+      },
+      {
+        "q": "Как сделать POST безопасным для ретраев?",
+        "a": "Принимать `Idempotency-Key` от клиента и хранить результат первого запроса, возвращая его при повторе."
+      }
+    ],
+    "tags": [
+      "http",
+      "methods",
+      "idempotency",
+      "rest"
+    ],
+    "sources": [
+      {
+        "title": "RFC 9110: HTTP Semantics",
+        "url": "https://www.rfc-editor.org/rfc/rfc9110.html"
+      },
+      {
+        "title": "MDN: HTTP request methods",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-http-status-codes",
+    "track": "browser",
+    "topic": "HTTP-статусы и Retry-After",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Сервер вернул `429 Too Many Requests` с заголовком `Retry-After: 120`. Какое поведение клиента корректно?",
+    "shortAnswer": "`429` означает превышение лимита запросов, а `Retry-After: 120` просит не повторять запрос раньше чем через 120 секунд. Клиент должен отложить повтор и добавить backoff с jitter, а не долбить сервер в цикле.",
+    "answer": "Коды разделены на классы: `2xx` — успех, `3xx` — перенаправление, `4xx` — ошибка клиента, `5xx` — ошибка сервера. `429 Too Many Requests` — клиент превысил rate limit; `Retry-After` указывает, через сколько секунд (или до какой даты) можно повторить. Игнорирование заголовка усиливает перегрузку и может привести к блокировке.\n\nПолезно помнить соседние коды:\n- `401 Unauthorized` — не аутентифицирован; `403 Forbidden` — аутентифицирован, но нет прав.\n- `404 Not Found` — ресурса нет (или так скрывают его существование); `409 Conflict` — конфликт состояния; `412 Precondition Failed` — не прошло условие `If-Match`; `422 Unprocessable Content` — семантика запроса неверна.\n- `304 Not Modified` — не ошибка, а успешная ревалидация кеша без тела.\n- `502 Bad Gateway` и `504 Gateway Timeout` — проблемы шлюза; `503 Service Unavailable` тоже может нести `Retry-After`.\n\n```js\n// Упрощённая обработка 429\nif (res.status === 429) {\n  const wait = Number(res.headers.get('Retry-After')) || 30;\n  await sleep(wait * 1000);\n  return retry(request);\n}\n```\n\nПовторять имеет смысл только идемпотентные запросы или запросы с ключом идемпотентности; для `4xx`, кроме `408` и `429`, ретрай обычно бессмысленен.",
+    "options": [
+      "Отложить повтор минимум на 120 секунд и добавить backoff с jitter",
+      "Немедленно повторять запрос в цикле, пока не придёт 200",
+      "Не повторять никогда: 429 — ошибка валидации тела запроса",
+      "Повторить запрос как GET, потому что 429 относится к проблемам кеша"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Повторять все 4xx с backoff: многие из них не исправятся повтором.",
+      "Игнорировать `Retry-After` и усугублять перегрузку сервера.",
+      "Считать 304 ошибкой: это успешное использование кеша без тела ответа."
+    ],
+    "followUps": [
+      {
+        "q": "Чем 429 отличается от 503?",
+        "a": "429 — превышение лимита запросов конкретным клиентом; 503 — временная недоступность сервиса целиком или его части."
+      },
+      {
+        "q": "Почему 401 и 403 часто путают?",
+        "a": "401 требует аутентификации (нужен валидный токен/вход), а 403 — отказ в доступе уже аутентифицированному пользователю."
+      }
+    ],
+    "tags": [
+      "http",
+      "status-codes",
+      "retry",
+      "rate-limiting"
+    ],
+    "sources": [
+      {
+        "title": "MDN: HTTP response status codes",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status"
+      },
+      {
+        "title": "RFC 9110: Status Codes",
+        "url": "https://www.rfc-editor.org/rfc/rfc9110.html#name-status-codes"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-http-versions",
+    "track": "browser",
+    "topic": "HTTP/1.1, HTTP/2 и HTTP/3",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем HTTP/2 и HTTP/3 отличаются от HTTP/1.1 и какие проблемы блокировки остаются?",
+    "shortAnswer": "HTTP/1.1 обрабатывает запросы по очереди и открывает несколько TCP-соединений на origin; HTTP/2 мультиплексирует потоки в одном TCP-соединении и сжимает заголовки, но сохраняет HOL-блокировку TCP. HTTP/3 работает поверх QUIC/UDP и убирает взаимную блокировку потоков.",
+    "answer": "### HTTP/1.1\n- Одно соединение — один запрос за раз; `keep-alive` переиспользует TCP, но последовательно. Pipelining браузеры почти не используют.\n- Браузер открывает несколько TCP-соединений на origin (обычно около шести), запросы встают в очередь.\n- Head-of-line blocking на уровне приложения: медленный ответ задерживает следующие.\n\n### HTTP/2\n- Бинарный фрейминг и мультиплексирование: множество потоков в одном TCP-соединении, параллельные запросы и ответы.\n- HPACK сжимает заголовки; потоки имеют веса/приоритеты (механизм приоритетов в браузерах менялся). Server push не стоит планировать как штатную оптимизацию.\n- Потеря TCP-пакета блокирует доставку всех потоков — транспортный HOL blocking остаётся.\n- Заголовки `Connection`, `Keep-Alive`, `Transfer-Encoding` в HTTP/2 запрещены как hop-by-hop.\n\n### HTTP/3\n- Работает поверх QUIC (UDP): каждый поток независим, потеря пакета в одном не тормозит остальные.\n- TLS 1.3 встроен в QUIC, установка быстрее, есть 0-RTT и миграция соединения при смене сети.\n- Семантика методов, статусов и большинства заголовков та же.\n\n```text\nHTTP/1.1: TCP [req1][resp1][req2][resp2]\nHTTP/2:   TCP [stream1][stream3][stream2]  ← потеря пакета тормозит все\nHTTP/3:   QUIC/UDP {stream1}{stream3}{stream2} ← потоки независимы\n```\n\nНа практике HTTP/2 включают через TLS и ALPN, HTTP/3 — на CDN/сервере с поддержкой QUIC; при этом исходят из реальных метрик и не забывают, что на слабых сетях разница особенно заметна.",
+    "pitfalls": [
+      "Утверждать, что HTTP/2 убирает любую блокировку: потеря TCP-пакета тормозит все потоки.",
+      "Считать, что HTTP/3 работает поверх TCP.",
+      "Планировать оптимизацию на HTTP/2 Server Push: в браузерах он фактически не используется."
+    ],
+    "followUps": [
+      {
+        "q": "Почему HTTP/2 обычно требует HTTPS в браузерах?",
+        "a": "Браузеры реализуют HTTP/2 только поверх TLS и согласуют протокол через ALPN; h2c (без TLS) в вебе не применяется."
+      },
+      {
+        "q": "Что такое head-of-line blocking на уровне TCP?",
+        "a": "Если сегмент потерян, TCP не отдаёт приложению последующие сегменты, пока не восстановит порядок, поэтому в HTTP/2 встают все потоки этого соединения."
+      }
+    ],
+    "tags": [
+      "http",
+      "http2",
+      "http3",
+      "quic"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Evolution of HTTP",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Evolution_of_HTTP"
+      },
+      {
+        "title": "RFC 9113: HTTP/2",
+        "url": "https://httpwg.org/specs/rfc9113.html"
+      },
+      {
+        "title": "RFC 9114: HTTP/3",
+        "url": "https://httpwg.org/specs/rfc9114.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-https-tls",
+    "track": "browser",
+    "topic": "HTTPS и TLS",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как браузер устанавливает HTTPS-соединение и что именно проверяет в сертификате сервера?",
+    "shortAnswer": "После TCP-соединения (или QUIC для HTTP/3) идёт TLS-рукопожатие: стороны согласуют версию и шифры, сервер предъявляет цепочку сертификатов, а клиент проверяет подпись, срок, имя хоста и цепочку до доверенного корня. Затем выводятся сессионные ключи, и весь HTTP-трафик шифруется.",
+    "answer": "### Рукопожатие\n1. TCP-соединение (в HTTP/3 — QUIC поверх UDP).\n2. `ClientHello`: версия TLS, наборы шифров, SNI с именем хоста, ALPN (например, `h2`).\n3. `ServerHello`, сертификат и цепочка промежуточных. В TLS 1.3 сервер сразу отправляет `EncryptedExtensions`, `Certificate`, `CertificateVerify`, `Finished`; обмен ключами ECDHE и рукопожатие укладываются в 1 RTT.\n4. Клиент проверяет сертификат, стороны выводят сессионные ключи, дальше трафик шифруется.\n\n### Что проверяет браузер\n- Цепочку подписей до доверенного корневого сертификата из хранилища ОС/браузера.\n- Срок действия сертификата.\n- Совпадение имени хоста с SAN (CN как основной источник устарел).\n- Назначение ключа и корректность подписи сервера.\n- Отзыв через OCSP/CRL; на практике проверка часто «мягкая», чтобы недоступность OCSP не ломала сайт.\n\n```bash\nopenssl s_client -connect example.com:443 -servername example.com\n```\n\nHSTS заставляет браузер обращаться к домену только по HTTPS, а mixed content (HTTP-ресурсы на HTTPS-странице) блокируется. TLS защищает канал от прослушивания и подмены, но не спасает от XSS, CSRF и уязвимостей приложения. Для API встречается mTLS — взаимная проверка сертификата клиента, но в обычном браузерном сценарии её не используют.",
+    "pitfalls": [
+      "Говорить, что TLS проверяет «только наличие сертификата», и забывать проверку цепочки, срока и имени хоста.",
+      "Считать HTTPS защитой от XSS или CSRF: он защищает транспорт, а не логику приложения.",
+      "Утверждать, что OCSP-проверка всегда блокирует соединение при ошибке: браузеры часто используют soft-fail."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое SNI и зачем он нужен?",
+        "a": "SNI передаёт имя запрашиваемого хоста в ClientHello, чтобы сервер мог выбрать нужный сертификат при размещении многих сайтов на одном IP."
+      },
+      {
+        "q": "Почему TLS 1.3 быстрее TLS 1.2?",
+        "a": "В TLS 1.3 рукопожатие занимает 1 RTT вместо 2, а возобновление сессии поддерживает 0-RTT."
+      }
+    ],
+    "tags": [
+      "https",
+      "tls",
+      "certificates",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Transport Layer Security",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Security/Transport_Layer_Security"
+      },
+      {
+        "title": "RFC 8446: TLS 1.3",
+        "url": "https://www.rfc-editor.org/rfc/rfc8446.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-http-caching",
+    "track": "browser",
+    "topic": "HTTP-кеширование и условные запросы",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как работают `Cache-Control`, `ETag` и условные запросы? Чем отличаются `no-cache` и `no-store`, `max-age` и `s-maxage`?",
+    "shortAnswer": "`Cache-Control: max-age` задаёт, сколько ответ считается свежим без обращения к серверу; `no-cache` требует ревалидации, `no-store` запрещает хранение. После истечения срока браузер отправляет `If-None-Match` с `ETag` и при совпадении получает `304 Not Modified` без тела.",
+    "answer": "### Свежесть\n`Cache-Control: max-age=3600` — ответ свежий 3600 секунд, браузер не идёт на сервер. `s-maxage` действует только для shared-кешей (CDN), `public` разрешает общий кеш, `private` — только кеш браузера пользователя. `no-store` запрещает хранить ответ; `no-cache` хранить разрешает, но перед использованием требует ревалидации.\n\n```http\nCache-Control: public, max-age=3600, s-maxage=86400, stale-while-revalidate=60\nETag: \"v42\"\n```\n\n### Ревалидация\nКогда срок истёк или указан `no-cache`, браузер шлёт условный запрос с `If-None-Match` (значение `ETag`) или `If-Modified-Since` (из `Last-Modified`). Если ресурс не изменился, сервер отвечает `304 Not Modified` без тела и обновляет срок свежести; иначе — `200` с новым телом.\n\n```http\nGET /app.js\nIf-None-Match: \"v42\"\n\nHTTP/1.1 304 Not Modified\nETag: \"v42\"\n```\n\n### Практика\n- Хешированные ассеты (`app.8f3c.js`) — `max-age=31536000, immutable`: их содержимое никогда не меняется по этому URL.\n- HTML — `no-cache` + `ETag`, чтобы пользователь быстро получал новую версию.\n- Ответы с `Authorization` и персональными данными не кладут в shared-кеш; добавляют `Vary: Origin` или `Vary: Accept-Encoding`, иначе CDN отдаст неподходящий вариант.\n- `stale-while-revalidate` отдаёт старый ответ, параллельно обновляя кеш; `must-revalidate` запрещает использовать протухший ответ.",
+    "pitfalls": [
+      "Считать `no-cache` запретом на хранение: запрещает именно `no-store`.",
+      "Путать `max-age` для браузера и `s-maxage` для CDN.",
+      "Ставить `immutable` на файлы без хеша в имени или забывать `Vary` при персонализации."
+    ],
+    "followUps": [
+      {
+        "q": "Чем сильный ETag отличается от слабого?",
+        "a": "Сильный (`\"abc\"`) означает побайтовое совпадение представления, слабый (`W/\"abc\"`) — семантическую эквивалентность; условные запросы с `If-None-Match` работают с обоими."
+      },
+      {
+        "q": "Почему 304 выгоднее 200?",
+        "a": "Ответ без тела экономит трафик и время, а браузер использует уже сохранённую копию."
+      }
+    ],
+    "tags": [
+      "http",
+      "caching",
+      "etag",
+      "cache-control"
+    ],
+    "sources": [
+      {
+        "title": "MDN: HTTP caching",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching"
+      },
+      {
+        "title": "web.dev: HTTP caching",
+        "url": "https://web.dev/articles/http-cache"
+      },
+      {
+        "title": "RFC 9111: HTTP Caching",
+        "url": "https://www.rfc-editor.org/rfc/rfc9111.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-cookies-attributes",
+    "track": "browser",
+    "topic": "Атрибуты cookies",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Нужна сессионная cookie `sid`, недоступная из JS, передаваемая только по HTTPS и только на пути `/app`. Какой заголовок `Set-Cookie` корректен?",
+    "shortAnswer": "Нужны `HttpOnly` (запрет доступа из `document.cookie`), `Secure` (только HTTPS), `Path=/app` и `SameSite=Lax` или `Strict`; без `Max-Age`/`Expires` cookie сессионная. Корректен вариант с `Path=/app; HttpOnly; Secure; SameSite=Lax`.",
+    "answer": "Атрибуты `Set-Cookie`:\n- `HttpOnly` — cookie не читается через `document.cookie`, но по-прежнему уходит в запросах.\n- `Secure` — отправляется только по HTTPS (кроме localhost в современных браузерах).\n- `Path=/app` — ограничивает путь, по которому cookie отправляется; это не граница безопасности.\n- `SameSite=Lax|Strict|None` — контроль отправки в кросс-сайтовых запросах; `None` требует `Secure`.\n- `Domain` — расширяет cookie на домен и поддомены; без него cookie host-only. `Domain=/app` — некорректно, это не путь.\n- `Max-Age`/`Expires` — срок жизни; без них cookie живёт до закрытия браузера.\n\n```http\nSet-Cookie: sid=abc; Path=/app; HttpOnly; Secure; SameSite=Lax\n```\n\nДополнительно: размер одной cookie — около 4 КБ, поэтому в неё нельзя класть большие токены; префиксы `__Host-` (требует `Secure`, `Path=/`, без `Domain`) и `__Secure-` защищают от подмены с поддоменов. Cookie отправляются автоматически, поэтому для изменяющих запросов нужна защита от CSRF.",
+    "options": [
+      "Set-Cookie: sid=abc; Path=/app; HttpOnly; Secure; SameSite=Lax",
+      "Set-Cookie: sid=abc; Domain=/app; HttpOnly; Secure; SameSite=None",
+      "Set-Cookie: sid=abc; Path=/app; Secure; SameSite=None",
+      "Set-Cookie: sid=abc; Path=/app; HttpOnly; Secure; Max-Age=0; SameSite=Strict"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать `Path` защитой от чтения или отправки на другие пути: это лишь область видимости.",
+      "Путать `Domain` и `Path` или указывать в `Domain` путь.",
+      "Ставить `SameSite=None` без `Secure` — браузер отклонит cookie."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `SameSite=Lax` не защищает от CSRF на GET-переходах?",
+        "a": "При top-level навигации по ссылке Lax-cookie отправляются, поэтому изменяющие операции должны быть POST и иметь токен или проверку Origin."
+      },
+      {
+        "q": "Зачем нужен префикс `__Host-`?",
+        "a": "Он требует `Secure`, `Path=/` и запрещает `Domain`, привязывая cookie к точному хосту и защищая от подмены с поддомена."
+      }
+    ],
+    "tags": [
+      "cookies",
+      "http",
+      "security",
+      "samesite"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Set-Cookie",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie"
+      },
+      {
+        "title": "MDN: Using HTTP cookies",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-third-party-cookies",
+    "track": "browser",
+    "topic": "Сторонние cookies и приватность",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое сторонние cookies и почему на них нельзя надёжно опираться в 2026? Какие есть альтернативы?",
+    "shortAnswer": "Это cookies, которые ставит домен, отличный от сайта в адресной строке, — например, внутри iframe или запроса к трекеру. Браузеры ограничивают их: Safari и Firefox блокируют по умолчанию, другие требуют `SameSite=None; Secure` и разделяют хранилища, поэтому идентификацию строят на first-party cookies, серверных токенах и API с согласием пользователя.",
+    "answer": "### Почему это проблема\nСторонняя cookie ставится доменом, отличным от top-level сайта. Исторически на ней держались трекеры, реклама и виджеты (чаты, кнопки оплаты), но она же позволяет связывать поведение пользователя между сайтами.\n\n### Что изменилось\n- Safari (ITP) и Firefox (Total Cookie Protection) давно блокируют сторонние cookies по умолчанию и разделяют хранилища по top-level сайту.\n- Chrome не стал единовременно удалять все сторонние cookies для всех пользователей, а ограничивает их через настройки и развивает Privacy Sandbox; сроки и объём ограничений менялись, поэтому закладываться на доступность third-party cookies в продакшене нельзя.\n- Для отправки в кросс-сайтовом контексте нужно `SameSite=None; Secure`, но даже это не гарантирует доставку: браузер может заблокировать cookie настройкой или partitioning.\n\n### Альтернативы\n- **First-party cookies** на собственном домене: основной путь для сессий.\n- **Partitioned cookies (CHIPS)**: атрибут `Partitioned` создаёт отдельную банку cookie для каждой top-level площадки, так что iframe-виджет работает, но не видит один и тот же идентификатор на разных сайтах.\n- **Storage Access API** (`requestStorageAccess`) для встроенных сценариев входа, когда блокировка ломает функциональность.\n- **OAuth-редирект** на домен провайдера, серверные интеграции, `postMessage` между first-party окнами.\n- **Privacy Sandbox API** (Topics, Protected Audience, Attribution Reporting) — развиваются, но их поддержка и доступность различаются, на них не стоит опираться как на единственный механизм.\n\nХранилища `localStorage`, `IndexedDB` и Cache API в сторонних iframe тоже разделяются по top-level сайту, поэтому «переехать с cookie на localStorage» не решает проблему приватности.",
+    "pitfalls": [
+      "Думать, что `SameSite=None; Secure` гарантирует доставку сторонней cookie во всех браузерах.",
+      "Считать, что перенос идентификатора в localStorage или IndexedDB обходит блокировку сторонних хранилищ.",
+      "Называть точные даты отказа Chrome от third-party cookies: планы неоднократно менялись, формулируйте через текущие ограничения."
+    ],
+    "followUps": [
+      {
+        "q": "Что делает атрибут `Partitioned`?",
+        "a": "Привязывает cookie к паре «top-level сайт + домен iframe», создавая отдельное хранилище для каждой площадки."
+      },
+      {
+        "q": "Почему сторонние cookies ломают вход в iframe-виджет?",
+        "a": "При блокировке или partitioning запрос из iframe приходит без нужной cookie, и виджет не узнаёт пользователя; для этого предусмотрен Storage Access API."
+      }
+    ],
+    "tags": [
+      "cookies",
+      "privacy",
+      "third-party",
+      "chips"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Third-party cookies",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Privacy/Third-party_cookies"
+      },
+      {
+        "title": "MDN: Partitioned cookies",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Privacy/Partitioned_cookies"
+      },
+      {
+        "title": "Chrome for Developers: CHIPS",
+        "url": "https://developer.chrome.com/docs/privacy-sandbox/chips"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-storage-comparison",
+    "track": "browser",
+    "topic": "localStorage, sessionStorage, IndexedDB и квоты",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Сравни localStorage, sessionStorage, cookies и IndexedDB: объём, синхронность, время жизни и область видимости. Где хранить чувствительные токены и что такое Storage API?",
+    "shortAnswer": "localStorage синхронный, хранит строки, общий для вкладок и живёт до очистки; sessionStorage привязан к вкладке; cookies около 4 КБ и уходят с каждым запросом; IndexedDB — асинхронная БД с большим объёмом. Токены и PII лучше держать в HttpOnly Secure cookie или в памяти, а не в localStorage.",
+    "answer": "### Сравнение\n- **localStorage** — синхронный, только строки, примерно 5–10 МБ на origin (зависит от браузера), общий для всех вкладок, переживает перезагрузку и закрытие браузера. Блокирует main thread на больших объёмах.\n- **sessionStorage** — такой же синхронный API, но отдельный для каждой вкладки и очищается при её закрытии (перезагрузка сохраняет данные).\n- **cookies** — около 4 КБ на cookie, автоматически отправляются на сервер, могут быть `HttpOnly` и `SameSite`, живут по `Max-Age`/`Expires`.\n- **IndexedDB** — асинхронная транзакционная объектная БД, хранит структуры через structured clone, индексы и запросы, объём ограничен общей квотой origin (обычно доля свободного места на диске).\n\n```js\nconst estimate = await navigator.storage.estimate();\nconsole.log(estimate.usage, estimate.quota); // сколько занято и сколько доступно\nawait navigator.storage.persist();            // запросить защиту от вытеснения\n```\n\n### Storage API и вытеснение\n`navigator.storage.estimate()` показывает оценку использования и квоты, `persist()` просит сделать хранилище постоянным. Без этого браузер может вытеснить данные (особенно IndexedDB/Cache) при нехватке места; `localStorage` очищается реже, но тоже не является надёжным архивом. Для больших бинарных данных и офлайн-кеша используют Cache API и IndexedDB.\n\n### Токены и PII\nJWT в `localStorage` доступен любому XSS. Практичнее: access token в памяти, refresh token в `HttpOnly; Secure; SameSite` cookie с CSRF-защитой; паспортные данные и сканы KYC в браузере не хранят вовсе.",
+    "pitfalls": [
+      "Хранить access/refresh-токены в localStorage и считать, что это безопасно.",
+      "Считать, что localStorage гарантированно сохранится навсегда: пользователь или браузер могут очистить данные.",
+      "Использовать localStorage для больших JSON и получать фризы main thread из-за синхронного парсинга."
+    ],
+    "followUps": [
+      {
+        "q": "Почему sessionStorage не шарится между вкладками?",
+        "a": "Он привязан к конкретной вкладке/топ-level browsing context; новая вкладка получает пустое хранилище."
+      },
+      {
+        "q": "Когда IndexedDB уместнее localStorage?",
+        "a": "Для больших структурированных данных, поиска по индексам, офлайн-очередей и транзакций, где синхронный API и лимит строк не подходят."
+      }
+    ],
+    "tags": [
+      "storage",
+      "localstorage",
+      "indexeddb",
+      "cookies",
+      "quota"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Web Storage API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API"
+      },
+      {
+        "title": "MDN: IndexedDB API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API"
+      },
+      {
+        "title": "MDN: Storage quotas and eviction criteria",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-cors-preflight",
+    "track": "browser",
+    "topic": "CORS: простые запросы и preflight",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем простой CORS-запрос отличается от preflight? Что проверяют браузер и сервер и почему `Access-Control-Allow-Origin: *` не всегда работает?",
+    "shortAnswer": "Простой запрос (GET/HEAD/POST с safelisted-заголовками и Content-Type формы) уходит сразу, а ответ читается только при разрешающем `Access-Control-Allow-Origin`. Preflight — предварительный `OPTIONS` с `Access-Control-Request-Method/Headers`, который браузер отправляет до «непростого» запроса и блокирует его, если сервер не разрешил метод, заголовки или credentials.",
+    "answer": "### Простой запрос\nУходит без предварительного `OPTIONS`, если одновременно:\n- метод `GET`, `HEAD` или `POST`;\n- только safelisted-заголовки (`Accept`, `Accept-Language`, `Content-Language`, `Range` и ещё несколько);\n- `Content-Type` — только `application/x-www-form-urlencoded`, `multipart/form-data` или `text/plain`.\n\nОтвет становится доступен скрипту только при подходящем `Access-Control-Allow-Origin`; «простой» не значит «без CORS».\n\n### Preflight\nДля `PUT`/`PATCH`/`DELETE`, `Content-Type: application/json` или кастомных заголовков (`Authorization`, `X-Request-Id`) браузер сначала шлёт `OPTIONS`:\n\n```http\nOPTIONS /api/orders HTTP/1.1\nOrigin: https://app.example.com\nAccess-Control-Request-Method: PUT\nAccess-Control-Request-Headers: content-type, authorization\n```\n\nТолько после успешного ответа уходит основной запрос. Сервер отвечает `200`/`204` с `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, `Access-Control-Allow-Credentials: true` (если нужны credentials) и `Access-Control-Max-Age` для кеширования preflight. Редиректы в preflight не выполняются.\n\n### Ограничения\n- С `credentials: 'include'` нельзя `ACAO: *` и `ACAH: *` для `Authorization`: нужен точный origin и `Access-Control-Allow-Credentials: true`.\n- `credentials: 'include'` сам по себе preflight не вызывает, если метод и заголовки простые.\n- `mode: 'no-cors'` не даёт читать ответ: возвращается opaque-ответ; ORB (Opaque Response Blocking) дополнительно блокирует чтение ряда кросс-оригин ответов.\n- Сервер должен проверять `Origin` по белому списку, а не отражать любой; при персонализации добавляют `Vary: Origin`.\n- Ошибка CORS в консоли скрывает реальный статус: `401` или `500` без CORS-заголовков выглядят так же, как запрет политики, хотя запрос мог дойти до сервера.",
+    "pitfalls": [
+      "Считать, что `mode: 'no-cors'` разрешает читать ответ другого origin.",
+      "Возвращать `Access-Control-Allow-Origin: *` вместе с `credentials: 'include'`.",
+      "Думать, что preflight защищает сервер от CSRF: он лишь спрашивает разрешение у браузера и может быть обойдён обычной формой."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `Content-Type: application/json` вызывает preflight, а обычная форма — нет?",
+        "a": "Формы с `application/x-www-form-urlencoded` и `multipart/form-data` исторически разрешены как простые, а JSON в safelist не входит."
+      },
+      {
+        "q": "Что произойдёт, если preflight вернёт 302 на страницу логина?",
+        "a": "Браузер не следует редиректу в preflight и посчитает проверку неуспешной; основной запрос не отправится."
+      }
+    ],
+    "tags": [
+      "cors",
+      "http",
+      "preflight",
+      "browser-security"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Cross-Origin Resource Sharing (CORS)",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS"
+      },
+      {
+        "title": "Fetch Standard",
+        "url": "https://fetch.spec.whatwg.org/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-cors-credentials",
+    "track": "browser",
+    "topic": "CORS с credentials",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что произойдёт при выполнении запроса и почему?",
+    "code": "// Страница: https://app.example.com\ntry {\n  const res = await fetch('https://api.example.com/me', {\n    credentials: 'include',\n    headers: { 'X-Request-Id': '42' },\n  });\n  console.log(res.status);\n} catch (err) {\n  console.log(err.name);\n}\n\n// Ответы сервера:\n// OPTIONS и GET:\n// Access-Control-Allow-Origin: *\n// Access-Control-Allow-Credentials: true\n// Access-Control-Allow-Headers: X-Request-Id\n// Access-Control-Allow-Methods: GET",
+    "shortAnswer": "Из-за `X-Request-Id` браузер отправит preflight, но фактический ответ с `credentials: 'include'` будет заблокирован: при credentials нельзя использовать `Access-Control-Allow-Origin: *`. Промис `fetch` отклонится с `TypeError`, хотя запрос мог дойти до сервера.",
+    "answer": "С `credentials: 'include'` браузер отправляет cookies и требует, чтобы сервер разрешил конкретный origin и подтвердил credentials. Правила Fetch для credentialed CORS запрещают wildcard `*` в `Access-Control-Allow-Origin`; `Access-Control-Allow-Credentials: true` этого ограничения не снимает, а лишь разрешает передачу credentials при точном origin.\n\nПо шагам:\n1. Кастомный заголовок `X-Request-Id` переводит запрос в «непростой», поэтому уходит preflight `OPTIONS` (сам preflight идёт без cookies).\n2. Если preflight проходит, отправляется фактический `GET`.\n3. Браузер проверяет ответ: `ACAO: *` при credentials → CORS-check не пройден, ответ скрыт от JS.\n4. `fetch` отклоняется с `TypeError: Failed to fetch`, в консоли — CORS-ошибка. На сервере при этом может быть зафиксирован успешный запрос.\n\nКак исправить на сервере:\n\n```http\nAccess-Control-Allow-Origin: https://app.example.com\nAccess-Control-Allow-Credentials: true\nVary: Origin\n```\n\nOrigin берут из белого списка, а не отражают произвольное значение. Также стоит помнить: `app.example.com` и `api.example.com` — один site (`example.com`), поэтому `SameSite=Lax/Strict` cookies здесь отправятся; для действительно кросс-сайтового запроса понадобится `SameSite=None; Secure`.",
+    "options": [
+      "fetch отклонится с TypeError: при credentials нельзя ACAO: *, нужен конкретный origin и Vary: Origin",
+      "Запрос успешно вернёт res.status: Access-Control-Allow-Credentials: true разрешает wildcard вместе с cookies",
+      "Браузер не отправит даже preflight: credentials запрещено сочетать с кастомными заголовками",
+      "Запрос вернёт 200, но браузер удалит cookies из ответа и скроет только заголовки"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Думать, что `Access-Control-Allow-Credentials: true` делает допустимым `Access-Control-Allow-Origin: *`.",
+      "Считать, что ошибка CORS означает, что запрос не дошёл до сервера: побочный эффект мог произойти.",
+      "Забывать `Vary: Origin` при динамическом выборе разрешённого origin — CDN может закешировать чужой заголовок."
+    ],
+    "followUps": [
+      {
+        "q": "Почему preflight мог пройти, хотя фактический запрос заблокирован?",
+        "a": "Preflight выполняется без credentials, для него wildcard допустим; запрет срабатывает на CORS-check фактического ответа."
+      },
+      {
+        "q": "Что вернёт `fetch` при CORS-ошибке и можно ли узнать статус?",
+        "a": "Промис отклонится с `TypeError`, а статус и тело ответа останутся недоступны; диагностировать нужно по консоли и логам сервера."
+      }
+    ],
+    "tags": [
+      "cors",
+      "fetch",
+      "credentials",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "MDN: CORS — Requests with credentials",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS"
+      },
+      {
+        "title": "Fetch Standard: CORS check",
+        "url": "https://fetch.spec.whatwg.org/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-csp-clickjacking",
+    "track": "browser",
+    "topic": "CSP и кликджекинг",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как Content Security Policy защищает от XSS и кликджекинга? Какие директивы и практики обязательны?",
+    "shortAnswer": "CSP задаёт белый список источников для скриптов, стилей, картинок и фреймов; `script-src` с nonce или hash и `strict-dynamic` блокирует инъекции, а `frame-ancestors 'none'` запрещает встраивать страницу в iframe. CSP — defence in depth: он дополняет экранирование, а не заменяет его.",
+    "answer": "### От XSS\nПолитика ограничивает, откуда можно загружать код и ресурсы. Ключевые директивы:\n- `default-src 'self'` — база для остальных;\n- `script-src 'nonce-<random>' 'strict-dynamic'` — выполняются только скрипты с одноразовым nonce и загруженные ими зависимости; `unsafe-inline` и белый список доменов при этом перестают быть надёжной защитой;\n- `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`, `form-action 'self'` закрывают плагины, подмену `<base>` и отправку форм;\n- `connect-src`, `img-src`, `style-src` ограничивают каналы утечки данных.\n\n```http\nContent-Security-Policy: default-src 'self'; script-src 'nonce-r4nd0m' 'strict-dynamic'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'\n```\n\nNonce должен быть уникальным для каждого ответа; страницу с ним нельзя кешировать в общем кеше. Для постепенного внедрения используют `Content-Security-Policy-Report-Only` и отчёты о нарушениях. CSP не спасает, если пользовательские данные попадают в разрешённый скрипт или в `innerHTML` вне контекста.\n\n### От кликджекинга\nАтакующий накладывает невидимый iframe с чужим сайтом под кнопку и заставляет пользователя кликнуть. Защита: `frame-ancestors 'none'` или `'self'` (кто может встраивать нашу страницу); `X-Frame-Options: DENY|SAMEORIGIN` — устаревший, но полезный запасной вариант. `frame-src`, наоборот, ограничивает, какие iframe грузим мы. JavaScript-«frame busting» ненадёжен: его обходят через `sandbox` и современные техники, поэтому полагаться на него нельзя.",
+    "pitfalls": [
+      "Думать, что CSP отменяет экранирование: XSS в разрешённом скрипте или через `innerHTML` всё равно возможен.",
+      "Считать `X-Frame-Options` основным механизмом: `frame-ancestors` современнее и поддерживает список источников.",
+      "Оставлять `unsafe-inline` в `script-src` или переиспользовать один nonce для всех ответов."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `frame-ancestors` отличается от `frame-src`?",
+        "a": "`frame-ancestors` ограничивает, кто может встроить нашу страницу, а `frame-src` — какие iframe разрешено загружать нашей странице."
+      },
+      {
+        "q": "Что такое `strict-dynamic`?",
+        "a": "Режим, при котором доверие наследуется скриптам, загруженным доверенным скриптом с nonce/hash; это позволяет отказаться от списков доменов."
+      }
+    ],
+    "tags": [
+      "csp",
+      "clickjacking",
+      "security-headers",
+      "xss"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Content Security Policy (CSP)",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP"
+      },
+      {
+        "title": "W3C: Content Security Policy Level 3",
+        "url": "https://www.w3.org/TR/CSP3/"
+      },
+      {
+        "title": "OWASP: Clickjacking",
+        "url": "https://owasp.org/www-community/attacks/Clickjacking"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-xss",
+    "track": "browser",
+    "topic": "XSS: виды и защита",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие виды XSS бывают, почему защита зависит от контекста и как выстроить defence in depth?",
+    "shortAnswer": "Reflected XSS приходит в ответе на конкретный запрос, stored сохраняется на сервере и отдаётся другим, DOM-based возникает из-за небезопасного клиентского JS. Защита — контекстное экранирование при выводе, санитайзинг HTML, отказ от опасных sinks и CSP с nonce; универсального фильтра нет.",
+    "answer": "### Виды\n- **Reflected** — полезная нагрузка из запроса (параметр, путь) возвращается в HTML без экранирования. Пример: поиск, выводящий «Вы искали: …».\n- **Stored** — payload сохраняется в БД (комментарий, профиль) и срабатывает у всех, кто открывает страницу.\n- **DOM-based** — уязвимость целиком на клиенте: данные из `location`, `postMessage`, `localStorage` попадают в опасный sink (`innerHTML`, `eval`, `setTimeout` со строкой, `script.src`).\n\n### Контекст решает\nОдно и то же значение по-разному опасно в тексте HTML, атрибуте, URL, JS-строке и CSS. Экранирование делают на выходе, под конкретный контекст:\n\n```js\n// плохо: HTML-интерпретация пользовательской строки\nel.innerHTML = params.get('name');\n\n// хорошо: текст без интерпретации разметки\nel.textContent = params.get('name');\n```\n\nЕсли нужен ограниченный HTML (например, форматированный комментарий), его очищают санитайзером (DOMPurify) с белым списком тегов и атрибутов. Ссылки проверяют по схеме (`http:`, `https:`, `mailto:`), иначе `<a href='javascript:...'>` вернёт XSS. В React экранирование включено по умолчанию, но `dangerouslySetInnerHTML` требует санитайзера.\n\n### Defence in depth\n- CSP с nonce/`strict-dynamic` ограничивает последствия инъекции.\n- `HttpOnly` cookie не даёт украсть сессию через `document.cookie`, но XSS всё равно может действовать от имени пользователя.\n- Trusted Types в браузерах с поддержкой запрещает передавать строки в опасные DOM-sinks.\n- Валидация на сервере тоже нужна, но не заменяет экранирование на выходе. Отдельно проверяют URL-редиректы, шаблоны писем и ответы API, которые потом вставляются в DOM.",
+    "pitfalls": [
+      "Экранировать данные на входе вместо контекстного вывода: один и тот же текст хранится по-разному.",
+      "Считать `HttpOnly`-cookie полной защитой от XSS.",
+      "Вставлять пользовательский URL в `href` или `src` без проверки схемы."
+    ],
+    "followUps": [
+      {
+        "q": "Чем DOM-based XSS отличается от reflected?",
+        "a": "При DOM-based полезная нагрузка не обязана попадать в серверный HTML: её обрабатывает клиентский скрипт, читающий источник вроде `location.hash` и пишущий в опасный sink."
+      },
+      {
+        "q": "Помогает ли React от XSS?",
+        "a": "Да, для обычных выражений в JSX он экранирует значения, но `dangerouslySetInnerHTML`, пользовательские `href` и серверная генерация HTML требуют отдельной защиты."
+      }
+    ],
+    "tags": [
+      "xss",
+      "security",
+      "dom",
+      "csp"
+    ],
+    "sources": [
+      {
+        "title": "OWASP: Cross Site Scripting Prevention Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
+      },
+      {
+        "title": "MDN: Cross-site scripting (XSS)",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/XSS"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-csrf",
+    "track": "browser",
+    "topic": "CSRF и защита",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как работает CSRF и достаточно ли `SameSite=Lax` для защиты?",
+    "shortAnswer": "CSRF заставляет браузер жертвы автоматически отправить аутентифицированный запрос на чужой сайт, используя её cookies. `SameSite=Lax` снижает риск, но cookie отправляются при top-level GET-переходах, поэтому для изменяющих операций нужны POST/PUT, CSRF-токен или проверка Origin/Referer, а лучше — комбинация мер.",
+    "answer": "### Атака\nСайт-злоумышленник заставляет браузер отправить запрос к целевому домену. Браузер автоматически прикладывает cookies жертвы, поэтому сервер видит легитимную сессию. Пример: скрытая форма, которая автоматически отправляется на `/transfer`.\n\nSame-origin policy не спасает: она запрещает читать ответ, но не отправлять запрос. CORS тоже не защита: обычная HTML-форма не требует CORS.\n\n### Защита\n- **SameSite** для cookies: `Strict` не отправляет cookie при переходах с других сайтов; `Lax` (часто по умолчанию) отправляет при top-level GET-навигации, но не в POST/iframe/XHR. Это хороший барьер, но не полный: GET не должен менять состояние, а `SameSite=None` для кросс-сайтовых сценариев возвращает риск.\n- **CSRF-токен**: случайный токен, привязанный к сессии, в скрытом поле формы или заголовке. Сервер сверяет его с ожидаемым; для SPA применяют double-submit cookie или синхронизатор.\n- **Проверка `Origin`/`Referer`** для изменяющих запросов: отсутствие или чужой origin — отклонять.\n- **Custom header + CORS**: запрос с `X-CSRF-Token` из JS требует preflight, а значит, сервер контролирует, какие origin допускаются.\n- Не изменять состояние через `GET`, использовать `POST`/`PUT`/`DELETE`.\n- Повторная аутентификация для чувствительных операций, отдельные токены для смены пароля/почты.\n\n```http\nPOST /api/transfer\nCookie: sid=...\nX-CSRF-Token: 7f3c...\nOrigin: https://app.example.com\n```\n\nВажно: XSS обходит CSRF-токены (злоумышленник выполняет код на том же origin), а API с `Authorization: Bearer` в заголовке не подвержен классическому CSRF, потому что браузер не прикладывает такой токен автоматически.",
+    "pitfalls": [
+      "Считать CORS защитой от CSRF: он не мешает браузеру отправить запрос, а лишь не даёт прочитать ответ.",
+      "Проверять только `Origin` без CSRF-токена и одновременно разрешать `SameSite=None`.",
+      "Использовать GET для изменения состояния: SameSite=Lax пропускает такой запрос при переходе по ссылке."
+    ],
+    "followUps": [
+      {
+        "q": "Почему JWT в заголовке `Authorization` снижает риск CSRF?",
+        "a": "Браузер не добавляет такой заголовок автоматически к запросам с чужого сайта; злоумышленнику нужно прочитать токен, а это уже задача XSS."
+      },
+      {
+        "q": "Чем double-submit cookie отличается от синхронизатора?",
+        "a": "При double-submit случайное значение хранится и в cookie, и в теле/заголовке и сравнивается на сервере; синхронизатор хранит токен в сессии на сервере и проверяет его совпадение."
+      }
+    ],
+    "tags": [
+      "csrf",
+      "cookies",
+      "samesite",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "OWASP: CSRF Prevention Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html"
+      },
+      {
+        "title": "MDN: SameSite cookies",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-same-origin-policy",
+    "track": "browser",
+    "topic": "Same-origin policy",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое same-origin policy? Что она запрещает и какие действия между разными origin всё же разрешены?",
+    "shortAnswer": "Origin — это схема, хост и порт; SOP не даёт скрипту одного origin читать DOM, ответы fetch/XHR и хранилища другого origin. При этом встраивать картинки, скрипты, стили и iframe, отправлять формы и переходить по ссылкам разрешено, но с ограниченным доступом к содержимому.",
+    "answer": "### Origin\nСовпадают схема, хост и порт: `https://example.com`, `http://example.com`, `https://example.com:8443` и `https://api.example.com` — разные origin. `document.domain` для ослабления политики устарел и не рекомендуется; `sandbox`-iframe и `data:`/`blob:` могут получать непрозрачный (opaque) origin.\n\n### Что запрещено\n- Чтение DOM другого окна/iframe (`contentDocument`), за исключением ограниченного набора свойств вроде `location` (и то частично) и `postMessage`.\n- Чтение ответов `fetch`/XHR без CORS; запрос при этом может уйти.\n- Доступ к `localStorage`, `sessionStorage`, IndexedDB и Cache API другого origin.\n- Чтение/изменение общих данных через `window.opener`; для внешних ссылок ставят `rel='noopener'`.\n\n```js\n// https://app.example.com\nfetch('https://api.example.com/data')\n  .then((r) => r.json())\n  .catch(() => console.log('ответ недоступен без CORS'));\n```\n\n### Что разрешено\n- Встраивать `<img>`, `<script>`, `<link rel='stylesheet'>`, `<video>`, `<iframe>` (с ограничениями на чтение и с `X-Frame-Options`/`frame-ancestors`).\n- Отправлять HTML-формы и выполнять top-level навигацию на другой origin.\n- Общаться через `postMessage`, обязательно проверяя `event.origin` и `event.source`.\n- Загружать CORS-ресурсы, если сервер явно разрешил origin.\n- Cookies не привязаны к SOP напрямую: они отправляются по правилам `Domain`/`Path`/`SameSite`; именно поэтому возможен CSRF.\n\nORB (Opaque Response Blocking) — дополнительный механизм: он не даёт скрипту прочитать тело кросс-оригин ответа, полученного в `no-cors` режиме, если оно не похоже на разрешённый тип вроде изображения или видео.",
+    "pitfalls": [
+      "Считать, что разные поддомены — один origin: `a.example.com` и `b.example.com` различаются.",
+      "Думать, что SOP блокирует отправку запроса: без CORS запрос уходит, блокируется только чтение ответа.",
+      "Использовать `postMessage` без проверки `event.origin`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему cookies не подчиняются same-origin policy?",
+        "a": "Cookies привязаны к домену и пути, а не к схеме/порту origin, и браузер добавляет их к запросам автоматически; для изоляции используют SameSite и partitioning."
+      },
+      {
+        "q": "Можно ли читать `iframe.contentWindow.location.href` с другого origin?",
+        "a": "Нет, доступ к location ограничен; можно лишь установить `location.href` для навигации, но не прочитать чужой адрес."
+      }
+    ],
+    "tags": [
+      "security",
+      "same-origin-policy",
+      "cors",
+      "browser"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Same-origin policy",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy"
+      },
+      {
+        "title": "Fetch Standard",
+        "url": "https://fetch.spec.whatwg.org/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-fetch-abortcontroller",
+    "track": "browser",
+    "topic": "fetch и AbortController",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как отменить `fetch` и какие подводные камни у `AbortController`?",
+    "shortAnswer": "Создают `AbortController`, передают его `signal` в `fetch`, а при отмене вызывают `controller.abort()`: промис отклоняется с `AbortError`, а загрузка и чтение тела прекращаются. Отмену нужно отличать от сетевой ошибки и убирать таймеры при размонтировании компонента.",
+    "answer": "```js\nconst controller = new AbortController();\nconst timer = setTimeout(() => controller.abort(), 5000);\n\ntry {\n  const res = await fetch('/api/search', { signal: controller.signal });\n  const data = await res.json();\n} catch (err) {\n  if (err.name === 'AbortError') return; // отмена пользователем или таймаутом\n  throw err;\n} finally {\n  clearTimeout(timer);\n}\n```\n\n### Детали\n- `controller.abort(reason)` переводит `signal.aborted` в `true`; `fetch` отклоняется с `AbortError` (или с переданной причиной).\n- Один `AbortController` можно использовать для нескольких запросов — отменятся все.\n- `AbortSignal.timeout(ms)` создаёт сигнал с таймаутом, а `AbortSignal.any([signalA, signalB])` объединяет несколько сигналов (поддержка в современных браузерах).\n- Отмена работает и для потокового чтения `res.body.getReader()`: чтение прерывается.\n- `abort()` не отменяет работу, уже выполненную сервером; он лишь прекращает ожидание и передачу на клиенте. Для изменения состояния на сервере нужен отдельный запрос или идемпотентность.\n\n### Где обычно ломается\nВ React-эффектах забывают вернуть cleanup с `controller.abort()`: при быстром переключении между страницами/поисковыми запросами приходят устаревшие ответы и гонки. Также нельзя переиспользовать уже отменённый сигнал. Отмену по таймауту стоит отличать от отмены пользователем, чтобы не показывать одинаковое сообщение.",
+    "pitfalls": [
+      "Ловить все ошибки как сетевые и не отличать `AbortError` от реального сбоя.",
+      "Забывать `clearTimeout` после успешного запроса и получать лишнюю отмену позже.",
+      "Думать, что `abort()` останавливает выполнение запроса на сервере."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `AbortSignal.timeout()` удобнее `setTimeout` + `controller.abort()`?",
+        "a": "Он не требует ручного таймера и всегда доступен как готовый сигнал; при срабатывании `fetch` отклоняется с `TimeoutError`."
+      },
+      {
+        "q": "Что будет с промисом, если передать уже отменённый сигнал?",
+        "a": "`fetch` сразу отклонится, не отправив запрос."
+      }
+    ],
+    "tags": [
+      "fetch",
+      "abortcontroller",
+      "async",
+      "http"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Fetch API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API"
+      },
+      {
+        "title": "MDN: AbortController",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortController"
+      },
+      {
+        "title": "MDN: AbortSignal",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-websocket-sse",
+    "track": "browser",
+    "topic": "WebSocket и Server-Sent Events",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "WebSocket или Server-Sent Events: что выбрать для чата, уведомлений и стриминга? В чём ограничения каждого?",
+    "shortAnswer": "WebSocket даёт двунаправленный полнодуплексный канал по одному TCP-соединению и подходит для чата и игр. SSE — односторонний текстовый поток server→client поверх обычного HTTP с авто-переподключением и `Last-Event-ID`; для уведомлений и токенов он часто проще, для интерактива — WebSocket.",
+    "answer": "### WebSocket\n- Рукопожатие: HTTP `GET` с `Upgrade: websocket` → `101 Switching Protocols`, далее кадры по одному TCP-соединению (`wss://` для HTTPS).\n- Двунаправленность, текст и бинарные данные, низкие накладные расходы на сообщение.\n- CORS-preflight для WebSocket не выполняется, поэтому сервер обязан сам проверять заголовок `Origin` при handshake.\n- Аутентификация: cookie при handshake или токен в первом сообщении/подпротоколе; токен в query-строке светится в логах.\n- Нужны собственные reconnect, heartbeat/ping и обработка разрыва; прокси и тайм-ауты могут рвать долгие соединения.\n\n```js\nconst ws = new WebSocket('wss://example.com/chat');\nws.onmessage = (e) => console.log(e.data);\n```\n\n### Server-Sent Events\n- Обычный HTTP-ответ с `Content-Type: text/event-stream`, события в формате `data:`, `event:`, `id:`, `retry:`.\n- Только server→client, текст UTF-8; бинарные данные кодируют в base64.\n- `EventSource` сам переподключается и шлёт `Last-Event-ID`, если сервер проставил `id`; cookies и стандартная аутентификация работают как обычно.\n- В HTTP/1.1 каждое SSE-соединение занимает одно из ~6 соединений на origin; в HTTP/2 мультиплексирование снимает это ограничение. `EventSource` умеет только GET и не поддерживает кастомные заголовки — для POST-стрима берут `fetch` + `ReadableStream`.\n\n```js\nconst es = new EventSource('/api/events');\nes.onmessage = (e) => console.log(JSON.parse(e.data));\n```\n\n### Выбор\nЧат, совместное редактирование, игры, биржевые котировки с подписками → WebSocket. Уведомления, прогресс операций, лента событий, стриминг ответа LLM → SSE, если хватает одностороннего канала. В обоих случаях предусматривают fallback (polling) и переподключение.",
+    "pitfalls": [
+      "Думать, что WebSocket защищён CORS: handshake не проходит preflight, нужна проверка Origin на сервере.",
+      "Забывать про переподключение и heartbeat для WebSocket.",
+      "Использовать SSE для частых двусторонних обменов или ждать бинарный поток без base64."
+    ],
+    "followUps": [
+      {
+        "q": "Почему SSE удобно за прокси и CDN?",
+        "a": "Это обычный HTTP-ответ с потоковым телом, он проходит через стандартную инфраструктуру и поддерживает авто-переподключение на стороне браузера."
+      },
+      {
+        "q": "Как отличить SSE от long polling?",
+        "a": "SSE держит одно соединение открытым и получает много событий подряд, а long polling завершает запрос после одного события и открывает следующий."
+      }
+    ],
+    "tags": [
+      "websocket",
+      "sse",
+      "realtime",
+      "http"
+    ],
+    "sources": [
+      {
+        "title": "MDN: WebSocket API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API"
+      },
+      {
+        "title": "MDN: Server-sent events",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-web-workers",
+    "track": "browser",
+    "topic": "Web Workers",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что можно и нельзя делать в Web Worker и как передавать данные без лишнего копирования?",
+    "shortAnswer": "Worker выполняется в отдельном потоке без доступа к DOM и `window`, но с `fetch`, IndexedDB, WebSocket и `postMessage`. Данные по умолчанию структурированно клонируются; `ArrayBuffer`, `MessagePort` и `OffscreenCanvas` можно передать по transfer list без копирования, а `SharedArrayBuffer` доступен только в cross-origin isolated контексте.",
+    "answer": "### Что это\nWeb Worker — отдельный поток со своим глобальным объектом `self`, не блокирующий UI. Бывают dedicated (один владелец), shared (несколько вкладок) и service worker (сеть/офлайн, отдельная тема). Воркер создаётся с того же origin: `new Worker('/worker.js', { type: 'module' })`.\n\n### Можно и нельзя\n- **Нельзя:** трогать DOM, `window`, `document`, `localStorage` (синхронное хранилище недоступно), `alert`.\n- **Можно:** `fetch`, `XMLHttpRequest`, `WebSocket`, IndexedDB, Cache API, `crypto.subtle`, `setTimeout`, `OffscreenCanvas`, `importScripts` (в classic-воркере) или ES-импорты в module-воркере.\n\n### Обмен данными\n`postMessage` по умолчанию делает structured clone: функции и DOM-узлы не клонируются, а большие буферы копируются. Transfer list передаёт владение без копии, после чего исходный `ArrayBuffer` становится detached:\n\n```js\n// main.js\nconst worker = new Worker('/worker.js', { type: 'module' });\nconst buffer = new ArrayBuffer(1024 * 1024);\nworker.postMessage({ buffer }, [buffer]);\nconsole.log(buffer.byteLength); // 0 — буфер передан\n\n// worker.js\nself.onmessage = (e) => {\n  const { buffer } = e.data;\n  // обрабатываем и возвращаем\n  self.postMessage({ result: buffer }, [buffer]);\n};\n```\n\n`SharedArrayBuffer` позволяет разделять память без копирования, но требует cross-origin isolation: заголовки `Cross-Origin-Opener-Policy: same-origin` и `Cross-Origin-Embedder-Policy: require-corp`. Для синхронизации используют `Atomics`.\n\n### Когда применять\nТяжёлые вычисления: парсинг больших файлов, шифрование, обработка изображений, виртуализация данных, WASM. Для мелких задач воркер невыгоден из-за старта и сериализации. Не забывайте `worker.terminate()` и обработку `worker.onerror`.",
+    "pitfalls": [
+      "Пытаться обратиться к DOM или `localStorage` из воркера.",
+      "Передавать большой `ArrayBuffer` без transfer list и копировать его на каждом сообщении.",
+      "Ожидать, что `SharedArrayBuffer` доступен без COOP/COEP-заголовков."
+    ],
+    "followUps": [
+      {
+        "q": "Чем module worker отличается от classic?",
+        "a": "Module worker поддерживает `import`/`export` и работает в strict mode, classic использует `importScripts()`."
+      },
+      {
+        "q": "Можно ли рисовать из воркера?",
+        "a": "Да, через `OffscreenCanvas`, переданный из main thread: воркер получает контекст и рисует без блокировки UI."
+      }
+    ],
+    "tags": [
+      "workers",
+      "javascript",
+      "performance",
+      "threads"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Web Workers API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API"
+      },
+      {
+        "title": "MDN: Using Web Workers",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-service-worker-cache",
+    "track": "browser",
+    "topic": "Service Worker и Cache API",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Опиши жизненный цикл Service Worker и стратегии кеширования. Почему после деплоя пользователь может видеть старую версию?",
+    "shortAnswer": "Service Worker проходит установку (`install`), активацию (`activate`) и перехватывает `fetch` в своём scope; на установке обычно кешируют оболочку через Cache API. Новая версия ждёт, пока закроются вкладки со старым воркером, поэтому без версионирования кешей и грамотного `skipWaiting()` пользователи могут долго получать старые ассеты.",
+    "answer": "### Жизненный цикл\n1. `navigator.serviceWorker.register('/sw.js', { scope: '/' })` — только HTTPS или localhost.\n2. `install`: событие, в котором через `event.waitUntil()` предзагружают ресурсы в именованный кеш. Если промис отклонён, установка не завершается.\n3. `activate`: удаляют старые кеши, вызывают `clients.claim()` при необходимости.\n4. `fetch`: перехват запросов в пределах scope; `event.respondWith()` возвращает ответ из кеша или сети.\n\n```js\nself.addEventListener('install', (event) => {\n  event.waitUntil(\n    caches.open('v2').then((cache) => cache.addAll(['/', '/app.js', '/app.css']))\n  );\n});\n\nself.addEventListener('activate', (event) => {\n  event.waitUntil(\n    caches.keys().then((keys) =>\n      Promise.all(keys.filter((k) => k !== 'v2').map((k) => caches.delete(k)))\n    )\n  );\n});\n\nself.addEventListener('fetch', (event) => {\n  if (event.request.method !== 'GET') return;\n  event.respondWith(\n    caches.match(event.request).then((cached) => cached || fetch(event.request))\n  );\n});\n```\n\n### Стратегии\n- **Cache-first** — для хешированной статики; быстро, но требует смены имени кеша при деплое.\n- **Network-first** — для HTML и API, где важна свежесть; при ошибке сети — кеш.\n- **Stale-while-revalidate** — отдаём кеш и параллельно обновляем.\n- **Network-only** — для платежей, авторизации и запросов с персональными данными; не кешировать `POST` и ответы с `Authorization`.\n\n### Почему «залипает» старая версия\nНовый SW устанавливается в фоне, но активируется только когда не осталось вкладок со старым воркером. Если вызвать `self.skipWaiting()` и `clients.claim()` сразу, страница может получить смесь старого HTML и новых ассетов. Поэтому кеши версионируют, а `skipWaiting()` применяют осознанно (часто после уведомления пользователя или при закрытии всех вкладок). Воркер не имеет DOM и может быть остановлен браузером в любой момент, поэтому состояние хранят в IndexedDB/Cache.",
+    "pitfalls": [
+      "Кешировать все ответы подряд, включая авторизацию и персональные данные.",
+      "Использовать одно имя кеша без версии и никогда не удалять старые записи.",
+      "Вызывать `skipWaiting()` без стратегии обновления и получать несовместимые HTML и JS на одной странице."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Cache API отличается от HTTP-кеша браузера?",
+        "a": "Cache API — программное хранилище пар запрос-ответ, доступное Service Worker; HTTP-кеш управляется заголовками `Cache-Control` и работает прозрачно для fetch."
+      },
+      {
+        "q": "Почему Service Worker не стоит хранить токены?",
+        "a": "Он перехватывает запросы и доступен из JS-контекста, поэтому чувствительные данные лучше держать в HttpOnly cookie и не кешировать."
+      }
+    ],
+    "tags": [
+      "service-worker",
+      "cache-api",
+      "pwa",
+      "offline"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Service Worker API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API"
+      },
+      {
+        "title": "MDN: Cache",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Cache"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-core-web-vitals",
+    "track": "browser",
+    "topic": "Core Web Vitals",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие метрики входят в Core Web Vitals в 2026 и как улучшать LCP, INP и CLS?",
+    "shortAnswer": "В 2026 это LCP (скорость загрузки основного контента), INP (отзывчивость на взаимодействия, заменил FID) и CLS (визуальная стабильность). Хорошие значения на 75-м перцентиле: LCP ≤ 2,5 с, INP ≤ 200 мс, CLS ≤ 0,1.",
+    "answer": "### LCP — Largest Contentful Paint\nОценка скорости загрузки: когда отрисован самый крупный элемент вьюпорта (обычно hero-картинка, заголовок или видео). Целевые значения: ≤ 2,5 с хорошо, > 4 с плохо. Слагаемые: TTFB, задержка загрузки ресурса, задержка рендера. Улучшения: CDN и быстрый сервер, `preload`/`fetchpriority='high'` для LCP-картинки, AVIF/WebP, критический CSS, шрифты с `font-display`, отказ от ленивой загрузки hero-изображения.\n\n### INP — Interaction to Next Paint\nЗаменил FID (задержку до начала обработки) и оценивает полную задержку от взаимодействия до следующей отрисовки: input delay + processing time + presentation delay. Хорошо ≤ 200 мс, плохо > 500 мс. Причины: длинные задачи в main thread, тяжёлые обработчики, синхронный layout, лишние перерисовки. Улучшения: разбивать работу на части, уступать поток (`scheduler.yield()`/`setTimeout`), выносить вычисления в Web Workers, уменьшать гидратацию, не блокировать рендер сторонними скриптами.\n\n### CLS — Cumulative Layout Shift\nСуммирует неожиданные сдвиги контента (без учёта сдвигов вскоре после ввода пользователя). Хорошо ≤ 0,1, плохо > 0,25. Причины: картинки без размеров, веб-шрифты, поздно вставленная реклама/баннеры, анимации `top/left`. Улучшения: `width`/`height` или `aspect-ratio` для медиа, резервирование мест, `font-size-adjust`/подобранные fallback-метрики, `transform` для анимаций.\n\n```js\nimport { onLCP, onINP, onCLS } from 'web-vitals';\nonLCP(console.log);\nonINP(console.log);\nonCLS(console.log);\n```\n\nВажно: метрики оценивают по полевым данным на 75-м перцентиле (CrUX/RUM), а Lighthouse — лишь лабораторная оценка. INP измеряется на реальных взаимодействиях, поэтому страница без интерактива может не иметь INP.",
+    "pitfalls": [
+      "Называть FID текущей метрикой отзывчивости: её заменил INP.",
+      "Считать, что CLS — это только «прыгающие» картинки, и игнорировать шрифты и поздно вставленные блоки.",
+      "Ориентироваться только на Lighthouse и не собирать полевые метрики на 75-м перцентиле."
+    ],
+    "followUps": [
+      {
+        "q": "Почему INP сложнее оптимизировать, чем FID?",
+        "a": "FID измерял только задержку до первого события, а INP учитывает всю обработку и задержку отрисовки для всех взаимодействий, включая тяжёлые обработчики."
+      },
+      {
+        "q": "Как уменьшить CLS от веб-шрифтов?",
+        "a": "Использовать `font-display: optional`/`swap`, подбирать fallback с `size-adjust` и `ascent-override`, предзагружать критичный шрифт и не менять метрики после подгрузки."
+      }
+    ],
+    "tags": [
+      "performance",
+      "core-web-vitals",
+      "lcp",
+      "inp",
+      "cls"
+    ],
+    "sources": [
+      {
+        "title": "web.dev: Web Vitals",
+        "url": "https://web.dev/articles/vitals"
+      },
+      {
+        "title": "web.dev: Interaction to Next Paint (INP)",
+        "url": "https://web.dev/articles/inp"
+      },
+      {
+        "title": "web.dev: Cumulative Layout Shift (CLS)",
+        "url": "https://web.dev/articles/cls"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-resource-loading",
+    "track": "browser",
+    "topic": "Изображения, шрифты и resource hints",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как ускорить загрузку изображений и шрифтов? Чем отличаются `preload`, `prefetch`, `preconnect` и `dns-prefetch`?",
+    "shortAnswer": "Изображения отдают в AVIF/WebP через `srcset`/`sizes`, указывают размеры и не ленивят LCP-элемент; шрифты — WOFF2, сабсет, `font-display` и preload только критичных. `preload` поднимает приоритет ресурса текущей страницы, `prefetch` готовит следующую навигацию, `preconnect` и `dns-prefetch` заранее открывают соединение.",
+    "answer": "### Изображения\n- Современные форматы AVIF/WebP через `<picture>` или `srcset`; CDN отдаёт нужный размер под устройство и DPR.\n- Указывайте `width`/`height` или `aspect-ratio`, чтобы не было CLS.\n- `loading='lazy'` — только для изображений ниже первого экрана; LCP-картинку не ленивят, ей ставят `fetchpriority='high'` и `decoding='async'`.\n- Несколько размеров в `srcset` + `sizes` экономят трафик на мобильных.\n\n### Шрифты\n- Формат WOFF2, сабсеты по алфавиту, по возможности вариативный шрифт.\n- `font-display: swap` (быстрый текст с подменой) или `optional` (без сдвига, но шрифт может не примениться).\n- Критичный шрифт предзагружают с `crossorigin` — без него запрос не совпадёт с фактическим.\n- Подбирают fallback-метрики (`size-adjust`, `ascent-override`), чтобы уменьшить CLS.\n\n### Resource hints\n- `preconnect` — заранее DNS + TCP + TLS к домену (CDN, API, шрифты). Держите 2–4 самых важных.\n- `dns-prefetch` — только DNS, дешёвая подсказка/fallback.\n- `preload` — высокий приоритет ресурсу текущей страницы, который браузер иначе найдёт поздно (шрифт, hero-картинка, ключевой скрипт).\n- `prefetch` — низкоприоритетная загрузка для будущей навигации; браузер может проигнорировать при экономии трафика.\n- `modulepreload` — заранее загрузить и распарсить ES-модуль.\n\n```html\n<link rel='preconnect' href='https://cdn.example.com' crossorigin>\n<link rel='preload' as='image' href='/hero.avif' fetchpriority='high'>\n<link rel='preload' as='font' href='/fonts/inter.woff2' type='font/woff2' crossorigin>\n<img src='/hero.avif' width='1200' height='630' alt='' fetchpriority='high'>\n<img src='/below.avif' loading='lazy' width='800' height='450' alt=''>\n```\n\nНе предзагружайте всё подряд: лишние preload конкурируют с действительно критичными ресурсами и могут ухудшить LCP.",
+    "pitfalls": [
+      "Ставить `loading='lazy'` на LCP-изображение и ухудшать LCP.",
+      "Делать `preload` шрифта без `crossorigin` — браузер загрузит его дважды.",
+      "Раздавать `preconnect` на десятки доменов и тратить время на бесполезные соединения."
+    ],
+    "followUps": [
+      {
+        "q": "Когда `prefetch` действительно помогает?",
+        "a": "Когда следующий шаг пользователя предсказуем (например, страница товара после каталога или следующий шаг визарда), и ресурс не конкурирует с критичными для текущей страницы."
+      },
+      {
+        "q": "Почему `preconnect` важнее для стороннего CDN, чем для своего origin?",
+        "a": "К своему origin соединение уже установлено при загрузке документа, а для нового домена нужно резолвить DNS и пройти TCP/TLS."
+      }
+    ],
+    "tags": [
+      "performance",
+      "images",
+      "fonts",
+      "resource-hints"
+    ],
+    "sources": [
+      {
+        "title": "web.dev: Preload critical assets to improve loading speed",
+        "url": "https://web.dev/articles/preload-critical-assets"
+      },
+      {
+        "title": "web.dev: Best practices for fonts",
+        "url": "https://web.dev/articles/font-best-practices"
+      },
+      {
+        "title": "MDN: Responsive images",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTML/Guides/Responsive_images"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-accessibility",
+    "track": "browser",
+    "topic": "Доступность интерфейса",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как сделать интерфейс доступным: семантика, ARIA, клавиатура и скринридеры? Когда ARIA только вредит?",
+    "shortAnswer": "Сначала используют нативные семантические элементы и корректные имена, затем при необходимости ARIA; интерфейс должен полностью работать с клавиатуры, иметь видимый фокус, достаточный контраст и понятные скринридеру состояния. ARIA не добавляет поведение и при неверном использовании ухудшает доступность.",
+    "answer": "### Семантика прежде всего\nНативные элементы уже несут роль, состояние и клавиатурное поведение: `<button>` вместо `<div onclick>`, `<a href>` для навигации, `<label for>` для полей, `<nav>`, `<main>`, `<h1>–<h6>` по иерархии, `<table>` для табличных данных, `<dialog>` для модалок. У изображений — осмысленный `alt` (декоративные — `alt=''`).\n\n### ARIA\nИспользуйте, когда нативного элемента нет: `role='tablist'`, `aria-expanded`, `aria-controls`, `aria-describedby`, `aria-current`, live-регионы (`aria-live='polite'`) для уведомлений. Первое правило ARIA — не использовать ARIA, если хватает HTML. ARIA не добавляет кликабельность, фокус или обработку клавиш: их нужно реализовать вручную. Ошибки вроде `role='button'` на `div` без `tabindex='0'` и обработки Enter/Space делают элемент недоступным.\n\n### Клавиатура и фокус\n- Все интерактивные элементы достижимы Tab в логическом порядке.\n- Видимый фокус: не убирайте `outline` без замены, используйте `:focus-visible`.\n- В модалке фокус переводится внутрь, не выходит за пределы (focus trap) и возвращается на триггер после закрытия.\n- Ссылка «Перейти к содержимому» (skip link) помогает пропустить меню.\n- Избегайте `tabindex` больше 0 и `aria-hidden='true'` на фокусируемых элементах.\n\n### Восприятие и проверка\nКонтраст текста не ниже 4.5:1 (крупный — 3:1), состояние не передаётся только цветом, поддерживается масштабирование и `prefers-reduced-motion`. Ошибки форм связаны с полями через `aria-describedby` и `aria-invalid`. Проверяйте клавиатурой, скринридером (VoiceOver/NVDA), автоматическими аудитами (axe/Lighthouse) и вручную по WCAG.",
+    "pitfalls": [
+      "Лепить `role='button'` и `tabindex` на `div`, забывая про клавиатуру и фокус.",
+      "Прятать фокус через `outline: none` без видимой альтернативы.",
+      "Думать, что автоматический аудит покрывает доступность: он ловит лишь часть проблем, остальное требует ручной проверки."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое доступное имя элемента?",
+        "a": "Текст, который скринридер произносит для элемента: `label`, `aria-label`, `aria-labelledby`, содержимое кнопки или `alt`; оно должно описывать назначение."
+      },
+      {
+        "q": "Почему `aria-hidden='true'` на элементе с фокусом — ошибка?",
+        "a": "Элемент остаётся фокусируемым, но скрыт от скринридера; пользователь попадает в «пустоту»."
+      }
+    ],
+    "tags": [
+      "accessibility",
+      "aria",
+      "keyboard",
+      "wcag"
+    ],
+    "sources": [
+      {
+        "title": "MDN: ARIA",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA"
+      },
+      {
+        "title": "W3C WAI: Introduction to Web Accessibility",
+        "url": "https://www.w3.org/WAI/fundamentals/accessibility-intro/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-bfcache",
+    "track": "browser",
+    "topic": "bfcache",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое bfcache, как страница должна себя вести при возврате из него и что может его отключить?",
+    "shortAnswer": "bfcache — кеш браузера, который хранит страницу целиком вместе с JS-кучей и DOM при уходе с неё, поэтому кнопка «Назад» открывает её мгновенно. При возврате обычный `load` не срабатывает, а приходит `pageshow` с `event.persisted === true`, поэтому ресурсы закрывают на `pagehide` и восстанавливают на `pageshow`.",
+    "answer": "### Как работает\nПри переходе на другую страницу браузер может не уничтожать документ, а заморозить его в памяти вместе с DOM, JS-состоянием, таймерами и выполненными скриптами. Возврат «Назад/Вперёд» становится почти мгновенным: нет повторной загрузки, парсинга и гидратации. bfcache поддерживается основными браузерами, но ограничен памятью устройства и эвристиками.\n\n### События\nПри уходе страницы приходит `pagehide`, при возврате — `pageshow`, у которого `event.persisted === true` для bfcache. `unload` и `beforeunload` использовать не стоит: `unload` может мешать bfcache, а `beforeunload` в некоторых браузерах тоже исключает страницу из кеша.\n\n```js\nwindow.addEventListener('pagehide', () => {\n  socket?.close();\n  stopPolling();\n});\n\nwindow.addEventListener('pageshow', (event) => {\n  if (event.persisted) {\n    reconnectSocket();\n    refreshUser();\n  }\n});\n```\n\n### Что учесть\n- Закрывайте WebSocket/SSE и длинные таймеры на `pagehide`, иначе после возврата можно увидеть устаревшие данные или получить проблемы с соединением.\n- Перепроверяйте авторизацию и корзину при `pageshow`: пользователь мог выйти или изменить данные в другой вкладке.\n- `Cache-Control: no-store` и открытые блокировки/транзакции могут препятствовать bfcache; не ставьте `no-store` на весь HTML без необходимости.\n- В DevTools (Chrome) есть проверка bfcache для страницы; тестируйте сценарий «ушёл — вернулся».\n\nДля аналитики учитывайте, что `pageshow` может срабатывать повторно, а время загрузки страницы из bfcache не отражает реальную сеть.",
+    "pitfalls": [
+      "Инициализировать всё только на `DOMContentLoaded`/`load`: при возврате из bfcache эти события не повторяются.",
+      "Держать открытыми WebSocket и таймеры при уходе со страницы.",
+      "Прятать критичный контент за `Cache-Control: no-store` и случайно ломать bfcache."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `unload` считают вредным?",
+        "a": "Он не срабатывает при bfcache и может мешать браузеру отправить страницу в кеш; вместо него используют `pagehide` и `visibilitychange`."
+      },
+      {
+        "q": "Как эмулировать возврат из bfcache при тестировании?",
+        "a": "В Chrome DevTools на панели Application → Back-forward Cache есть кнопка Test back-forward cache; можно также вручную перейти на другую страницу и вернуться кнопкой «Назад»."
+      }
+    ],
+    "tags": [
+      "bfcache",
+      "navigation",
+      "performance",
+      "pageshow"
+    ],
+    "sources": [
+      {
+        "title": "web.dev: Back/forward cache",
+        "url": "https://web.dev/articles/bfcache"
+      },
+      {
+        "title": "MDN: Window: pageshow event",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/pageshow_event"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-security-headers",
+    "track": "browser",
+    "topic": "Security headers",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Какой набор заголовков лучше всего закрывает MIME-sniffing, принудительный HTTPS и встраивание сайта в чужие iframe?",
+    "shortAnswer": "Нужны `X-Content-Type-Options: nosniff`, `Strict-Transport-Security: max-age=...; includeSubDomains` и `Content-Security-Policy: frame-ancestors 'none'` (либо `X-Frame-Options: DENY` как запасной вариант). Остальные варианты либо не решают этих задач, либо ослабляют защиту.",
+    "answer": "### Разбор заголовков\n- `X-Content-Type-Options: nosniff` запрещает браузеру угадывать MIME-тип: CSS/JS не выполнятся, если сервер прислал неверный `Content-Type`.\n- `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload` заставляет браузер обращаться к домену только по HTTPS. Заголовок действует только после того, как сайт хотя бы раз открыли по HTTPS; `preload` — отдельная заявка в список браузеров, включать его стоит осознанно.\n- `Content-Security-Policy: frame-ancestors 'none'` (или `'self'`) запрещает встраивать страницу в чужие iframe и защищает от кликджекинга; `X-Frame-Options: DENY` — устаревший дублирующий вариант.\n\n```http\nX-Content-Type-Options: nosniff\nStrict-Transport-Security: max-age=31536000; includeSubDomains\nContent-Security-Policy: frame-ancestors 'none'\n```\n\n### Что ещё полезно\n- `Referrer-Policy: strict-origin-when-cross-origin` (или `no-referrer` для чувствительных страниц).\n- `Permissions-Policy` для отключения ненужных API (камера, геолокация).\n- `Cross-Origin-Opener-Policy: same-origin` и `Cross-Origin-Embedder-Policy: require-corp` для cross-origin isolation.\n- `X-XSS-Protection` устарел; современные браузеры рекомендуют его не использовать (значение `0`).\n- `Access-Control-Allow-Origin: *` — настройка CORS, а не универсальная защита; для приватных API нужен белый список origin.\n\nЗаголовок `Content-Type` сам по себе не запрещает sniffing, а `Cache-Control: no-cache` к безопасности отношения не имеет.",
+    "options": [
+      "X-Content-Type-Options: nosniff; Strict-Transport-Security: max-age=31536000; includeSubDomains; Content-Security-Policy: frame-ancestors 'none'",
+      "Content-Type: text/html; Accept: */*; Cache-Control: no-cache",
+      "X-Powered-By: app; Server: nginx; Access-Control-Allow-Origin: *",
+      "Set-Cookie: Secure; Referrer-Policy: no-referrer; Content-Security-Policy: script-src *"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать, что HSTS действует сразу для сайта, который ещё ни разу не открывали по HTTPS.",
+      "Заменять `frame-ancestors` на один только `X-Frame-Options` без CSP, хотя CSP гибче.",
+      "Оставлять `X-XSS-Protection` включённым или ставить `Content-Security-Policy: script-src *` и считать это защитой от XSS."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем HSTS нужен, если сайт и так настроен на HTTPS?",
+        "a": "Он не даёт браузеру сделать первый запрос по HTTP, где возможен перехват и SSL-stripping, и убирает переход по редиректу с HTTP на HTTPS."
+      },
+      {
+        "q": "Что делает `Referrer-Policy: no-referrer`?",
+        "a": "Запрещает передавать заголовок `Referer` при переходах и загрузке ресурсов, чтобы не утекали URL с токенами и персональными данными."
+      }
+    ],
+    "tags": [
+      "security-headers",
+      "hsts",
+      "csp",
+      "clickjacking"
+    ],
+    "sources": [
+      {
+        "title": "OWASP: Secure Headers Project",
+        "url": "https://owasp.org/www-project-secure-headers/"
+      },
+      {
+        "title": "MDN: Strict-Transport-Security",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security"
+      },
+      {
+        "title": "MDN: X-Content-Type-Options",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Content-Type-Options"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-privacy-kyc",
+    "track": "browser",
+    "topic": "Приватность и KYC в браузере",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как безопасно обрабатывать данные KYC (паспорт, селфи, адрес) на фронтенде и чего делать нельзя?",
+    "shortAnswer": "Собирать только необходимый минимум, передавать по HTTPS на защищённый сервер и не хранить документы, реквизиты и токены в localStorage, кеше, URL или логах. Сторонние скрипты и аналитику с таких страниц убирают или изолируют, а доступ к ним закрывают строгой CSP и политикой хранения на сервере.",
+    "answer": "### Модель угроз\nБраузер — недоверенная среда: любой XSS, внедрённый скрипт, расширение или сторонняя аналитика могут прочитать всё, что доступно JS. Данные паспорта, селфи и адреса — это PII, утечка которых ведёт к мошенничеству и регуляторным последствиям (GDPR, 152-ФЗ, PCI DSS для карт).\n\n### Что делать\n- **Минимизация:** не запрашивать и не показывать лишние данные; маскировать номер документа в интерфейсе; не логировать PII в консоль, аналитику и error-трекер.\n- **Транспорт и кеш:** только HTTPS + HSTS; на страницах KYC `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, запрет кеширования в Service Worker.\n- **Хранение:** документы и сессии не класть в `localStorage`/`sessionStorage`/IndexedDB; токены — в `HttpOnly; Secure; SameSite` cookie с коротким сроком или в памяти; сканы загружать сразу на сервер по HTTPS (лучше по короткоживущим подписанным URL) и не держать в blob-URL дольше нужного.\n- **Изоляция:** строгая CSP с nonce и `frame-ancestors`, SRI для скриптов, минимум сторонних тегов; KYC-вендора подключать через изолированный iframe или SDK с токенизацией, а не копировать его скрипты к себе.\n- **MFA и повторная аутентификация** перед просмотром/изменением чувствительных данных, короткие сессии, аудит доступа на сервере.\n- **Загрузка файлов:** проверка типа и размера на сервере, антивирус, шифрование при хранении, отдельное хранилище без публичного доступа.\n- **Согласие и хранение:** явное согласие на обработку, срок хранения и удаление по политике; камера и геолокация запрашиваются только в момент действия.\n\n### Что нельзя\nПолагаться на `autocomplete='off'`, запрет скриншотов, обфускацию JS или `devtools`-детекторы как защиту; передавать документы в query-параметрах или мессенджерах; хранить сканы в публичном CDN; писать PII в URL и `console.log`. Полностью запретить скриншоты из веб-страницы нельзя — это решается организационно и на уровне ОС.",
+    "pitfalls": [
+      "Хранить сессию или сканы документов в localStorage/IndexedDB ради удобства.",
+      "Подключать на странице KYC стороннюю аналитику и чаты без изоляции и CSP.",
+      "Считать, что запрет правой кнопки мыши и скриншотов защищает данные."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `Cache-Control: no-store` важен для KYC-страниц?",
+        "a": "Он не даёт браузеру и промежуточным кешам сохранять ответ с персональными данными, снижая риск доступа с общего устройства или из кеша прокси."
+      },
+      {
+        "q": "Как подключить внешнего KYC-провайдера безопаснее?",
+        "a": "Через его iframe или редирект на его домен с токенизацией и минимальной передачей PII; свой CSP при этом ограничивает `frame-src` доменом провайдера."
+      }
+    ],
+    "tags": [
+      "privacy",
+      "kyc",
+      "pii",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "OWASP: HTML5 Security Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html"
+      },
+      {
+        "title": "MDN: Secure contexts",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

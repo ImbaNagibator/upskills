@@ -1,0 +1,950 @@
+[
+  {
+    "id": "node-worker-transfer-output",
+    "track": "nodejs",
+    "topic": "Worker threads и transferable-память",
+    "level": "middle",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что выведет код и почему? Где здесь используется механика worker_threads?",
+    "shortAnswer": "Сначала выведется `local: 0`, затем `received: 8`: `ArrayBuffer` передан в transfer list, поэтому у отправителя он стал detached, а получатель асинхронно получил владение теми же 8 байтами. Та же механика `postMessage(value, [buffer])` работает между worker_threads.",
+    "code": "const { MessageChannel } = require('node:worker_threads');\n\nconst { port1, port2 } = new MessageChannel();\nport2.on('message', (buf) => {\n  console.log('received:', buf.byteLength);\n});\n\nconst buf = new ArrayBuffer(8);\nport1.postMessage(buf, [buf]);\nconsole.log('local:', buf.byteLength);",
+    "options": [
+      "`local: 8`, затем `received: 8`",
+      "`local: 0`, затем `received: 8`",
+      "`local: 0`, затем `received: 0`",
+      "`received: 8`, затем `local: 0`"
+    ],
+    "correctOption": 1,
+    "answer": "### Что происходит\n`ArrayBuffer` в списке передачи не копируется: владение переходит получателю. Сразу после `port1.postMessage(buf, [buf])` исходный буфер отсоединён, поэтому `buf.byteLength === 0`. Событие `message` приходит асинхронно, уже с 8 байтами, отсюда `received: 8`.\n\n### При чём тут worker_threads\nWorker — отдельный V8-isolate со своим event loop и heap; обычные JS-объекты между потоками не разделяются. `worker.postMessage(value, transferList)` устроен так же: значения копируются через structured clone, а transfer list позволяет отдать большой `ArrayBuffer` без копирования. Для настоящей общей памяти используют `SharedArrayBuffer` и синхронизацию через `Atomics`.\n\nWorker threads нужны для CPU-bound JavaScript: хеширования, парсинга, обработки изображений, сложных вычислений. Для ожидания сети или диска они не нужны — I/O уже неблокирующий через libuv. На практике берут пул воркеров, а не создают поток на каждый запрос: у воркера своя память и заметная стоимость старта.",
+    "pitfalls": [
+      "Считать, что передача в `transferList` копирует буфер и исходный `byteLength` остаётся прежним.",
+      "Ждать, что `message` придёт синхронно внутри `postMessage`.",
+      "Использовать worker threads для обычных сетевых I/O-запросов и создавать воркер на каждый запрос."
+    ],
+    "followUps": [
+      {
+        "q": "Чем SharedArrayBuffer отличается от transferable ArrayBuffer?",
+        "a": "SharedArrayBuffer доступен нескольким потокам одновременно и не отсоединяется при передаче; доступ к нему синхронизируют через Atomics, иначе возможны гонки."
+      },
+      {
+        "q": "Почему создавать Worker на каждый HTTP-запрос — плохая идея?",
+        "a": "Старт воркера и прогрев изолята стоят миллисекунд и памяти; при нагрузке это даёт лишний CPU, память и очереди. Лучше переиспользовать пул воркеров."
+      }
+    ],
+    "tags": [
+      "worker-threads",
+      "memory",
+      "transferable",
+      "structured-clone"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Worker threads",
+        "url": "https://nodejs.org/api/worker_threads.html"
+      },
+      {
+        "title": "MDN: Transferable objects",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Transferable_objects"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-child-process-spawn",
+    "track": "nodejs",
+    "topic": "Дочерние процессы: spawn, exec, execFile, fork",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем `spawn`, `exec`, `execFile` и `fork` отличаются и как безопасно запускать внешнюю команду из Node?",
+    "shortAnswer": "`spawn` запускает процесс без shell и отдаёт потоки stdio; `execFile` делает то же для коротких команд и буферизует вывод; `exec` дополнительно запускает shell и опасен при подстановке ввода; `fork` — это запуск Node-модуля с IPC-каналом.",
+    "answer": "### Разница API\n- `spawn(command, args)` — без shell по умолчанию, stdout/stderr доступны как потоки. Подходит для долгих процессов и большого вывода.\n- `execFile(file, args)` — без shell, но буферизует stdout/stderr и обычно используется с callback/`promisify` для коротких команд.\n- `exec(command)` — передаёт строку в `/bin/sh` или `cmd.exe`, поэтому пользовательский ввод превращается в инъекцию команд; к тому же вывод ограничен `maxBuffer`.\n- `fork(modulePath)` — запускает другой Node-модуль как процесс и сразу даёт IPC: `child.send()` и события `message`.\n\n### Безопасный запуск\nПередавайте аргументы массивом, не включайте `shell: true` для недоверенных данных, проверяйте допустимые значения, ограничивайте `timeout`, `maxBuffer`, `cwd` и окружение. Слушайте `error`, `close` и проверяйте код выхода: `exit` может прийти раньше, чем дочитаны stdio.\n\n```js\nconst { execFile } = require('node:child_process');\nconst { promisify } = require('node:util');\nconst run = promisify(execFile);\n\nconst { stdout } = await run('git', ['log', '-1', '--format=%H'], {\n  cwd: repoDir,\n  timeout: 5_000,\n  maxBuffer: 1024 * 1024,\n  env: { PATH: process.env.PATH },\n});\n```\nТакой вызов не даст вводу вроде `; rm -rf /` стать частью shell-команды. `fork` выбирают, когда нужен отдельный Node-процесс с изоляцией падения и IPC; `worker_threads` дешевле, если не нужна процессная изоляция.",
+    "pitfalls": [
+      "Склеивать команду строкой и передавать в `exec` или `spawn` с `shell: true`.",
+      "Ограничиваться событием `exit`, не дождавшись `close` и не проверив `stderr` и код возврата.",
+      "Запускать долгоживущий процесс через `exec`/`execFile` с буферизацией вывода без лимита."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `fork` отличается от `worker_threads`?",
+        "a": "`fork` создаёт отдельный процесс Node с собственным heap и IPC-сериализацией: дороже по памяти и старту, но изолирует падения. Worker threads — поток в том же процессе с меньшим стартом и общим PID."
+      },
+      {
+        "q": "Как завершить зависший дочерний процесс?",
+        "a": "Задать `timeout`/свой таймер, отправить `SIGTERM`, затем при необходимости `SIGKILL`. Для дерева процессов может понадобиться группа процессов и явная очистка обработчиков."
+      }
+    ],
+    "tags": [
+      "child-process",
+      "spawn",
+      "security",
+      "ipc"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Child process",
+        "url": "https://nodejs.org/api/child_process.html"
+      },
+      {
+        "title": "Node.js: Security best practices",
+        "url": "https://nodejs.org/en/learn/getting-started/security-best-practices"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-scaling-cluster-sticky",
+    "track": "nodejs",
+    "topic": "Масштабирование: cluster, реплики и sticky sessions",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как масштабировать Node-сервис на несколько ядер и инстансов и почему sticky sessions не заменяют stateless-архитектуру?",
+    "shortAnswer": "Node выполняет JS в одном потоке, поэтому ядра используют процессами: `cluster` на хосте или реплики в оркестраторе; общей памяти между инстансами нет, и состояние выносят в Redis, БД или объектное хранилище. Sticky sessions нужны лишь для привязки долгоживущих соединений или legacy-состояния, но не обеспечивают корректность при рестартах и перекосах нагрузки.",
+    "answer": "### Несколько ядер и инстансов\nОдин Node-процесс не утилизирует несколько ядер для JS, поэтому вариантов два: запускать несколько процессов на хосте (`cluster` или менеджер процессов) либо несколько реплик в оркестраторе за балансировщиком. `cluster` форкает worker-процессы: на большинстве платформ (кроме Windows) primary по умолчанию принимает соединения и распределяет их round-robin; альтернативный режим отдаёт слушающий сокет worker-процессам и полагается на планировщик ОС, что часто даёт перекос. Каждый worker имеет свой event loop и heap.\n\n```js\nconst cluster = require('node:cluster');\nconst os = require('node:os');\nconst http = require('node:http');\n\nif (cluster.isPrimary) {\n  const n = os.availableParallelism();\n  for (let i = 0; i < n; i++) cluster.fork();\n  cluster.on('exit', (worker) => {\n    console.error('worker exited', worker.process.pid);\n    setTimeout(() => cluster.fork(), 1_000); // с backoff и лимитом\n  });\n} else {\n  http.createServer(app).listen(3000);\n}\n```\n\nВажно: `cluster` масштабирует только в пределах одного хоста/контейнера; для нескольких машин нужны реплики и внешний балансировщик. Не запускайте `os.cpus().length` процессов вслепую: учитывайте CPU-квоты контейнера, память (у каждого worker свой heap и буферы) и то, что primary тоже потребляет ресурсы. Часто проще одна реплика на контейнер и масштабирование оркестратором.\n\n### Stateless и sticky sessions\nМежду процессами и машинами нет общей памяти: сессии, загруженные файлы, кеш, блокировки и WebSocket-подписки должны жить во внешних хранилищах или pub/sub. Sticky sessions по cookie/IP привязывают клиента к инстансу и помогают только для connection affinity (например, handshake WebSocket) или legacy-состояния, но ломаются при рестарте, перебалансировке и NAT, а IP-hash даёт неравномерность. Для рассылки событий нужен pub/sub, а не надежда на sticky. Продумайте readiness, плавный drain и таймауты балансировщика.",
+    "pitfalls": [
+      "Хранить сессии, кеш или счётчики в памяти worker-процесса и считать sticky sessions решением.",
+      "Запускать число воркеров по `os.cpus().length` без учёта лимитов CPU и памяти контейнера.",
+      "Выполнять тяжёлую работу в primary-процессе cluster или перезапускать упавший worker без backoff."
+    ],
+    "followUps": [
+      {
+        "q": "Почему sticky sessions по IP — плохая идея?",
+        "a": "За NAT много клиентов делят IP, мобильные клиенты меняют адрес, а балансировка по IP бывает неравномерной. Cookie-based affinity тоже не спасает при рестарте и перераспределении; состояние лучше вынести наружу."
+      },
+      {
+        "q": "Чем cluster отличается от worker_threads?",
+        "a": "Cluster — отдельные процессы с раздельной памятью и общим слушающим портом для использования ядер. Worker threads — потоки внутри процесса для CPU-задач; они не дают независимого масштабирования HTTP-соединений и делят процесс."
+      }
+    ],
+    "tags": [
+      "cluster",
+      "scaling",
+      "sticky-sessions",
+      "stateless"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Cluster",
+        "url": "https://nodejs.org/api/cluster.html"
+      },
+      {
+        "title": "Node.js: OS",
+        "url": "https://nodejs.org/api/os.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-memory-leak-snapshots",
+    "track": "nodejs",
+    "topic": "Утечки памяти и heap snapshots",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как найти утечку памяти в Node-сервисе и какие источники утечек встречаются чаще всего?",
+    "shortAnswer": "Сначала отделяют рост V8-heap от native/external памяти по `process.memoryUsage()` и динамике после нагрузки и сборки мусора, затем снимают несколько heap snapshots (baseline → нагрузка → пауза) и ищут объекты, растущие между снимками, и их retaining paths. Частые причины — неограниченные кеши, глобальные коллекции, подписки и таймеры без очистки и замыкания, удерживающие запросы.",
+    "answer": "### Как диагностировать\nСмотрите не только `heapUsed`, но и `rss`, `heapTotal`, `external`, `arrayBuffers`: буферы, native-аддоны и фрагментация аллокатора живут вне V8-heap. Утечка — это устойчивый рост после прогрева и повторяющейся нагрузки, а не высокий, но стабильный plateau.\n\nВ DevTools (`node --inspect`) или через `v8.writeHeapSnapshot()` снимают 3 снимка: baseline, после нагрузки и после паузы/сборки мусора. В Comparison и Allocation stack traces ищут растущие объекты, затем открывают Retainers и смотрят, кто их держит. Для аллокаций помогает `--heap-prof`, для автоматического снимка — `--heapsnapshot-signal=SIGUSR2` или `--heapsnapshot-near-heap-limit`. На проде это делают на одной реплике с запасом памяти: снимок большого heap может занять время и приостановить процесс.\n\n```js\nconst v8 = require('node:v8');\nprocess.on('SIGUSR2', () => {\n  const file = v8.writeHeapSnapshot();\n  console.log('heap snapshot:', file, process.memoryUsage());\n});\n```\n\n### Частые источники\n- Неограниченные `Map`/`Set`/массивы: кеши по пользовательским ключам, накопление метрик, истории запросов.\n- Подписки на долгоживущие `EventEmitter`/`process`, интервалы и таймеры, которые не снимают при завершении запроса или соединения.\n- Замыкания, удерживающие `req`/`res` или большие объекты, и глобальные переменные.\n- Очереди и буферы без backpressure/лимита, нативные ресурсы и забытые `Buffer`.\n\nЛечение — ограниченные LRU/TTL-кеши, явная очистка в `finally`, `AbortController`, удаление слушателей и нагрузочный тест, воспроизводящий утечку.",
+    "pitfalls": [
+      "Смотреть только на `heapUsed` и игнорировать `external`, `arrayBuffers` и RSS.",
+      "Делать выводы по одному снимку без сравнения и без воспроизводимой нагрузки.",
+      "Снимать тяжёлый heap snapshot сразу на всех репликах продакшена."
+    ],
+    "followUps": [
+      {
+        "q": "Почему RSS растёт, а heap snapshot не показывает утечку?",
+        "a": "Память может находиться в `Buffer`/`ArrayBuffer`, native-аддонах, вне V8-heap или оставаться в аллокаторе после освобождения. Смотрите `external`/`arrayBuffers`, динамику RSS и нативные инструменты."
+      },
+      {
+        "q": "Как отличить высокий steady state от утечки?",
+        "a": "После прогрева и нескольких циклов нагрузки память должна возвращаться к сопоставимому уровню или выходить на плато. При утечке baseline растёт от цикла к циклу даже после сборки мусора."
+      }
+    ],
+    "tags": [
+      "memory",
+      "heap-snapshot",
+      "diagnostics",
+      "leaks"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Memory diagnostics",
+        "url": "https://nodejs.org/en/learn/diagnostics/memory"
+      },
+      {
+        "title": "Node.js: V8",
+        "url": "https://nodejs.org/api/v8.html"
+      },
+      {
+        "title": "Node.js: process.memoryUsage()",
+        "url": "https://nodejs.org/api/process.html#processmemoryusage"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-weakref-finalization-quiz",
+    "track": "nodejs",
+    "topic": "WeakRef и FinalizationRegistry",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Что из перечисленного верно про `WeakRef` и `FinalizationRegistry` в Node.js?",
+    "shortAnswer": "`WeakRef.deref()` может вернуть объект или `undefined`, а `FinalizationRegistry` лишь уведомляет после сборки, без гарантий времени и факта вызова. Поэтому они не подходят для детерминированного закрытия файлов, сокетов или транзакций.",
+    "options": [
+      "`WeakRef` гарантирует, что объект будет собран сразу после вызова `deref()`, поэтому подходит для детерминированного освобождения файловых дескрипторов.",
+      "`deref()` может вернуть объект или `undefined`, а колбэк `FinalizationRegistry` вызывается недетерминированно после сборки и может не успеть выполниться до завершения процесса.",
+      "`FinalizationRegistry` вызывает колбэк синхронно перед сборкой мусора, поэтому в нём безопасно закрывать соединения и сокеты.",
+      "`WeakMap` удерживает ключи от сборки, пока значение достижимо, поэтому заменяет `Map` для кеша с TTL."
+    ],
+    "correctOption": 1,
+    "answer": "### WeakRef\n`WeakRef` хранит слабую ссылку: если на цель больше нет сильных ссылок, сборщик вправе её освободить. `deref()` вернёт объект или `undefined`, причём момент сборки недетерминирован. Спецификация может удержать цель до конца текущей порции работы после `deref()`, но это не даёт управляемого времени жизни. Для кеша метаданных по объекту лучше подходит `WeakMap`: ключи слабые, запись исчезает вместе с ключом.\n\n```js\nconst meta = new WeakMap();\nfunction withMeta(obj) {\n  if (!meta.has(obj)) meta.set(obj, { createdAt: Date.now() });\n  return meta.get(obj);\n}\n```\n\n### FinalizationRegistry\nКолбэк регистрируется на объект и вызывается после его сборки, но когда именно — неизвестно; он может не выполниться до выхода процесса. В колбэке нельзя надёжно закрывать файлы, сокеты или транзакции: ресурс может быть уже недоступен, а ошибка — не замечена. `FinalizationRegistry` годится лишь для best-effort телеметрии или подстраховки, не для корректности.\n\n### Что использовать\nДля детерминированного освобождения — `try/finally`, явные `close()`/`dispose()`, `using` и `Symbol.dispose` (где поддерживается), `AbortController`. `WeakMap`/`WeakSet` уместны для метаданных, привязанных к объектам, но не как TTL-кеш: они не перечисляются, не имеют размера и не управляются по бюджету памяти.",
+    "pitfalls": [
+      "Пытаться закрывать файлы, сокеты или транзакции в `FinalizationRegistry`.",
+      "Использовать `WeakRef` как детерминированный TTL/LRU-кеш.",
+      "Хранить сильную ссылку на цель в замыкании или `heldValue`, из-за чего она никогда не соберётся."
+    ],
+    "followUps": [
+      {
+        "q": "Почему WeakMap нельзя использовать как TTL-кеш?",
+        "a": "Ключом может быть только объект, обход и размер недоступны, а запись живёт, пока жив ключ. Для TTL и ограничения памяти нужны LRU/TTL-структуры с сильными ключами или внешний кеш."
+      },
+      {
+        "q": "Можно ли гарантировать, что колбэк FinalizationRegistry выполнится до выхода процесса?",
+        "a": "Нет. Процесс может завершиться раньше, а сборка может вообще не произойти; поэтому ресурсы освобождают явно и не полагаются на GC."
+      }
+    ],
+    "tags": [
+      "weakref",
+      "finalization-registry",
+      "garbage-collection",
+      "memory"
+    ],
+    "sources": [
+      {
+        "title": "MDN: WeakRef",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakRef"
+      },
+      {
+        "title": "MDN: FinalizationRegistry",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/FinalizationRegistry"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-profiling-diagnostics",
+    "track": "nodejs",
+    "topic": "Профилирование: --prof, Clinic.js, perf_hooks, diagnostics_channel",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какими инструментами найти CPU-узкое место в Node-сервисе и для чего нужны `--prof`, Clinic.js, `perf_hooks` и `diagnostics_channel`?",
+    "shortAnswer": "Сначала фиксируют симптом и гипотезу по метрикам, затем снимают CPU-профиль на репрезентативной нагрузке: `--cpu-prof`/`--prof` или Clinic.js. `perf_hooks` дают прикладные таймеры и event-loop lag, а `diagnostics_channel` — слабосвязанные точки публикации событий для APM и телеметрии.",
+    "answer": "### Профилирование CPU\n- `node --cpu-prof app.js` сразу пишет `.cpuprofile`, который открывают в Chrome DevTools.\n- `node --prof app.js` пишет тиковый лог V8; его обрабатывают через `node --prof-process isolate-*.log`.\n- [Clinic.js](https://clinicjs.org/) (`clinic doctor`, `clinic flame`, `clinic bubbleprof`) помогает сначала увидеть симптом, затем flame graph или асинхронный профиль.\nПрофилируйте под нагрузкой, близкой к реальной, без отладчика и лишнего логирования; учитывайте накладные расходы и снимайте профиль на одной реплике.\n\n### perf_hooks\n`performance.now()` даёт высокоточные замеры, `performance.eventLoopUtilization()` — загрузку event loop, `monitorEventLoopDelay({ resolution: 20 })` — гистограмму задержек, `PerformanceObserver` — события производительности. Это прикладные метрики для p95/p99 и проверки гипотез, а не замена профайлеру.\n\n### diagnostics_channel\nКанал — именованная точка pub/sub: библиотека или приложение публикует событие, а APM/логгер подписывается, не создавая жёсткую зависимость. Встроенные каналы есть, например, у HTTP. Подписчики вызываются синхронно, поэтому обработчик должен быть лёгким и не бросать исключения; дорогой payload готовьте только при `hasSubscribers`.\n\n```js\nconst dc = require('node:diagnostics_channel');\nconst { monitorEventLoopDelay } = require('node:perf_hooks');\n\nconst lag = monitorEventLoopDelay({ resolution: 20 });\nlag.enable();\n\nconst queryChannel = dc.channel('app.query');\nasync function runQuery(sql) {\n  const started = performance.now();\n  try {\n    return await db.query(sql);\n  } finally {\n    if (queryChannel.hasSubscribers) {\n      queryChannel.publish({ sql, ms: performance.now() - started });\n    }\n  }\n}\n```\n\nДля сквозной корреляции с трассами используйте OpenTelemetry/AsyncLocalStorage; `diagnostics_channel` — удобный низкоуровневый слой инструментирования.",
+    "pitfalls": [
+      "Профилировать на пустом сервисе или ноутбуке и делать выводы о продакшене.",
+      "Постоянно держать `--prof` включённым в продакшене, не оценив накладные расходы.",
+      "Публиковать в `diagnostics_channel` тяжёлые объекты и выполнять тяжёлую работу в синхронном подписчике."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `--cpu-prof` отличается от `--prof`?",
+        "a": "`--cpu-prof` сразу пишет Chrome-совместимый `.cpuprofile`, а `--prof` создаёт тиковый лог V8, который затем обрабатывают командой `--prof-process`. Оба являются сэмплирующими профилировщиками."
+      },
+      {
+        "q": "Как `diagnostics_channel` помогает библиотекам?",
+        "a": "Библиотека публикует события в канал, а приложение или APM подписывается без импорта внутренних модулей библиотеки. При отсутствии подписчиков публикация почти бесплатна, но подписчики выполняются синхронно."
+      }
+    ],
+    "tags": [
+      "profiling",
+      "clinic",
+      "perf-hooks",
+      "diagnostics-channel"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Command-line options",
+        "url": "https://nodejs.org/api/cli.html"
+      },
+      {
+        "title": "Node.js: Performance hooks",
+        "url": "https://nodejs.org/api/perf_hooks.html"
+      },
+      {
+        "title": "Node.js: Diagnostics Channel",
+        "url": "https://nodejs.org/api/diagnostics_channel.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-streams-large-files",
+    "track": "nodejs",
+    "topic": "Потоки и обработка больших файлов",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как безопасно обработать файл в несколько гигабайт в Node.js, не забив память и не потеряв данные?",
+    "shortAnswer": "Читайте файл потоком (`fs.createReadStream`) и передавайте чанки через `pipeline` в поток-преобразователь и поток-приёмник либо обрабатывайте через `for await`, не накапливая всё в массиве. `pipeline` соблюдает backpressure и корректно уничтожает потоки при ошибке; для строк используют `readline` или streaming-парсер, а тяжёлый разбор выносят в worker threads с ограниченной очередью.",
+    "answer": "### Почему не `readFile`\n`fs.readFile` держит весь файл в памяти, затем вы часто создаёте строку и распарсенный объект — несколько копий сразу, вплоть до лимитов `Buffer` и OOM. Потоковый подход читает файл порциями (`highWaterMark`) и обрабатывает их по мере готовности приёмника.\n\n```js\nconst { createReadStream, createWriteStream } = require('node:fs');\nconst { pipeline } = require('node:stream/promises');\nconst { createGzip } = require('node:zlib');\n\nawait pipeline(\n  createReadStream('events.log'),\n  createGzip(),\n  createWriteStream('events.log.gz'),\n);\n```\n\n### Backpressure\n`Writable.write()` возвращает `false`, когда буфер достиг `highWaterMark`; ждать нужно события `drain`. `pipeline` (или `stream.pipeline`) делает это сам, а при ошибке уничтожает все потоки и освобождает дескрипторы. Если пишете вручную, не игнорируйте `false` и не запускайте неограниченное число параллельных записей из события `data`. `for await (const chunk of readable)` тоже приостанавливает источник, пока вы не запросите следующий чанк.\n\n### Построчно и с преобразованием\nДля строк используйте `readline.createInterface({ input, crlfDelay: Infinity })` или streaming-парсер NDJSON/CSV/XML: границы чанков не совпадают с границами строк и многобайтовых UTF-8-символов. Не делайте `JSON.parse` всего файла. Результаты пишите потоком или батчами в БД, ограничивайте размер батча и учитывайте backpressure со стороны БД. Для CPU-тяжёлого парсинга используйте пул worker_threads и не отправляйте в него больше задач, чем он переваривает. При необходимости возобновления сохраняйте offset/чекпоинт и делайте операцию идемпотентной.",
+    "pitfalls": [
+      "Читать файл через `readFile`, затем делить строку и парсить целиком.",
+      "Игнорировать `false` от `write()` или запускать параллельные записи без ограничения.",
+      "Считать, что чанк потока всегда заканчивается на границе строки или UTF-8-символа."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `for await` по Readable соблюдает backpressure?",
+        "a": "Итератор выдаёт следующий чанк только после того, как завершилась предыдущая итерация тела цикла; если потребитель ждёт, источник приостанавливается и внутренний буфер не растёт бесконечно."
+      },
+      {
+        "q": "Что будет с многобайтовым символом на границе чанков?",
+        "a": "При наивном `chunk.toString()` он может разорваться и превратиться в символы замены. Нужен `StringDecoder`, `readline` или декодирование с учётом незавершённой последовательности."
+      }
+    ],
+    "tags": [
+      "streams",
+      "backpressure",
+      "fs",
+      "large-files"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: File system",
+        "url": "https://nodejs.org/api/fs.html"
+      },
+      {
+        "title": "Node.js: Stream",
+        "url": "https://nodejs.org/api/stream.html"
+      },
+      {
+        "title": "Node.js: Backpressuring in streams",
+        "url": "https://nodejs.org/en/learn/modules/backpressuring-in-streams"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-http-timeouts-shutdown",
+    "track": "nodejs",
+    "topic": "HTTP keep-alive, таймауты и graceful shutdown",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие таймауты настроить у Node HTTP-сервера и как правильно выполнить graceful shutdown по SIGTERM?",
+    "shortAnswer": "Нужно согласовать `keepAliveTimeout` (и `keepAliveTimeoutBuffer`) с idle-timeout прокси, ограничить `headersTimeout` и `requestTimeout`, а по SIGTERM снять readiness, вызвать `server.close()`, дождаться in-flight запросов с жёстким дедлайном, затем закрыть соединения и зависимости. `server.close()` перестаёт принимать новые соединения и закрывает idle keep-alive, но не убивает активные и upgraded-сокеты.",
+    "answer": "### Таймауты\nВ современных Node у HTTP-сервера `keepAliveTimeout` по умолчанию 5 с, `headersTimeout` — минимум из 60 с и `requestTimeout`, `requestTimeout` — 300 с, а `server.timeout` — 0. `keepAliveTimeout` определяет, сколько ждать следующий запрос после ответа; в Node 24.6+/22.19+ к нему добавляется `keepAliveTimeoutBuffer` (по умолчанию 1 с), чтобы снизить гонку с прокси. Idle-timeout балансировщика должен быть больше `keepAliveTimeout` сервера, иначе переиспользуемое соединение закроется в неудачный момент и появятся 502/ECONNRESET. `headersTimeout` и `requestTimeout` защищают от медленных клиентов; на периметре их дублирует reverse proxy.\n\n### Graceful shutdown\nПо SIGTERM/SIGINT: снимите readiness (балансировщик перестаёт слать новый трафик), вызовите `server.close()`, дождитесь завершения активных запросов, но не дольше дедлайна меньше `terminationGracePeriodSeconds`/таймаута оркестратора. Затем принудительно закройте оставшиеся соединения, остановите consumer'ы/воркеры очередей, закройте БД и Redis и только потом выходите. Повторный сигнал можно считать принудительным завершением. WebSocket/upgraded-сокеты `server.close()` не закрывает — их нужно отслеживать и закрывать отдельно.\n\n```js\nconst http = require('node:http');\nconst server = http.createServer(app);\nlet shuttingDown = false;\n\nasync function shutdown() {\n  if (shuttingDown) return;\n  shuttingDown = true;\n  readiness.set(false);\n  const force = setTimeout(() => server.closeAllConnections(), 10_000).unref();\n  await new Promise((resolve, reject) =>\n    server.close((err) => (err ? reject(err) : resolve())),\n  );\n  clearTimeout(force);\n  await Promise.allSettled([db.close(), redis.quit(), queueWorker.close()]);\n}\n\nfor (const sig of ['SIGTERM', 'SIGINT']) {\n  process.once(sig, () => void shutdown());\n}\n```\n\n`server.closeAllConnections()` — жёсткий fallback; `closeIdleConnections()` в Node 19+ обычно не нужен, потому что `close()` сам закрывает idle-соединения. Ошибки shutdown логируйте и выставляйте ненулевой код выхода, но не вызывайте `process.exit()` до очистки.",
+    "pitfalls": [
+      "Вызывать `process.exit(0)` сразу в обработчике SIGTERM, не дождавшись in-flight запросов.",
+      "Закрыть только HTTP-сервер, забыв consumer'ы, БД, Redis и upgraded WebSocket-соединения.",
+      "Не согласовать keep-alive сервера с idle-timeout прокси и grace-period оркестратора."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен `keepAliveTimeoutBuffer`?",
+        "a": "Он добавляет небольшой запас к `keepAliveTimeout`, чтобы сервер не закрыл соединение одновременно с попыткой прокси переиспользовать его; это снижает ECONNRESET/502 на границе."
+      },
+      {
+        "q": "Почему `server.close()` может завершаться долго?",
+        "a": "Он ждёт активные HTTP-запросы, а upgraded-сокеты (WebSocket) вообще не отслеживает как обычные HTTP-соединения. Нужны дедлайн, принудительное закрытие и отдельный учёт долгоживущих соединений."
+      }
+    ],
+    "tags": [
+      "http",
+      "keep-alive",
+      "timeouts",
+      "graceful-shutdown",
+      "signals"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: HTTP",
+        "url": "https://nodejs.org/api/http.html"
+      },
+      {
+        "title": "Node.js: Process signal events",
+        "url": "https://nodejs.org/api/process.html#signal-events"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-http-error-handling",
+    "track": "nodejs",
+    "topic": "Обработка ошибок в HTTP-сервере",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как правильно обрабатывать ошибки в `node:http`-сервере, включая async-обработчики и ошибки после отправки заголовков?",
+    "shortAnswer": "В `node:http` нет встроенного error middleware: каждый async-обработчик нужно оборачивать в catch и передавать в единый маппер ошибок. Если заголовки ещё не отправлены, отдаём корректный статус и безопасный JSON; если уже отправлены — логируем и уничтожаем или завершаем ответ, не пытаясь переписать статус; `clientError` обрабатывает битый HTTP-запрос.",
+    "answer": "### Где возникают ошибки\nСинхронное исключение в request listener и необработанный rejected promise не превращаются в HTTP-ответ: первый становится `uncaughtException`, второй — `unhandledRejection`, и по умолчанию процесс завершается. `node:http` не имеет express-подобного error middleware, поэтому оборачивайте обработчик и вызывайте единый `sendError`.\n\n```js\nconst http = require('node:http');\n\nconst server = http.createServer((req, res) => {\n  handleRequest(req, res).catch((err) => sendError(req, res, err));\n});\n\nserver.on('clientError', (err, socket) => {\n  if (!socket.writable) return;\n  const status = err.code === 'HPE_HEADER_OVERFLOW'\n    ? '431 Request Header Fields Too Large'\n    : '400 Bad Request';\n  socket.end(`HTTP/1.1 ${status}\\r\\nConnection: close\\r\\n\\r\\n`);\n});\n\nfunction sendError(req, res, err) {\n  const status = Number.isInteger(err.statusCode) && err.statusCode >= 400 && err.statusCode <= 599 ? err.statusCode : 500;\n  req.log?.error({ err, status }, 'request failed');\n  if (res.writableEnded) return;\n  if (res.headersSent) return res.destroy(err);\n  const code = status >= 500 ? 'internal_error' : (err.code ?? 'bad_request');\n  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });\n  res.end(JSON.stringify({ error: code }));\n}\n```\n\n### Правила\n- Маппьте доменные ошибки в 4xx, неожиданные — в 500; клиенту не отдавайте stack trace, SQL и внутренние пути.\n- Логируйте ошибку один раз с request id и контекстом; для 4xx не обязательно шуметь error-уровнем.\n- После `headersSent` статус изменить нельзя: уничтожьте ответ, чтобы клиент увидел обрыв, а не обрезанный «успешный» ответ. Для SSE можно отправить событие ошибки и закрыть поток.\n- Слушайте `error` у потоков и `req`/`res`, учитывайте оборванный клиент; `clientError` отвечает за невалидный HTTP-запрос.\n- `uncaughtException`/`unhandledRejection` — последний шанс залогировать и завершиться, а не способ продолжать обслуживать запросы.",
+    "pitfalls": [
+      "Ловить только синхронные исключения `try/catch` вокруг async-обработчика.",
+      "Отправлять клиенту stack trace, текст SQL-ошибки или внутренние детали.",
+      "Пытаться вызвать `writeHead`/`end` после `headersSent` или продолжать работу после `uncaughtException`."
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт, если выбросить исключение в sync request listener без try/catch?",
+        "a": "Оно станет `uncaughtException`; встроенного error middleware у `node:http` нет, поэтому по умолчанию процесс завершится. Нужен явный перехват и единый обработчик."
+      },
+      {
+        "q": "Как понять, что клиент оборвал соединение?",
+        "a": "Слушайте `res.on('close')` и проверяйте `res.writableEnded`: если ответ не был завершён, клиент ушёл. У `IncomingMessage` событие `close` в современных Node означает завершение запроса, а не обязательно обрыв сокета."
+      }
+    ],
+    "tags": [
+      "http",
+      "error-handling",
+      "headers-sent",
+      "async"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: HTTP",
+        "url": "https://nodejs.org/api/http.html"
+      },
+      {
+        "title": "Node.js: Process uncaughtException",
+        "url": "https://nodejs.org/api/process.html#event-uncaughtexception"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-body-limit-quiz",
+    "track": "nodejs",
+    "topic": "Лимит размера тела запроса",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Клиент присылает тело без `Content-Length` (chunked). Как корректно ограничить размер тела запроса?",
+    "shortAnswer": "Считать фактически прочитанные байты и при превышении лимита прекращать буферизовать тело, отвечая 413 и закрывая соединение. Заголовок `Content-Length` можно проверять для раннего отказа, но он отсутствует при chunked и не заменяет подсчёт байтов; отдельно учитывайте размер после декомпрессии.",
+    "options": [
+      "Считать полученные байты в потоке; при превышении лимита ответить 413 и прекратить чтение, закрыв соединение.",
+      "Проверять только заголовок `Content-Length`: при chunked-передаче он всегда точно отражает реальный размер.",
+      "Использовать `req.setTimeout(limit)`: он ограничивает объём тела запроса в байтах.",
+      "Полагаться на `server.maxHeadersCount`: он ограничивает размер тела после разбора заголовков."
+    ],
+    "correctOption": 0,
+    "answer": "### Почему одного заголовка мало\n`Content-Length` может отсутствовать (chunked-кодирование) или не соответствовать реальному объёму; доверять ему как единственной защите нельзя. Большое тело — это память под `Buffer`, строку и распарсенный объект плюс CPU на парсинг. Нужен лимит и на прокси/ingress, и в приложении.\n\n### Как ограничивать\nВ `node:http` счётчик увеличивают на `chunk.length` до накопления чанка. При превышении не продолжают складывать данные в массив: отвечают `413 Content Too Large`, ставят `Connection: close` и закрывают соединение, чтобы не вычитывать бесконечный поток. В Express задают `express.json({ limit: '1mb' })`, в Fastify — `bodyLimit` (можно на маршруте). Для multipart и проксирования загрузок в S3 ограничивают поток и размер файла, а не только JSON.\n\n```js\nlet size = 0;\nreq.on('data', (chunk) => {\n  size += chunk.length;\n  if (size > LIMIT) {\n    req.pause();\n    res.writeHead(413, { Connection: 'close' });\n    res.end(() => req.destroy());\n    return;\n  }\n  chunks.push(chunk);\n});\n```\n\n### Что ещё учесть\n- Для сжатых тел (`Content-Encoding: gzip`) ограничивайте размер после декомпрессии: иначе возможна «декомпрессионная бомба».\n- `server.requestTimeout` и `headersTimeout` ограничивают время, а не байты; огромное тело можно прислать и в пределах таймаута.\n- `413` — про размер тела, `431` — про слишком большие заголовки. Ответ должен быть согласован с клиентом и прокси, чтобы соединение не осталось в неопределённом состоянии.",
+    "pitfalls": [
+      "Проверять только `Content-Length` и пропускать chunked-тела без лимита.",
+      "Продолжать накапливать или вычитывать тело после превышения лимита.",
+      "Забыть про сжатые тела, multipart и streaming-загрузки."
+    ],
+    "followUps": [
+      {
+        "q": "Чем 413 отличается от 431?",
+        "a": "413 Content Too Large означает слишком большое тело запроса, а 431 Request Header Fields Too Large — слишком большие или многочисленные заголовки."
+      },
+      {
+        "q": "Почему `server.requestTimeout` не заменяет лимит размера?",
+        "a": "Это ограничение по времени на получение запроса: злоумышленник может передать очень большой объём данных быстрее таймаута, и приложение успеет исчерпать память."
+      }
+    ],
+    "tags": [
+      "http",
+      "request-body",
+      "limits",
+      "413"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: HTTP",
+        "url": "https://nodejs.org/api/http.html"
+      },
+      {
+        "title": "MDN: 413 Content Too Large",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/413"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-security-prototype-redos",
+    "track": "nodejs",
+    "topic": "Безопасность: prototype pollution и ReDoS",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как prototype pollution и ReDoS могут положить Node-сервис и как от них защищаться?",
+    "shortAnswer": "Неконтролируемый deep merge JSON с ключами `__proto__`/`constructor` может изменить прототип объектов в процессе, а регулярка с катастрофическим backtracking на пользовательской строке блокирует event loop для всех запросов. Защита — валидация по схеме и allowlist ключей, null-prototype/`Map`, безопасные шаблоны и лимит длины входа, RE2 или вынос рискованного разбора в worker с таймаутом.",
+    "answer": "### Prototype pollution\n`JSON.parse` создаёт `__proto__` как обычное собственное свойство, но небезопасный рекурсивный merge или присваивание по ключам из JSON может изменить прототип целевого объекта или добраться до `Object.prototype`. Последствия — подмена конфигурации и проверок (`isAdmin`, права), падения и иногда цепочки до RCE через gadgets. Самый надёжный способ — не сливать произвольные ключи: валидируйте вход по схеме и копируйте только разрешённые поля, рекурсивно отклоняйте `__proto__`, `constructor`, `prototype`, используйте `Object.create(null)` или `Map` для словарей, `Object.hasOwn`, обновлённые библиотеки и, как defense in depth, `--disable-proto=throw`.\n\n### ReDoS\nРегулярка с вложенными квантификаторами или пересекающимися альтернативами, например `^(a+)+$`, на специально подобранной строке может выполнять экспоненциальное число шагов. В JS regex синхронный и выполняется в потоке event loop: пока он думает, не обрабатываются другие запросы, не идут health-check'и, а `requestTimeout` не прервёт вычисление. Защита: ограничивать длину входа до сопоставления, избегать сложных шаблонов на пользовательских данных, писать однозначные regex, проверять их линтером, использовать RE2/линейный движок или worker_threads с таймаутом и ограничением конкурентности.\n\n```js\n// Плохо: на длинной строке с '!' возможен катастрофический backtracking\nconst bad = /^(a+)+$/;\n\n// Ограничиваем длину до проверки и используем однозначный шаблон\nif (value.length > 256) throw new HttpError(413);\nconst ok = /^a+$/.test(value);\n\nconst dict = Object.create(null); // нет цепочки к Object.prototype\n```\n\nОбе проблемы требуют валидации на границе и лимитов: длина, глубина и количество ключей JSON тоже должны быть ограничены.",
+    "pitfalls": [
+      "Считать, что `JSON.parse` сам по себе загрязняет `Object.prototype`, и не проверять последующий merge.",
+      "Использовать чёрный список строк вместо allowlist-схемы и безопасного копирования полей.",
+      "Прогонять сложный regex по неограниченной пользовательской строке в основном потоке."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `JSON.parse` сам по себе обычно не загрязняет `Object.prototype`?",
+        "a": "Он создаёт `__proto__` как собственное свойство данных, не вызывая setter прототипа. Опасность возникает при небезопасном слиянии/копировании этого объекта в другой объект."
+      },
+      {
+        "q": "Как безопасно сливать конфиги или данные?",
+        "a": "Идти по заранее известной схеме и копировать только разрешённые поля; для словарей использовать `Map`/`Object.create(null)`; не применять рекурсивный merge по произвольным ключам и держать библиотеки обновлёнными."
+      }
+    ],
+    "tags": [
+      "security",
+      "prototype-pollution",
+      "redos",
+      "validation"
+    ],
+    "sources": [
+      {
+        "title": "OWASP: Prototype Pollution Prevention Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Prototype_Pollution_Prevention_Cheat_Sheet.html"
+      },
+      {
+        "title": "OWASP: Regular expression Denial of Service - ReDoS",
+        "url": "https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS"
+      },
+      {
+        "title": "Node.js: Security best practices",
+        "url": "https://nodejs.org/en/learn/getting-started/security-best-practices"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-security-paths-secrets",
+    "track": "nodejs",
+    "topic": "Безопасность: path traversal, секреты и зависимости",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как предотвратить path traversal при отдаче файлов и что важно сделать с секретами и зависимостями Node-сервиса?",
+    "shortAnswer": "Путь пользователя декодируют один раз, нормализуют относительно разрешённого корня и проверяют, что итоговый реальный путь лежит внутри корня с учётом симлинков; иначе — 400/403/404. Секреты хранят вне репозитория и образов, а зависимости фиксируют lockfile, проверяют на уязвимости и обновляют в CI.",
+    "answer": "### Path traversal\nНе склеивайте пользовательский путь с каталогом строкой. Нормализуйте его через `path.resolve(root, userPath)`, затем проверяйте вхождение с разделителем `root + path.sep`: голый `startsWith(root)` пропустит соседний каталог `/srv/uploads-secret`. Учитывайте URL-декодирование (в том числе повторное), абсолютные пути, `..` и нулевые байты. Для существующих файлов вызывайте `realpath`, чтобы симлинк внутри корня не увёл наружу; помните о TOCTOU-гонке и по возможности не разрешайте симлинки в каталоге загрузок и отдавайте файлы по сгенерированным именам.\n\n```js\nconst path = require('node:path');\nconst fs = require('node:fs/promises');\n\n// На старте приложения (ESM)\nconst ROOT = await fs.realpath('/srv/uploads');\n\nasync function resolveUpload(userPath) {\n  const candidate = path.resolve(ROOT, userPath);\n  if (!candidate.startsWith(ROOT + path.sep)) throw new HttpError(400);\n  const real = await fs.realpath(candidate); // учитываем симлинки\n  if (!real.startsWith(ROOT + path.sep)) throw new HttpError(403);\n  return real;\n}\n```\nОтдавайте пользовательские файлы с `Content-Disposition: attachment` и `X-Content-Type-Options: nosniff`, лучше с отдельного домена/из объектного хранилища, чтобы загруженный HTML не исполнился в origin приложения.\n\n### Секреты\nНе храните их в git, `.env` в репозитории, Dockerfile, build-args, логах, frontend-бандле и командной строке (видна в `ps`). Используйте secret manager/секреты оркестратора, отдельные для окружений, минимальные права, ротацию и редактирование логов. `process.env` доступен всему коду процесса и наследуется дочерними процессами — передавайте детям минимальное окружение. Помните, что секреты могут попасть в heap snapshot/дампы, и ограничивайте к ним доступ.\n\n### Зависимости\nКоммитьте lockfile, ставьте через `npm ci`, в прод — без dev-зависимостей. Включайте `npm audit`/SCA, Dependabot/Renovate и обновление базового образа Node в CI; минимизируйте число пакетов, проверяйте postinstall-скрипты (`--ignore-scripts`, где возможно), источники пакетов и подписи/провенанс. Автообновления не выкатывайте без тестов.",
+    "pitfalls": [
+      "Проверять `startsWith(root)` без `path.sep` и не учитывать соседний каталог с похожим префиксом.",
+      "Проверять путь до URL-декодирования или игнорировать симлинки.",
+      "Коммитить `.env`, класть секреты в клиентский бандл или логировать их при старте."
+    ],
+    "followUps": [
+      {
+        "q": "Почему проверки `startsWith(root)` без разделителя недостаточно?",
+        "a": "Строка `/srv/uploads-secret/file` начинается с `/srv/uploads`, хотя лежит вне корня. Нужно сравнивать с `root + path.sep` (или использовать `path.relative` и проверять отсутствие `..` и абсолютного пути)."
+      },
+      {
+        "q": "Достаточно ли одного `realpath` для защиты?",
+        "a": "Нет: между проверкой и открытием файла симлинк могут подменить (TOCTOU). Дополнительно запрещают симлинки в загрузках, используют сгенерированные имена, открывают файл по дескриптору/`O_NOFOLLOW` и минимизируют права процесса."
+      }
+    ],
+    "tags": [
+      "security",
+      "path-traversal",
+      "secrets",
+      "dependencies"
+    ],
+    "sources": [
+      {
+        "title": "OWASP: Path Traversal",
+        "url": "https://owasp.org/www-community/attacks/Path_Traversal"
+      },
+      {
+        "title": "OWASP: Secrets Management Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+      },
+      {
+        "title": "Node.js: Security best practices",
+        "url": "https://nodejs.org/en/learn/getting-started/security-best-practices"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-sse-websocket-servers",
+    "track": "nodejs",
+    "topic": "SSE и WebSocket-серверы",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда для realtime-обновлений выбрать SSE, а когда WebSocket, и что меняется при масштабировании такого сервера?",
+    "shortAnswer": "SSE — односторонний поток событий поверх обычного HTTP: проще, с автоматическим реконнектом, хорошо для уведомлений и прогресса. WebSocket — двусторонний канал с текстовыми и бинарными сообщениями для чатов, игр и совместного редактирования; обоим нужны heartbeat, очистка подписок, backpressure, pub/sub между репликами и корректный drain.",
+    "answer": "### Выбор\nSSE — это обычный HTTP-ответ с `Content-Type: text/event-stream`, где сервер шлёт события `event:`/`data:`/`id:`. Браузерный `EventSource` сам переподключается и присылает `Last-Event-ID`; прокси и HTTP/2 обычно работают, но нужны отключение буферизации и heartbeat. SSE подходит для лент, уведомлений, прогресса и односторонних обновлений; в HTTP/1.1 браузер ограничивает число соединений на домен.\n\nWebSocket после `Upgrade` даёт двусторонний канал с низким overhead на сообщение и бинарные данные. Он нужен для чатов, игр, совместного редактирования и частых клиентских сообщений. В Node его обычно поднимают библиотекой `ws` на том же HTTP-сервере; проверяйте `Origin`, аутентифицируйте до/на handshake, ограничивайте `maxPayload`, частоту сообщений и время жизни токена.\n\n### Масштабирование и эксплуатация\n- Каждое долгоживущее соединение занимает сокет и память на конкретном инстансе. Рассылку между репликами делают через Redis pub/sub, NATS или другой брокер: каждая реплика держит свои соединения и получает события. Sticky sessions нужны только для локального состояния handshake, а не для доставки как таковой.\n- Балансировщик должен поддерживать WebSocket `Upgrade`, а его idle-timeout быть больше интервала heartbeat. Для SSE отключайте буферизацию (`X-Accel-Buffering: no`, `Cache-Control: no-cache, no-transform`) и проверяйте лимиты HTTP/2.\n- Очищайте ресурсы по `res.on('close')` для SSE и по `close` для WebSocket: снимайте таймеры и подписки. Иначе подписки и замыкания переживут клиента.\n- Следите за backpressure: при переполнении буфера SSE/WebSocket медленного клиента лучше отбросить/объединить обновления или закрыть соединение, чем копить очередь в памяти.\n\n```js\nres.writeHead(200, {\n  'Content-Type': 'text/event-stream',\n  'Cache-Control': 'no-cache, no-transform',\n  Connection: 'keep-alive',\n  'X-Accel-Buffering': 'no',\n});\nres.write('retry: 3000\\n\\n');\nconst send = (event, data) =>\n  res.write(`event: ${event}\\ndata: ${JSON.stringify(data)}\\n\\n`);\nconst ping = setInterval(() => res.write(': ping\\n\\n'), 25_000);\nconst unsubscribe = bus.subscribe('prices', (data) => send('price', data));\nres.on('close', () => {\n  clearInterval(ping);\n  unsubscribe();\n});\n```",
+    "pitfalls": [
+      "Выбирать SSE для частого двустороннего обмена или WebSocket для простых односторонних уведомлений.",
+      "Не очищать таймеры и подписки при закрытии соединения.",
+      "Забыть про буферизацию SSE прокси, heartbeat, лимиты payload и закрытие WebSocket при shutdown."
+    ],
+    "followUps": [
+      {
+        "q": "Почему для SSE важен `Last-Event-ID`?",
+        "a": "После обрыва браузер переподключается и присылает id последнего полученного события; сервер может дослать пропущенные события из журнала или буфера, если это поддерживается."
+      },
+      {
+        "q": "Как рассылать события всем клиентам при нескольких репликах?",
+        "a": "Публиковать событие в общий брокер (например, Redis pub/sub); каждая реплика подписана на него и отправляет событие только своим локальным соединениям. Память и подписки между процессами не разделяются."
+      }
+    ],
+    "tags": [
+      "sse",
+      "websocket",
+      "realtime",
+      "backpressure"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Using server-sent events",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events"
+      },
+      {
+        "title": "MDN: WebSockets API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API"
+      },
+      {
+        "title": "ws: WebSocket client and server for Node.js",
+        "url": "https://github.com/websockets/ws"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-architecture-layers-di",
+    "track": "nodejs",
+    "topic": "Слои, middleware, DI и репозитории",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как организовать backend на Node, чтобы бизнес-логика не утекала в HTTP-слой и легко тестировалась?",
+    "shortAnswer": "Разделите транспорт, сценарии и инфраструктуру: контроллеры только разбирают вход и формируют HTTP-ответ, use case содержит сценарий и транзакционную границу, домен — правила, а репозитории и внешние клиенты скрыты за интерфейсами и внедряются через конструктор. Middleware оставьте для сквозных HTTP-задач, а сборку зависимостей делайте в composition root.",
+    "answer": "### Слои и направление зависимостей\nHTTP-слой (контроллеры/резолверы) отвечает только за разбор запроса, аутентификацию, вызов сценария и формирование ответа/кода ошибки. Application-слой (use case) оркестрирует сценарий, проверяет права, задаёт границу транзакции и вызывает порты. Домен содержит инварианты и правила, инфраструктура — реализации репозиториев, БД, HTTP-клиентов, очередей. Зависимости направлены внутрь: use case знает интерфейс, но не `pg` или Express.\n\n```ts\ninterface UserRepo {\n  findByEmail(email: string): Promise<User | null>;\n  save(user: User): Promise<void>;\n}\n\nclass RegisterUser {\n  constructor(\n    private readonly users: UserRepo,\n    private readonly hasher: PasswordHasher,\n  ) {}\n\n  async execute(input: { email: string; password: string }): Promise<User> {\n    if (await this.users.findByEmail(input.email)) throw new EmailTakenError();\n    const user = User.create(input.email, await this.hasher.hash(input.password));\n    await this.users.save(user);\n    return user;\n  }\n}\n\n// composition root\nconst registerUser = new RegisterUser(new PgUserRepo(pool), new Argon2Hasher());\n```\n\n### Middleware\nЦепочка middleware — для сквозных HTTP-задач: request id/логирование, аутентификация, лимиты, валидация DTO, затем обработчик и error middleware последним. Бизнес-правила и транзакции в middleware не прячут: иначе сценарий нельзя вызвать из очереди или CLI и трудно тестировать.\n\n### DI и репозитории\nВнедрение через конструктор делает зависимости явными и позволяет подменить адаптер в тесте. DI-контейнер (NestJS, tsyringe, Awilix) полезен при большом графе, но не должен становиться глобальным service locator. Репозиторий скрывает способ хранения и возвращает доменные объекты/модели; не делайте универсальный `BaseRepository<T>` с утечкой SQL-деталей. Транзакцией управляет use case/unit of work, а не каждый репозиторий по отдельности. В маленьком CRUD не усложняйте: допустимы вертикальные модули и меньше слоёв.",
+    "pitfalls": [
+      "Помещать бизнес-правила и запросы к БД прямо в контроллеры или middleware.",
+      "Открывать отдельную транзакцию внутри каждого метода репозитория и терять атомарность сценария.",
+      "Делать DI-контейнер глобальным service locator и создавать generic-репозитории на все случаи."
+    ],
+    "followUps": [
+      {
+        "q": "Где проходит граница транзакции?",
+        "a": "В use case/application service: он получает unit of work или transaction manager и выполняет несколько операций репозиториев атомарно. Репозитории не должны начинать независимые транзакции для одного сценария."
+      },
+      {
+        "q": "Когда DI-контейнер не нужен?",
+        "a": "В небольшом сервисе достаточно ручного composition root и конструкторов. Контейнер оправдан при большом графе зависимостей, но не должен превращаться в способ достать что угодно откуда угодно."
+      }
+    ],
+    "tags": [
+      "architecture",
+      "layers",
+      "dependency-injection",
+      "repository",
+      "middleware"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: Repository",
+        "url": "https://martinfowler.com/eaaCatalog/repository.html"
+      },
+      {
+        "title": "Martin Fowler: Inversion of Control Containers and the Dependency Injection pattern",
+        "url": "https://martinfowler.com/articles/injection.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-frameworks-quiz",
+    "track": "nodejs",
+    "topic": "Express, Fastify и NestJS",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Небольшому JSON API нужны быстрая валидация по JSON Schema, плагины с инкапсуляцией и минимальный оверхед без тяжёлого DI-фреймворка. Что выбрать?",
+    "shortAnswer": "Под описание лучше всего подходит Fastify: он schema-first, валидирует и сериализует по JSON Schema, даёт плагины с областью видимости и hooks при небольшом оверхеде. Express и Koa гибкие, но валидацию и структуру придётся собирать самим; NestJS даёт DI и модульность, но это более тяжёлая платформа.",
+    "options": [
+      "Express",
+      "Fastify",
+      "NestJS",
+      "Koa"
+    ],
+    "correctOption": 1,
+    "answer": "### Почему Fastify\nFastify — schema-first фреймворк: JSON Schema используется для валидации входа и быстрой сериализации ответа, плагины имеют инкапсуляцию и жизненный цикл, есть hooks и TypeScript-типизация. Он даёт структуру и производительность без обязательного DI-контейнера и декораторов.\n\n### Остальные варианты\n- **Express** — минималистичный и самый распространённый, с огромной экосистемой middleware. Валидацию, сериализацию и соглашения о структуре обычно добавляют вручную или библиотеками; в больших командах легко получить разнородные обработчики.\n- **Koa** — лёгкий фреймворк с `async`/`await` и onion-middleware через `ctx`; экосистема меньше, встроенной валидации и DI нет.\n- **NestJS** — платформа с модулями, DI, guards, pipes, interceptors и filters; по умолчанию работает поверх Express, но умеет адаптер Fastify. Это хороший выбор для большой команды и сложного домена, где важны единые соглашения; цена — больше абстракций и boilerplate.\n\n### Оговорки\nJSON Schema проверяет форму и типы, но не заменяет бизнес-правила, авторизацию и проверку инвариантов в домене. Выбор фреймворка не стоит делать только по бенчмаркам: важны опыт команды, экосистема, стиль поддержки и то, насколько легко тестировать приложение. Fastify с плагинами и схемами — разумный дефолт для описанного случая.",
+    "pitfalls": [
+      "Выбирать фреймворк только по синтетическим бенчмаркам без учёта команды и поддержки.",
+      "Считать JSON Schema заменой бизнес-валидации и проверки прав.",
+      "Думать, что NestJS работает только с Express и не умеет использовать Fastify."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли использовать Fastify внутри NestJS?",
+        "a": "Да, через `FastifyAdapter`. NestJS остаётся слоем модулей, DI и перехватчиков, а HTTP-транспорт работает на Fastify."
+      },
+      {
+        "q": "Где тогда проверять бизнес-правила?",
+        "a": "Схема проверяет форму и типы на границе, а инварианты, права и допустимость перехода состояния — в use case или домене, чтобы правило нельзя было обойти через другой вход."
+      }
+    ],
+    "tags": [
+      "express",
+      "fastify",
+      "nestjs",
+      "frameworks"
+    ],
+    "sources": [
+      {
+        "title": "Fastify Documentation",
+        "url": "https://fastify.dev/docs/latest/"
+      },
+      {
+        "title": "NestJS Documentation",
+        "url": "https://docs.nestjs.com/"
+      },
+      {
+        "title": "Express",
+        "url": "https://expressjs.com/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-logging-request-correlation",
+    "track": "nodejs",
+    "topic": "Логирование и корреляция запросов",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как связать все логи одного HTTP-запроса между сервисами и не залогировать секреты и персональные данные?",
+    "shortAnswer": "Пишите структурированные JSON-логи с `requestId`/`traceId`, пробрасывайте контекст через `AsyncLocalStorage` и заголовки вроде `x-request-id` или W3C `traceparent` в downstream-вызовы и задания. Логируйте метаданные и ошибки, а тела, токены, cookie и PII вырезайте redaction-настройками и не передавайте в логи по умолчанию.",
+    "answer": "### Контекст запроса\nНа входе назначайте `requestId` (или принимайте ограниченный по длине/символам от доверенного прокси), возвращайте его в ответе и кладите в лог-контекст. Для распределённой трассировки используйте W3C Trace Context: заголовок `traceparent` с `trace-id`/`parent-id` пробрасывается в исходящие HTTP-запросы и задания очередей; на воркере создаётся связанный span. Логи содержат оба идентификатора.\n\n`AsyncLocalStorage` позволяет не протаскивать логгер через все функции: контекст привязан к асинхронной цепочке, созданной внутри `als.run(...)`. Не храните в нём `req`/`res` и большие объекты, особенно для долгоживущих подписок и сокетов, иначе контекст переживёт запрос.\n\n```js\nconst { AsyncLocalStorage } = require('node:async_hooks');\nconst { randomUUID } = require('node:crypto');\nconst pino = require('pino');\n\nconst als = new AsyncLocalStorage();\nconst base = pino({\n  redact: ['req.headers.authorization', 'req.headers.cookie', 'password'],\n});\n\napp.use((req, res, next) => {\n  const incoming = req.get('x-request-id');\n  const requestId = /^[A-Za-z0-9._-]{1,64}$/.test(incoming ?? '') ? incoming : randomUUID();\n  res.setHeader('x-request-id', requestId);\n  als.run({ requestId, log: base.child({ requestId }) }, next);\n});\n// в обработчике: als.getStore().log.info({ orderId }, 'order created')\n```\n\n### Что и как логировать\n- Структурированный JSON: уровень, время, сервис, версия, requestId/traceId, маршрут, статус, длительность, код ошибки; stack — один раз на верхнем уровне, без дублирования в каждом слое.\n- Не логируйте тела запросов/ответов, пароли, токены, cookie, платёжные и персональные данные; redaction — страховка, а не разрешение логировать всё подряд. Для аудита используйте отдельный поток с контролем доступа.\n- Пишите в stdout или асинхронный транспорт/коллектор, а не синхронно в файл на каждый запрос; включайте debug выборочно и сэмплируйте шумные логи.\n- Не доверяйте клиентскому `x-request-id` без валидации и не генерируйте новый id в каждом сервисе: иначе корреляция оборвётся.",
+    "pitfalls": [
+      "Логировать целиком `req.body`, `req.headers` или ответы с токенами и PII.",
+      "Генерировать новый request id в каждом сервисе и не пробрасывать контекст в очередь и worker.",
+      "Использовать `AsyncLocalStorage` как глобальный кеш или хранить в нём запрос/ответ на долгоживущих подписках."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `requestId` отличается от `traceId`?",
+        "a": "`requestId` обычно идентифицирует один входящий HTTP-запрос, а `traceId` — всю распределённую операцию из нескольких сервисов и spans. Их удобно логировать вместе и связывать через W3C `traceparent`."
+      },
+      {
+        "q": "Что происходит с ALS-контекстом в worker_threads или задаче очереди?",
+        "a": "Worker thread — отдельный isolate, контекст туда не переносится. В задание нужно явно положить trace/request-контекст и на воркере заново запустить `als.run(...)`, иначе логи потеряют связь с исходным запросом."
+      }
+    ],
+    "tags": [
+      "logging",
+      "tracing",
+      "async-local-storage",
+      "observability"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Asynchronous context tracking",
+        "url": "https://nodejs.org/api/async_context.html"
+      },
+      {
+        "title": "Pino: API",
+        "url": "https://getpino.io/#/docs/api"
+      },
+      {
+        "title": "W3C: Trace Context",
+        "url": "https://www.w3.org/TR/trace-context/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-memory-cache-quiz",
+    "track": "nodejs",
+    "topic": "In-memory кеш и его опасности",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Почему неограниченный `Map`-кеш с TTL в Node-сервисе может привести к OOM даже при небольшом числе активных пользователей?",
+    "shortAnswer": "Потому что `Map` не знает про TTL: запись живёт, пока на неё есть сильная ссылка, и если срок проверяется только при очередном `get`, «забытые» ключи остаются навсегда. Плюс ключи могут быть высококардинальными, значения большими, а в cluster и нескольких репликах у каждого процесса своя копия кеша.",
+    "options": [
+      "`Map` хранит только фиксированное число последних записей, а TTL удаляет остальные автоматически.",
+      "Записи удерживаются сильными ссылками, пока их явно не удалили: TTL, проверяемый только на чтении, не освобождает память по «мёртвым» ключам, а у каждой реплики и worker-процесса своя копия кеша.",
+      "`Map` сериализует значения в JSON, поэтому память растёт быстрее, чем размер исходных объектов.",
+      "V8 сам вызывает `delete` для записей с истёкшим TTL, но только под нагрузкой."
+    ],
+    "correctOption": 1,
+    "answer": "### TTL — это не eviction\n`Map` хранит ключи и значения сильными ссылками и не имеет бюджета памяти. Если срок жизни проверяется только в `get`, запись, к которой больше не обращались, остаётся в памяти навсегда:\n\n```js\nfunction get(key) {\n  const hit = cache.get(key);\n  if (!hit) return undefined;\n  if (hit.expiresAt <= Date.now()) {\n    cache.delete(key); // сработает только при повторном чтении этого ключа\n    return undefined;\n  }\n  return hit.value;\n}\n```\n\nКлючи могут быть высококардинальными и управляться пользователем (IP, email, URL с query, id сессии), а значения — крупными объектами и `Buffer`. Один таймер на каждую запись тоже плох: он добавляет нагрузку и может удерживать замыкания. В cluster и worker_threads, а также между репликами `Map` не разделяется: каждый процесс прогревает и дублирует кеш, инвалидация одного не видна другим, TTL расходятся. При лимите памяти контейнера OOM может убить весь под.\n\n### Как делать правильно\n- Ограничивайте кеш по числу записей и байтам (LRU/LFU, `lru-cache`), добавляйте активную очистку, TTL-jitter и single-flight от cache stampede.\n- Не кешируйте по неограниченным пользовательским ключам; для больших/общих данных используйте Redis или внешний кеш с политикой eviction.\n- Следите за hit ratio, размером, evictions и памятью; помните, что worker × heap + buffers должны помещаться в лимит контейнера. Не храните в кеше секреты и PII без необходимости.",
+    "pitfalls": [
+      "Считать TTL достаточной защитой от роста памяти.",
+      "Кешировать по произвольным ключам из запроса без ограничения кардинальности и размера.",
+      "Ожидать, что `Map` будет общим для cluster, worker_threads или нескольких реплик."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое cache stampede и как его смягчить?",
+        "a": "Это лавина одинаковых запросов на пересчёт популярного ключа после истечения TTL. Помогают single-flight (один пересчёт на ключ), TTL-jitter, stale-while-revalidate и при необходимости распределённая блокировка."
+      },
+      {
+        "q": "Чем `WeakMap` плох как кеш?",
+        "a": "Ключом может быть только объект, нет размера, обхода и TTL, а запись живёт, пока жив ключ. Управлять бюджетом памяти и временем жизни через него нельзя."
+      }
+    ],
+    "tags": [
+      "caching",
+      "memory",
+      "ttl",
+      "cluster",
+      "oom"
+    ],
+    "sources": [
+      {
+        "title": "node-lru-cache",
+        "url": "https://github.com/isaacs/node-lru-cache"
+      },
+      {
+        "title": "Node.js: Cluster",
+        "url": "https://nodejs.org/api/cluster.html"
+      },
+      {
+        "title": "Node.js: Memory diagnostics",
+        "url": "https://nodejs.org/en/learn/diagnostics/memory"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-testing-services",
+    "track": "nodejs",
+    "topic": "Тестирование Node-сервисов",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как тестировать Node-сервис так, чтобы тесты ловили реальные ошибки, а не только подтверждали вызовы моков?",
+    "shortAnswer": "Домен и use case тестируйте юнит-тестами с чистыми зависимостями и fakes, HTTP — через `inject`/`supertest` или реальный эфемерный порт, а БД, очередь и миграции — интеграционно на настоящих зависимостях, например через Testcontainers. Проверяйте поведение, ошибки и гонки: 4xx/5xx, лимиты, таймауты, повторную доставку и идемпотентность.",
+    "answer": "### Уровни тестов\n- **Юнит:** доменные правила и use case с in-memory fakes портов; тестируйте результат и побочные эффекты, а не количество вызовов приватных методов.\n- **HTTP-интеграция:** соберите приложение с реальными роутами, middleware и маппингом ошибок. Для Fastify используйте `app.inject()` без открытия порта, для Express/`node:http` — `supertest` или `server.listen(0)` и `fetch`. Проверяйте статусы, заголовки, тело и что сервер/пул закрываются в `after`.\n- **Интеграция с инфраструктурой:** PostgreSQL/Redis через Testcontainers или эфемерные инстансы, реальные миграции и транзакции. Каждому тесту — изолированная схема/данные или уникальный tenant; не делите изменяемую БД между параллельными тестами.\n- **Контракты и E2E:** немного сквозных сценариев и контрактные тесты с внешними API; для внешних HTTP-границ допустимы управляемые стабы ошибок и таймаутов.\n\n```js\nconst { test } = require('node:test');\nconst assert = require('node:assert/strict');\n\ntest('POST /orders создаёт заказ', async (t) => {\n  const { app, db, close } = await buildTestApp(); // реальные Postgres и Redis\n  t.after(close);\n  const res = await app.inject({\n    method: 'POST', url: '/orders', payload: { sku: 'A1' },\n  });\n  assert.equal(res.statusCode, 201);\n  assert.equal(await db.orderCount(), 1);\n});\n```\n\n### Что важно проверять\nВстроенный `node:test` + `node:assert/strict` достаточны для большинства задач: есть `describe/it`, моки, хуки и изоляция файлов. Проверяйте не только happy path, но и 400/401/403/404, 413, 5xx, таймауты, повторную доставку, конфликт уникальности и идемпотентность (`Promise.all` с одним ключом). Таймеры для TTL/backoff подменяйте управляемыми часами, но гонки и реальные ожидания проверяйте на настоящих асинхронных примитивах. Избегайте `sleep` — ждите условие или событие; следите за утечками открытых handles.",
+    "pitfalls": [
+      "Писать тесты только на моках репозитория и проверять вызовы вместо поведения.",
+      "Делить одну изменяемую БД между тестами и получать зависимость от порядка запуска.",
+      "Проверять только успешный сценарий и использовать `sleep` вместо ожидания условия."
+    ],
+    "followUps": [
+      {
+        "q": "Когда мок оправдан?",
+        "a": "На границе с внешним HTTP/платёжным провайдером и для детерминированной имитации ошибок и таймаутов, а также в юнит-тестах домена. Внутренние репозитории лучше заменять in-memory fakes или проверять интеграционно на реальной БД."
+      },
+      {
+        "q": "Как тестировать идемпотентность обработчика?",
+        "a": "Отправить два запроса или задания с одним ключом через `Promise.all`, проверить ровно один эффект и одинаковый ответ, отдельно проверить тот же ключ с другим payload и повтор после рестарта/ретрая."
+      }
+    ],
+    "tags": [
+      "testing",
+      "node-test",
+      "integration-tests",
+      "testcontainers"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Test runner",
+        "url": "https://nodejs.org/api/test.html"
+      },
+      {
+        "title": "Fastify: Testing",
+        "url": "https://fastify.dev/docs/latest/Guides/Testing/"
+      },
+      {
+        "title": "Testcontainers for Node.js",
+        "url": "https://node.testcontainers.org/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-circuit-breaker-degradation",
+    "track": "nodejs",
+    "topic": "Graceful degradation и circuit breaker",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Внешний сервис начал отвечать по 5–10 секунд. Как организовать graceful degradation и circuit breaker, чтобы не уронить свой сервис?",
+    "shortAnswer": "Сначала ограничьте время ожидания и число одновременных вызовов через таймауты/`AbortSignal` и bulkhead, затем оберните зависимость в circuit breaker, который после серии ошибок открывается и быстро отдаёт fallback. Повторы делайте только для идемпотентных операций с backoff и jitter, а fallback для критичных записей не должен имитировать успех — лучше честный 503 или отложенная обработка через очередь.",
+    "answer": "### Защита по слоям\n1. **Таймаут и отмена.** Без таймаута зависший вызов держит соединение и память; передавайте `AbortSignal.timeout(ms)` в `fetch` и не ждите дольше бюджета запроса. Таймаут circuit breaker сам по себе не отменяет промис, поэтому отмена должна дойти до клиента.\n2. **Bulkhead.** Ограничьте число одновременных вызовов и размер очереди к каждой зависимости, чтобы медленный сосед не занял все сокеты и память.\n3. **Circuit breaker.** Для каждой зависимости (иногда и операции) считайте ошибки/таймауты в скользящем окне. В Closed вызовы идут; при превышении порога breaker открывается и сразу отклоняет вызовы без сетевого ожидания. Через `resetTimeout` он переходит в Half-Open и пропускает ограниченное число проб: успех закрывает, ошибка снова открывает.\n4. **Retry.** Повторяйте только идемпотентные операции или используйте ключ идемпотентности, с экспоненциальным backoff и jitter, ограниченным числом попыток и общим бюджетом. Иначе retry усиливает перегрузку.\n\n```js\nconst CircuitBreaker = require('opossum');\n\nconst inventory = new CircuitBreaker(\n  (id) => fetch(`http://inventory/items/${id}`, {\n    signal: AbortSignal.timeout(800),\n  }).then((res) => {\n    if (!res.ok) throw new Error(`inventory ${res.status}`);\n    return res.json();\n  }),\n  { timeout: 1_000, volumeThreshold: 20, errorThresholdPercentage: 50, resetTimeout: 15_000 },\n);\n\ninventory.fallback(() => ({ stock: null, degraded: true }));\nconst stock = await inventory.fire(productId);\n```\n\n### Graceful degradation\nFallback выбирают по бизнес-смыслу: отдать устаревшие данные с флагом `degraded`, скрыть рекомендации, пропустить необязательный шаг. Для критичных записей (оплата, заказ) нельзя возвращать фейковый успех: верните 503 с `Retry-After` или примите операцию через outbox/очередь, если контракт допускает асинхронность. Health-check стоит завязывать только на критичные зависимости, а деградацию отражать в метриках и логах. Breaker хранит состояние в каждом инстансе — это нормально: реплики обучаются независимо, а общая статистика нужна для наблюдаемости.",
+    "pitfalls": [
+      "Делать retry без таймаута, backoff и ограничения попыток.",
+      "Заворачивать все зависимости в один глобальный breaker и не различать критичные и необязательные вызовы.",
+      "Возвращать fallback «успех» для критичной записи, которая на самом деле не выполнена."
+    ],
+    "followUps": [
+      {
+        "q": "Почему Half-Open пропускает ограниченное число проб?",
+        "a": "Чтобы не обрушить ещё не восстановившуюся зависимость. Несколько проб проверяют здоровье: успех возвращает Closed, ошибка снова открывает breaker."
+      },
+      {
+        "q": "Чем bulkhead дополняет circuit breaker?",
+        "a": "Breaker перестаёт слать запросы после роста ошибок, а bulkhead ограничивает параллелизм и очередь к зависимости, чтобы даже до открытия breaker медленный сосед не занял все ресурсы."
+      }
+    ],
+    "tags": [
+      "resilience",
+      "circuit-breaker",
+      "graceful-degradation",
+      "timeouts"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: CircuitBreaker",
+        "url": "https://martinfowler.com/bliki/CircuitBreaker.html"
+      },
+      {
+        "title": "Opossum: Circuit breaker for Node.js",
+        "url": "https://github.com/nodeshift/opossum"
+      },
+      {
+        "title": "MDN: AbortSignal.timeout()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-jobs-bullmq-idempotency",
+    "track": "nodejs",
+    "topic": "Фоновые задания, BullMQ и идемпотентность",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как организовать фоновые задания на Redis/BullMQ и сделать обработчики идемпотентными при повторных доставках?",
+    "shortAnswer": "BullMQ даёт очередь заданий в Redis с повторами, backoff, конкурентностью и отложенным запуском, но гарантирует at-least-once: при сбое задача может прийти повторно. Поэтому у задачи должен быть бизнес-ключ идемпотентности, а эффект и отметка о выполнении должны фиксироваться атомарно через уникальное ограничение; внешние вызовы получают тот же ключ идемпотентности.",
+    "answer": "### Очередь и надёжность\nProducer кладёт задание в `Queue`, а отдельный процесс разбирает его через `Worker` с ограниченной `concurrency`, `attempts` и `backoff`. Не используйте для очереди Redis с eviction-политикой, которая может удалить данные, и ограничивайте `removeOnComplete`/`removeOnFail`, иначе завершённые задания растут в памяти. Для неисправимых ошибок бросайте `UnrecoverableError`, чтобы не тратить ретраи; на SIGTERM вызывайте `worker.close()`, дожидаясь активных заданий.\n\nЗапись в БД и `queue.add` неатомарны: падение между ними теряет задачу или создаёт гонку с воркером. Надёжный вариант — transactional outbox: писать событие в outbox в той же транзакции, а relay публикует его в BullMQ. Повторная публикация безопасна, если consumer идемпотентен.\n\n### Идемпотентность\n`jobId` в BullMQ предотвращает дубликат постановки, пока задание существует, но не даёт exactly-once при ретраях и после удаления завершённой задачи. Нужна идемпотентность эффекта: передавайте `idempotencyKey` в `job.data`, вставляйте его в таблицу с уникальным ограничением в одной транзакции с бизнес-изменением; конфликт означает повторную доставку. Внешним API/письмам передавайте свой ключ идемпотентности или используйте outbox — не выполняйте необратимый side effect до фиксации ключа. Для HTTP `Idempotency-Key` храните в БД (scope, хеш запроса, статус, тело ответа): тот же payload получает сохранённый ответ, другой — 409; TTL записи больше окна ретраев.\n\n```js\nconst { Queue, Worker } = require('bullmq');\nconst connection = { host: '127.0.0.1', port: 6379 };\nconst queue = new Queue('orders', { connection });\n\nconst worker = new Worker('orders', async (job) => {\n  const { orderId, idempotencyKey } = job.data;\n  await db.transaction(async (tx) => {\n    const claimed = await tx.query(\n      `INSERT INTO processed_jobs (job_key) VALUES ($1)\n       ON CONFLICT (job_key) DO NOTHING RETURNING job_key`,\n      [idempotencyKey],\n    );\n    if (claimed.rowCount === 0) return; // повторная доставка\n    await tx.query(\n      `UPDATE orders SET status = 'paid'\n       WHERE id = $1 AND status = 'pending'`,\n      [orderId],\n    );\n  });\n}, { connection, concurrency: 8 });\n\nawait queue.add('mark-paid', { orderId, idempotencyKey: `order-paid:${orderId}` }, {\n  jobId: `order-paid-${orderId}`,\n  attempts: 5,\n  backoff: { type: 'exponential', delay: 1_000 },\n  removeOnComplete: { count: 1_000 },\n  removeOnFail: { count: 5_000 },\n});\n```\n\nКлюч и обновление заказа фиксируются атомарно: падение до коммита откатывает оба, повтор после коммита не повторяет эффект. Для писем и внешних вызовов нужен идемпотентный провайдер или отдельный outbox.",
+    "pitfalls": [
+      "Считать `jobId` в BullMQ гарантией ровно одного выполнения и защиты от дублей при ретраях.",
+      "Делать `SELECT`, затем `INSERT` ключа идемпотентности — гонка двух воркеров всё равно создаст два эффекта.",
+      "Выполнять необратимый внешний side effect до фиксации ключа или не ограничивать хранение завершённых заданий в Redis."
+    ],
+    "followUps": [
+      {
+        "q": "Почему BullMQ даёт at-least-once и где возникает дубль?",
+        "a": "Воркер может выполнить side effect и упасть до подтверждения задания или потерять lock; тогда задание переотдадут. Поэтому обработчик должен быть идемпотентным, а не рассчитывать на ровно одну доставку."
+      },
+      {
+        "q": "Что вернуть на повторный HTTP-запрос с тем же Idempotency-Key?",
+        "a": "Сохранённый статус и тело первого завершённого ответа, если payload совпадает. Если тот же ключ пришёл с другим payload — 409/422; если первый запрос ещё выполняется — 409/425 или ожидание по контракту."
+      }
+    ],
+    "tags": [
+      "bullmq",
+      "queues",
+      "idempotency",
+      "outbox",
+      "background-jobs"
+    ],
+    "sources": [
+      {
+        "title": "BullMQ Documentation",
+        "url": "https://docs.bullmq.io/"
+      },
+      {
+        "title": "microservices.io: Idempotent Consumer",
+        "url": "https://microservices.io/patterns/communication-style/idempotent-consumer.html"
+      },
+      {
+        "title": "microservices.io: Transactional Outbox",
+        "url": "https://microservices.io/patterns/data/transactional-outbox.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

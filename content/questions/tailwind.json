@@ -1,0 +1,730 @@
+[
+  {
+    "id": "css-tailwind-utility-first",
+    "track": "tailwind",
+    "topic": "Утилитарный подход",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как устроен Tailwind CSS и почему утилитарный подход стал популярен в больших продуктах?",
+    "shortAnswer": "Tailwind — это не рантайм-библиотека, а генератор CSS на этапе сборки: он сканирует код, находит использованные классы и собирает только нужные правила. Утилитарный подход переносит стили к разметке и ограничивает их готовым набором токенов, а переиспользование решается компонентами, а не отдельными CSS-классами.",
+    "answer": "### Как работает Tailwind\nTailwind — генератор CSS на этапе сборки. Директива `@import \"tailwindcss\";` подключает тему, preflight и утилиты, движок Oxide сканирует исходники и собирает в один CSS только правила для реально встреченных классов. В браузере нет рантайма: `class` — обычная строка, стили статичны.\n\n### Почему это удобно\n- Решение о стилях принимается рядом с разметкой: не нужно придумывать имена и искать, где описан класс.\n- Шкала ограничена токенами темы (`p-4`, `gap-2`, `text-sm`), поэтому интерфейс визуально консистентен.\n- Неиспользуемые стили не попадают в бандл, а рост проекта не раздувает CSS новыми компонентными классами.\n- Состояния и адаптивность локальны: `hover:`, `focus-visible:`, `md:`, `dark:`.\n\n### Цена подхода\nДлинные `className` и дублирование комбинаций. Это решают не через `@apply`, а через компоненты (React) с пропсами и вариантными API, `clsx`/`tailwind-merge`/CVA. Для точечных случаев остаются `@utility` и `@layer components`.\n\n```html\n<button class=\"inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2\">\n  Сохранить\n</button>\n```\n\nНа собеседовании важно показать не «Tailwind удобный», а понимание модели: статическая генерация по использованным классам плюс цена в виде разметки и дисциплины токенов.",
+    "pitfalls": [
+      "Называть Tailwind рантайм-библиотекой или CSS-in-JS: он ничего не вычисляет в браузере.",
+      "Не упомянуть цену подхода — длинные классы и необходимость компонентной абстракции.",
+      "Считать, что утилиты генерируются динамически под любые значения из кода."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Tailwind отличается от CSS-in-JS вроде styled-components?",
+        "a": "CSS-in-JS создаёт стили в рантайме (или на этапе компиляции) и привязан к JS-бандлу, а Tailwind — статический CSS-файл, собранный по найденным классам, без рантайма и без CLS от вставки стилей."
+      },
+      {
+        "q": "Почему в больших командах отказываются от @apply?",
+        "a": "Он возвращает компонентные классы и отрывает стили от разметки, при этом не решает варианты и пропсы; хуже переиспользуется и хуже удаляется из бандла."
+      }
+    ],
+    "tags": ["utility-first", "tailwind", "architecture"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Styling with utility classes",
+        "url": "https://tailwindcss.com/docs/styling-with-utility-classes"
+      },
+      {
+        "title": "Tailwind CSS v4 announcement",
+        "url": "https://tailwindcss.com/blog/tailwindcss-v4"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-source-scanning",
+    "track": "tailwind",
+    "topic": "Сканирование исходников",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как Tailwind v4 находит используемые классы и почему в нём больше нет purge-конфига?",
+    "shortAnswer": "Tailwind v4 сам обходит файлы проекта, соблюдая `.gitignore` и исключая `node_modules`, и извлекает из них целые имена классов-кандидатов. Отдельный `content`/purge-конфиг не нужен: набор правил определяется тем, что реально встречается в исходниках, а явные исключения и дополнения задаются директивами `@source`.",
+    "answer": "### Автоматическое обнаружение\nВ Tailwind v4 не нужно перечислять пути в `content`: движок сам обходит проект от места подключения CSS, соблюдает `.gitignore`, игнорирует `node_modules` и бинарные файлы и ищет в файлах потенциальные имена классов как текстовые токены. Поэтому отдельный purge-конфиг не нужен — «purge» по сути встроен в сканирование.\n\n### Как управлять областью\n```css\n@import \"tailwindcss\";\n\n/* добавить источник вне авто-обнаружения */\n@source \"../node_modules/@acme/ui/dist\";\n\n/* исключить каталог */\n@source not \"../src/legacy\";\n\n/* явно добавить классы-исключения */\n@source inline(\"bg-red-500 bg-green-500 text-red-700\");\n```\nБазовый путь для `@source` задаётся относительно CSS-файла. Авто-обнаружение можно сузить или отключить: `@import \"tailwindcss\" source(\"../src\");` или `source(none)`.\n\n### Где ломается\nСканер не вычисляет JS: `bg-${color}-100` — это фрагменты, а не класс. Поэтому опасные классы хранят целиком (`danger: \"bg-red-100 text-red-700\"`), перечисляют через `@source inline(...)` или передают значение через CSS-переменную. Отсутствие `content`-конфига не значит, что Tailwind «угадывает» — он надёжнее находит статические имена, но не исполняет ваш код.",
+    "pitfalls": [
+      "Думать, что v4 сканирует node_modules так же, как свои исходники: их нужно подключать через @source.",
+      "Строить имена классов конкатенацией и удивляться, что стилей нет.",
+      "Считать, что purge-конфиг просто переименовали: в v4 авто-обнаружение работает без списка путей."
+    ],
+    "followUps": [
+      {
+        "q": "Как добавить классы, которые формируются на сервере и не встречаются в коде?",
+        "a": "Перечислить их через `@source inline(\"...\")` или использовать CSS-переменные/arbitrary values, чтобы класс был статическим, а значение приходило извне."
+      },
+      {
+        "q": "Почему Tailwind v4 работает быстрее на больших проектах?",
+        "a": "Ядро переписано на Rust (Oxide), а сканирование и генерация инкрементальны; кроме того, не нужно поддерживать и парсить JS-конфиг с плагинами на каждый запуск."
+      }
+    ],
+    "tags": ["scanning", "source", "performance", "tailwind-v4"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Detecting classes in source files",
+        "url": "https://tailwindcss.com/docs/detecting-classes-in-source-files"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-theme-tokens",
+    "track": "tailwind",
+    "topic": "CSS-first конфигурация",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как в Tailwind CSS 4 задавать дизайн-токены без tailwind.config.js?",
+    "shortAnswer": "Конфигурация стала CSS-first: `@import \"tailwindcss\";` и блок `@theme` прямо в CSS. Переменные с зарезервированными префиксами (`--color-*`, `--font-*`, `--breakpoint-*`, `--spacing-*`) попадают в `:root` и порождают соответствующие утилиты и варианты.",
+    "answer": "### `@theme` вместо JS-конфига\nВ v4 конфигурация живёт в CSS. Переменные в `@theme` с зарезервированными префиксами создают и CSS-переменные, и утилиты с вариантами:\n\n```css\n@import \"tailwindcss\";\n\n@theme {\n  --color-brand-500: oklch(0.68 0.16 245);\n  --font-display: \"Inter\", sans-serif;\n  --breakpoint-3xl: 120rem;\n  --radius-card: 0.75rem;\n  --animate-fade-in: fade-in 0.2s ease-out;\n\n  @keyframes fade-in {\n    from { opacity: 0; }\n    to { opacity: 1; }\n  }\n}\n```\nОтсюда доступны `bg-brand-500`, `text-brand-500`, `font-display`, `3xl:block`, `rounded-card`, `animate-fade-in`, а в своём CSS можно ссылаться на `var(--color-brand-500)`.\n\n### Неймспейсы и переопределение\nИмя переменной задаёт семейство: `--color-*`, `--font-*`, `--text-*`, `--spacing-*`, `--radius-*`, `--shadow-*`, `--breakpoint-*`, `--container-*` и т. д. Ненужные дефолты убирают через `initial`:\n\n```css\n@theme {\n  --color-*: initial; /* очистить всю палитру */\n  --color-brand-500: #2563eb;\n}\n```\n\n### `inline`, `static`, legacy\n`@theme inline` подставляет значение прямо в утилиту — нужно, когда токен ссылается на переменную, меняющуюся в `:root`/`.dark` (частый приём в shadcn/ui-подходе). `@theme static` заставляет вывести все переменные темы, даже неиспользованные (удобно для инлайн-стилей и canvas). Старый `tailwind.config.js` подключается через `@config` на время миграции, но новым проектам он не нужен.",
+    "pitfalls": [
+      "Писать @theme до @import \"tailwindcss\" или в отдельном файле без подключения — переменные не заработают.",
+      "Забывать про @theme inline, когда токен ссылается на переопределяемую в :root переменную.",
+      "Пытаться настроить тему в tailwind.config.js по привычке из v3."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен @theme inline?",
+        "a": "Он инлайнит значение в утилиту вместо ссылки на сгенерированную переменную, чтобы утилита читала переменную в точке использования и корректно реагировала на переопределение в .dark или другом скоупе."
+      },
+      {
+        "q": "Как полностью отключить дефолтную палитру Tailwind?",
+        "a": "Внутри `@theme` задать `--color-*: initial;` и определить только свои цвета."
+      }
+    ],
+    "tags": ["theme", "css-first", "design-tokens", "tailwind-v4"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Theme variables",
+        "url": "https://tailwindcss.com/docs/theme"
+      },
+      {
+        "title": "Tailwind CSS: Functions and directives",
+        "url": "https://tailwindcss.com/docs/functions-and-directives"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-custom-utility-variant",
+    "track": "tailwind",
+    "topic": "Кастомные утилиты и варианты",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как в Tailwind v4 добавить свою утилиту и собственный вариант без JS-плагина?",
+    "shortAnswer": "Через директивы `@utility` и `@custom-variant` прямо в CSS. `@utility` регистрирует утилиту (в том числе функциональную через `--value()`), которая работает с вариантами и попадает в слой utilities, а `@custom-variant` описывает новый вариант селектором или правилом с `@slot`.",
+    "answer": "### `@utility`\nВ v4 кастомные утилиты объявляются CSS-директивой, а не JS-плагином. Они попадают в слой utilities, работают с вариантами (`hover:`, `md:`) и с `@apply`:\n\n```css\n@import \"tailwindcss\";\n\n@utility scrollbar-hidden {\n  scrollbar-width: none;\n  &::-webkit-scrollbar { display: none; }\n}\n\n/* функциональная утилита: tab-4, tab-8, ... */\n@utility tab-* {\n  tab-size: --value(integer);\n}\n```\n`--value(...)` подставляет аргумент класса (`integer`, `number`, `[length]` и др.), `--modifier(...)` — модификатор после `/`. Готовая утилита сразу получает варианты: `hover:tab-4`.\n\n### `@custom-variant`\nНовый вариант описывается селектором или комбинацией с медиазапросом:\n\n```css\n@custom-variant theme-midnight (&:where([data-theme=\"midnight\"] *));\n\n@custom-variant any-hover {\n  @media (any-hover: hover) {\n    &:hover { @slot; }\n  }\n}\n```\nИспользование: `theme-midnight:bg-black`, `any-hover:underline`. `@slot` — место, куда подставляются стили утилиты внутри составного варианта.\n\n### Границы\n`@utility` — для атомарных свойств (одно-два свойства), а не для «компонента из 20 правил»: для этого есть `@layer components` или React-компонент. В своём CSS вариант можно применить и вручную: `@variant dark { color: white; }`. JS-плагины (`@plugin`) остались для legacy, но большинству проектов хватает этих двух директив.",
+    "pitfalls": [
+      "Пытаться описать @utility сложный компонент с десятком правил — для этого @layer components или React-компонент.",
+      "Забывать, что @utility с аргументом требует --value(), иначе класс с числом не сгенерируется.",
+      "Писать селектор в @custom-variant без & и получать неожиданную область действия."
+    ],
+    "followUps": [
+      {
+        "q": "Чем @utility отличается от класса в @layer components?",
+        "a": "@utility ведёт себя как настоящая утилита: сортируется вместе с utilities, поддерживает варианты и @apply; @layer components — обычный компонентный класс, который утилиты перекрывают."
+      },
+      {
+        "q": "Зачем оборачивать селектор варианта в :where()?",
+        "a": "Чтобы не поднимать специфичность: селектор из :where() имеет нулевой вес, и порядок утилит остаётся предсказуемым."
+      }
+    ],
+    "tags": ["custom-utility", "custom-variant", "directives", "tailwind-v4"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Adding custom styles",
+        "url": "https://tailwindcss.com/docs/adding-custom-styles"
+      },
+      {
+        "title": "Tailwind CSS: Functions and directives",
+        "url": "https://tailwindcss.com/docs/functions-and-directives"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-cascade-layers",
+    "track": "tailwind",
+    "topic": "Каскадные слои и специфичность",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как Tailwind v4 использует нативные `@layer` и почему это важно для совместимости со старым CSS?",
+    "shortAnswer": "Tailwind раскладывает свои стили по нативным слоям каскада в порядке `theme, base, components, utilities`. Любой неслойный CSS сильнее слоёных нормальных деклараций, поэтому старые глобальные классы могут неожиданно перебивать утилиты; для управления служат перенос в слой, `!`-модификатор и `:where()`.",
+    "answer": "### Порядок слоёв\n`@import \"tailwindcss\"` объявляет нативные каскадные слои в порядке `theme, base, components, utilities`: тема и preflight (`base`) идут раньше компонентов, а утилиты — последними и перекрывают компоненты с той же специфичностью. Свой CSS стоит класть в соответствующий слой:\n\n```css\n@import \"tailwindcss\";\n\n@layer base {\n  h1 { font-size: 1.875rem; font-weight: 700; }\n}\n\n@layer components {\n  .btn { border-radius: 0.5rem; padding: 0.5rem 1rem; }\n}\n```\n\n### Главная ловушка совместимости\nНеслойные стили (обычный CSS без `@layer`) в каскаде сильнее любых слоёв. Если в проекте остался старый `global.css` с `.btn { … }` вне слоя, он перебьёт и `@layer components`, и `bg-blue-500` из `utilities` — независимо от того, что утилита объявлена позже. Лечится переносом старого CSS в слой, отказом от глобальных классов или точечным `!`.\n\n### `!important` и специфичность\nВ v4 важный модификатор пишется суффиксом: `bg-blue-500!` (а не `!bg-blue-500`, как в v3). Он добавляет `!important` и перебивает неслойные нормальные правила. Внутри слоёв утилиты имеют специфичность одного класса, а варианты вроде `dark:`/`hover:` оборачиваются в `:where()`, чтобы не повышать её.\n\n### Браузеры\nСлои, `@property`, `color-mix()` и nesting — база v4, поэтому поддерживаются только современные браузеры (Safari 16.4+, Chrome 111+, Firefox 128+). Для старых браузеров нужен отдельный fallback-билд или v3.",
+    "pitfalls": [
+      "Оставлять старые глобальные классы вне @layer и потом бороться с ними через !important.",
+      "Писать !bg-red-500 по привычке из v3 — в v4 суффикс: bg-red-500!.",
+      "Думать, что :where() в вариантах не влияет на специфичность: влияет — обнуляет её."
+    ],
+    "followUps": [
+      {
+        "q": "Как заставить утилиту перебить неслойный класс из legacy-CSS?",
+        "a": "Добавить `!` в конец класса (`bg-blue-500!`) или перенести legacy-правило в `@layer components`/`base`, чтобы оно уступало utilities."
+      },
+      {
+        "q": "Почему preflight не ломает стили сторонних виджетов?",
+        "a": "Он лежит в слое `base` и имеет низкую специфичность, поэтому любые слоистые компоненты и утилиты его перекрывают; исключение — неслойный CSS, который сам перебивает preflight."
+      }
+    ],
+    "tags": ["cascade-layers", "specificity", "important", "compatibility"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Adding base styles",
+        "url": "https://tailwindcss.com/docs/adding-base-styles"
+      },
+      {
+        "title": "MDN: @layer",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/@layer"
+      },
+      {
+        "title": "Tailwind CSS: Upgrade guide to v4",
+        "url": "https://tailwindcss.com/docs/upgrade-guide"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-arbitrary-values",
+    "track": "tailwind",
+    "topic": "Arbitrary values и variants",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда использовать arbitrary values и arbitrary variants в Tailwind и какие у них подводные камни?",
+    "shortAnswer": "Когда значения нет в дизайн-токенах: `bg-[#316ff6]`, `grid-cols-[1fr_2fr]`, `bg-(--brand)`, а для нестандартного селектора — arbitrary variant вроде `[&>li]:mt-2` или `data-[state=open]:block`. Это точечный escape hatch; массовое использование ломает единообразие токенов.",
+    "answer": "### Arbitrary values\nЕсли значения нет в токенах, его указывают в квадратных скобках. Пробелы заменяются на `_`, а CSS-переменная в v4 подключается коротким синтаксисом `bg-(--brand)`:\n\n```html\n<div class=\"grid grid-cols-[1fr_2fr] gap-(--gap) bg-[#316ff6] p-[clamp(1rem,3vw,2rem)]\">\n  <div class=\"[mask-type:luminance] [--offset:56px]\">…</div>\n</div>\n```\n`bg-[var(--brand)]` тоже работает, но `bg-(--brand)` короче. В квадратных скобках можно задавать и произвольные свойства — `[mask-type:luminance]`.\n\n### Arbitrary variants\nДля селекторов, которых нет среди готовых вариантов, используют `[&...]`, где `&` — сам элемент:\n\n```html\n<ul class=\"[&>li]:border-b [&>li:last-child]:border-0\">\n  <li>…</li>\n</ul>\n\n<div class=\"[&:has(img)]:grid-cols-2 data-[state=open]:block\">…</div>\n```\nМожно и целые at-rule: `[@supports(display:grid)]:grid`, `[@media(any-hover:hover)]:underline`. С `group`/`peer` это комбинируется как `group-data-[state=open]:block`.\n\n### Когда это плохо\nКаждый `[#316ff6]` или `[17px]` обходит дизайн-систему. Если значение повторяется, его выносят в `@theme` (токен) или `@utility`, а не размазывают по разметке. Длинные селекторные варианты хрупки: при смене DOM-структуры они молча перестают срабатывать, поэтому для состояний предпочитайте `data-*`/`aria-*`-варианты.",
+    "pitfalls": [
+      "Забывать заменять пробелы на underscore в значениях вроде calc или grid-template-columns.",
+      "Использовать arbitrary values как замену дизайн-системе, плодя случайные hex и пиксели.",
+      "Писать [&div] вместо [&>div] или [&_div] и получать слишком широкий селектор."
+    ],
+    "followUps": [
+      {
+        "q": "Как записать CSS-переменную в arbitrary value в v4?",
+        "a": "Через скобки-шорткат `bg-(--brand)` или явно `bg-[var(--brand)]`; шорткат работает для большинства утилит."
+      },
+      {
+        "q": "Почему [&>li] может быть опасен в переиспользуемом компоненте?",
+        "a": "Он завязан на конкретную структуру DOM: если обернуть li или сменить тег, стили перестанут применяться, и это не заметит компилятор."
+      }
+    ],
+    "tags": ["arbitrary-values", "arbitrary-variants", "variants"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Adding custom styles",
+        "url": "https://tailwindcss.com/docs/adding-custom-styles"
+      },
+      {
+        "title": "Tailwind CSS: Styling with utility classes",
+        "url": "https://tailwindcss.com/docs/styling-with-utility-classes"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-quiz-peer-group",
+    "track": "tailwind",
+    "topic": "Группы и peer",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Что необходимо, чтобы вариант `peer-checked:` сработал для этого кода?",
+    "code": "<label class=\"flex items-center gap-2\">\n  <input type=\"checkbox\" class=\"peer sr-only\" />\n  <span class=\"peer-checked:text-green-600 text-gray-500\">Согласен</span>\n</label>",
+    "options": [
+      "Элемент с классом `peer` должен быть предком элемента с `peer-checked:`",
+      "Элемент с классом `peer` должен идти в DOM раньше целевого элемента — вариант действует на следующих соседей через `~`",
+      "Достаточно, чтобы оба элемента лежали внутри одного `<label>` — порядок в DOM не важен",
+      "`peer-*` работает только с `<input type=\"checkbox\">`, для `<select>` нужен `group`"
+    ],
+    "correctOption": 1,
+    "shortAnswer": "`peer` помечает элемент-источник состояния, а `peer-*` применяется только к элементам, которые идут после него на том же уровне DOM. В примере `span` идёт после `input`, поэтому при отмеченном чекбоксе текст станет зелёным; если поменять порядок или обернуть `span`, вариант перестанет работать.",
+    "answer": "### Как работает `peer`\n`peer-checked:text-green-600` компилируется в селектор вида `:is(:where(.peer):checked ~ *)` для элемента с классом-вариантом. Комбинатор `~` выбирает следующих соседей, поэтому:\n\n- `input.peer` должен быть раньше `span` в DOM и на том же уровне;\n- сам `input` стилизовать через `peer-*` нельзя — для него есть `checked:`;\n- обёртка вокруг `span` (например, лишний `div`) ломает соседство.\n\nЕсли нужен доступ к состоянию у предка или обёртки, используют `group` или `has-[:checked]`.\n\n### `group`\n`group` вешается на родителя, а `group-*` — на потомков:\n\n```html\n<div class=\"group\">\n  <span class=\"text-gray-500 group-hover:text-red-500\">…</span>\n</div>\n```\n\nВ v4 оба механизма поддерживают именованные группы и peer, чтобы не конфликтовать при вложенности: `group/card` + `group-hover/card:shadow-lg`, `peer/email` + `peer-checked/email:block`. Селекторы оборачиваются в `:where()`, поэтому не повышают специфичность.",
+    "pitfalls": [
+      "Ставить target раньше peer и ждать, что peer-checked сработает.",
+      "Пытаться применить peer-checked к самому input вместо checked:.",
+      "Забывать про именованные group/peer при вложенных группах."
+    ],
+    "followUps": [
+      {
+        "q": "Чем peer отличается от group?",
+        "a": "group — это предок, на состояние которого реагируют потомки; peer — элемент-источник, на состояние которого реагируют следующие за ним соседи."
+      },
+      {
+        "q": "Как стилизовать родителя по отмеченному чекбоксу?",
+        "a": "Через `has-[:checked]:` на родителе, например `<label class=\"has-[:checked]:bg-green-50\">` (has-вариант появился в v4)."
+      }
+    ],
+    "tags": ["peer", "group", "variants", "quiz"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Hover, focus, and other states",
+        "url": "https://tailwindcss.com/docs/hover-focus-and-other-states"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-quiz-responsive",
+    "track": "tailwind",
+    "topic": "Responsive и mobile-first",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Какой фон будет у элемента при ширине окна 768px и базовом размере шрифта 16px?",
+    "code": "<div class=\"bg-gray-100 sm:bg-green-500 md:bg-blue-500 max-md:bg-red-500\">\n  …\n</div>",
+    "options": [
+      "Серый (`bg-gray-100`)",
+      "Зелёный (`sm:bg-green-500`)",
+      "Синий (`md:bg-blue-500`)",
+      "Красный (`max-md:bg-red-500`)"
+    ],
+    "correctOption": 2,
+    "shortAnswer": "Синий. `sm:` (40rem = 640px) и `md:` (48rem = 768px) сработают оба, но правило `md:` идёт позже в сгенерированном CSS и перекрывает `sm:`. `max-md:` — это строгое `width < 48rem`, поэтому на 768px он уже не применяется.",
+    "answer": "### Mobile-first\nБрейкпоинты Tailwind — `min-width`-медиазапросы, отсортированные по возрастанию: `sm:` 40rem, `md:` 48rem, `lg:` 64rem, `xl:` 80rem, `2xl:` 96rem. Непрефиксованные классы действуют на всех ширинах, а префикс добавляет стиль начиная с порога. На 768px совпадают `sm:` и `md:`, побеждает `md:`, потому что его медиазапрос расположен позже.\n\n`max-*` — обратная сторона с строгим сравнением: `max-md:` компилируется в `@media (width < 48rem)`. Диапазоны записываются цепочкой: `md:max-lg:` — от 48rem до 64rem. Произвольные пороги: `min-[475px]:`, `max-[600px]:`.\n\n### Где живут брейкпоинты\nОни задаются токенами в `@theme` и потому выражаются в `rem`:\n\n```css\n@theme {\n  --breakpoint-3xl: 120rem;\n}\n```\n\n```html\n<div class=\"p-4 md:p-8 3xl:max-w-7xl\">…</div>\n```\n\n`rem` в медиазапросах считается от начального размера шрифта браузера, поэтому зум и пользовательские настройки размера текста корректно влияют на брейкпоинты. Не забывайте про `<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">`.\n\n### Типичная ошибка\nПроектировать от десктопа и писать `sm:` как «для маленьких экранов». В Tailwind наоборот: базовые стили — мобильные, а `sm:`/`md:` постепенно их обогащают.",
+    "pitfalls": [
+      "Считать max-md включительным: порог max-* строгий, 768px в него не входит.",
+      "Писать мобильные стили в sm: вместо базовых, путая mobile-first с desktop-first.",
+      "Ожидать, что rem в брейкпоинтах зависит от font-size на html: в медиазапросах это начальный размер шрифта."
+    ],
+    "followUps": [
+      {
+        "q": "Как задать стили только для планшетов между md и lg?",
+        "a": "Цепочкой вариантов `md:max-lg:...` — она скомпилируется в диапазонный медиазапрос."
+      },
+      {
+        "q": "Почему брейкпоинты в v4 заданы в rem, а не в px?",
+        "a": "Чтобы они масштабировались с пользовательским размером шрифта и зумом, сохраняя доступность."
+      }
+    ],
+    "tags": ["responsive", "breakpoints", "mobile-first", "quiz"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Responsive design",
+        "url": "https://tailwindcss.com/docs/responsive-design"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-container-queries",
+    "track": "tailwind",
+    "topic": "Container queries",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем container queries в Tailwind отличаются от responsive-вариантов и как их включить?",
+    "shortAnswer": "Responsive-варианты (`sm:`, `md:`) смотрят на ширину вьюпорта, а container variants (`@sm:`, `@md:`, `@max-md:`) — на ширину ближайшего контейнера, помеченного классом `@container`. Это позволяет компоненту адаптироваться к родителю, а не к экрану.",
+    "answer": "### Как включить\nКласс `@container` вешает на элемент `container-type: inline-size` — он становится контейнером для потомков. Варианты с `@` проверяют ширину ближайшего такого контейнера, а не вьюпорта:\n\n```html\n<section class=\"@container\">\n  <article class=\"flex flex-col gap-3 @md:flex-row @md:items-center\">\n    <img class=\"w-full @md:w-48\" src=\"…\" alt=\"\" />\n    <div>…</div>\n  </article>\n</section>\n```\nЗдесь `@md:` соответствует `@container (width >= 28rem)` — своя шкала `--container-*` (xs — 20rem, sm — 24rem, md — 28rem, lg — 32rem …), не путать с экранными `sm:`/`md:`. Есть `@max-md:` для «меньше», диапазоны `@md:@max-xl:` и произвольные `@min-[475px]:`.\n\n### Именованные контейнеры\nЕсли контейнеров несколько, их называют через слэш:\n\n```html\n<aside class=\"@container/sidebar\">\n  <nav class=\"hidden @md/sidebar:block\">…</nav>\n</aside>\n```\n\n### Подводные камни\n- Вариант `@md:` на самом контейнере не сработает: container queries стилизуют только потомков. Для самого блока нужен внешний контейнер или media-вариант.\n- `inline-size` containment не влияет на высоту, но контейнер перестаёт зависеть от содержимого по ширине — ширину задавайте явно.\n- Контейнерные единицы (`cqw`, `cqi`, `cqmin`) доступны в arbitrary values: `text-[clamp(1rem,4cqi,1.5rem)]`.\n- Вложенные контейнеры перехватывают запросы без имени: именуйте их, если внутри есть свой `@container`.",
+    "pitfalls": [
+      "Пытаться применить @md: к самому элементу с @container — контейнер не может запрашивать сам себя.",
+      "Путать шкалу @-вариантов (--container-*) с экранными брейкпоинтами sm/md.",
+      "Забывать про inline-size containment и удивляться, что контейнер схлопнулся или перестал растягиваться по контенту."
+    ],
+    "followUps": [
+      {
+        "q": "Когда container query лучше media query?",
+        "a": "Когда компонент переиспользуется в разных по ширине местах (сайдбар, модалка, основная колонка): media query знает только про экран, а container query — про доступное место."
+      },
+      {
+        "q": "Как работает @md/sidebar:?",
+        "a": "Он ищет ближайшего предка с `@container/sidebar` и применяет стиль, когда ширина именно этого контейнера не меньше md-порога."
+      }
+    ],
+    "tags": ["container-queries", "responsive", "css"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Container queries",
+        "url": "https://tailwindcss.com/docs/container-queries"
+      },
+      {
+        "title": "MDN: CSS container queries",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_container_queries"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-dark-mode",
+    "track": "tailwind",
+    "topic": "Тёмная тема",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как реализовать переключение тёмной темы в Tailwind v4 и избежать вспышки темы при SSR?",
+    "shortAnswer": "По умолчанию `dark:` использует `prefers-color-scheme: dark`. Для ручного переключения объявляют кастомный вариант `@custom-variant dark (&:where(.dark, .dark *));` и ставят класс `dark` на `<html>`. Чтобы не было вспышки при SSR, класс выставляют блокирующим inline-скриптом в `<head>` до первой отрисовки.",
+    "answer": "### По умолчанию — системная тема\nБез настройки `dark:` компилируется в `@media (prefers-color-scheme: dark)`. Это работает без JS, но пользователь не может переключить тему вручную.\n\n### Ручное переключение\nОбъявляют кастомный вариант и управляют классом (или атрибутом) на `<html>`:\n\n```css\n@import \"tailwindcss\";\n@custom-variant dark (&:where(.dark, .dark *));\n```\n\n```html\n<html class=\"dark\" style=\"color-scheme: dark\">\n  <body class=\"bg-white text-gray-900 dark:bg-gray-950 dark:text-gray-50\">…</body>\n</html>\n```\n`color-scheme` нужен, чтобы нативные контролы, скроллбары и поля ввода тоже стали тёмными. `:where()` держит специфичность нулевой, поэтому вариант не конфликтует с порядком утилит. Альтернатива — атрибут: `@custom-variant dark (&:where([data-theme=\"dark\"], [data-theme=\"dark\"] *));`.\n\n### SSR и вспышка темы\nСервер не знает тему из `localStorage`, поэтому класс ставят блокирующим inline-скриптом в `<head>` до первой отрисовки:\n\n```html\n<script>\n  const saved = localStorage.getItem(\"theme\");\n  const dark = saved ? saved === \"dark\" : matchMedia(\"(prefers-color-scheme: dark)\").matches;\n  document.documentElement.classList.toggle(\"dark\", dark);\n</script>\n```\nНа `<html>` добавляют `suppressHydrationWarning`, иначе React может предупредить о расхождении класса, который скрипт изменил до гидратации. Если тема приходит с сервера (cookie), можно выставить класс сразу в разметке. В обычном CSS вариант применяют через `@variant dark { … }`; в новых проектах присмотритесь и к нативному `light-dark()` с `color-scheme`.",
+    "pitfalls": [
+      "Забыть про блокирующий скрипт и получить вспышку светлой темы на тёмной.",
+      "Не ставить color-scheme: тёмными становятся только классы, а нативные контролы и скроллбар остаются светлыми.",
+      "Читать localStorage во время рендера и получать hydration mismatch — тему ставят до гидратации, а не в рендере."
+    ],
+    "followUps": [
+      {
+        "q": "Почему в кастомном варианте используют :where(.dark, .dark *)?",
+        "a": "Он покрывает и сам html с классом dark, и всех его потомков, не добавляя специфичности — утилиты продолжают управляться порядком, а не весом селектора."
+      },
+      {
+        "q": "Как сделать тёмную тему без JS, но с ручным выбором?",
+        "a": "Через `light-dark()` и `color-scheme` на `:root`/элементе или через CSS-переменные, переключаемые по `[data-theme]`, но сам выбор всё равно кто-то должен выставить."
+      }
+    ],
+    "tags": ["dark-mode", "ssr", "custom-variant", "hydration"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Dark mode",
+        "url": "https://tailwindcss.com/docs/dark-mode"
+      },
+      {
+        "title": "MDN: prefers-color-scheme",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-color-scheme"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-quiz-state-variants",
+    "track": "tailwind",
+    "topic": "State-варианты data/aria",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Какие из классов на кнопке применятся, если контейнер открыт?",
+    "code": "<div class=\"group\" data-state=\"open\">\n  <button\n    aria-expanded=\"true\"\n    class=\"group-data-[state=open]:rotate-90 aria-expanded:font-semibold\"\n  >\n    <svg aria-hidden=\"true\">…</svg>\n  </button>\n</div>",
+    "options": [
+      "Только `aria-expanded:font-semibold`",
+      "Только `group-data-[state=open]:rotate-90`",
+      "Оба: `aria-expanded:` смотрит на атрибут самой кнопки, а `group-data-[state=open]:` — на `data-state` у родителя с классом `group`",
+      "Ни один: для `data-[...]` нужен именованный group, а `aria-expanded` не входит во встроенные aria-варианты"
+    ],
+    "correctOption": 2,
+    "shortAnswer": "Оба. `aria-expanded:font-semibold` — встроенный aria-вариант, он проверяет `aria-expanded=\"true\"` на самой кнопке; `group-data-[state=open]:rotate-90` смотрит на атрибут `data-state` у предка с классом `group`.",
+    "answer": "### Встроенные варианты\nTailwind умеет читать состояние из атрибутов без кастомного CSS:\n- `data-[state=open]:block` — произвольное значение data-атрибута; для булевых атрибутов работает и короткая форма `data-open:`;\n- `aria-expanded:font-semibold` — один из встроенных булевых aria-вариантов (`aria-busy`, `aria-checked`, `aria-disabled`, `aria-expanded`, `aria-hidden`, `aria-pressed`, `aria-readonly`, `aria-required`, `aria-selected`); для остальных — `aria-[invalid=true]:`;\n- `group-*` и `peer-*` комбинируются с любыми из них: `group-data-[state=open]:rotate-90`, `peer-aria-expanded:block`.\n\n### Зачем это нужно\nСостояние часто уже выражено в доступной разметке (`aria-expanded`, `aria-invalid`, `data-state`), и дублировать его отдельным классом не нужно: стили и доступность не расходятся.\n\n### Другие полезные варианты\n`supports-[display:grid]:grid` проверяет поддержку свойства, `not-last:border-b-0` — отрицание варианта, `has-[img]:grid-cols-2` — наличие потомка, `nth-[2n+1]:bg-gray-50` — позицию, `motion-safe:`/`motion-reduce:` — настройки анимации. Всё это можно применять и в `@custom-variant`, если семантики встроенных не хватает.",
+    "pitfalls": [
+      "Думать, что aria-expanded работает только как «есть атрибут», а не по значению true/false.",
+      "Забывать, что group-data-* смотрит на предка с классом group, а не на любой родительский data-атрибут.",
+      "Писать кастомный CSS для состояний, которые уже покрыты data-/aria-вариантами."
+    ],
+    "followUps": [
+      {
+        "q": "Как бы выглядел вариант для aria-invalid, если его нет среди встроенных?",
+        "a": "Через arbitrary-значение: `aria-[invalid=true]:text-red-600` или `aria-[invalid]:text-red-600`."
+      },
+      {
+        "q": "Что делает supports-[display:grid]:grid?",
+        "a": "Оборачивает утилиту в `@supports (display: grid)`, поэтому стиль применится только в браузерах с поддержкой свойства."
+      }
+    ],
+    "tags": ["data-variants", "aria-variants", "group", "quiz"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Hover, focus, and other states",
+        "url": "https://tailwindcss.com/docs/hover-focus-and-other-states"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-apply-architecture",
+    "track": "tailwind",
+    "topic": "@apply и архитектура компонентов",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Когда `@apply` оправдан, а когда лучше вынести стили в компонент?",
+    "shortAnswer": "`@apply` инлайнит утилиты в CSS-класс и полезен точечно — для базовых стилей элементов, сторонних или почтовых шаблонов и legacy-CSS. В компонентном приложении он вреден: стили отрываются от разметки, растёт дублирование, а варианты и пропсы всё равно решаются в React через компонент, `clsx`, CVA и `tailwind-merge`.",
+    "answer": "### Что делает `@apply`\nДиректива вставляет готовые утилиты в ваш CSS-класс. В изолированных CSS-файлах (CSS Modules, `<style>` в SFC) Tailwind v4 не видит контекст темы, поэтому нужен `@reference`:\n\n```css\n@reference \"../../app.css\";\n\n.card {\n  @apply rounded-xl bg-white p-4 shadow-sm;\n}\n```\n\n### Когда оправдан\n- Базовые стили элементов в `@layer base` (заголовки, `a`, `body`), если не хочется писать свойства руками.\n- CSS-only окружения: письма, сторонние виджеты, страницы без компонентного фреймворка.\n- Единичный legacy-класс, который нельзя переписать на компонент.\n\n### Почему вреден в компонентах\n- Стили отрываются от разметки: непонятно, откуда взялся вид, и легко получить рассинхрон с соседними компонентами.\n- CSS-файл с `@apply` попадает в бандл целиком, даже если класс больше нигде не используется, — в отличие от утилит, которые генерируются по факту использования.\n- Не работает как API: варианты, размеры и условные состояния всё равно нужно пробрасывать через пропсы.\n- Специфичность и каскад снова становятся ручной проблемой.\n\n### Компонентная альтернатива\nСтили держат в компоненте, конфликты классов при мерже пропсов решают `tailwind-merge` + `clsx`, а варианты описывают через CVA:\n\n```tsx\nconst button = cva(\"inline-flex items-center rounded-lg font-medium\", {\n  variants: {\n    intent: {\n      primary: \"bg-brand-600 text-white hover:bg-brand-700\",\n      ghost: \"bg-transparent hover:bg-gray-100\",\n    },\n    size: { sm: \"h-8 px-3 text-sm\", md: \"h-10 px-4\" },\n  },\n  defaultVariants: { intent: \"primary\", size: \"md\" },\n});\n```\nДля повторяемого атомарного свойства лучше `@utility`, для CSS-only библиотеки — `@layer components`.",
+    "pitfalls": [
+      "Делать @apply-класс на каждую кнопку и получать вторую CSS-систему внутри Tailwind.",
+      "Забывать @reference в CSS Modules или Vue/Svelte-файлах — тема и утилиты не резолвятся.",
+      "Не использовать tailwind-merge и получать конфликтующие классы вроде px-4 и px-2 одновременно."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен tailwind-merge, если есть clsx?",
+        "a": "`clsx` только склеивает классы по условию, а `tailwind-merge` разрешает конфликты, оставляя последний класс для того же CSS-свойства (`px-4` + `px-2` → `px-2`)."
+      },
+      {
+        "q": "Чем @utility лучше @apply для своей утилиты?",
+        "a": "`@utility` — настоящая утилита: она генерируется по использованию, работает с вариантами и не тянет за собой всегда включённый CSS-класс."
+      }
+    ],
+    "tags": ["apply", "architecture", "cva", "tailwind-merge"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Functions and directives",
+        "url": "https://tailwindcss.com/docs/functions-and-directives"
+      },
+      {
+        "title": "Tailwind CSS: Styling with utility classes",
+        "url": "https://tailwindcss.com/docs/styling-with-utility-classes"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-output-dynamic-class",
+    "track": "tailwind",
+    "topic": "Динамические классы",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Какие классы попадут в итоговый CSS для этого компонента?",
+    "code": "const tone = { danger: \"red\", success: \"green\" } as const;\n\nfunction Badge({ kind }: { kind: keyof typeof tone }) {\n  const color = tone[kind];\n  return (\n    <span className={`bg-${color}-100 text-${color}-700`}>\n      {kind}\n    </span>\n  );\n}",
+    "options": [
+      "Оба набора: `bg-red-100`, `bg-green-100`, `text-red-700`, `text-green-700` — Tailwind разберёт объект `tone`",
+      "Ни один из этих классов: сканер видит только целые статические токены, а `bg-`, `-100` и `${color}` не являются готовыми именами классов",
+      "Будет `bg-red-100 text-red-700`, потому что это значение по умолчанию",
+      "Классы появятся в CSS после первого рендера с `kind=\"danger\"`, потому что Tailwind генерирует их в рантайме"
+    ],
+    "correctOption": 1,
+    "shortAnswer": "Ни один. Tailwind сканирует исходники как текст на этапе сборки и извлекает целые имена классов; шаблонная строка `bg-${color}-100` содержит только фрагменты, поэтому утилиты не генерируются. В браузере Tailwind ничего не генерирует, и бейдж останется без стилей.",
+    "answer": "### Почему так\nГенерация происходит на этапе сборки: сканер (Oxide) разбирает исходники как текст и считает кандидатом цельное имя класса. В коде встречаются строки `bg-`, `-100`, `text-` и `-700`, но не `bg-red-100` или `text-green-700`, поэтому соответствующих правил в CSS не будет. Никакого рантайма у Tailwind нет — четвёртый вариант неверен.\n\n### Как исправить\n1. Хранить полные классы в объекте — их видит сканер:\n\n```tsx\nconst tone = {\n  danger: \"bg-red-100 text-red-700\",\n  success: \"bg-green-100 text-green-700\",\n} as const;\n\n<span className={tone[kind]}>{kind}</span>\n```\n\n2. Если значения приходят из API, вынести их в CSS-переменные:\n\n```tsx\n<span className=\"bg-(--tone-bg) text-(--tone-fg)\" style={{ \"--tone-bg\": bg, \"--tone-fg\": fg }}>\n```\n\n3. Для конечного набора, который нельзя переписать, добавить safelist через `@source inline(\"bg-red-100 bg-green-100 text-red-700 text-green-700\");`.\n\n### Что важно на собеседовании\nПоказать, что «динамические классы» — это ошибка не Tailwind, а попытка вычислить имена в рантайме. И что `safelist`/`@source inline` — крайняя мера, а не способ строить цветовые схемы.",
+    "pitfalls": [
+      "Верить, что Tailwind выполнит JS-шаблон и сгенерирует класс под конкретное значение.",
+      "Пытаться решить проблему добавлением класса в белый список вместо маппинга полных имён или CSS-переменных.",
+      "Забывать, что проблема возникает и на сервере, и на клиенте — стилей просто нет в CSS."
+    ],
+    "followUps": [
+      {
+        "q": "Как задокументировать классы, которые используются только вне JSX?",
+        "a": "Через `@source inline(...)` в CSS или через полные имена в местах, которые сканер гарантированно обходит; не через комментарии-«safelist» в конфиге, которого больше нет."
+      },
+      {
+        "q": "Почему вариант с CSS-переменными лучше safelist для API-данных?",
+        "a": "Он работает для произвольных цветов без ограничения набором классов и не раздувает CSS; Tailwind генерирует только `bg-(--tone-bg)`."
+      }
+    ],
+    "tags": ["dynamic-classes", "scanning", "output", "css-variables"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Detecting classes in source files",
+        "url": "https://tailwindcss.com/docs/detecting-classes-in-source-files"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-rsc-ssr",
+    "track": "tailwind",
+    "topic": "Tailwind и RSC/SSR",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как Tailwind работает с React Server Components и SSR: есть ли риски гидратации?",
+    "shortAnswer": "Tailwind — это генерация статического CSS на этапе сборки, поэтому в RSC и SSR он работает одинаково: `className` — обычная строка, которая попадает в HTML или RSC-поток, а рантайма стилей и клиентского JS нет. Классы Tailwind сами по себе не вызывают ошибок гидратации; риск создают только несовпадающие между сервером и клиентом имена классов или inline-стили.",
+    "answer": "### Стили как статический ресурс\nTailwind компилируется на этапе сборки в обычный CSS-файл. `className` — строка, которая сериализуется в HTML при SSR и в RSC-payload; никакого рантайма стилей или клиентского JS не требуется. Поэтому Tailwind одинаково работает в Server и Client Components, а серверный компонент не тянет за собой клиентский бандл ради классов.\n\n```tsx\n// app/layout.tsx\nimport \"./globals.css\";\n\nexport default function RootLayout({ children }: { children: React.ReactNode }) {\n  return (\n    <html lang=\"ru\">\n      <body className=\"bg-gray-50 text-gray-900 antialiased\">{children}</body>\n    </html>\n  );\n}\n```\n\n### Где возникают риски гидратации\nСам Tailwind их не создаёт — только несовпадение вычисленных `className`/`style` между сервером и клиентом:\n- нельзя строить классы от `window`, `localStorage`, `Date.now()` или `Math.random()` в первом рендере;\n- тему из `localStorage` применяют классом до гидратации и с `suppressHydrationWarning`;\n- динамические значения передают через CSS-переменные в `style`, а не через конкатенацию имён классов.\n\n```tsx\n<div\n  className=\"h-2 w-(--progress) rounded bg-brand-500 transition-[width]\"\n  style={{ \"--progress\": `${percent}%` } as React.CSSProperties}\n/>\n```\n\n### Версии и браузеры\nv4 требует современный браузерный baseline (Safari 16.4+, Chrome 111+, Firefox 128+) из-за cascade layers, `@property` и `color-mix()`. На SSR это не влияет, но проверяйте матрицу поддерживаемых браузеров. Шрифты в Next.js удобно подключать через `next/font` и пробрасывать переменную в `@theme` как `--font-sans`.",
+    "pitfalls": [
+      "Искать «SSR-провайдер» или настройку Tailwind для серверных компонентов — стили и так статические.",
+      "Считать, что ошибки гидратации от классов — проблема Tailwind, и не проверять недетерминированный рендер.",
+      "Забывать, что v4 не поддерживает старые браузеры, и не проверять матрицу совместимости."
+    ],
+    "followUps": [
+      {
+        "q": "Нужно ли делать компонент клиентским, чтобы использовать dark: или hover:?",
+        "a": "Нет: эти варианты компилируются в обычные CSS-селекторы и медиазапросы, поэтому работают в серверных компонентах без JS. Клиентский JS нужен только для логики переключения темы."
+      },
+      {
+        "q": "Как передать цвет из данных в серверный компонент, не ломая сканирование?",
+        "a": "Задать CSS-переменную через `style` и использовать статический класс вроде `bg-(--tone)` или `text-(--tone)`; имя класса остаётся цельным и находится сканером."
+      }
+    ],
+    "tags": ["rsc", "ssr", "hydration", "nextjs"],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Upgrade guide to v4 (browser support)",
+        "url": "https://tailwindcss.com/docs/upgrade-guide"
+      },
+      {
+        "title": "React: Server Components",
+        "url": "https://react.dev/reference/rsc/server-components"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-tailwind-output-cascade",
+    "track": "tailwind",
+    "topic": "Каскад и слои",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Какой цвет фона будет у элемента `.card` и почему?",
+    "code": "/* styles.css */\n@import \"tailwindcss\";\n\n@layer components {\n  .card { background: white; }\n}\n\n.card { background: red; }\n\n/* разметка */\n<div class=\"card bg-blue-500 p-4\">…</div>",
+    "options": [
+      "Белый: слой components перекрывает utilities",
+      "Синий: utilities идут последним слоем и перекрывают всё",
+      "Красный: неслойное правило сильнее любых слоёв, включая utilities",
+      "Цвет не применится: правило вне @layer игнорируется"
+    ],
+    "correctOption": 2,
+    "shortAnswer": "Красный. Слои `components` и `utilities` упорядочены, и `bg-blue-500` перекрыл бы `.card` из `components`, но второе правило `.card` объявлено вне `@layer`. Неслойные нормальные декларации в каскаде сильнее любых слоёных, независимо от специфичности и порядка.",
+    "answer": "### Как считает каскад\n1. `@import \"tailwindcss\"` задаёт порядок слоёв: `theme, base, components, utilities`. Внутри слоёв более поздний слой выигрывает при равной специфичности, поэтому `bg-blue-500` сильнее `.card` из `components`.\n2. Но неслоёные нормальные декларации стоят в каскаде выше всех слоёв. Второе правило `.card { background: red; }` находится вне `@layer`, значит оно перебивает и слоёный `.card`, и утилиту `bg-blue-500`, хотя специфичность у обоих одинаковая (0,1,0).\n\nИтог — красный фон.\n\n### Как было задумано\nСкорее всего, автор хотел, чтобы утилиты могли переопределять компонент. Тогда `.card` должен жить в слое:\n\n```css\n@layer components {\n  .card { background: white; }\n}\n```\n\nТогда при `class=\"card bg-blue-500\"` победит синий, потому что `utilities` идёт после `components`. Если же нужно оставить `.card` неслойным, но дать утилите приоритет, в v4 используется суффикс `!`: `bg-blue-500!` добавляет `!important` и перебивает неслойные нормальные правила.\n\n### Зачем это в интервью\nВопрос проверяет, что вы понимаете нативные cascade layers, а не только «утилиты всегда побеждают». Именно неслойный legacy-CSS — самая частая причина, почему «Tailwind не работает» в существующем проекте.",
+    "pitfalls": [
+      "Считать, что последний по порядку слой utilities сильнее вообще любого CSS.",
+      "Забывать, что !important в утилите (bg-blue-500!) перебивает неслойный нормальный стиль.",
+      "Оставлять глобальные классы вне @layer и потом чинить это специфичностью."
+    ],
+    "followUps": [
+      {
+        "q": "Что изменится, если перенести .card внутрь @layer components?",
+        "a": "Тогда фон станет синим: утилита из более позднего слоя utilities перекроет компонентный класс при равной специфичности."
+      },
+      {
+        "q": "Победит ли bg-blue-500! неслойный .card { background: red; }?",
+        "a": "Да, `!important` из утилиты сильнее нормальной неслойной декларации; в v4 он пишется суффиксом, а не префиксом."
+      }
+    ],
+    "tags": ["cascade-layers", "specificity", "output", "important"],
+    "sources": [
+      {
+        "title": "MDN: @layer",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/@layer"
+      },
+      {
+        "title": "Tailwind CSS: Functions and directives",
+        "url": "https://tailwindcss.com/docs/functions-and-directives"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-modern-layout-fluid",
+    "track": "tailwind",
+    "topic": "Современный CSS: раскладка и типографика",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда выбирать Grid, а когда Flexbox, и как сделать адаптивную типографику без медиазапросов?",
+    "shortAnswer": "Grid — для двумерной раскладки, где важны и строки, и колонки; Flexbox — для одномерного потока, где размеры часто определяет контент. Плавная типографика делается через `clamp(min, preferred, max)` с `vw` или контейнерными единицами, а логические свойства (`margin-inline`, `padding-block`) отвязывают стили от направления письма.",
+    "answer": "### Grid или Flex\nFlexbox — одномерный инструмент: распределяет элементы в строке или колонке, размеры часто зависят от контента (навигация, тулбар, «иконка + текст»). Grid — двумерный: управляет строками и колонками одновременно, поэтому это выбор для сеток страниц, дашбордов и раскладок «шапка/сайдбар/контент». На практике их комбинируют: Grid задаёт крупные области, Flex — содержимое внутри.\n\n```css\n.cards {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));\n  gap: 1rem;\n}\n```\n`auto-fit` + `minmax(min(100%, 18rem), 1fr)` даёт адаптивную сетку без медиазапросов: `min(100%, …)` защищает от переполнения на узких экранах.\n\n### Логические свойства и `aspect-ratio`\nВместо `margin-left/right` и `width` используют `margin-inline`, `padding-block`, `inset-inline-start`, `inline-size` — они адаптируются к направлению письма (LTR/RTL). В Tailwind это `ms-*`, `me-*`, `ps-*`, `pe-*`, `start-*`, `end-*`, `size-*`. `aspect-ratio: 16 / 9` (или `aspect-video`) фиксирует пропорции без хитростей с padding-top, а `object-fit: cover` обрезает изображение.\n\n### Плавная типографика\n`clamp(min, preferred, max)` ограничивает значение и плавно меняет его в диапазоне. Для текста: `clamp(1.25rem, 1rem + 1.5vw, 2rem)` (в Tailwind — `text-[clamp(1.25rem,1rem+1.5vw,2rem)]`). Внутри контейнера вместо `vw` лучше контейнерные единицы (`cqi`), иначе размер не реагирует на ширину компонента. `clamp()` не отменяет проверку доступности: при зуме 200% и увеличенном шрифте экстремумы должны оставаться читаемыми.",
+    "pitfalls": [
+      "Использовать Grid для простой строки элементов, где достаточно Flexbox.",
+      "Писать minmax(18rem, 1fr) без min(100%, …) и получать горизонтальный скролл на узких экранах.",
+      "Задавать ширину/отступы через left/right и margin-left в проекте с RTL."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое subgrid и когда он нужен?",
+        "a": "Это `grid-template-rows/columns: subgrid`, позволяющий вложенной сетке использовать дорожки родительской — удобно для выравнивания карточек с разной высотой контента."
+      },
+      {
+        "q": "Почему для fluid-типографики внутри карточки лучше cqi, а не vw?",
+        "a": "`cqi` — процент от inline-size ближайшего контейнера, поэтому текст масштабируется от ширины карточки, а не от вьюпорта, и компонент остаётся переиспользуемым."
+      }
+    ],
+    "tags": ["grid", "flexbox", "clamp", "logical-properties", "aspect-ratio"],
+    "sources": [
+      {
+        "title": "MDN: CSS grid layout",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout"
+      },
+      {
+        "title": "MDN: clamp()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/clamp"
+      },
+      {
+        "title": "MDN: CSS logical properties and values",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_logical_properties_and_values"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-modern-has-property-motion",
+    "track": "tailwind",
+    "topic": "Современный CSS: :has, @property, анимации и доступность",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какие современные возможности CSS стоит использовать в 2026 году в дополнение к Tailwind и на что смотреть в части анимаций и доступности?",
+    "shortAnswer": "`:has()` даёт селекторы по состоянию потомков, нативный nesting убирает необходимость в препроцессорах, `@property` делает кастомные свойства типизированными и анимируемыми, `@starting-style` и View Transitions упрощают появление и переходы. Для доступности важны `:focus-visible`, `sr-only`, контраст и `prefers-reduced-motion`, а анимации должны быть прогрессивным улучшением.",
+    "answer": "### Селекторы и вложенность\n`:has()` стилизует родителя или предыдущий элемент по состоянию потомка/соседа: `.field:has(input:invalid) .hint { color: crimson; }`. Нативный CSS nesting убирает потребность в Sass для вложенных правил и медиазапросов внутри блока:\n\n```css\n.card {\n  & > h2 { margin-block-end: 0.5rem; }\n  &:has(img) { grid-template-columns: 240px 1fr; }\n  @media (width < 40rem) { padding: 1rem; }\n}\n```\n\n### `@property` и анимации\n`@property` задаёт тип кастомного свойства, initial-value и наследование; после этого его можно анимировать и интерполировать (углы, цвета, градиенты):\n\n```css\n@property --angle {\n  syntax: \"<angle>\";\n  inherits: false;\n  initial-value: 0deg;\n}\n.ring {\n  background: conic-gradient(from var(--angle), transparent, oklch(0.7 0.2 250));\n  transition: --angle 0.6s;\n}\n```\n`@starting-style` задаёт стартовые значения для перехода при появлении элемента (например, `[open]` у `<dialog>` или popover):\n\n```css\n.dialog[open] { opacity: 1; transition: opacity 0.2s, transform 0.2s; }\n@starting-style { .dialog[open] { opacity: 0; transform: scale(0.98); } }\n```\nView Transitions API анимирует переходы между состояниями и страницами: `view-transition-name` на элементе, `document.startViewTransition(() => update())` в SPA и `@view-transition { navigation: auto; }` для кросс-документных переходов. Всё это — прогрессивное улучшение: без поддержки пользователь просто получает мгновенную смену состояния.\n\n### Доступность и motion\n- `:focus-visible` показывает фокус при клавиатурной навигации; не убирайте `outline` без заметной замены (`focus-visible:outline-2 focus-visible:outline-offset-2`).\n- `sr-only` скрывает подпись визуально, оставляя её скринридеру; иконки-кнопки без текста должны иметь `aria-label`.\n- Контраст по WCAG AA: не ниже 4.5:1 для обычного текста и 3:1 для крупного; не передавайте смысл только цветом.\n- Уважайте `prefers-reduced-motion`: `motion-safe:animate-*` / `motion-reduce:animate-none`, `motion-reduce:transition-none` или общее правило:\n\n```css\n@media (prefers-reduced-motion: reduce) {\n  *, ::before, ::after {\n    animation-duration: 0.01ms !important;\n    transition-duration: 0.01ms !important;\n  }\n}\n```",
+    "pitfalls": [
+      "Отключать outline: none без focus-visible-замены и ломать навигацию с клавиатуры.",
+      "Анимировать всё подряд без prefers-reduced-motion — для части пользователей это триггер вестибулярных расстройств.",
+      "Считать @starting-style заменой JS-анимациям: он работает только для переходов из начального состояния при рендере/смене display."
+    ],
+    "followUps": [
+      {
+        "q": "Чем :has() принципиально отличается от :is() и :where()?",
+        "a": "`:is()`/`:where()` только группируют селекторы для самого элемента, а `:has()` — реляционный селектор, который проверяет наличие потомка или соседа и позволяет стилизовать предка."
+      },
+      {
+        "q": "Зачем @property, если кастомные свойства и так работают?",
+        "a": "Без типа браузер не умеет интерполировать значение в transition/@keyframes. `@property` задаёт синтаксис и initial-value, поэтому `--angle` или цвет можно плавно анимировать."
+      },
+      {
+        "q": "Как Tailwind помогает с reduced motion и доступностью?",
+        "a": "Варианты `motion-safe:`/`motion-reduce:`, `focus-visible:`, `sr-only`/`not-sr-only`, `aria-*` и `forced-colors:` позволяют описывать это прямо в разметке, не изобретая отдельные классы."
+      }
+    ],
+    "tags": ["has", "property", "starting-style", "view-transitions", "accessibility"],
+    "sources": [
+      {
+        "title": "MDN: :has()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/:has"
+      },
+      {
+        "title": "MDN: @starting-style",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/@starting-style"
+      },
+      {
+        "title": "MDN: View Transition API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/View_Transition_API"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-modern-quiz-color",
+    "track": "tailwind",
+    "topic": "Современные цвета: oklch и color-mix",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Что верно про этот CSS?",
+    "code": ".btn {\n  --brand: oklch(0.62 0.19 250);\n  background: color-mix(in oklch, var(--brand) 80%, white);\n  color: oklch(0.98 0 0);\n}",
+    "options": [
+      "`color-mix()` смешает 80% цвета `--brand` и 20% белого в пространстве `oklch`, поэтому фон получится светлее исходного brand",
+      "`color-mix()` работает только с hex-цветами, поэтому правило невалидно",
+      "`oklch(0.62 0.19 250)` — это RGB-цвет с прозрачностью 0.62",
+      "`color-mix()` требует препроцессор вроде Sass и не поддерживается браузерами"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "Фон — смесь 80% `--brand` и 20% белого в перцептивно равномерном `oklch`, то есть более светлый оттенок бренда. `oklch(0.62 0.19 250)` задаёт светлоту 0.62, насыщенность 0.19 и оттенок 250°, а не прозрачность.",
+    "answer": "### Как читать `oklch()`\n`oklch(L C H)` — это светлота (0–1 или проценты), хрома (насыщенность, 0 — серый) и угол оттенка. `oklch(0.62 0.19 250)` — насыщенный сине-голубой средней светлоты; `oklch(0.98 0 0)` — почти белый, потому что хрома равна нулю, а оттенок не влияет. Пространство перцептивно равномерное: одинаковое изменение L примерно одинаково воспринимается глазом, в отличие от HSL. Цвета могут выходить за sRGB в P3-гамму, а браузеры без поддержки просто проигнорируют декларацию — для критичных мест можно дать fallback до неё.\n\n### Как работает `color-mix()`\n`color-mix(in oklch, A 80%, B 20%)` смешивает цвета в указанном пространстве; проценты нормализуются, а если второй не указан — дополняет до 100%. В примере получается 80% бренда + 20% белого: светлота растёт, насыщенность падает.\n\n```css\n.badge {\n  background: color-mix(in oklab, var(--color-brand-500) 15%, transparent);\n}\n```\n\n### При чём тут Tailwind\nПалитра v4 описана в `oklch`, а модификаторы прозрачности вроде `bg-black/50` компилируются через `color-mix(in oklab, …)`. Поэтому v4 и требует современный браузерный baseline; зато смешивание выглядит предсказуемее, чем в sRGB.",
+    "pitfalls": [
+      "Путать L в oklch с прозрачностью: прозрачность задаётся отдельным alpha-каналом или слэшем.",
+      "Считать color-mix() препроцессорной фичей — это нативная функция CSS, поддерживаемая современными браузерами.",
+      "Смешивать цвета в sRGB, ожидая такого же результата, как в oklch/oklab: переходы и промежуточные оттенки будут разными."
+    ],
+    "followUps": [
+      {
+        "q": "Почему Tailwind v4 перешёл на oklch для палитры?",
+        "a": "Он даёт перцептивно равномерные оттенки, более живые насыщенные цвета и широкий gamut P3, а также предсказуемое затемнение/осветление."
+      },
+      {
+        "q": "Чем oklab отличается от oklch?",
+        "a": "Это одна и та же перцептивная модель в разных координатах: oklab — декартовы оси a/b, oklch — полярные chroma/hue; смешивать обычно удобнее в oklab, задавать оттенки — в oklch."
+      }
+    ],
+    "tags": ["oklch", "color-mix", "colors", "quiz"],
+    "sources": [
+      {
+        "title": "MDN: oklch()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/oklch"
+      },
+      {
+        "title": "MDN: color-mix()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/color-mix"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]
