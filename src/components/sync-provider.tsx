@@ -46,11 +46,13 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   useEffect(() => {
-    const stored = window.localStorage.getItem(LAST_SYNCED_KEY);
-    if (stored) setLastSyncedAt(Number(stored) || null);
-    if (!isSupabaseConfigured) return;
+    const storedInit = window.setTimeout(() => {
+      const stored = window.localStorage.getItem(LAST_SYNCED_KEY);
+      if (stored) setLastSyncedAt(Number(stored) || null);
+    }, 0);
+    if (!isSupabaseConfigured) return () => window.clearTimeout(storedInit);
     const supabase = getSupabase();
-    if (!supabase) return;
+    if (!supabase) return () => window.clearTimeout(storedInit);
 
     let cancelled = false;
     void supabase.auth.getSession().then(({ data }) => {
@@ -72,6 +74,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelled = true;
+      window.clearTimeout(storedInit);
       subscription.subscription.unsubscribe();
     };
   }, []);

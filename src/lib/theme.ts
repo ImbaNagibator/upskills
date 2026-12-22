@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 export type Theme = "light" | "dark" | "system";
 
 const STORAGE_KEY = "upskills-theme";
-const THEME_EVENT = "upskills:theme";
+
+let currentTheme: Theme | null = null;
+const listeners = new Set<() => void>();
 
 export function getStoredTheme(): Theme {
   if (typeof window === "undefined") return "system";
@@ -31,33 +33,45 @@ export function setStoredTheme(theme: Theme): void {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(STORAGE_KEY, theme);
   applyTheme(theme);
-  window.dispatchEvent(new Event(THEME_EVENT));
+  currentTheme = theme;
+  listeners.forEach((listener) => listener());
+}
+
+function subscribeTheme(listener: () => void): () => void {
+  listeners.add(listener);
+  if (typeof window !== "undefined") {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onSystemChange = () => {
+      const stored = getStoredTheme();
+      currentTheme = stored;
+      if (stored === "system") applyTheme("system");
+      listener();
+    };
+    media.addEventListener("change", onSystemChange);
+    return () => {
+      listeners.delete(listener);
+      media.removeEventListener("change", onSystemChange);
+    };
+  }
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getThemeSnapshot(): Theme {
+  if (currentTheme === null) {
+    currentTheme = getStoredTheme();
+    // Синхронизируем класс темы, если он ещё не был применён.
+    applyTheme(currentTheme);
+  }
+  return currentTheme;
+}
+
+function getServerThemeSnapshot(): Theme {
+  return "system";
 }
 
 export function useTheme() {
-  const [theme, setThemeState] = useState<Theme>("system");
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    setThemeState(getStoredTheme());
-    setReady(true);
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const onSystemChange = () => {
-      if (getStoredTheme() === "system") applyTheme("system");
-    };
-    const onThemeEvent = () => setThemeState(getStoredTheme());
-    media.addEventListener("change", onSystemChange);
-    window.addEventListener(THEME_EVENT, onThemeEvent);
-    return () => {
-      media.removeEventListener("change", onSystemChange);
-      window.removeEventListener(THEME_EVENT, onThemeEvent);
-    };
-  }, []);
-
-  const setTheme = useCallback((next: Theme) => {
-    setStoredTheme(next);
-    setThemeState(next);
-  }, []);
-
-  return { theme, setTheme, ready };
+  const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getServerThemeSnapshot);
+  return { theme, setTheme: setStoredTheme, ready: true };
 }
