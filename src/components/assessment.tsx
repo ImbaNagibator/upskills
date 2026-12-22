@@ -1,0 +1,513 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import clsx from "clsx";
+import {
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  CircleAlert,
+  Gauge,
+  RotateCcw,
+  Sparkles,
+  Target,
+  Timer,
+  XCircle,
+} from "lucide-react";
+import { LevelBadge, PageHeader, ProgressBar, TrackBadge, TrackDot } from "@/components/bits";
+import { QuizOptions } from "@/components/quiz-options";
+import type { DiagnosticQuestion } from "@/lib/content-schema";
+import { getDb, saveAssessment, type AssessmentRecord } from "@/lib/db";
+import { getTrack } from "@/lib/tracks";
+import type { TrackId } from "@/lib/tracks";
+
+type AssessmentProps = {
+  questions: DiagnosticQuestion[];
+};
+
+type Phase = "landing" | "session" | "result";
+
+export function Assessment({ questions }: AssessmentProps) {
+  const [phase, setPhase] = useState<Phase>("landing");
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [answers, setAnswers] = useState<AssessmentRecord["answers"]>([]);
+  const [startedAt, setStartedAt] = useState(0);
+  const [finished, setFinished] = useState<AssessmentRecord | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const latest = useLiveQuery(
+    async () => (await getDb().assessments.orderBy("finishedAt").reverse().first()) ?? null,
+    [],
+    undefined,
+  );
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }, [phase]);
+
+  const start = () => {
+    setAnswers([]);
+    setCurrentIndex(0);
+    setSelected(null);
+    setFinished(null);
+    setStartedAt(Date.now());
+    setPhase("session");
+  };
+
+  const current = questions[currentIndex];
+
+  const next = async () => {
+    if (!current || selected === null) return;
+    const answer = {
+      id: current.id,
+      track: current.track,
+      correct: selected === current.correctOption,
+      selected,
+    };
+    const nextAnswers = [...answers, answer];
+    setAnswers(nextAnswers);
+
+    if (currentIndex + 1 < questions.length) {
+      setCurrentIndex((index) => index + 1);
+      setSelected(null);
+      window.scrollTo({ top: 0, behavior: "auto" });
+      return;
+    }
+
+    const byTrack: Record<string, { correct: number; total: number }> = {};
+    for (const item of nextAnswers) {
+      const stats = byTrack[item.track] ?? { correct: 0, total: 0 };
+      stats.total += 1;
+      if (item.correct) stats.correct += 1;
+      byTrack[item.track] = stats;
+    }
+    setSaving(true);
+    try {
+      const saved = await saveAssessment({
+        startedAt,
+        finishedAt: Date.now(),
+        answers: nextAnswers,
+        byTrack,
+      });
+      setFinished(saved);
+      setPhase("result");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (questions.length === 0) {
+    return (
+      <div className="card-flat mx-auto max-w-xl px-6 py-12 text-center">
+        <Gauge size={24} className="mx-auto mb-3 text-faint" />
+        <h1 className="display text-xl font-bold">Диагностика пока недоступна</h1>
+        <p className="mt-2 text-sm text-muted">Вопросы стартового среза ещё не добавлены в эту сборку.</p>
+      </div>
+    );
+  }
+
+  if (phase === "landing") {
+    return (
+      <div className="mx-auto max-w-4xl">
+        <PageHeader
+          kicker="Стартовая диагностика"
+          title="Поймите, с чего начать"
+          description="Небольшой срез по всем трекам подготовки. Он не заменяет собеседование и не ставит оценку — задача одна: показать, где у вас уже сильная база, а где есть пробелы, которые стоит закрыть первыми."
+        />
+
+        <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+          <section className="card relative overflow-hidden p-6 sm:p-7">
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -right-12 -top-16 h-52 w-52 rounded-full opacity-50"
+              style={{ background: "radial-gradient(circle, var(--accent), transparent 68%)" }}
+            />
+            <div className="relative">
+              <div className="flex flex-wrap gap-2">
+                <span className="chip !border-accent/25 !bg-accent-soft !font-semibold !text-fg">
+                  <Target size={13} className="text-accent" /> {questions.length} вопросов
+                </span>
+                <span className="chip">
+                  <Timer size={13} /> 10–15 минут
+                </span>
+                <span className="chip">13 треков + English</span>
+              </div>
+              <h2 className="display mt-5 text-3xl font-bold leading-tight">
+                {latest
+                  ? "Проверьте себя ещё раз"
+                  : "Сначала — карта пробелов, потом — план"}
+              </h2>
+              <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-muted">
+                По два вопроса на трек: один уровня Middle, один — Senior. После каждого ответа вы сразу увидите
+                правильный вариант и короткое объяснение. В конце — результаты по темам и рекомендации, с каких
+                треков начать.
+              </p>
+
+              <ul className="mt-5 space-y-2.5 text-sm">
+                {[
+                  "Вопросы с вариантами ответа: JavaScript, TypeScript, React, Next.js, Node.js, базы данных, архитектура, system design, инженерия и English.",
+                  "Результат сохраняется в прогрессе и синхронизируется между устройствами.",
+                  "Диагностику можно проходить повторно — например, через месяц подготовки.",
+                ].map((item) => (
+                  <li key={item} className="flex items-start gap-2.5">
+                    <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-good" />
+                    <span className="leading-relaxed text-muted">{item}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <button type="button" className="btn btn-primary btn-lg" onClick={start}>
+                  {latest ? "Пройти диагностику заново" : "Начать диагностику"}
+                  <ArrowRight size={17} />
+                </button>
+                <Link href="/" className="btn btn-ghost">
+                  На главную
+                </Link>
+              </div>
+            </div>
+          </section>
+
+          <div className="flex flex-col gap-4">
+            {latest && latest !== undefined && typeof latest === "object" && (
+              <PreviousResult assessment={latest} />
+            )}
+            {latest === null && (
+              <section className="card-flat p-5 sm:p-6">
+                <p className="kicker mb-2">Что вы получите</p>
+                <ul className="space-y-3">
+                  {[
+                    { label: "Сильные треки", text: "Темы, где результат 80% и выше — их достаточно поддерживать повторениями.", color: "var(--good)" },
+                    { label: "Зоны роста", text: "50–79% — стоит освежить теорию и решить пару задач.", color: "var(--warn)" },
+                    { label: "Пробелы", text: "Ниже 50% — начинать с базы этого трека.", color: "var(--bad)" },
+                  ].map((item) => (
+                    <li key={item.label} className="flex items-start gap-2.5">
+                      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
+                      <div>
+                        <p className="text-sm font-semibold">{item.label}</p>
+                        <p className="mt-0.5 text-xs leading-relaxed text-muted">{item.text}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            <section className="card-flat p-5 sm:p-6">
+              <p className="kicker mb-2">Совет</p>
+              <p className="text-sm leading-relaxed text-muted">
+                Отвечайте честно и не подглядывайте: цель — не набрать максимум, а получить точную карту. Если
+                сомневаетесь между двумя вариантами, выберите тот, который кажется вам ближе, — это тоже сигнал
+                пробела.
+              </p>
+            </section>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === "session" && current) {
+    const isAnswered = selected !== null;
+    const isCorrect = selected === current.correctOption;
+    const isLast = currentIndex + 1 >= questions.length;
+    const progressPct = ((currentIndex + (isAnswered ? 1 : 0)) / questions.length) * 100;
+
+    return (
+      <div className="mx-auto max-w-3xl">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm("Прервать диагностику? Ответы этой попытки не сохранятся.")) {
+                setPhase("landing");
+              }
+            }}
+            className="btn btn-ghost btn-sm !px-2"
+          >
+            Выйти
+          </button>
+          <div className="flex flex-1 items-center gap-3 sm:max-w-md">
+            <ProgressBar value={progressPct} className="flex-1" />
+            <span className="shrink-0 font-mono text-xs text-muted">
+              {currentIndex + 1} / {questions.length}
+            </span>
+          </div>
+        </div>
+
+        <article className="card p-5 sm:p-7">
+          <div className="flex flex-wrap items-center gap-2">
+            <TrackBadge track={current.track} />
+            <LevelBadge level={current.level} />
+            <span className="ml-auto text-[11px] text-faint">{current.topic}</span>
+          </div>
+
+          <h1 className="display mt-4 text-[23px] font-bold leading-[1.25] sm:text-[28px]">
+            {current.question}
+          </h1>
+
+          {current.code && (
+            <pre className="thin-scroll mt-4 overflow-x-auto rounded-2xl border border-line bg-[var(--code-bg)] p-4 font-mono text-[12.5px] leading-relaxed text-[var(--code-fg)]">
+              <code>{current.code}</code>
+            </pre>
+          )}
+
+          <div className="mt-5">
+            <QuizOptions
+              key={current.id}
+              options={current.options}
+              correctOption={current.correctOption}
+              value={selected}
+              onChange={setSelected}
+              reveal={isAnswered}
+            />
+          </div>
+
+          {isAnswered && (
+            <div
+              className={clsx(
+                "mt-4 rounded-xl border px-4 py-3.5",
+                isCorrect ? "border-good/25 bg-good-soft/55" : "border-warn/25 bg-warn-soft/55",
+              )}
+            >
+              <p className={clsx("mb-1 flex items-center gap-1.5 text-sm font-bold", isCorrect ? "text-good" : "text-warn")}>
+                {isCorrect ? <CheckCircle2 size={16} /> : <CircleAlert size={16} />}
+                {isCorrect ? "Верно" : "Неверно"}
+              </p>
+              <p className="text-sm leading-relaxed text-muted">{current.explanation}</p>
+            </div>
+          )}
+
+          <div className="mt-5 flex flex-col-reverse items-stretch gap-2 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-muted">
+              {isAnswered
+                ? "Запомните объяснение — этот вопрос может встретиться в повторении."
+                : "Выберите один вариант ответа."}
+            </p>
+            <button
+              type="button"
+              onClick={() => void next()}
+              disabled={!isAnswered || saving}
+              className="btn btn-primary btn-lg shrink-0"
+            >
+              {saving ? "Сохраняем…" : isLast ? "Показать результат" : "Следующий вопрос"}
+              <ArrowRight size={16} />
+            </button>
+          </div>
+        </article>
+      </div>
+    );
+  }
+
+  if (phase === "result" && finished) {
+    return <ResultScreen assessment={finished} onRetry={start} />;
+  }
+
+  return null;
+}
+
+function PreviousResult({ assessment }: { assessment: AssessmentRecord }) {
+  const pct = assessment.total > 0 ? Math.round((assessment.score / assessment.total) * 100) : 0;
+  const gaps = Object.entries(assessment.byTrack)
+    .map(([track, stats]) => ({ track, pct: stats.total > 0 ? Math.round((stats.correct / stats.total) * 100) : 0 }))
+    .filter((row) => row.pct < 80)
+    .sort((a, b) => a.pct - b.pct);
+
+  return (
+    <section className="card-flat p-5 sm:p-6">
+      <p className="kicker mb-1">Прошлая попытка</p>
+      <div className="flex items-end gap-4">
+        <p className="display text-5xl font-bold leading-none">{pct}%</p>
+        <p className="pb-1 text-sm text-muted">
+          {assessment.score} из {assessment.total} верно
+        </p>
+      </div>
+      <p className="mt-2 text-xs text-faint">
+        {new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(
+          new Date(assessment.finishedAt),
+        )}
+      </p>
+      {gaps.length > 0 ? (
+        <div className="mt-4">
+          <p className="mb-2 text-xs font-semibold text-muted">Где есть пробелы</p>
+          <div className="flex flex-wrap gap-1.5">
+            {gaps.slice(0, 5).map((gap) => (
+              <span key={gap.track} className="inline-flex items-center gap-1.5 rounded-full bg-surface-2 px-2.5 py-1 text-[11px] font-medium">
+                <TrackDot track={gap.track as TrackId} />
+                {getTrack(gap.track)?.navTitle ?? gap.track} · {gap.pct}%
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <p className="mt-4 text-sm text-muted">Во всех треках не меньше 80% — сильная база.</p>
+      )}
+      <Link href="/progress/#diagnostics" className="btn btn-secondary btn-sm mt-4 w-full">
+        Подробнее в прогрессе <ArrowRight size={14} />
+      </Link>
+    </section>
+  );
+}
+
+function ResultScreen({
+  assessment,
+  onRetry,
+}: {
+  assessment: AssessmentRecord;
+  onRetry: () => void;
+}) {
+  const pct = assessment.total > 0 ? Math.round((assessment.score / assessment.total) * 100) : 0;
+  const rows = useMemo(
+    () =>
+      Object.entries(assessment.byTrack)
+        .map(([track, stats]) => ({
+          track,
+          ...stats,
+          pct: stats.total > 0 ? Math.round((stats.correct / stats.total) * 100) : 0,
+        }))
+        .sort((a, b) => a.pct - b.pct),
+    [assessment.byTrack],
+  );
+  const gaps = rows.filter((row) => row.pct < 80);
+  const weakest = gaps[0];
+  const strong = rows.filter((row) => row.pct >= 80);
+  const minutes = Math.max(1, Math.round((assessment.finishedAt - assessment.startedAt) / 60000));
+
+  return (
+    <div className="mx-auto max-w-4xl">
+      <div className="card relative overflow-hidden p-6 sm:p-8">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full opacity-45"
+          style={{ background: "radial-gradient(circle, var(--accent), transparent 68%)" }}
+        />
+        <div className="relative">
+          <p className="kicker mb-2">Диагностика завершена · {minutes} мин</p>
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
+            <h1 className="display text-6xl font-bold leading-none sm:text-7xl">{pct}%</h1>
+            <div className="pb-1">
+              <p className="text-lg font-semibold">
+                {assessment.score} из {assessment.total} верно
+              </p>
+              <p className="mt-1 max-w-lg text-sm leading-relaxed text-muted">
+                {gaps.length === 0
+                  ? "Все треки не ниже 80%. Отличная база — переходите к Senior-вопросам, практике кода и system design."
+                  : gaps.length <= 3
+                    ? "База уверенная, есть несколько точечных пробелов. Начните с них — и через пару недель картина станет ровной."
+                    : "Есть заметные пробелы, и это нормальная стартовая точка. Начните с 2–3 самых слабых треков, а остальные поддерживайте повторениями."}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-8 grid gap-4 md:grid-cols-[1.25fr_1fr]">
+            <section>
+              <h2 className="kicker mb-3">Результат по трекам</h2>
+              <div className="space-y-3">
+                {rows.map((row) => (
+                  <div key={row.track}>
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-sm">
+                      <Link
+                        href={`/catalog/?track=${row.track}`}
+                        className="inline-flex items-center gap-2 font-semibold transition-colors hover:text-accent"
+                      >
+                        <TrackDot track={row.track as TrackId} />
+                        {getTrack(row.track)?.navTitle ?? row.track}
+                        {row.pct < 50 ? (
+                          <span className="rounded-full bg-bad-soft px-1.5 py-0.5 text-[10px] font-bold text-bad">пробел</span>
+                        ) : row.pct < 80 ? (
+                          <span className="rounded-full bg-warn-soft px-1.5 py-0.5 text-[10px] font-bold text-warn">подтянуть</span>
+                        ) : (
+                          <span className="rounded-full bg-good-soft px-1.5 py-0.5 text-[10px] font-bold text-good">сильно</span>
+                        )}
+                      </Link>
+                      <span className="shrink-0 font-mono text-[11px] text-muted">
+                        {row.correct}/{row.total} · {row.pct}%
+                      </span>
+                    </div>
+                    <ProgressBar
+                      value={row.pct}
+                      color={row.pct < 50 ? "var(--bad)" : row.pct < 80 ? "var(--warn)" : "var(--good)"}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <div className="space-y-4">
+              <section className="rounded-2xl border border-line bg-surface-2/45 p-4">
+                <h2 className="mb-2 flex items-center gap-1.5 text-sm font-bold">
+                  <Sparkles size={15} className="text-accent" /> План на ближайшие дни
+                </h2>
+                {gaps.length > 0 ? (
+                  <ol className="space-y-2.5">
+                    {gaps.slice(0, 4).map((gap, index) => (
+                      <li key={gap.track} className="flex items-start gap-2.5 text-sm">
+                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent text-[10px] font-bold text-accent-fg">
+                          {index + 1}
+                        </span>
+                        <span>
+                          <Link href={`/review/?mode=new&track=${gap.track}`} className="font-semibold underline-offset-2 hover:text-accent hover:underline">
+                            {getTrack(gap.track)?.navTitle ?? gap.track}
+                          </Link>
+                          <span className="block text-xs leading-relaxed text-muted">
+                            {gap.pct < 50
+                              ? "Начните с новых вопросов трека, затем закрепите повторением."
+                              : "Освежите теорию и проверьте себя в повторении."}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="text-sm leading-relaxed text-muted">
+                    Пробелов нет. Возьмите mock-интервью на 20 вопросов или практическую задачу повышенной сложности.
+                  </p>
+                )}
+                {strong.length > 0 && (
+                  <p className="mt-4 border-t border-line pt-3 text-xs leading-relaxed text-muted">
+                    Сильные стороны:{" "}
+                    <span className="font-medium text-fg">
+                      {strong.map((row) => getTrack(row.track)?.navTitle ?? row.track).join(", ")}
+                    </span>
+                    . Поддерживайте их редкими повторениями.
+                  </p>
+                )}
+              </section>
+
+              <section className="rounded-2xl border border-line bg-surface-2/45 p-4">
+                <h2 className="mb-2 text-sm font-bold">Что дальше</h2>
+                <div className="grid gap-2">
+                  {weakest && (
+                    <Link href={`/review/?mode=new&track=${weakest.track}`} className="btn btn-primary btn-sm w-full">
+                      <BookOpen size={14} /> Начать с «{getTrack(weakest.track)?.navTitle ?? weakest.track}»
+                    </Link>
+                  )}
+                  <Link href="/mock/" className="btn btn-secondary btn-sm w-full">
+                    Пройти mock-интервью
+                  </Link>
+                  <Link href="/progress/#diagnostics" className="btn btn-secondary btn-sm w-full">
+                    Открыть карту в прогрессе
+                  </Link>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <div className="mt-7 flex flex-wrap gap-2.5 border-t border-line pt-5">
+            <button type="button" className="btn btn-secondary" onClick={onRetry}>
+              <RotateCcw size={15} /> Пройти ещё раз
+            </button>
+            <Link href="/" className="btn btn-ghost">
+              На главную
+            </Link>
+            <span className="ml-auto hidden items-center gap-1.5 self-center text-[11px] text-faint sm:inline-flex">
+              <XCircle size={13} /> Результат сохранён — его видно в разделе «Прогресс»
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
