@@ -1,0 +1,335 @@
+[
+  {
+    "slug": "sql-second-highest-salary",
+    "title": "Найдите вторую по величине зарплату",
+    "kind": "sql",
+    "level": "middle",
+    "mustKnow": true,
+    "topics": [
+      "sql",
+      "aggregates",
+      "null-handling"
+    ],
+    "summary": "Верните вторую по величине уникальную зарплату из таблицы сотрудников или NULL, если её нет.",
+    "statement": "В таблице `employees` хранятся сотрудники компании:\n- `id` (integer, первичный ключ);\n- `name` (text);\n- `department_id` (integer);\n- `salary` (integer, зарплата в рублях).\n\nВерните вторую по величине **уникальную** зарплату среди всех сотрудников. Если в таблице меньше двух различных значений зарплаты (в том числе если она пуста), верните одну строку со значением `NULL`.\n\nТребования к результату:\n- ровно одна строка и одна колонка `second_highest_salary` (integer или NULL);\n- порядок строк не важен;\n- один `SELECT`-запрос (можно использовать CTE и подзапросы).\n\nПример: если максимальная зарплата 320000 встречается у двух сотрудников, а следующая за ней — 310000, ответом будет `310000`, а не `320000`.",
+    "starter": "-- Напишите SELECT-запрос.\n-- Одна строка, одна колонка second_highest_salary (integer или NULL).",
+    "seed": "DROP TABLE IF EXISTS employees CASCADE;\n\nCREATE TABLE employees (\n  id integer PRIMARY KEY,\n  name text NOT NULL,\n  department_id integer NOT NULL,\n  salary integer NOT NULL CHECK (salary > 0)\n);\n\nINSERT INTO employees (id, name, department_id, salary) VALUES\n  (1, 'Анна Петрова', 1, 320000),\n  (2, 'Игорь Соколов', 1, 280000),\n  (3, 'Мария Кузнецова', 1, 280000),\n  (4, 'Дмитрий Орлов', 2, 320000),\n  (5, 'Елена Волкова', 2, 260000),\n  (6, 'Павел Лебедев', 2, 240000),\n  (7, 'Ольга Морозова', 3, 310000),\n  (8, 'Роман Новиков', 3, 250000),\n  (9, 'Татьяна Фёдорова', 3, 230000),\n  (10, 'Сергей Козлов', 4, 220000),\n  (11, 'Ирина Павлова', 4, 210000),\n  (12, 'Максим Смирнов', 4, 200000);",
+    "ordered": false,
+    "solution": "SELECT (\n  SELECT DISTINCT salary\n  FROM employees\n  ORDER BY salary DESC\n  OFFSET 1\n  LIMIT 1\n) AS second_highest_salary;",
+    "explanation": "Ключевая ловушка — дубликаты: без `DISTINCT` выражение `ORDER BY salary DESC LIMIT 1 OFFSET 1` пропустит только одну строку с максимальной зарплатой и вернёт ту же максимальную зарплату. Второй корректный вариант — `DENSE_RANK() OVER (ORDER BY salary DESC)` и отбор `rn = 2`. Скалярный подзапрос `(SELECT DISTINCT salary ... OFFSET 1 LIMIT 1)` всегда возвращает одну строку; если второго уникального значения нет, подзапрос пуст, и скалярный контекст сам даёт `NULL` — отдельный `COALESCE` не нужен. На интервью стоит проговорить разницу между `LIMIT/OFFSET` и `DENSE_RANK`, почему не подходит `MAX(DISTINCT salary)` и что при пустой таблице запрос тоже вернёт `NULL`, а не пустой набор строк.",
+    "hints": [
+      "Сначала получите уникальные значения зарплат: DISTINCT или GROUP BY.",
+      "Отсортируйте уникальные зарплаты по убыванию и пропустите первую: OFFSET 1.",
+      "Скалярный подзапрос в SELECT всегда вернёт одну строку и даст NULL, если строк нет."
+    ],
+    "tags": [
+      "sql",
+      "postgresql",
+      "order-by",
+      "distinct",
+      "null"
+    ],
+    "estimatedMinutes": 15,
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "sql-employees-above-dept-average",
+    "title": "Сотрудники с зарплатой выше средней по отделу",
+    "kind": "sql",
+    "level": "middle",
+    "mustKnow": false,
+    "topics": [
+      "sql",
+      "window-functions",
+      "cte"
+    ],
+    "summary": "Выведите сотрудников, чья зарплата строго выше средней по их отделу, с округлённой средней по отделу.",
+    "statement": "В таблице `employees` хранятся сотрудники:\n- `id` (integer, первичный ключ);\n- `name` (text);\n- `department_id` (integer);\n- `position` (text);\n- `salary` (integer, зарплата в рублях).\n\nВерните сотрудников, чья зарплата **строго выше** средней зарплаты в их отделе. Равенство средней зарплате не подходит.\n\nКолонки результата:\n- `department_id` — номер отдела;\n- `employee_name` — имя сотрудника;\n- `salary` — зарплата;\n- `department_avg` — средняя зарплата по отделу, округлённая до 2 знаков после запятой.\n\nСортировка: `department_id` по возрастанию, затем `salary` по убыванию, затем `employee_name` по возрастанию. Сравнивайте зарплату с неокруглённой средней, а округляйте только для вывода.\n\nПример: в отделе 1 средняя зарплата равна 270000, поэтому сотрудник с зарплатой 270000 в результат не попадает. Решение — один `SELECT` (можно с CTE, оконными функциями или коррелированным подзапросом).",
+    "starter": "-- Напишите SELECT-запрос.\n-- Колонки: department_id, employee_name, salary, department_avg.",
+    "seed": "DROP TABLE IF EXISTS employees CASCADE;\n\nCREATE TABLE employees (\n  id integer PRIMARY KEY,\n  name text NOT NULL,\n  department_id integer NOT NULL,\n  position text NOT NULL,\n  salary integer NOT NULL CHECK (salary > 0)\n);\n\nINSERT INTO employees (id, name, department_id, position, salary) VALUES\n  (1, 'Анна Петрова', 1, 'Lead Backend', 340000),\n  (2, 'Игорь Соколов', 1, 'Backend Engineer', 290000),\n  (3, 'Мария Кузнецова', 1, 'Backend Engineer', 270000),\n  (4, 'Олег Виноградов', 1, 'Junior Backend', 180000),\n  (5, 'Дмитрий Орлов', 2, 'Team Lead', 330000),\n  (6, 'Елена Волкова', 2, 'Frontend Engineer', 270000),\n  (7, 'Павел Лебедев', 2, 'Frontend Engineer', 250000),\n  (8, 'Ирина Павлова', 2, 'QA Engineer', 220000),\n  (9, 'Ольга Морозова', 3, 'Data Engineer', 310000),\n  (10, 'Роман Новиков', 3, 'Data Analyst', 260000),\n  (11, 'Татьяна Фёдорова', 3, 'Analyst', 230000),\n  (12, 'Сергей Козлов', 3, 'Intern', 150000);",
+    "ordered": true,
+    "solution": "WITH with_avg AS (\n  SELECT\n    department_id,\n    name AS employee_name,\n    salary,\n    AVG(salary) OVER (PARTITION BY department_id) AS avg_salary\n  FROM employees\n)\nSELECT\n  department_id,\n  employee_name,\n  salary,\n  ROUND(avg_salary, 2) AS department_avg\nFROM with_avg\nWHERE salary > avg_salary\nORDER BY department_id ASC, salary DESC, employee_name ASC;",
+    "explanation": "Оконная функция `AVG(salary) OVER (PARTITION BY department_id)` добавляет среднюю по отделу к каждой строке, сохраняя детализацию сотрудников — в отличие от `GROUP BY`, который схлопнул бы строки. Важный момент: оконные функции вычисляются после `WHERE`, поэтому фильтр `salary > avg_salary` нельзя написать в том же `WHERE` — нужен CTE или подзапрос. Округление делайте только при выводе: сравнение с округлённой средней может ошибиться на границе, когда истинное среднее чуть меньше целой зарплаты. Альтернатива — коррелированный подзапрос с `AVG` или `JOIN` к агрегату по отделам. Сортировка с `employee_name` делает результат детерминированным; индекс по `(department_id, salary)` может ускорить оконную сортировку.",
+    "hints": [
+      "Среднюю по отделу можно посчитать оконной функцией AVG(salary) OVER (PARTITION BY department_id).",
+      "Отфильтровать строки по значению оконной функции прямо в WHERE нельзя — оберните запрос в CTE или подзапрос.",
+      "Сравнивайте salary с неокруглённой средней, а ROUND(..., 2) применяйте только в итоговом SELECT."
+    ],
+    "tags": [
+      "sql",
+      "postgresql",
+      "window-functions",
+      "avg",
+      "cte"
+    ],
+    "estimatedMinutes": 20,
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "sql-customers-without-orders",
+    "title": "Найдите клиентов без заказов",
+    "kind": "sql",
+    "level": "middle",
+    "mustKnow": false,
+    "topics": [
+      "sql",
+      "joins",
+      "anti-join"
+    ],
+    "summary": "Выведите клиентов, у которых нет ни одного заказа, с помощью LEFT JOIN или NOT EXISTS.",
+    "statement": "В таблице `customers` хранятся клиенты:\n- `id` (integer, первичный ключ);\n- `name` (text);\n- `city` (text);\n- `email` (text);\n- `created_at` (date).\n\nВ таблице `orders` хранятся заказы:\n- `id` (integer, первичный ключ);\n- `customer_id` (integer, ссылка на `customers.id`);\n- `status` (text: `paid`, `pending`, `cancelled`);\n- `amount` (numeric(10,2));\n- `created_at` (date).\n\nНайдите клиентов, у которых нет ни одного заказа в таблице `orders` (заказ с любым статусом считается заказом).\n\nКолонки результата: `customer_id`, `customer_name`, `city`. Сортировка: `customer_id` по возрастанию.\n\nНапример, клиент с `id = 4` без заказов должен попасть в результат. Решение — один `SELECT`-запрос.",
+    "starter": "-- Напишите SELECT-запрос.\n-- Колонки: customer_id, customer_name, city. Сортировка по customer_id.",
+    "seed": "DROP TABLE IF EXISTS orders CASCADE;\nDROP TABLE IF EXISTS customers CASCADE;\n\nCREATE TABLE customers (\n  id integer PRIMARY KEY,\n  name text NOT NULL,\n  city text NOT NULL,\n  email text NOT NULL,\n  created_at date NOT NULL\n);\n\nCREATE TABLE orders (\n  id integer PRIMARY KEY,\n  customer_id integer NOT NULL REFERENCES customers(id),\n  status text NOT NULL CHECK (status IN ('paid', 'pending', 'cancelled')),\n  amount numeric(10,2) NOT NULL CHECK (amount > 0),\n  created_at date NOT NULL\n);\n\nINSERT INTO customers (id, name, city, email, created_at) VALUES\n  (1, 'ООО «Альфа»', 'Москва', 'alpha@example.ru', '2024-11-05'),\n  (2, 'ИП Смирнов', 'Санкт-Петербург', 'smirnov@example.ru', '2024-12-12'),\n  (3, 'ООО «Вектор»', 'Казань', 'vector@example.ru', '2025-01-08'),\n  (4, 'ООО «Гамма»', 'Новосибирск', 'gamma@example.ru', '2025-01-21'),\n  (5, 'ИП Кузнецова', 'Екатеринбург', 'kuznetsova@example.ru', '2025-02-02'),\n  (6, 'ООО «Дельта»', 'Москва', 'delta@example.ru', '2025-02-17'),\n  (7, 'ИП Орлов', 'Самара', 'orlov@example.ru', '2025-03-04'),\n  (8, 'ООО «Омега»', 'Сочи', 'omega@example.ru', '2025-03-19');\n\nINSERT INTO orders (id, customer_id, status, amount, created_at) VALUES\n  (1001, 1, 'paid', 12500.00, '2025-01-15'),\n  (1002, 1, 'paid', 4300.00, '2025-02-03'),\n  (1003, 2, 'cancelled', 8900.00, '2025-01-20'),\n  (1004, 3, 'paid', 21000.00, '2025-02-11'),\n  (1005, 5, 'paid', 5400.00, '2025-03-01'),\n  (1006, 6, 'pending', 7600.00, '2025-03-12'),\n  (1007, 3, 'paid', 3300.00, '2025-03-15'),\n  (1008, 7, 'paid', 9800.00, '2025-04-02'),\n  (1009, 2, 'paid', 1500.00, '2025-04-18'),\n  (1010, 6, 'paid', 4200.00, '2025-04-25');",
+    "ordered": true,
+    "solution": "SELECT\n  c.id AS customer_id,\n  c.name AS customer_name,\n  c.city\nFROM customers c\nLEFT JOIN orders o ON o.customer_id = c.id\nWHERE o.id IS NULL\nORDER BY c.id ASC;",
+    "explanation": "Классический anti-join. `LEFT JOIN orders` сохраняет всех клиентов, а `WHERE o.id IS NULL` оставляет только тех, для кого совпадений не нашлось. Проверять нужно не-null ключ (`o.id`), а не потенциально nullable поле вроде `status`. Тот же результат даёт `NOT EXISTS`; он часто читается яснее и безопаснее, чем `NOT IN`: если подзапрос `NOT IN` вернёт хотя бы один `NULL`, условие перестанет быть истинным для всех строк. `DISTINCT` в таком запросе не нужен — если он понадобился, значит соединение или условие заданы неверно. На интервью стоит сравнить планы `LEFT JOIN ... IS NULL` и `NOT EXISTS` (оптимизатор часто приводит их к одному anti-join) и упомянуть индекс по `orders(customer_id)`.",
+    "hints": [
+      "Соедините customers с orders через LEFT JOIN и оставьте строки, где заказ не нашёлся.",
+      "Проверяйте первичный ключ заказа: WHERE o.id IS NULL.",
+      "Альтернатива — NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)."
+    ],
+    "tags": [
+      "sql",
+      "postgresql",
+      "left-join",
+      "not-exists",
+      "anti-join"
+    ],
+    "estimatedMinutes": 15,
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "sql-monthly-revenue-running-total",
+    "title": "Месячная выручка и накопительный итог",
+    "kind": "sql",
+    "level": "senior",
+    "mustKnow": false,
+    "topics": [
+      "sql",
+      "window-functions",
+      "generate-series"
+    ],
+    "summary": "Посчитайте выручку по месяцам за полгода с заполнением пустых месяцев и накопительным итогом.",
+    "statement": "В таблице `orders` хранятся заказы:\n- `id` (integer, первичный ключ);\n- `customer_id` (integer);\n- `amount` (numeric(10,2), сумма заказа);\n- `created_at` (date, дата заказа).\n\nПостройте помесячную выручку за период с `2025-01-01` по `2025-06-01` включительно и накопительный итог.\n\nТребования:\n- в результате ровно 6 строк — по одной на каждый месяц периода, включая месяцы без заказов;\n- `month` (date) — первое число месяца;\n- `revenue` (numeric) — сумма заказов за месяц; для месяца без заказов — `0`;\n- `running_total` (numeric) — накопительная сумма `revenue` с января по текущий месяц включительно;\n- сортировка по `month` по возрастанию.\n\nПример: если в апреле заказов нет, строка за апрель всё равно должна присутствовать с `revenue = 0`, а `running_total` в ней равен итогу за март. Решение — один `SELECT` (можно использовать CTE, `generate_series` и оконные функции).",
+    "starter": "-- Напишите SELECT-запрос.\n-- Колонки: month, revenue, running_total. Сортировка по month.",
+    "seed": "DROP TABLE IF EXISTS orders CASCADE;\n\nCREATE TABLE orders (\n  id integer PRIMARY KEY,\n  customer_id integer NOT NULL,\n  amount numeric(10,2) NOT NULL CHECK (amount > 0),\n  created_at date NOT NULL\n);\n\nINSERT INTO orders (id, customer_id, amount, created_at) VALUES\n  (1001, 1, 12000.00, '2025-01-08'),\n  (1002, 2, 8500.00, '2025-01-15'),\n  (1003, 1, 15000.00, '2025-01-22'),\n  (1004, 3, 4200.00, '2025-01-29'),\n  (1005, 2, 9800.00, '2025-02-04'),\n  (1006, 4, 11000.00, '2025-02-13'),\n  (1007, 1, 6300.00, '2025-02-25'),\n  (1008, 3, 14500.00, '2025-03-03'),\n  (1009, 5, 7200.00, '2025-03-12'),\n  (1010, 2, 9900.00, '2025-03-21'),\n  (1011, 4, 3000.00, '2025-03-30'),\n  (1012, 1, 18000.00, '2025-05-06'),\n  (1013, 5, 6400.00, '2025-05-14'),\n  (1014, 3, 12500.00, '2025-05-23'),\n  (1015, 2, 5100.00, '2025-05-28'),\n  (1016, 4, 10500.00, '2025-06-05'),\n  (1017, 1, 8900.00, '2025-06-16'),\n  (1018, 5, 6700.00, '2025-06-24');",
+    "ordered": true,
+    "solution": "WITH months AS (\n  SELECT gs::date AS month\n  FROM generate_series(\n    TIMESTAMP '2025-01-01',\n    TIMESTAMP '2025-06-01',\n    INTERVAL '1 month'\n  ) AS gs\n),\nmonthly AS (\n  SELECT\n    m.month,\n    COALESCE(SUM(o.amount), 0.00) AS revenue\n  FROM months m\n  LEFT JOIN orders o\n    ON o.created_at >= m.month\n   AND o.created_at < m.month + INTERVAL '1 month'\n  GROUP BY m.month\n)\nSELECT\n  month,\n  revenue,\n  SUM(revenue) OVER (\n    ORDER BY month\n    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW\n  ) AS running_total\nFROM monthly\nORDER BY month ASC;",
+    "explanation": "Сначала `generate_series` создаёт полный набор месяцев периода, затем `LEFT JOIN` подтягивает заказы. Соединяйте по полуинтервалу `created_at >= month AND created_at < month + interval '1 month'`: это корректно работает с `date`/`timestamp` и позволяет использовать индекс по `created_at`. После `GROUP BY` и `COALESCE(SUM(amount), 0)` получаем выручку по месяцам, а оконная `SUM(revenue) OVER (ORDER BY month)` — накопительный итог. Явный кадр `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` подчёркивает, что суммируются строки, а не значения с одинаковым `month` (здесь месяцы уникальны). Если фильтровать только `paid`-заказы, условие нужно перенести в `ON`, иначе оно превратит `LEFT JOIN` во внутренний. Индекс по `orders(created_at)` ускоряет соединение.",
+    "hints": [
+      "Сгенерируйте месяцы: generate_series(TIMESTAMP '2025-01-01', TIMESTAMP '2025-06-01', INTERVAL '1 month').",
+      "Присоединяйте заказы по полуинтервалу [начало месяца, начало следующего месяца), а не по равенству дат.",
+      "После GROUP BY сумма revenue считается заново; накопительный итог — SUM(revenue) OVER (ORDER BY month)."
+    ],
+    "tags": [
+      "sql",
+      "postgresql",
+      "running-total",
+      "generate-series",
+      "window-functions"
+    ],
+    "estimatedMinutes": 25,
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "sql-top-two-products-per-category",
+    "title": "Топ-2 товара в каждой категории по выручке",
+    "kind": "sql",
+    "level": "senior",
+    "mustKnow": true,
+    "topics": [
+      "sql",
+      "window-functions",
+      "cte",
+      "ranking"
+    ],
+    "summary": "Для каждой категории найдите два товара с наибольшей выручкой, посчитанной по позициям заказов.",
+    "statement": "В таблице `categories` хранятся категории (`id`, `name`). В таблице `products` — товары:\n- `id` (integer, первичный ключ);\n- `name` (text);\n- `category_id` (integer, ссылка на `categories.id`);\n- `price` (numeric(10,2)).\n\nВ таблице `order_items` хранятся позиции заказов:\n- `id` (integer, первичный ключ);\n- `order_id` (integer);\n- `product_id` (integer, ссылка на `products.id`);\n- `quantity` (integer);\n- `unit_price` (numeric(10,2), цена на момент продажи).\n\nДля каждой категории найдите топ-2 товара по выручке, где `revenue = SUM(quantity * unit_price)` по всем позициям товара. Учитывайте только товары, у которых есть продажи (есть строки в `order_items`); если продаваемых товаров в категории меньше двух, верните все. При равной выручке выше в рейтинге товар с меньшим названием. Категории без продаваемых товаров в результат не попадают.\n\nПример: если товары категории принесли 100, 80 и 70, в результат попадут только первые два.\n\nКолонки результата: `category`, `product`, `revenue`. Сортировка: `category` по возрастанию, затем `revenue` по убыванию, затем `product` по возрастанию. Решение — один `SELECT` (можно с CTE, оконными функциями или `LATERAL`).",
+    "starter": "-- Напишите SELECT-запрос.\n-- Колонки: category, product, revenue.",
+    "seed": "DROP TABLE IF EXISTS order_items CASCADE;\nDROP TABLE IF EXISTS orders CASCADE;\nDROP TABLE IF EXISTS products CASCADE;\nDROP TABLE IF EXISTS categories CASCADE;\n\nCREATE TABLE categories (\n  id integer PRIMARY KEY,\n  name text NOT NULL\n);\n\nCREATE TABLE products (\n  id integer PRIMARY KEY,\n  name text NOT NULL,\n  category_id integer NOT NULL REFERENCES categories(id),\n  price numeric(10,2) NOT NULL CHECK (price > 0)\n);\n\nCREATE TABLE orders (\n  id integer PRIMARY KEY,\n  customer_id integer NOT NULL,\n  created_at date NOT NULL\n);\n\nCREATE TABLE order_items (\n  id integer PRIMARY KEY,\n  order_id integer NOT NULL REFERENCES orders(id),\n  product_id integer NOT NULL REFERENCES products(id),\n  quantity integer NOT NULL CHECK (quantity > 0),\n  unit_price numeric(10,2) NOT NULL CHECK (unit_price > 0)\n);\n\nINSERT INTO categories (id, name) VALUES\n  (1, 'Электроника'),\n  (2, 'Книги'),\n  (3, 'Дом');\n\nINSERT INTO products (id, name, category_id, price) VALUES\n  (1, 'Смартфон Aurora X', 1, 79990.00),\n  (2, 'Ноутбук Vector 14', 1, 119990.00),\n  (3, 'Наушники Pulse', 1, 12990.00),\n  (4, '«PostgreSQL: практика»', 2, 2400.00),\n  (5, '«Алгоритмы на практике»', 2, 3100.00),\n  (6, '«Чистый код»', 2, 1900.00),\n  (7, 'Лампа Loft', 3, 4900.00),\n  (8, 'Плед Woolly', 3, 6500.00);\n\nINSERT INTO orders (id, customer_id, created_at) VALUES\n  (1001, 1, '2025-01-10'),\n  (1002, 2, '2025-02-14'),\n  (1003, 1, '2025-02-20'),\n  (1004, 3, '2025-03-05'),\n  (1005, 2, '2025-03-18');\n\nINSERT INTO order_items (id, order_id, product_id, quantity, unit_price) VALUES\n  (1, 1001, 1, 2, 79990.00),\n  (2, 1004, 1, 1, 79990.00),\n  (3, 1001, 2, 1, 119990.00),\n  (4, 1005, 2, 1, 114990.00),\n  (5, 1002, 3, 3, 12990.00),\n  (6, 1002, 4, 4, 2400.00),\n  (7, 1004, 4, 2, 2200.00),\n  (8, 1002, 5, 3, 3100.00),\n  (9, 1005, 5, 1, 3100.00),\n  (10, 1003, 6, 5, 1900.00),\n  (11, 1002, 7, 2, 4900.00),\n  (12, 1004, 7, 1, 4900.00),\n  (13, 1001, 8, 1, 6500.00),\n  (14, 1005, 8, 2, 6500.00);",
+    "ordered": true,
+    "solution": "WITH product_revenue AS (\n  SELECT\n    p.id AS product_id,\n    p.name AS product,\n    c.name AS category,\n    SUM(oi.quantity * oi.unit_price) AS revenue\n  FROM products p\n  JOIN categories c ON c.id = p.category_id\n  JOIN order_items oi ON oi.product_id = p.id\n  GROUP BY p.id, p.name, c.name\n),\nranked AS (\n  SELECT\n    category,\n    product,\n    revenue,\n    ROW_NUMBER() OVER (\n      PARTITION BY category\n      ORDER BY revenue DESC, product ASC\n    ) AS rn\n  FROM product_revenue\n)\nSELECT category, product, revenue\nFROM ranked\nWHERE rn <= 2\nORDER BY category ASC, revenue DESC, product ASC;",
+    "explanation": "Задача решается в два шага. Сначала агрегируем выручку по каждому товару: `GROUP BY p.id, p.name, c.name` и `SUM(quantity * unit_price)`. Затем оконная функция `ROW_NUMBER() OVER (PARTITION BY category ORDER BY revenue DESC, product)` нумерует товары внутри категории, и внешний фильтр `rn <= 2` оставляет первые два. Важно: оконные функции не сворачивают строки и вычисляются после `GROUP BY`, но фильтровать по `rn` в том же `WHERE` нельзя — нужен CTE или подзапрос. `ROW_NUMBER` даёт ровно две строки на категорию; `RANK`/`DENSE_RANK` при равенстве выручки вернут больше двух товаров. Чтобы не потерять категории без продаж, нужно `LEFT JOIN`, но по условию такие категории не выводятся, поэтому `INNER JOIN` уместен. Альтернатива — `CROSS JOIN LATERAL` с `ORDER BY revenue DESC LIMIT 2`.",
+    "hints": [
+      "Сначала посчитайте выручку каждого товара: SUM(quantity * unit_price) с GROUP BY по товару и категории.",
+      "Пронумеруйте товары внутри категории: ROW_NUMBER() OVER (PARTITION BY category ORDER BY revenue DESC, product).",
+      "Отфильтровать rn <= 2 можно только во внешнем запросе или в отдельном CTE."
+    ],
+    "tags": [
+      "sql",
+      "postgresql",
+      "window-functions",
+      "row-number",
+      "top-n-per-group"
+    ],
+    "estimatedMinutes": 25,
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "sql-org-chart-recursive",
+    "title": "Постройте иерархию сотрудников через рекурсивный CTE",
+    "kind": "sql",
+    "level": "senior",
+    "mustKnow": true,
+    "topics": [
+      "sql",
+      "recursive-cte",
+      "hierarchy"
+    ],
+    "summary": "С помощью WITH RECURSIVE выведите сотрудников с уровнем вложенности и путём от корня.",
+    "statement": "В таблице `employees` хранится организационная структура:\n- `id` (integer, первичный ключ);\n- `name` (text);\n- `manager_id` (integer, ссылка на `employees.id`; у корня — `NULL`);\n- `position` (text);\n- `salary` (integer).\n\nВ данных один корень, и все сотрудники достижимы от него. Постройте иерархию с помощью рекурсивного CTE.\n\nКолонки результата:\n- `id`, `name`, `manager_id` — данные сотрудника;\n- `depth` (integer) — уровень: 0 у корня, у подчинённого на 1 больше, чем у руководителя;\n- `path` (text) — путь из имён от корня до сотрудника через `/` без пробелов, например `Анна/Борис/Глеб`.\n\nСортировка: `path` по возрастанию, затем `name` по возрастанию. Решение — один запрос с `WITH RECURSIVE`.",
+    "starter": "-- Напишите запрос с WITH RECURSIVE.\n-- Колонки: id, name, manager_id, depth, path. Сортировка: path, name.",
+    "seed": "DROP TABLE IF EXISTS employees CASCADE;\n\nCREATE TABLE employees (\n  id integer PRIMARY KEY,\n  name text NOT NULL,\n  manager_id integer REFERENCES employees(id),\n  position text NOT NULL,\n  salary integer NOT NULL CHECK (salary > 0)\n);\n\nINSERT INTO employees (id, name, manager_id, position, salary) VALUES\n  (1, 'Анна', NULL, 'CEO', 450000),\n  (2, 'Борис', 1, 'CTO', 380000),\n  (3, 'Вера', 1, 'CFO', 370000),\n  (4, 'Глеб', 2, 'Head of Backend', 320000),\n  (5, 'Дина', 2, 'Head of Frontend', 315000),\n  (6, 'Егор', 4, 'Backend Engineer', 240000),\n  (7, 'Жанна', 4, 'Senior Backend Engineer', 280000),\n  (8, 'Зоя', 5, 'Frontend Engineer', 230000),\n  (9, 'Иван', 2, 'QA Engineer', 220000),\n  (10, 'Кира', 3, 'Financial Analyst', 210000),\n  (11, 'Лев', 3, 'Accountant', 190000),\n  (12, 'Марк', 6, 'Junior Backend Engineer', 150000);",
+    "ordered": true,
+    "solution": "WITH RECURSIVE org AS (\n  SELECT\n    id,\n    name,\n    manager_id,\n    0 AS depth,\n    name::text AS path\n  FROM employees\n  WHERE manager_id IS NULL\n\n  UNION ALL\n\n  SELECT\n    e.id,\n    e.name,\n    e.manager_id,\n    o.depth + 1,\n    o.path || '/' || e.name\n  FROM employees e\n  JOIN org o ON e.manager_id = o.id\n)\nSELECT id, name, manager_id, depth, path\nFROM org\nORDER BY path ASC, name ASC;",
+    "explanation": "Рекурсивный CTE состоит из якорной и рекурсивной частей, соединённых `UNION ALL`. Якорь выбирает корень (`manager_id IS NULL`) и задаёт `depth = 0` и `path = name`. Рекурсивная часть присоединяет сотрудников по условию `e.manager_id = o.id`, увеличивает глубину на 1 и дописывает имя к пути. `UNION ALL` здесь корректен и быстрее `UNION`: в дереве нет дубликатов, а `UNION` без необходимости удалял бы строки и мог зациклиться на данных с циклом. Сортировка по `path` даёт обход дерева в глубину, поэтому руководитель всегда идёт раньше подчинённых. В продакшене путь часто строят из `id`, дополненных нулями, чтобы сортировка не зависела от имён и локали; для защиты от циклов используют массив путей и `NOT (e.id = ANY(path_ids))`.",
+    "hints": [
+      "Якорная часть выбирает корень: WHERE manager_id IS NULL, depth = 0, path = name.",
+      "Рекурсивная часть присоединяет сотрудников через JOIN org o ON e.manager_id = o.id.",
+      "Путь наращивайте конкатенацией o.path || '/' || e.name, глубину — o.depth + 1."
+    ],
+    "tags": [
+      "sql",
+      "postgresql",
+      "recursive-cte",
+      "hierarchy",
+      "tree"
+    ],
+    "estimatedMinutes": 25,
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "sql-latest-order-per-customer",
+    "title": "Последний заказ каждого клиента",
+    "kind": "sql",
+    "level": "middle",
+    "mustKnow": false,
+    "topics": [
+      "sql",
+      "window-functions",
+      "distinct-on"
+    ],
+    "summary": "Для каждого клиента с заказами найдите последний заказ по created_at с разрешением ничьих по id.",
+    "statement": "В таблице `customers` хранятся клиенты (`id`, `name`, `email`). В таблице `orders` — заказы:\n- `id` (integer, первичный ключ);\n- `customer_id` (integer, ссылка на `customers.id`);\n- `amount` (numeric(10,2));\n- `status` (text);\n- `created_at` (timestamp, момент оформления).\n\nДля каждого клиента, у которого есть хотя бы один заказ, найдите последний заказ: с максимальным `created_at`. Если у клиента несколько заказов с одинаковым `created_at`, выберите заказ с наибольшим `id`. Клиенты без заказов в результат не попадают. Например, у клиента 3 заказы 1004 и 1007 имеют одинаковый `created_at`, поэтому последним считается заказ 1007.\n\nКолонки результата: `customer_id`, `customer_name`, `order_id`, `amount`, `created_at`. Сортировка: `customer_id` по возрастанию. Решение — один `SELECT` (можно использовать `DISTINCT ON`, `ROW_NUMBER` или коррелированный подзапрос).",
+    "starter": "-- Напишите SELECT-запрос.\n-- Колонки: customer_id, customer_name, order_id, amount, created_at.",
+    "seed": "DROP TABLE IF EXISTS orders CASCADE;\nDROP TABLE IF EXISTS customers CASCADE;\n\nCREATE TABLE customers (\n  id integer PRIMARY KEY,\n  name text NOT NULL,\n  email text NOT NULL\n);\n\nCREATE TABLE orders (\n  id integer PRIMARY KEY,\n  customer_id integer NOT NULL REFERENCES customers(id),\n  amount numeric(10,2) NOT NULL CHECK (amount > 0),\n  status text NOT NULL CHECK (status IN ('paid', 'pending', 'cancelled')),\n  created_at timestamp NOT NULL\n);\n\nINSERT INTO customers (id, name, email) VALUES\n  (1, 'ООО «Альфа»', 'alpha@example.ru'),\n  (2, 'ИП Смирнов', 'smirnov@example.ru'),\n  (3, 'ООО «Вектор»', 'vector@example.ru'),\n  (4, 'ООО «Гамма»', 'gamma@example.ru'),\n  (5, 'ИП Кузнецова', 'kuznetsova@example.ru'),\n  (6, 'ООО «Дельта»', 'delta@example.ru');\n\nINSERT INTO orders (id, customer_id, amount, status, created_at) VALUES\n  (1001, 1, 12500.00, 'paid', '2025-01-15 10:30:00'),\n  (1002, 1, 4300.00, 'paid', '2025-02-03 14:05:00'),\n  (1003, 2, 8900.00, 'cancelled', '2025-01-20 09:00:00'),\n  (1004, 3, 21000.00, 'paid', '2025-02-11 16:45:00'),\n  (1005, 5, 5400.00, 'paid', '2025-03-01 11:10:00'),\n  (1006, 6, 7600.00, 'pending', '2025-03-12 08:20:00'),\n  (1007, 3, 3300.00, 'paid', '2025-02-11 16:45:00'),\n  (1008, 5, 9800.00, 'paid', '2025-04-02 12:00:00'),\n  (1009, 2, 1500.00, 'paid', '2025-04-18 18:30:00'),\n  (1010, 6, 4200.00, 'paid', '2025-04-25 09:15:00');",
+    "ordered": true,
+    "solution": "SELECT customer_id, customer_name, order_id, amount, created_at\nFROM (\n  SELECT DISTINCT ON (c.id)\n    c.id AS customer_id,\n    c.name AS customer_name,\n    o.id AS order_id,\n    o.amount,\n    o.created_at\n  FROM customers c\n  JOIN orders o ON o.customer_id = c.id\n  ORDER BY c.id ASC, o.created_at DESC, o.id DESC\n) AS latest\nORDER BY customer_id ASC;",
+    "explanation": "`DISTINCT ON (c.id)` оставляет первую строку из каждой группы согласно `ORDER BY`: сортируем по `customer_id`, затем `created_at DESC`, затем `id DESC`, поэтому первым оказывается последний заказ, а `id` разрешает ничьи. PostgreSQL требует, чтобы выражение `DISTINCT ON` совпадало с началом `ORDER BY`; внешний `ORDER BY customer_id` задаёт порядок результата явно. `INNER JOIN` намеренно отсекает клиентов без заказов — если они нужны, используйте `LEFT JOIN` и учитывайте `NULL`. Универсальная альтернатива — `ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY created_at DESC, id DESC)` с фильтром `rn = 1`. Без tie-breaker по `id` запрос при одинаковом `created_at` вернёт случайный заказ. Индекс по `orders(customer_id, created_at DESC, id DESC)` делает выборку быстрой.",
+    "hints": [
+      "Отсортируйте заказы клиента по created_at DESC, id DESC — первым идёт последний.",
+      "DISTINCT ON (customer_id) в PostgreSQL оставляет первую строку каждой группы из ORDER BY.",
+      "Альтернатива: ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY created_at DESC, id DESC) и фильтр rn = 1."
+    ],
+    "tags": [
+      "sql",
+      "postgresql",
+      "distinct-on",
+      "row-number",
+      "latest-per-group"
+    ],
+    "estimatedMinutes": 20,
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "sql-products-never-ordered",
+    "title": "Товары, которые ни разу не заказывали",
+    "kind": "sql",
+    "level": "middle",
+    "mustKnow": false,
+    "topics": [
+      "sql",
+      "anti-join",
+      "joins"
+    ],
+    "summary": "Найдите все товары, отсутствующие в позициях заказов, включая неактивные.",
+    "statement": "В таблице `products` хранятся товары:\n- `id` (integer, первичный ключ);\n- `name` (text);\n- `category` (text);\n- `price` (numeric(10,2));\n- `is_active` (boolean).\n\nВ таблице `order_items` хранятся позиции заказов:\n- `id` (integer, первичный ключ);\n- `order_id` (integer);\n- `product_id` (integer, ссылка на `products.id`);\n- `quantity` (integer).\n\nНайдите товары, которые ни разу не встречаются в `order_items`. Учитывайте все товары, включая неактивные (`is_active = false`). Например, неактивный товар, который ни разу не заказывали, должен попасть в результат.\n\nКолонки результата: `product_id`, `product_name`, `category`, `price`, `is_active`. Сортировка: `product_id` по возрастанию. Решение — один `SELECT` (можно использовать `NOT EXISTS`, `LEFT JOIN` или `NOT IN`).",
+    "starter": "-- Напишите SELECT-запрос.\n-- Колонки: product_id, product_name, category, price, is_active.",
+    "seed": "DROP TABLE IF EXISTS order_items CASCADE;\nDROP TABLE IF EXISTS products CASCADE;\n\nCREATE TABLE products (\n  id integer PRIMARY KEY,\n  name text NOT NULL,\n  category text NOT NULL,\n  price numeric(10,2) NOT NULL CHECK (price > 0),\n  is_active boolean NOT NULL\n);\n\nCREATE TABLE order_items (\n  id integer PRIMARY KEY,\n  order_id integer NOT NULL,\n  product_id integer NOT NULL REFERENCES products(id),\n  quantity integer NOT NULL CHECK (quantity > 0)\n);\n\nINSERT INTO products (id, name, category, price, is_active) VALUES\n  (1, 'Смартфон Aurora X', 'Электроника', 79990.00, true),\n  (2, 'Ноутбук Vector 14', 'Электроника', 119990.00, true),\n  (3, 'Наушники Pulse', 'Электроника', 12990.00, true),\n  (4, '«PostgreSQL: практика»', 'Книги', 2400.00, true),\n  (5, '«Алгоритмы на практике»', 'Книги', 3100.00, true),\n  (6, 'Лампа Loft', 'Дом', 4900.00, true),\n  (7, 'Плед Woolly', 'Дом', 6500.00, true),\n  (8, 'Кружка Ceramic', 'Дом', 1200.00, true),\n  (9, 'Чайник Retro', 'Дом', 3500.00, false);\n\nINSERT INTO order_items (id, order_id, product_id, quantity) VALUES\n  (1, 1001, 1, 1),\n  (2, 1001, 2, 1),\n  (3, 1002, 3, 3),\n  (4, 1002, 4, 4),\n  (5, 1002, 5, 3),\n  (6, 1003, 6, 5),\n  (7, 1004, 1, 1),\n  (8, 1004, 4, 2),\n  (9, 1005, 2, 1),\n  (10, 1005, 5, 1),\n  (11, 1005, 6, 1),\n  (12, 1003, 3, 1);",
+    "ordered": true,
+    "solution": "SELECT\n  p.id AS product_id,\n  p.name AS product_name,\n  p.category,\n  p.price,\n  p.is_active\nFROM products p\nWHERE NOT EXISTS (\n  SELECT 1\n  FROM order_items oi\n  WHERE oi.product_id = p.id\n)\nORDER BY p.id ASC;",
+    "explanation": "Это anti-join: нужно оставить строки `products`, для которых нет связанных строк в `order_items`. Самый безопасный вариант — `NOT EXISTS` с коррелированным подзапросом: он возвращает истину, как только находится хотя бы одна позиция, и корректно работает даже при nullable-колонках. `LEFT JOIN order_items ... WHERE oi.id IS NULL` даёт тот же результат; проверять следует первичный ключ `oi.id`, а не `quantity`. `NOT IN (SELECT product_id FROM order_items)` опасен: если в подзапросе появится `NULL`, условие для всех строк станет неизвестным и результат опустеет. Условие `is_active` в фильтр не добавляйте — по условию неактивные товары тоже нужны. Индекс по `order_items(product_id)` помогает anti-join, а планировщик обычно умеет выбирать между `NOT EXISTS` и hash anti-join.",
+    "hints": [
+      "Ищите товары, для которых в order_items нет ни одной строки с тем же product_id.",
+      "Используйте NOT EXISTS или LEFT JOIN order_items с условием WHERE oi.id IS NULL.",
+      "Не фильтруйте по is_active: неактивные товары тоже должны попасть в результат."
+    ],
+    "tags": [
+      "sql",
+      "postgresql",
+      "not-exists",
+      "left-join",
+      "anti-join"
+    ],
+    "estimatedMinutes": 15,
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "sql-keyset-pagination",
+    "title": "Курсорная пагинация по (created_at, id)",
+    "kind": "sql",
+    "level": "senior",
+    "mustKnow": true,
+    "topics": [
+      "sql",
+      "keyset-pagination",
+      "row-comparison"
+    ],
+    "summary": "Выберите 5 следующих заказов после курсора (created_at, id) через keyset-пагинацию без OFFSET.",
+    "statement": "В таблице `orders` хранятся заказы:\n- `id` (integer, первичный ключ);\n- `customer_id` (integer);\n- `amount` (numeric(10,2));\n- `status` (text);\n- `created_at` (timestamp).\n\nРеализуйте keyset-пагинацию: верните 5 заказов, которые строго следуют за позицией курсора `(created_at = '2025-03-10 12:00:00', id = 105)` в порядке `(created_at ASC, id ASC)`.\n\nКолонки результата: `id`, `customer_id`, `amount`, `created_at`. Сортировка: `created_at` по возрастанию, затем `id` по возрастанию. Ограничение: 5 строк. Используйте сравнение кортежа `(created_at, id)` (или эквивалентное условие через `OR`), а не `OFFSET`: `OFFSET` пропустил бы первые 5 строк всего результата, а не строки до курсора. Сам заказ-курсор (`id = 105`) в выборку не входит. Например, первым в выборку попадёт заказ 106: его `created_at` равен времени курсора, но `id` больше 105. Решение — один `SELECT`.",
+    "starter": "-- Напишите SELECT-запрос с keyset-условием.\n-- Колонки: id, customer_id, amount, created_at. LIMIT 5.",
+    "seed": "DROP TABLE IF EXISTS orders CASCADE;\n\nCREATE TABLE orders (\n  id integer PRIMARY KEY,\n  customer_id integer NOT NULL,\n  amount numeric(10,2) NOT NULL CHECK (amount > 0),\n  status text NOT NULL CHECK (status IN ('paid', 'pending', 'cancelled')),\n  created_at timestamp NOT NULL\n);\n\nINSERT INTO orders (id, customer_id, amount, status, created_at) VALUES\n  (101, 1, 4200.00, 'paid', '2025-03-10 09:00:00'),\n  (102, 2, 7800.00, 'paid', '2025-03-10 11:30:00'),\n  (103, 3, 1500.00, 'paid', '2025-03-10 12:00:00'),\n  (104, 1, 9900.00, 'paid', '2025-03-10 12:00:00'),\n  (105, 4, 3300.00, 'paid', '2025-03-10 12:00:00'),\n  (106, 2, 5600.00, 'paid', '2025-03-10 12:00:00'),\n  (107, 5, 12400.00, 'paid', '2025-03-10 12:00:00'),\n  (108, 3, 2100.00, 'paid', '2025-03-10 13:15:00'),\n  (109, 1, 8700.00, 'paid', '2025-03-10 14:40:00'),\n  (110, 5, 6400.00, 'paid', '2025-03-11 08:05:00'),\n  (111, 2, 4300.00, 'paid', '2025-03-11 08:05:00'),\n  (112, 4, 15800.00, 'paid', '2025-03-11 09:30:00'),\n  (113, 3, 7200.00, 'paid', '2025-03-11 10:00:00'),\n  (114, 1, 3900.00, 'paid', '2025-03-11 10:00:00'),\n  (115, 5, 11000.00, 'paid', '2025-03-12 07:45:00');",
+    "ordered": true,
+    "solution": "SELECT id, customer_id, amount, created_at\nFROM orders\nWHERE (created_at, id) > (TIMESTAMP '2025-03-10 12:00:00', 105)\nORDER BY created_at ASC, id ASC\nLIMIT 5;",
+    "explanation": "Keyset-пагинация сравнивает уникальный ключ сортировки с последней позицией предыдущей страницы: `(created_at, id) > ('2025-03-10 12:00:00'::timestamp, 105)`. PostgreSQL поддерживает row-value comparison и разворачивает его в `created_at > ... OR (created_at = ... AND id > 105)`, корректно обрабатывая одинаковые `created_at`: заказы 103 и 104 с тем же временем, но меньшим `id` не попадут, а 106 и 107 попадут. `ORDER BY created_at, id LIMIT 5` задаёт порядок и размер страницы. В отличие от `OFFSET`, запрос не читает и не отбрасывает пропущенные строки: индекс по `(created_at, id)` позволяет сразу перейти к нужному диапазону, а вставки до курсора не сдвигают страницы. Для стабильности сортировка обязана быть уникальной — поэтому в ключ добавлен `id`.",
+    "hints": [
+      "Сравнивайте позицию строки с курсором как кортеж: (created_at, id) > (TIMESTAMP '2025-03-10 12:00:00', 105).",
+      "Эквивалент без row-value: created_at > ... OR (created_at = ... AND id > 105).",
+      "Не забудьте ORDER BY created_at, id и LIMIT 5; OFFSET здесь не нужен."
+    ],
+    "tags": [
+      "sql",
+      "postgresql",
+      "keyset-pagination",
+      "limit",
+      "index"
+    ],
+    "estimatedMinutes": 15,
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "sql-category-sales-rollup",
+    "title": "Сводка продаж по категориям с долей выручки",
+    "kind": "sql",
+    "level": "senior",
+    "mustKnow": true,
+    "topics": [
+      "sql",
+      "window-functions",
+      "aggregates",
+      "left-join"
+    ],
+    "summary": "Соберите по всем категориям число заказов, уникальных покупателей, выручку, средний чек и долю от общей выручки.",
+    "statement": "В таблице `categories` хранятся категории (`id`, `name`). В таблице `products` — товары (`id`, `name`, `category_id`, `price`). В таблице `orders` — заказы (`id`, `customer_id`, `created_at`). В таблице `order_items` — позиции заказов (`id`, `order_id`, `product_id`, `quantity`, `unit_price`).\n\nПостройте сводку по **всем** категориям, включая категории без продаж:\n- `category` — название категории;\n- `orders_count` — число уникальных заказов, содержащих хотя бы одну позицию товара этой категории;\n- `unique_customers` — число уникальных покупателей (`orders.customer_id`) среди таких заказов;\n- `revenue` — выручка категории: `SUM(quantity * unit_price)` по её позициям, `0` при отсутствии продаж;\n- `avg_order_value` — средний чек: `revenue / orders_count`, округлённый до 2 знаков; `0`, если заказов нет;\n- `revenue_share_pct` — доля выручки категории в общей выручке всех категорий в процентах, округлённая до 2 знаков; `0`, если продаж нет.\n\nСортировка: `revenue` по убыванию, затем `category` по возрастанию. Общая выручка — сумма `revenue` по всем категориям. Например, категория без продаж возвращается с `orders_count = 0`, `revenue = 0`, `avg_order_value = 0` и `revenue_share_pct = 0`. Решение — один `SELECT` (можно с CTE и оконными функциями).",
+    "starter": "-- Напишите SELECT-запрос.\n-- Колонки: category, orders_count, unique_customers, revenue, avg_order_value, revenue_share_pct.",
+    "seed": "DROP TABLE IF EXISTS order_items CASCADE;\nDROP TABLE IF EXISTS orders CASCADE;\nDROP TABLE IF EXISTS products CASCADE;\nDROP TABLE IF EXISTS categories CASCADE;\n\nCREATE TABLE categories (\n  id integer PRIMARY KEY,\n  name text NOT NULL\n);\n\nCREATE TABLE products (\n  id integer PRIMARY KEY,\n  name text NOT NULL,\n  category_id integer NOT NULL REFERENCES categories(id),\n  price numeric(10,2) NOT NULL CHECK (price > 0)\n);\n\nCREATE TABLE orders (\n  id integer PRIMARY KEY,\n  customer_id integer NOT NULL,\n  created_at date NOT NULL\n);\n\nCREATE TABLE order_items (\n  id integer PRIMARY KEY,\n  order_id integer NOT NULL REFERENCES orders(id),\n  product_id integer NOT NULL REFERENCES products(id),\n  quantity integer NOT NULL CHECK (quantity > 0),\n  unit_price numeric(10,2) NOT NULL CHECK (unit_price > 0)\n);\n\nINSERT INTO categories (id, name) VALUES\n  (1, 'Электроника'),\n  (2, 'Книги'),\n  (3, 'Дом'),\n  (4, 'Спорт');\n\nINSERT INTO products (id, name, category_id, price) VALUES\n  (1, 'Смартфон Aurora X', 1, 79990.00),\n  (2, 'Наушники Pulse', 1, 12990.00),\n  (3, '«PostgreSQL: практика»', 2, 2400.00),\n  (4, '«Алгоритмы на практике»', 2, 3100.00),\n  (5, 'Лампа Loft', 3, 4900.00),\n  (6, 'Плед Woolly', 3, 6500.00),\n  (7, 'Скакалка Speed', 4, 1500.00);\n\nINSERT INTO orders (id, customer_id, created_at) VALUES\n  (1001, 1, '2025-01-10'),\n  (1002, 2, '2025-01-12'),\n  (1003, 1, '2025-02-05'),\n  (1004, 3, '2025-02-14'),\n  (1005, 2, '2025-03-01');\n\nINSERT INTO order_items (id, order_id, product_id, quantity, unit_price) VALUES\n  (1, 1001, 1, 1, 79990.00),\n  (2, 1001, 3, 2, 2400.00),\n  (3, 1001, 5, 1, 4900.00),\n  (4, 1002, 1, 1, 79990.00),\n  (5, 1002, 4, 3, 3000.00),\n  (6, 1002, 6, 2, 6500.00),\n  (7, 1003, 2, 2, 12990.00),\n  (8, 1003, 3, 1, 2200.00),\n  (9, 1004, 2, 1, 12990.00),\n  (10, 1004, 5, 2, 4900.00),\n  (11, 1005, 4, 1, 3100.00),\n  (12, 1005, 6, 1, 6500.00);",
+    "ordered": true,
+    "solution": "WITH category_sales AS (\n  SELECT\n    c.id AS category_id,\n    c.name AS category,\n    COUNT(DISTINCT o.id) AS orders_count,\n    COUNT(DISTINCT o.customer_id) AS unique_customers,\n    COALESCE(SUM(oi.quantity * oi.unit_price), 0.00) AS revenue\n  FROM categories c\n  LEFT JOIN products p ON p.category_id = c.id\n  LEFT JOIN order_items oi ON oi.product_id = p.id\n  LEFT JOIN orders o ON o.id = oi.order_id\n  GROUP BY c.id, c.name\n),\nwith_totals AS (\n  SELECT\n    category,\n    orders_count,\n    unique_customers,\n    revenue,\n    SUM(revenue) OVER () AS total_revenue\n  FROM category_sales\n)\nSELECT\n  category,\n  orders_count,\n  unique_customers,\n  revenue,\n  ROUND(\n    CASE WHEN orders_count = 0 THEN 0 ELSE revenue / orders_count END,\n    2\n  ) AS avg_order_value,\n  ROUND(\n    CASE WHEN total_revenue = 0 THEN 0 ELSE revenue * 100.0 / total_revenue END,\n    2\n  ) AS revenue_share_pct\nFROM with_totals\nORDER BY revenue DESC, category ASC;",
+    "explanation": "Сначала считаем метрики по категориям: `categories LEFT JOIN products LEFT JOIN order_items LEFT JOIN orders`, группировка по `c.id, c.name`. `LEFT JOIN` сохраняет категории без продаж; `COUNT(DISTINCT o.id)` и `COUNT(DISTINCT o.customer_id)` не задваивают заказы и клиентов, даже если в заказе несколько товаров категории, а `COALESCE(SUM(quantity * unit_price), 0)` даёт ноль для пустых категорий. Средний чек — это выручка, делённая на число заказов именно этой категории, а не на общее число заказов; при `orders_count = 0` нужен `CASE`, чтобы избежать деления на ноль. Долю удобно считать во втором CTE через `SUM(revenue) OVER ()`: оконная функция без `ORDER BY` берёт всю партицию. Округление — только на выводе. Индексы по `products(category_id)`, `order_items(product_id, order_id)` и `orders(id)` ускоряют соединения.",
+    "hints": [
+      "Начните с categories и делайте LEFT JOIN к products, order_items и orders, чтобы не потерять категории без продаж.",
+      "COUNT(DISTINCT o.id) и COUNT(DISTINCT o.customer_id) дадут число заказов и покупателей, SUM(quantity * unit_price) — выручку.",
+      "Средний чек считайте после агрегации как revenue / orders_count; при orders_count = 0 верните 0, чтобы не делить на ноль.",
+      "Общую выручку получите оконной функцией SUM(revenue) OVER () во втором CTE и посчитайте долю в процентах."
+    ],
+    "tags": [
+      "sql",
+      "postgresql",
+      "window-functions",
+      "aggregates",
+      "left-join"
+    ],
+    "estimatedMinutes": 30,
+    "verifiedAt": "2026-12"
+  }
+]

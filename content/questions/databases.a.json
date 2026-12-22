@@ -1,0 +1,1095 @@
+[
+  {
+    "id": "db-relational-model-keys",
+    "track": "databases",
+    "topic": "Реляционная модель и ключи",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое реляционная модель и какие ключи в ней используются: PRIMARY KEY, FOREIGN KEY, UNIQUE, составной ключ? Когда брать суррогатный ключ, а когда естественный?",
+    "shortAnswer": "Реляционная модель представляет данные как множество строк в таблицах со строго заданной схемой: строки различаются первичным ключом, а связи задаются внешними ключами. PRIMARY KEY уникален и не бывает NULL, UNIQUE допускает NULL (по умолчанию несколько), а составной ключ — это ограничение уникальности сразу по нескольким столбцам.",
+    "answer": "### Суть\nТаблица — отношение: множество кортежей, где у каждого атрибута свой домен. Порядок строк и столбцов логически не важен, а дубликаты строк запрещает ключ.\n\n### Ключи\n| Ключ | Что гарантирует |\n|---|---|\n| `PRIMARY KEY` | Уникальность и `NOT NULL`; один на таблицу, может быть составным |\n| `UNIQUE` | Уникальность значений; NULL по умолчанию не конфликтуют друг с другом |\n| `FOREIGN KEY` | Ссылка на PK или UNIQUE другой таблицы; проверяется при записи |\n| Составной | Ключ из нескольких столбцов: `PRIMARY KEY (tenant_id, order_no)` |\n\n```sql\nCREATE TABLE orders (\n  tenant_id   bigint      NOT NULL,\n  order_no    bigint      GENERATED ALWAYS AS IDENTITY,\n  customer_id bigint      NOT NULL REFERENCES customers(id),\n  external_id text        NOT NULL,\n  total       numeric(12,2) NOT NULL CHECK (total >= 0),\n  PRIMARY KEY (tenant_id, order_no),\n  UNIQUE (tenant_id, external_id)\n);\n```\n\n`PRIMARY KEY (tenant_id, order_no)` удобен, когда строки нумеруются внутри арендатора, а `external_id` — естественный ключ из внешней системы, на который тоже навешена уникальность.\n\n### Суррогатный или естественный\n- **Суррогатный** (`bigint GENERATED ALWAYS AS IDENTITY` или `uuid`) стабилен, компактен и не меняется. UUID полезен для распределённой генерации, но он шире и хуже для локальности индекса; в PostgreSQL 18 для упорядоченных по времени UUID есть `uuidv7()`.\n- **Естественный** (email, номер договора) несёт смысл, но может измениться или оказаться длинным. Если он действительно неизменяем и уникален, его добавляют как `UNIQUE` рядом с суррогатным PK.\n\n### Подводные камни\nNULL в `UNIQUE` не равен другому NULL, поэтому две строки с `email IS NULL` пройдут ограничение. В PostgreSQL 15+ пишут `UNIQUE NULLS NOT DISTINCT`, если нужна одна строка с NULL. Внешний ключ может ссылаться только на столбцы с `PRIMARY KEY` или `UNIQUE`.",
+    "pitfalls": [
+      "Путать UNIQUE и PRIMARY KEY: PRIMARY KEY подразумевает NOT NULL, а UNIQUE по умолчанию разрешает несколько NULL.",
+      "Делать первичным ключом изменяемое естественное поле (email, ник) — это ломает внешние ключи и историю.",
+      "Считать составной ключ двумя отдельными UNIQUE-ограничениями: уникальность пары и уникальность каждого столбца — разные вещи."
+    ],
+    "followUps": [
+      {
+        "q": "Может ли FOREIGN KEY ссылаться не на PRIMARY KEY?",
+        "a": "Да, на любые столбцы с ограничением PRIMARY KEY или UNIQUE; типы должны быть совместимыми."
+      },
+      {
+        "q": "Зачем нужно UNIQUE NULLS NOT DISTINCT?",
+        "a": "Чтобы NULL-ы считались равными и в таблице могла быть только одна строка с NULL в этом столбце; по умолчанию NULL-ы различны."
+      }
+    ],
+    "tags": [
+      "relational-model",
+      "primary-key",
+      "foreign-key",
+      "constraints"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Constraints",
+        "url": "https://www.postgresql.org/docs/current/ddl-constraints.html"
+      },
+      {
+        "title": "PostgreSQL: CREATE TABLE",
+        "url": "https://www.postgresql.org/docs/current/sql-createtable.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-constraints-integrity",
+    "track": "databases",
+    "topic": "Ограничения целостности",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какие ограничения целостности есть в PostgreSQL и как управлять поведением внешнего ключа при удалении и обновлении? Зачем нужны DEFERRABLE-ограничения, CHECK и EXCLUDE?",
+    "shortAnswer": "Целостность обеспечивают NOT NULL, CHECK, UNIQUE/EXCLUDE, PRIMARY KEY и FOREIGN KEY, а внешний ключ умеет ON DELETE/UPDATE CASCADE, SET NULL, SET DEFAULT, RESTRICT и NO ACTION. DEFERRABLE-ограничения проверяются в конце транзакции, CHECK проверяет только текущую строку, а EXCLUDE запрещает пересечения диапазонов.",
+    "answer": "### Уровни целостности\n- **Столбцовые и доменные**: типы, `NOT NULL`, `CHECK`, `DEFAULT`. `CHECK` видит только текущую строку и не может ссылаться на другие таблицы.\n- **Сущностные**: `PRIMARY KEY`, `UNIQUE`, `EXCLUDE`.\n- **Ссылочные**: `FOREIGN KEY`.\n\n### Действия внешнего ключа\n```sql\nCREATE TABLE order_items (\n  order_id   bigint NOT NULL REFERENCES orders(id) ON DELETE CASCADE,\n  product_id bigint NOT NULL REFERENCES products(id) ON DELETE RESTRICT,\n  qty        int    NOT NULL CHECK (qty > 0)\n);\n\nCREATE TABLE employees (\n  id         bigint PRIMARY KEY,\n  manager_id bigint\n);\n```\n\n| Действие | Поведение |\n|---|---|\n| `CASCADE` | удалить или обновить дочерние строки |\n| `SET NULL` / `SET DEFAULT` | обнулить или подставить default (значение должно удовлетворять FK) |\n| `RESTRICT` | запретить немедленно, даже внутри транзакции |\n| `NO ACTION` | запретить, но проверку можно отложить до конца транзакции |\n\n### DEFERRABLE\n```sql\nALTER TABLE employees\n  ADD CONSTRAINT employees_manager_fk\n  FOREIGN KEY (manager_id) REFERENCES employees(id) ON DELETE SET NULL\n  DEFERRABLE INITIALLY DEFERRED;\n```\nПроверка произойдёт при `COMMIT`, поэтому менеджера и подчинённого можно вставить в любом порядке. Важно: внешний ключ из `CREATE TABLE` остаётся немедленным, поэтому его либо не создают заранее, либо делают `DEFERRABLE` сразу. `SET CONSTRAINTS ... IMMEDIATE` включает немедленную проверку. Учтите: `ON CONFLICT` не умеет выводить отложенный уникальный индекс.\n\n### EXCLUDE и тяжёлые миграции\n`EXCLUDE` запрещает пересечение диапазонов — классика для бронирований:\n```sql\nCREATE EXTENSION IF NOT EXISTS btree_gist;\nCREATE TABLE bookings (\n  room_id int NOT NULL,\n  during  tstzrange NOT NULL,\n  EXCLUDE USING gist (room_id WITH =, during WITH &&)\n);\n```\nНа большую таблицу `CHECK` добавляют как `ADD CONSTRAINT ... CHECK (...) NOT VALID`, а затем отдельно выполняют `VALIDATE CONSTRAINT` — это мягче по блокировкам.",
+    "pitfalls": [
+      "Ожидать, что CHECK проверит согласованность нескольких таблиц или сумму дочерних строк — он видит только одну строку.",
+      "Путать NO ACTION и RESTRICT: NO ACTION можно отложить (DEFERRABLE), RESTRICT проверяется сразу.",
+      "Строить всю целостность на ON DELETE CASCADE — случайное удаление родителя тихо сносит связанные данные."
+    ],
+    "followUps": [
+      {
+        "q": "Как добавить CHECK на большую таблицу без долгой блокировки?",
+        "a": "Сначала ADD CONSTRAINT ... CHECK (...) NOT VALID, затем отдельно VALIDATE CONSTRAINT — проверка идёт без блокировки записи на всё время."
+      },
+      {
+        "q": "Может ли FOREIGN KEY ссылаться на часть составного PK?",
+        "a": "Нет, только на полный набор столбцов PK или на столбцы с UNIQUE-ограничением либо уникальным индексом."
+      }
+    ],
+    "tags": [
+      "constraints",
+      "foreign-key",
+      "check",
+      "exclude"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Constraints",
+        "url": "https://www.postgresql.org/docs/current/ddl-constraints.html"
+      },
+      {
+        "title": "PostgreSQL: CREATE TABLE",
+        "url": "https://www.postgresql.org/docs/current/sql-createtable.html"
+      },
+      {
+        "title": "PostgreSQL: ALTER TABLE",
+        "url": "https://www.postgresql.org/docs/current/sql-altertable.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-normal-forms",
+    "track": "databases",
+    "topic": "Нормализация",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое нормальные формы 1НФ–3НФ и BCNF? Когда денормализация оправдана?",
+    "shortAnswer": "Нормализация устраняет дублирование и аномалии обновления: 1НФ — атомарные значения, 2НФ — нет частичных зависимостей от составного ключа, 3НФ — нет транзитивных зависимостей, BCNF — любой детерминант является суперключом. Денормализация — осознанный размен целостности на скорость чтения.",
+    "answer": "### Нормальные формы\n- **1НФ** — в ячейке одно атомарное значение; списки и наборы выносятся в отдельные строки/таблицы. Массив или JSONB как способ хранить связи формально нарушают идею 1НФ, но это осознанный выбор.\n- **2НФ** — 1НФ и каждый неключевой атрибут зависит от всего составного ключа, а не от его части.\n- **3НФ** — 2НФ и нет транзитивных зависимостей: неключевой атрибут не зависит от другого неключевого.\n- **BCNF** — для каждой нетривиальной зависимости `X → Y` атрибут `X` является суперключом. Устраняет аномалии в редких случаях с перекрывающимися потенциальными ключами.\n\n### Пример\nПлохая таблица `orders(order_id, customer_email, customer_name, product_id, product_name, qty)`: имя клиента зависит от email, название товара — от `product_id`, а ключ составной `(order_id, product_id)`. Декомпозиция:\n```sql\ncustomers(id, email UNIQUE, name);\nproducts(id, name);\norders(id, customer_id, created_at);\norder_items(order_id, product_id, qty, price_at_purchase);\n```\n`price_at_purchase` в `order_items` — намеренная денормализация: цена товара меняется, а в заказе должна сохраниться историческая.\n\n### Когда денормализовать\nОправдано, когда чтение сильно доминирует; агрегаты дороги (счётчики, материализованные представления); данные — снапшот (`цена в заказе`, адрес доставки); нужен денормализованный профиль под конкретный экран или аналитическое хранилище (звёздная схема). Цена — риск рассинхронизации: нужны транзитный источник истины, триггеры или периодический пересчёт.\n\n```sql\nALTER TABLE orders\n  ADD COLUMN items_total numeric(12,2) NOT NULL DEFAULT 0\n  CHECK (items_total >= 0);\n```\nТакой счётчик допустим только вместе с правилом пересчёта при изменении `order_items`.",
+    "pitfalls": [
+      "Называть любую таблицу с JSONB «ненормализованной», не проверяя функциональные зависимости.",
+      "Денормализовать «на всякий случай» до появления реального профиля нагрузки — это усложняет запись и миграции.",
+      "Забыть, что список ID в строке мешает внешним ключам и нормальным JOIN-ам."
+    ],
+    "followUps": [
+      {
+        "q": "Чем 3НФ отличается от BCNF?",
+        "a": "В BCNF любой детерминант функциональной зависимости должен быть суперключом; 3НФ допускает зависимость неключевого атрибута от другого неключевого, если тот входит в потенциальный ключ."
+      },
+      {
+        "q": "Стоит ли нормализовать аналитическое хранилище?",
+        "a": "Обычно нет: в DWH хранят денормализованные факты и измерения (звёздная схема), потому что важнее скорость отчётов, а не минимизация дублирования."
+      }
+    ],
+    "tags": [
+      "normalization",
+      "database-design",
+      "denormalization",
+      "bcnf"
+    ],
+    "sources": [
+      {
+        "title": "Wikipedia: Database normalization",
+        "url": "https://en.wikipedia.org/wiki/Database_normalization"
+      },
+      {
+        "title": "Wikipedia: Boyce–Codd normal form",
+        "url": "https://en.wikipedia.org/wiki/Boyce%E2%80%93Codd_normal_form"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-postgres-types",
+    "track": "databases",
+    "topic": "Типы данных PostgreSQL",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие типы данных PostgreSQL выбрать для денег, идентификаторов, времени, строк и статусов? Где типичные ловушки?",
+    "shortAnswer": "Деньги — numeric(p,s), а не float; ID — bigint GENERATED ALWAYS AS IDENTITY или uuid; моменты времени — timestamptz, а не timestamp; строки — text (или varchar(n) с осознанным лимитом); статусы — enum, CHECK или справочник.",
+    "answer": "### Числа\n- `numeric(p,s)` — точная десятичная арифметика: деньги, ставки, налоги. `money` зависит от локали и неудобен в расчётах.\n- `integer`/`bigint` — целые ID и счётчики. `serial` устарел: используйте `GENERATED ALWAYS AS IDENTITY` (или `BY DEFAULT`).\n- `real`/`double precision` — приближённые вычисления (геометрия, метрики); суммы денег и сравнение на равенство на них не строят.\n\n### Строки и идентификаторы\n- `text` и `varchar(n)` в PostgreSQL хранятся одинаково, `varchar(n)` — лишь проверка длины. `char(n)` дополняет значения пробелами и почти всегда плохой выбор.\n- `uuid`: `id uuid PRIMARY KEY DEFAULT gen_random_uuid()` — функция встроена с PostgreSQL 13. В PostgreSQL 18 есть `uuidv7()` — UUID, упорядоченный по времени и более дружелюбный к индексам.\n- `enum` компактен и проверяем, но удалять и переименовывать значения неудобно. Для часто меняющихся справочников лучше `text` + FK на таблицу или `CHECK`.\n\n### Время\n`timestamptz` хранит момент времени (внутри UTC) и не хранит исходную зону. `timestamp` — «настенные часы без зоны»: график работы, дата рождения. `date` — день, `interval` — длительность, `tstzrange` — диапазон времени.\n\n### Пример схемы\n```sql\nCREATE TABLE payments (\n  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n  amount     numeric(12,2) NOT NULL CHECK (amount > 0),\n  currency   text NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),\n  status     text NOT NULL DEFAULT 'pending'\n             CHECK (status IN ('pending', 'paid', 'failed')),\n  created_at timestamptz NOT NULL DEFAULT now(),\n  metadata   jsonb NOT NULL DEFAULT '{}'::jsonb\n);\n```\n`boolean` — только `true`/`false`/`NULL`, не заменяйте его целым числом. `jsonb` — для гибких метаданных; `json` сохраняет исходный текст документа, но не поддерживает GIN и большинство операторов.",
+    "pitfalls": [
+      "Хранить деньги в double precision и потом ловить расхождения в копейках.",
+      "Использовать timestamp без зоны для событий и сравнивать его с now() — результат зависит от TimeZone сессии.",
+      "Ставить varchar(255) по привычке: в PostgreSQL text и varchar(n) хранятся одинаково, а лишний лимит усложняет миграции."
+    ],
+    "followUps": [
+      {
+        "q": "Почему timestamptz не сохраняет исходную таймзону?",
+        "a": "Он хранит только момент времени; смещение вычисляется при вводе и показе. Если исходная зона нужна, её хранят отдельным столбцом."
+      },
+      {
+        "q": "Чем json отличается от jsonb?",
+        "a": "json хранит исходный текст и проверяет синтаксис, а jsonb хранит разобранное бинарное представление, поддерживает индексы GIN и операторы вроде @> и ?."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "data-types",
+      "numeric",
+      "timestamptz",
+      "uuid"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Data Types",
+        "url": "https://www.postgresql.org/docs/current/datatype.html"
+      },
+      {
+        "title": "PostgreSQL: Date/Time Types",
+        "url": "https://www.postgresql.org/docs/current/datatype-datetime.html"
+      },
+      {
+        "title": "PostgreSQL: JSON Types",
+        "url": "https://www.postgresql.org/docs/current/datatype-json.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-left-join-count-output",
+    "track": "databases",
+    "topic": "JOIN и агрегаты",
+    "level": "middle",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что вернёт запрос: какие строки и значения orders_count и all_rows он выведет?",
+    "shortAnswer": "Запрос вернёт всех трёх пользователей: у Ани orders_count = 2 и all_rows = 2, у Бориса и Веры — 0 и 1. LEFT JOIN сохраняет пользователей без оплаченных заказов, COUNT(o.id) игнорирует NULL, а COUNT(*) считает строку результата.",
+    "answer": "### Разбор\n`LEFT JOIN` сохраняет всех пользователей, даже без подходящих заказов; для них правая часть дополняется `NULL`. Условие `o.status = 'paid'` стоит в `ON`, поэтому фильтрует только соединяемые строки заказов, а не пользователей.\n\n- `COUNT(o.id)` считает только не-NULL значения: у Бориса и Веры оплаченных заказов нет → `0`.\n- `COUNT(*)` считает строки результата: у каждого пользователя после LEFT JOIN ровно одна строка → `1`.\n\n### Результат\n| name | orders_count | all_rows |\n|---|---|---|\n| Аня | 2 | 2 |\n| Борис | 0 | 1 |\n| Вера | 0 | 1 |\n\n### Что изменится\n- Если перенести `o.status = 'paid'` в `WHERE`, NULL-продлённые строки отфильтруются и останется только Аня: LEFT JOIN выродится в INNER.\n- Если убрать условие по статусу из `ON`, Борис получит `1, 1` (его отменённый заказ), а Вера — `0, 1`.\n- Условие `WHERE o.id IS NULL` после такого LEFT JOIN — стандартный способ найти пользователей без оплаченных заказов.",
+    "code": "CREATE TABLE users (id int PRIMARY KEY, name text);\nCREATE TABLE orders (\n  id int PRIMARY KEY,\n  user_id int REFERENCES users(id),\n  status text\n);\nINSERT INTO users VALUES (1, 'Аня'), (2, 'Борис'), (3, 'Вера');\nINSERT INTO orders VALUES\n  (10, 1, 'paid'), (11, 1, 'paid'), (12, 2, 'cancelled');\n\nSELECT u.name,\n       COUNT(o.id) AS orders_count,\n       COUNT(*)    AS all_rows\nFROM users u\nLEFT JOIN orders o\n  ON o.user_id = u.id AND o.status = 'paid'\nGROUP BY u.id, u.name\nORDER BY u.name;",
+    "options": [
+      "Аня — 2, 2; Борис — 1, 1; Вера — 0, 0",
+      "Аня — 2, 2; Борис — 0, 0; Вера — 0, 0",
+      "Аня — 2, 2; Борис — 0, 1; Вера — 0, 1",
+      "Только Аня — 2, 2"
+    ],
+    "correctOption": 2,
+    "pitfalls": [
+      "Ставить фильтр по правой таблице в WHERE — LEFT JOIN превращается в INNER.",
+      "Использовать COUNT(*) вместо COUNT(o.id), когда нужны только совпавшие строки.",
+      "Группировать только по имени: одинаковые имена дадут одну строку, поэтому группируйте по u.id (PK) или по u.id, u.name."
+    ],
+    "followUps": [
+      {
+        "q": "Как найти пользователей без единого оплаченного заказа?",
+        "a": "SELECT u.id FROM users u LEFT JOIN orders o ON o.user_id = u.id AND o.status = 'paid' WHERE o.id IS NULL, либо через NOT EXISTS."
+      },
+      {
+        "q": "Почему GROUP BY u.id без u.name допустим в PostgreSQL?",
+        "a": "PostgreSQL учитывает функциональную зависимость: u.id — первичный ключ, поэтому u.name однозначно определяется группой; многие другие СУБД это не разрешают."
+      }
+    ],
+    "tags": [
+      "sql",
+      "left-join",
+      "count",
+      "aggregates"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Joined Tables",
+        "url": "https://www.postgresql.org/docs/current/queries-table-expressions.html"
+      },
+      {
+        "title": "PostgreSQL: Aggregate Functions",
+        "url": "https://www.postgresql.org/docs/current/functions-aggregate.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-joins-types",
+    "track": "databases",
+    "topic": "JOIN-ы",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Объясните разницу между INNER, LEFT, RIGHT, FULL и CROSS JOIN. Как написать self join и anti join?",
+    "shortAnswer": "INNER JOIN оставляет только совпавшие пары; LEFT и RIGHT сохраняют все строки одной стороны, заполняя NULL с другой; FULL — обе стороны; CROSS — декартово произведение. Self join — соединение таблицы с собой через алиасы, anti join — строки без пары через LEFT JOIN ... IS NULL или NOT EXISTS.",
+    "answer": "### Виды соединений\n```sql\n-- INNER: только совпавшие пары\nSELECT o.id, c.name\nFROM orders o JOIN customers c ON c.id = o.customer_id;\n\n-- LEFT: все заказы, даже без клиента (c.* = NULL)\nSELECT o.id, c.name\nFROM orders o LEFT JOIN customers c ON c.id = o.customer_id;\n\n-- FULL: все строки обеих сторон, с NULL там, где пары нет\nSELECT c.id, o.id\nFROM customers c FULL JOIN orders o ON o.customer_id = c.id;\n\n-- CROSS: каждая строка × каждая строка\nSELECT s.name, t.name FROM students s CROSS JOIN teachers t;\n```\n`RIGHT JOIN` — зеркальный `LEFT`; чаще переставляют таблицы и пишут `LEFT`, чтобы порядок читался слева направо. Условие соединения кладите в `ON`: для `LEFT JOIN` условие в `WHERE` отбрасывает NULL-продлённые строки и превращает соединение в `INNER`.\n\n### Self join\n```sql\n-- иерархия: сотрудник и его менеджер\nSELECT e.name AS employee, m.name AS manager\nFROM employees e\nLEFT JOIN employees m ON m.id = e.manager_id;\n\n-- пары коллег с общим менеджером без зеркальных дублей\nSELECT a.name, b.name\nFROM employees a\nJOIN employees b\n  ON a.manager_id = b.manager_id AND a.id < b.id;\n```\nБез `a.id < b.id` каждая пара вернулась бы дважды, плюс строки соединились бы сами с собой.\n\n### Anti join\n```sql\n-- вариант 1: LEFT JOIN + IS NULL\nSELECT c.*\nFROM customers c\nLEFT JOIN orders o ON o.customer_id = c.id\nWHERE o.id IS NULL;\n\n-- вариант 2: обычно предпочтительнее\nSELECT c.*\nFROM customers c\nWHERE NOT EXISTS (\n  SELECT 1 FROM orders o WHERE o.customer_id = c.id\n);\n```\n`NOT IN` с подзапросом опасен: если подзапрос вернёт хотя бы один `NULL`, условие никогда не выполнится. `NOT EXISTS` и `LEFT JOIN ... IS NULL` устойчивы к NULL.",
+    "pitfalls": [
+      "Фильтровать правую таблицу в WHERE после LEFT JOIN, ожидая сохранения всех левых строк.",
+      "Использовать NOT IN по nullable-столбцу — запрос молча вернёт 0 строк.",
+      "Забыть ON и получить декартово произведение вместо JOIN."
+    ],
+    "followUps": [
+      {
+        "q": "Когда FULL JOIN действительно нужен?",
+        "a": "Для сверки двух источников: например, найти записи, которые есть только в старой или только в новой таблице, либо объединить данные двух систем без потери строк."
+      },
+      {
+        "q": "Зачем в self join условие a.id < b.id?",
+        "a": "Оно убирает зеркальные пары (a, b) и (b, a) и соединение строки с самой собой."
+      }
+    ],
+    "tags": [
+      "sql",
+      "joins",
+      "self-join",
+      "anti-join"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Joins Between Tables",
+        "url": "https://www.postgresql.org/docs/current/tutorial-join.html"
+      },
+      {
+        "title": "PostgreSQL: Joined Tables",
+        "url": "https://www.postgresql.org/docs/current/queries-table-expressions.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-aggregates-group-by",
+    "track": "databases",
+    "topic": "Агрегаты и GROUP BY",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как работают GROUP BY и HAVING? Зачем нужен FILTER и почему в GROUP BY-запросе нельзя выбирать произвольные неагрегированные столбцы?",
+    "shortAnswer": "GROUP BY схлопывает строки в группы по значениям ключей, агрегаты считаются внутри каждой группы, а HAVING фильтрует уже готовые группы. В SELECT можно выбирать только столбцы из GROUP BY (или функционально зависящие от PK), иначе PostgreSQL выдаст ошибку.",
+    "answer": "### Порядок вычисления\n`FROM → WHERE → GROUP BY → HAVING → SELECT → window → ORDER BY → LIMIT`. `WHERE` не видит агрегатов, `HAVING` видит; фильтровать по «сырым» строкам дешевле, поэтому базовые условия ставьте в `WHERE`.\n\n```sql\nSELECT customer_id,\n       count(*) AS orders,\n       count(*) FILTER (WHERE status = 'paid') AS paid_orders,\n       sum(total) AS total_amount\nFROM orders\nWHERE created_at >= timestamptz '2026-01-01 00:00+00'\nGROUP BY customer_id\nHAVING count(*) >= 3\nORDER BY total_amount DESC;\n```\n`FILTER (WHERE ...)` — стандартный и более читаемый аналог `count(CASE WHEN ... THEN 1 END)`: в агрегат попадают только строки, где условие истинно.\n\n### NULL в агрегатах\nВсе стандартные агрегаты, кроме `count(*)`, игнорируют NULL: `avg(x)` делит на число не-NULL значений. Если NULL нужно считать нулём, пишите `avg(coalesce(x, 0))`. `count(DISTINCT col)` считает уникальные не-NULL значения; `count(DISTINCT *)` не поддерживается.\n\n### Группировка по PK\n```sql\nSELECT c.id, c.name, count(o.id) AS orders\nFROM customers c\nLEFT JOIN orders o ON o.customer_id = c.id\nGROUP BY c.id;\n```\nВ PostgreSQL `c.name` допустим без агрегата, потому что `c.id` — первичный ключ и функционально определяет остальные столбцы таблицы. Без PK (или уникального ограничения) такой запрос упадёт с ошибкой. В переносимом SQL пишут `GROUP BY c.id, c.name`.\n\n### Итоги\nДля отчётов с подытогами есть `GROUP BY ROLLUP (region, city)`, `CUBE` и `GROUPING SETS`. В строках подытогов ключи становятся NULL, поэтому их отличают функцией `GROUPING(region)`, а не сравнением с NULL.",
+    "pitfalls": [
+      "Пытаться отфильтровать агрегат в WHERE (WHERE count(*) > 3) вместо HAVING.",
+      "Забыть, что avg и count(col) игнорируют NULL, и получить неожиданный знаменатель.",
+      "Группировать по большому числу столбцов «на всякий случай» или, наоборот, выбирать столбец вне GROUP BY в СУБД, которая это не разрешает."
+    ],
+    "followUps": [
+      {
+        "q": "Когда HAVING лучше заменить на WHERE?",
+        "a": "Когда условие не использует агрегаты: фильтрация до группировки уменьшает объём работы и обычно быстрее."
+      },
+      {
+        "q": "Чем count(*) отличается от count(col)?",
+        "a": "count(*) считает все строки, а count(col) — только строки, где col не NULL."
+      }
+    ],
+    "tags": [
+      "sql",
+      "group-by",
+      "having",
+      "aggregates",
+      "filter"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: GROUP BY and HAVING",
+        "url": "https://www.postgresql.org/docs/current/queries-table-expressions.html"
+      },
+      {
+        "title": "PostgreSQL: Aggregate Functions",
+        "url": "https://www.postgresql.org/docs/current/functions-aggregate.html"
+      },
+      {
+        "title": "PostgreSQL: Aggregate Functions Tutorial",
+        "url": "https://www.postgresql.org/docs/current/tutorial-agg.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-nulls-order-by-quiz",
+    "track": "databases",
+    "topic": "ORDER BY и NULL",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "В каком порядке PostgreSQL выведет строки при ORDER BY priority DESC?",
+    "shortAnswer": "Порядок будет B (NULL), C (3), D (2), A (1). PostgreSQL считает NULL больше любого значения: по умолчанию ASC даёт NULLS LAST, а DESC — NULLS FIRST.",
+    "answer": "### Почему так\nPostgreSQL считает `NULL` «больше» любого значения: при сортировке по умолчанию `ASC` даёт `NULLS LAST`, а `DESC` — `NULLS FIRST`. Поэтому `DESC` начинается с NULL, затем 3, 2, 1.\n\n```sql\n-- явно и предсказуемо: NULL в конце в обоих случаях\nSELECT name, priority\nFROM tasks\nORDER BY priority DESC NULLS LAST, name;\n```\n| name | priority |\n|---|---|\n| B | NULL |\n| C | 3 |\n| D | 2 |\n| A | 1 |\n\n`NULLS FIRST` и `NULLS LAST` работают для любого типа сортировки и не зависят от СУБД.\n\n### Не путайте с GROUP BY и DISTINCT\n`GROUP BY`, `DISTINCT` и `UNION` (без `ALL`) считают все NULL равными и объединяют их в одну группу — в отличие от `ORDER BY` и оператора `=`. Для сравнения с NULL используйте `IS NULL`, `IS DISTINCT FROM` (`1 IS DISTINCT FROM NULL` → `true`) или `coalesce(...)`.",
+    "code": "-- tasks: ('A', 1), ('B', NULL), ('C', 3), ('D', 2)\nSELECT name, priority\nFROM tasks\nORDER BY priority DESC;",
+    "options": [
+      "C (3), D (2), A (1), B (NULL)",
+      "B (NULL), C (3), D (2), A (1)",
+      "A (1), D (2), C (3), B (NULL)",
+      "B (NULL), A (1), D (2), C (3)"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Ожидать, что NULL всегда окажется в конце при DESC.",
+      "Сравнивать NULL через = NULL или <> NULL — результат UNKNOWN, нужен IS NULL или IS DISTINCT FROM.",
+      "Забывать, что без уникального tie-breaker порядок строк с равными значениями недетерминирован."
+    ],
+    "followUps": [
+      {
+        "q": "Как отличить NULL от пустой строки?",
+        "a": "Только через IS NULL / IS NOT NULL: '' — обычная строка, и '' IS NULL даёт false."
+      },
+      {
+        "q": "Что вернёт count(priority)?",
+        "a": "3 — агрегат игнорирует NULL."
+      }
+    ],
+    "tags": [
+      "sql",
+      "order-by",
+      "nulls",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: SELECT (ORDER BY)",
+        "url": "https://www.postgresql.org/docs/current/sql-select.html"
+      },
+      {
+        "title": "PostgreSQL: Comparison Functions and Operators",
+        "url": "https://www.postgresql.org/docs/current/functions-comparison.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-subqueries-exists",
+    "track": "databases",
+    "topic": "Подзапросы",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем отличаются скалярный подзапрос, IN, EXISTS и коррелированный подзапрос? В чём ловушка NOT IN с NULL и что выбрать для анти-join?",
+    "shortAnswer": "Скалярный подзапрос возвращает одно значение, IN — множество значений, EXISTS проверяет только факт наличия строки, а коррелированный подзапрос ссылается на текущую строку внешнего запроса. NOT IN по подзапросу с NULL никогда не выполняется, поэтому для анти-join используют NOT EXISTS или LEFT JOIN ... IS NULL.",
+    "answer": "### Виды подзапросов\n```sql\n-- скалярный: максимум одна строка и один столбец\nSELECT (SELECT count(*) FROM orders o WHERE o.customer_id = c.id) AS orders\nFROM customers c;\n\n-- IN: значение входит в множество\nSELECT * FROM products\nWHERE category_id IN (SELECT id FROM categories WHERE active);\n\n-- EXISTS: важен факт наличия строки, а не значения\nSELECT * FROM customers c\nWHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id);\n\n-- коррелированный: зависит от текущей строки внешнего запроса\nSELECT * FROM orders o\nWHERE o.total > (\n  SELECT avg(o2.total) FROM orders o2 WHERE o2.customer_id = o.customer_id\n);\n```\nСкалярный подзапрос падает с ошибкой, если возвращает больше одной строки; если строк нет, он даёт `NULL` (например, `SELECT max(...)` всегда возвращает одну строку).\n\n### Ловушка NOT IN\nЕсли подзапрос вернёт хотя бы один NULL, `x NOT IN (1, NULL)` превращается в `x <> 1 AND x <> NULL` → UNKNOWN, и запрос не вернёт ничего. Лечится `NOT NULL` в подзапросе или заменой на анти-join:\n```sql\nSELECT c.*\nFROM customers c\nWHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id);\n```\n\n### EXISTS против IN\n`EXISTS` — полу-соединение (semi join): планировщик может выполнить его как hash semi join и остановиться на первой подходящей строке. `IN` сравнивает значения и требует аккуратности с NULL; для многоколоночного ключа он вообще неудобен. Коррелированный скалярный подзапрос в `SELECT` выполняется для каждой строки — часто его выгоднее заменить на `LEFT JOIN` с агрегацией или `LATERAL`.",
+    "pitfalls": [
+      "Использовать NOT IN (SELECT ...) без WHERE col IS NOT NULL — молчаливый пустой результат.",
+      "Ожидать, что скалярный подзапрос при нескольких строках вернёт NULL (будет ошибка more than one row returned).",
+      "Считать, что EXISTS что-то выигрывает от SELECT * вместо SELECT 1 — список выборки в EXISTS не материализуется."
+    ],
+    "followUps": [
+      {
+        "q": "Что будет, если скалярный подзапрос вернёт больше одной строки?",
+        "a": "Ошибка выполнения: more than one row returned by a subquery used as an expression."
+      },
+      {
+        "q": "Всегда ли NOT EXISTS быстрее NOT IN?",
+        "a": "Обычно он не медленнее и безопаснее: анти-join выполняется одним соединением, а NOT IN требует корректной работы с NULL и может быть дороже."
+      }
+    ],
+    "tags": [
+      "sql",
+      "subqueries",
+      "exists",
+      "anti-join",
+      "nulls"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Subquery Expressions",
+        "url": "https://www.postgresql.org/docs/current/functions-subquery.html"
+      },
+      {
+        "title": "PostgreSQL: SELECT",
+        "url": "https://www.postgresql.org/docs/current/sql-select.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-window-ranking-output",
+    "track": "databases",
+    "topic": "Window functions: ранжирование",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что выведет запрос: какие значения rn, rnk и drnk получат игроки?",
+    "shortAnswer": "Аня получит 1, 1, 1; Борис — 2, 2, 2; Вера — 3, 2, 2; Глеб — 4, 4, 3. row_number нумерует строки подряд, rank даёт равным значениям одинаковый ранг с пропуском следующего, а dense_rank — без пропуска.",
+    "answer": "### Разбор\n- `row_number()` всегда выдаёт последовательные номера 1, 2, 3, 4; порядок однозначен благодаря `score DESC, name`.\n- `rank()` одинаково ранжирует равные значения (у Бориса и Веры по 80) и **пропускает** следующее место: после двух вторых мест идёт 4.\n- `dense_rank()` тоже даёт равным значениям одинаковый ранг, но **не пропускает** места: 1, 2, 2, 3.\n\n| name | score | rn | rnk | drnk |\n|---|---|---|---|---|\n| Аня | 90 | 1 | 1 | 1 |\n| Борис | 80 | 2 | 2 | 2 |\n| Вера | 80 | 3 | 2 | 2 |\n| Глеб | 70 | 4 | 4 | 3 |\n\n### Практика\n```sql\n-- тройка лучших (по одному игроку на место)\nSELECT *\nFROM (\n  SELECT name, score,\n         row_number() OVER (ORDER BY score DESC, name) AS rn\n  FROM players\n) t\nWHERE rn <= 3;\n```\nОконные функции вычисляются после `WHERE/GROUP BY/HAVING` и до `ORDER BY/LIMIT`, поэтому фильтровать по `rn` в том же уровне нельзя — нужен подзапрос или CTE. Если на границе топ-N нужны все игроки с одинаковым результатом, берите `rank()`/`dense_rank()`, а не `row_number()`: последний отсечёт равных произвольно.",
+    "code": "CREATE TABLE players (name text PRIMARY KEY, score int);\nINSERT INTO players VALUES\n  ('Аня', 90), ('Борис', 80), ('Вера', 80), ('Глеб', 70);\n\nSELECT name, score,\n       row_number() OVER (ORDER BY score DESC, name) AS rn,\n       rank()       OVER (ORDER BY score DESC)        AS rnk,\n       dense_rank() OVER (ORDER BY score DESC)        AS drnk\nFROM players\nORDER BY score DESC, name;",
+    "options": [
+      "Аня: 1, 1, 1; Борис: 2, 2, 2; Вера: 3, 3, 3; Глеб: 4, 4, 4",
+      "Аня: 1, 1, 1; Борис: 2, 2, 2; Вера: 3, 2, 3; Глеб: 4, 4, 4",
+      "Аня: 1, 1, 1; Борис: 2, 2, 2; Вера: 3, 2, 2; Глеб: 4, 3, 3",
+      "Аня: 1, 1, 1; Борис: 2, 2, 2; Вера: 3, 2, 2; Глеб: 4, 4, 3"
+    ],
+    "correctOption": 3,
+    "pitfalls": [
+      "Путать rank и dense_rank: первый пропускает номера после ничьих, второй — нет.",
+      "Использовать row_number() для «топ-N с ничьими» — на границе часть равных игроков отсечётся произвольно.",
+      "Пытаться отфильтровать по алиасу окна в WHERE того же SELECT — нужен внешний запрос."
+    ],
+    "followUps": [
+      {
+        "q": "Когда выбрать rank(), а не row_number()?",
+        "a": "Когда равные значения должны получать одинаковый номер: лидерборд, выбор всех строк с рангом ≤ N или поиск дубликатов."
+      },
+      {
+        "q": "Почему rn у Глеба не совпал с rnk?",
+        "a": "У Бориса и Веры одинаковый score = 80: rank() оставляет пропуск после двух вторых мест, а row_number() нумерует строки подряд."
+      }
+    ],
+    "tags": [
+      "sql",
+      "window-functions",
+      "rank",
+      "row-number"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Window Functions Tutorial",
+        "url": "https://www.postgresql.org/docs/current/tutorial-window.html"
+      },
+      {
+        "title": "PostgreSQL: Window Functions",
+        "url": "https://www.postgresql.org/docs/current/functions-window.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-cte-recursive",
+    "track": "databases",
+    "topic": "CTE и рекурсивные CTE",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Зачем нужны CTE и как написать рекурсивный CTE для обхода иерархии? Чем управляет MATERIALIZED?",
+    "shortAnswer": "CTE (WITH) — именованный подзапрос для читаемости и повторного использования; рекурсивный CTE состоит из якорной части и рекурсивной, соединённых UNION ALL, и выполняется, пока рекурсивный шаг возвращает строки. MATERIALIZED/NOT MATERIALIZED управляют тем, будет ли CTE вычислен один раз или встроен в запрос.",
+    "answer": "### Обычный CTE\n```sql\nWITH paid AS (\n  SELECT customer_id, sum(total) AS amount\n  FROM orders\n  WHERE status = 'paid'\n  GROUP BY customer_id\n)\nSELECT c.name, coalesce(p.amount, 0) AS paid_total\nFROM customers c\nLEFT JOIN paid p ON p.customer_id = c.id;\n```\nС PostgreSQL 12 нерекурсивный CTE без побочных эффектов по умолчанию встраивается (inlined), если используется один раз. `AS MATERIALIZED` заставляет вычислить его один раз (полезно как optimization fence), `AS NOT MATERIALIZED` — принудительно встроить. Рекурсивные CTE и CTE с `INSERT/UPDATE/DELETE ... RETURNING` материализуются всегда.\n\n### Рекурсивный CTE\n```sql\nWITH RECURSIVE tree AS (\n  SELECT id, parent_id, name, 1 AS depth\n  FROM categories\n  WHERE parent_id IS NULL              -- якорь: корни\n\n  UNION ALL\n\n  SELECT c.id, c.parent_id, c.name, t.depth + 1\n  FROM categories c\n  JOIN tree t ON c.parent_id = t.id    -- рекурсивный шаг\n)\nSELECT id, depth, repeat('  ', depth - 1) || name AS label\nFROM tree\nORDER BY label;\n```\n- Якорная часть задаёт стартовый набор; рекурсивная ссылается на CTE и выполняется, пока возвращает строки (или пока не отфильтрует их условием).\n- `UNION ALL` — обычный выбор; `UNION` удаляет дубликаты и может спасти от циклов, но дороже.\n- Защита от циклов: `CYCLE`-клауза (PostgreSQL 14+), либо массив пути с проверкой.\n\n```sql\nWITH RECURSIVE tree AS (\n  SELECT id, parent_id, ARRAY[id] AS path\n  FROM categories WHERE parent_id IS NULL\n  UNION ALL\n  SELECT c.id, c.parent_id, t.path || c.id\n  FROM categories c JOIN tree t ON c.parent_id = t.id\n  WHERE NOT c.id = ANY(t.path)\n)\nSELECT * FROM tree;\n```\nРекурсия — не замена оконным функциям: для фиксированной глубины проще self join или окно, а для произвольных замыканий и графов нужен рекурсивный CTE.",
+    "pitfalls": [
+      "Забыть условие выхода или допустить цикл в данных — рекурсия уйдёт в бесконечное выполнение.",
+      "Использовать UNION вместо UNION ALL в рекурсивном шаге без необходимости — лишняя дедупликация на каждом уровне.",
+      "Считать, что CTE всегда материализуется: с PostgreSQL 12 нерекурсивный CTE по умолчанию встраивается."
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт, если в рекурсивном CTE не ограничить глубину, а в данных есть цикл?",
+        "a": "Запрос будет выполняться бесконечно или до исчерпания памяти; лечится CYCLE-клаузой (PostgreSQL 14+), массивом пути или ограничением depth."
+      },
+      {
+        "q": "Чем WHERE в рекурсивном шаге отличается от WHERE во внешнем запросе?",
+        "a": "Условие в рекурсивном шаге ограничивает строки на каждом уровне и может остановить рекурсию, а внешний WHERE фильтрует уже собранный результат."
+      }
+    ],
+    "tags": [
+      "sql",
+      "cte",
+      "recursive-cte",
+      "with"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: WITH Queries (Common Table Expressions)",
+        "url": "https://www.postgresql.org/docs/current/queries-with.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-window-frames",
+    "track": "databases",
+    "topic": "Window functions: фреймы",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как работают PARTITION BY и фрейм окна? Чем ROWS отличается от RANGE, как посчитать накопительный итог и разницу с предыдущей строкой?",
+    "shortAnswer": "PARTITION BY делит строки на независимые группы, ORDER BY задаёт порядок внутри группы, а фрейм ограничивает окно вокруг текущей строки. С ORDER BY фрейм по умолчанию — RANGE UNBOUNDED PRECEDING AND CURRENT ROW, куда входят все «пэры» с тем же значением ключа; ROWS считает строго по позициям.",
+    "answer": "### Синтаксис\n```sql\nSELECT date,\n       amount,\n       sum(amount) OVER (\n         PARTITION BY account_id\n         ORDER BY date\n         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW\n       ) AS running_total,\n       lag(amount) OVER (PARTITION BY account_id ORDER BY date) AS prev_amount,\n       amount - lag(amount) OVER (PARTITION BY account_id ORDER BY date) AS delta,\n       lead(amount, 1, 0) OVER (PARTITION BY account_id ORDER BY date) AS next_amount\nFROM operations;\n```\n`lag`/`lead` смотрят на предыдущую/следующую строку окна без self join; второй аргумент — смещение, третий — значение по умолчанию за границей.\n\n### Фреймы\n- Без `ORDER BY` окно — вся партиция.\n- С `ORDER BY` по умолчанию `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`: в накопительный итог попадают все строки-«пэры» с тем же ключом сортировки. Для построчного итога пишите `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`.\n- `ROWS` считает физические строки: `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW` — скользящее окно по трём строкам.\n- `RANGE` считает по значениям ключа: `RANGE BETWEEN interval '6 days' PRECEDING AND CURRENT ROW` — окно по времени.\n- `EXCLUDE CURRENT ROW / TIES / GROUP` исключают строки из фрейма.\n- `first_value`, `last_value`, `nth_value` тоже зависят от фрейма: `last_value` с дефолтным фреймом вернёт текущую строку, поэтому нужна рамка до `UNBOUNDED FOLLOWING`.\n\n```sql\n-- скользящее среднее по текущей и двум предыдущим строкам\nSELECT day,\n       avg(amount) OVER (\n         ORDER BY day\n         ROWS BETWEEN 2 PRECEDING AND CURRENT ROW\n       ) AS ma3\nFROM daily_sales;\n```\nОконные функции нельзя использовать в `WHERE`/`HAVING` — их оборачивают в CTE или подзапрос. `SELECT DISTINCT` с оконными функциями в PostgreSQL не допускается: сначала дедупликация в подзапросе, затем окно.",
+    "pitfalls": [
+      "Ожидать, что sum(...) OVER (ORDER BY ts) даст построчный накопительный итог: при равных ts RANGE включает все пэры.",
+      "Использовать last_value() с фреймом по умолчанию — вернётся текущая строка, а не последняя в партиции.",
+      "Фильтровать по результату оконной функции в WHERE — нужен внешний запрос."
+    ],
+    "followUps": [
+      {
+        "q": "Как посчитать скользящее среднее за 7 календарных дней?",
+        "a": "Использовать RANGE BETWEEN interval '6 days' PRECEDING AND CURRENT ROW по timestamp-столбцу (при необходимости после date_trunc): тогда окно определяется временем, а не числом строк."
+      },
+      {
+        "q": "Почему ROWS и RANGE дают разный результат при равных значениях ключа?",
+        "a": "ROWS идёт по физическим позициям, а RANGE включает все строки с равным значением ключа сортировки, поэтому накопительный итог меняется сразу для всех пэров."
+      }
+    ],
+    "tags": [
+      "sql",
+      "window-functions",
+      "frames",
+      "lag-lead"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Window Functions",
+        "url": "https://www.postgresql.org/docs/current/functions-window.html"
+      },
+      {
+        "title": "PostgreSQL: SELECT (WINDOW clause)",
+        "url": "https://www.postgresql.org/docs/current/sql-select.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-set-operations-quiz",
+    "track": "databases",
+    "topic": "UNION, INTERSECT, EXCEPT",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Какие строки вернёт запрос с INTERSECT?",
+    "shortAnswer": "Запрос вернёт 2 и NULL — две строки. INTERSECT оставляет уникальные строки, которые есть в обеих выборках, а NULL в операциях множеств считаются равными друг другу.",
+    "answer": "### Почему так\n`INTERSECT` возвращает строки, присутствующие **в обоих** наборах, причём результат дедуплицируется, как у `UNION` (а не `UNION ALL`):\n- левая выборка: `1, 1, 2, NULL` → множество `{1, 2, NULL}`;\n- правая: `2, 3, NULL` → `{2, 3, NULL}`;\n- пересечение: `{2, NULL}`.\n\nДубликат `1` отбрасывается, `3` есть только справа, а `NULL` в операциях множеств считается равным `NULL` — в отличие от оператора `=`, где сравнение с NULL даёт UNKNOWN.\n\n### Нюансы\n- Число и совместимость типов столбцов должны совпадать; имена столбцов берутся из первого запроса.\n- `UNION ALL` дешевле `UNION`, потому что не удаляет дубликаты; берите его, когда дубликаты допустимы или заведомо невозможны.\n- `INTERSECT ALL` и `EXCEPT ALL` (в современных PostgreSQL) учитывают кратность строк.\n- `ORDER BY` и `LIMIT` относятся ко всему результату и пишутся после последнего `SELECT`, а не внутри ветки.\n- При смешивании операций используйте скобки и проверяйте план: приоритеты и ассоциативность легко перепутать.\n\n```sql\nSELECT x FROM (VALUES (1), (1), (2), (NULL)) AS a(x)\nEXCEPT\nSELECT x FROM (VALUES (2), (3), (NULL)) AS b(x);\n-- результат: 1\n```",
+    "code": "SELECT x FROM (VALUES (1), (1), (2), (NULL)) AS a(x)\nINTERSECT\nSELECT x FROM (VALUES (2), (3), (NULL)) AS b(x);",
+    "options": [
+      "2 (1 строка)",
+      "2, 2 и NULL (3 строки)",
+      "2 и NULL (2 строки)",
+      "2, 3 и NULL (3 строки)"
+    ],
+    "correctOption": 2,
+    "pitfalls": [
+      "Ждать от INTERSECT дубликатов: без ALL он дедуплицирует результат.",
+      "Считать, что NULL в множественных операциях ведёт себя как в = (там UNKNOWN); здесь NULL равны.",
+      "Писать ORDER BY внутрь одной из веток UNION — сортировка относится ко всему результату и ставится в конце."
+    ],
+    "followUps": [
+      {
+        "q": "Чем EXCEPT отличается от INTERSECT?",
+        "a": "EXCEPT возвращает уникальные строки левого запроса, которых нет в правом; INTERSECT — те, что есть в обоих."
+      },
+      {
+        "q": "Почему UNION ALL предпочтительнее по производительности?",
+        "a": "Не нужно сравнивать и дедуплицировать строки: PostgreSQL может отдавать результат потоково, без сортировки или хеширования."
+      }
+    ],
+    "tags": [
+      "sql",
+      "set-operations",
+      "intersect",
+      "union"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Combining Queries",
+        "url": "https://www.postgresql.org/docs/current/queries-union.html"
+      },
+      {
+        "title": "PostgreSQL: SELECT",
+        "url": "https://www.postgresql.org/docs/current/sql-select.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-upsert-returning",
+    "track": "databases",
+    "topic": "UPSERT и RETURNING",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как в PostgreSQL сделать UPSERT и получить вставленные или обновлённые строки одним запросом? Зачем нужен RETURNING и что такое EXCLUDED?",
+    "shortAnswer": "INSERT ... ON CONFLICT (key) DO UPDATE SET ... вставляет строку или обновляет конфликтующую по уникальному ограничению; EXCLUDED — псевдотаблица с предлагаемыми значениями, а RETURNING возвращает строки, реально затронутые INSERT, UPDATE или DELETE.",
+    "answer": "### ON CONFLICT\n```sql\nINSERT INTO user_counters (user_id, action, total)\nVALUES ($1, $2, 1)\nON CONFLICT (user_id, action)\nDO UPDATE\n  SET total = user_counters.total + excluded.total,\n      updated_at = now()\nRETURNING user_id, action, total;\n```\n- `ON CONFLICT (user_id, action)` требует уникального индекса или ограничения, в том числе составного PK.\n- `excluded` — строка, которую пытались вставить; в `DO UPDATE` таблицу можно указывать по имени или алиасу.\n- `DO NOTHING` пропускает конфликтные строки; в `RETURNING` они не попадут.\n- `ON CONFLICT ON CONSTRAINT constraint_name` привязывается к имени ограничения, а не к набору колонок.\n- `DO UPDATE ... WHERE condition` обновляет не всегда; если условие ложно, строка не обновляется и `RETURNING` её не вернёт.\n- Если строка конфликтует с другим уникальным ограничением, не указанным в цели `ON CONFLICT`, запрос упадёт с ошибкой.\n\n### RETURNING\n```sql\nUPDATE orders SET status = 'paid'\nWHERE id = $1 AND status = 'pending'\nRETURNING id, status;\n\nDELETE FROM sessions WHERE expires_at < now()\nRETURNING user_id;\n```\n`RETURNING` — расширение PostgreSQL (поддерживается и рядом других СУБД) для `INSERT`, `UPDATE`, `DELETE` и `MERGE`. В `UPDATE` он возвращает только реально обновлённые строки. Для `ON CONFLICT ... DO UPDATE ... RETURNING` возвращаются и вставленные, и обновлённые строки; чтобы их различить, часто используют системный столбец `(xmax = 0) AS inserted` (приём опирается на детали реализации).\n\n`RETURNING` можно обернуть в CTE:\n```sql\nWITH moved AS (\n  DELETE FROM queue WHERE state = 'done' RETURNING id\n)\nINSERT INTO archive (id) SELECT id FROM moved;\n```\nЭто атомарно в рамках одного запроса и избавляет от лишнего round-trip.",
+    "pitfalls": [
+      "Не иметь уникального индекса под ON CONFLICT (cols) — ошибка there is no unique or exclusion constraint matching the ON CONFLICT specification.",
+      "Ожидать, что DO NOTHING вернёт строки в RETURNING — для пропущенных строк возврат пуст.",
+      "Забывать, что total в SET — это старое значение строки до обновления, а не новое."
+    ],
+    "followUps": [
+      {
+        "q": "Как отличить вставленные строки от обновлённых в ON CONFLICT ... RETURNING?",
+        "a": "Например, по системному столбцу (xmax = 0) AS inserted или сравнив значение до и после; первый приём опирается на детали реализации PostgreSQL."
+      },
+      {
+        "q": "Чем INSERT ... ON CONFLICT лучше связки SELECT + INSERT/UPDATE в приложении?",
+        "a": "Он выполняется атомарно одним оператором: нет гонки между проверкой и записью и нет лишнего round-trip; при конкурентной вставке PostgreSQL дождётся завершения соседней транзакции."
+      }
+    ],
+    "tags": [
+      "sql",
+      "upsert",
+      "on-conflict",
+      "returning"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: INSERT",
+        "url": "https://www.postgresql.org/docs/current/sql-insert.html"
+      },
+      {
+        "title": "PostgreSQL: Returning Data from Modified Rows",
+        "url": "https://www.postgresql.org/docs/current/dml-returning.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-jsonb",
+    "track": "databases",
+    "topic": "JSONB в PostgreSQL",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как работать с JSONB в PostgreSQL: чем он отличается от JSON, какие операторы использовать и когда хранить данные в JSONB, а когда — в обычных столбцах?",
+    "shortAnswer": "jsonb хранит документ в разобранном двоичном виде и поддерживает индексы GIN, операторы ->, ->> и @>, а также jsonpath; json сохраняет исходный текст. JSONB уместен для разнородных атрибутов и метаданных, но ключевые поля с фильтрацией и связями лучше выносить в обычные столбцы.",
+    "answer": "### json и jsonb\n`json` сохраняет исходный текст (пробелы, порядок ключей) и проверяет синтаксис при вставке. `jsonb` хранит разобранное представление: пробелы и дубли ключей теряются, порядок ключей не гарантируется, зато есть индексы GIN и все операторы.\n\n```sql\nCREATE TABLE events (\n  id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  payload jsonb  NOT NULL\n);\nINSERT INTO events (payload) VALUES\n  ('{\"type\":\"click\",\"user\":{\"id\":42},\"tags\":[\"a\",\"b\"],\"amount\":10}');\n\nSELECT payload ->> 'type'                 AS type,       -- text\n       (payload -> 'user' ->> 'id')::int  AS user_id,    -- вложенное поле\n       payload -> 'tags' ->> 0            AS first_tag,  -- элемент массива, индексы с 0\n       payload #>> '{user,id}'            AS uid_path\nFROM events\nWHERE payload @> '{\"type\":\"click\"}'\n  AND payload ? 'tags'\n  AND (payload ->> 'amount')::numeric > 5;\n```\n\n| Оператор | Значение |\n|---|---|\n| `->` / `->>` | поле или элемент массива: JSON / text |\n| `#>` / `#>>` | по пути `'{a,b}'`: JSON / text |\n| `@>` / `<@` | содержит документ / вложен в документ |\n| `?`, `?\\|`, `?&` | ключ есть / любой из / все из |\n| `#-` | удалить поле по пути |\n| `\\|\\|` | слить документы |\n\n```sql\n-- обновить и дополнить\nUPDATE events\nSET payload = payload || '{\"status\":\"ok\"}'::jsonb\nWHERE id = 1;\n\nUPDATE events\nSET payload = jsonb_set(payload, '{user,email}', '\"a@b.c\"'::jsonb)\nWHERE id = 1;\n\nCREATE INDEX events_payload_gin ON events USING gin (payload);\n```\nКонкатенация `||` поверхностная: одноимённый ключ справа заменяет вложенный объект целиком.\n\n### Когда JSONB\n- **Хорошо**: метаданные событий, пользовательские настройки, ответы внешних API, поля, которые добавляются без миграции и не участвуют в JOIN.\n- **Плохо**: сущности с устойчивой схемой, поля для частых фильтров, сортировок и агрегаций, связи. Им место в обычных столбцах с типами и ограничениями: JSONB не гарантирует схему и типы без `CHECK` или валидации в приложении.\n- `jsonb` не сохраняет порядок ключей и превращает дубли в один; порядок элементов массива сохраняется.",
+    "pitfalls": [
+      "Сравнивать payload ->> 'amount' > 5 как число: ->> возвращает text, нужно приведение ::numeric.",
+      "Ожидать, что jsonb сохранит порядок ключей и форматирование — это делает json.",
+      "Хранить в JSONB ключевые поля и удивляться медленным фильтрам без индексов."
+    ],
+    "followUps": [
+      {
+        "q": "Чем оператор @> отличается от оператора ? (знак вопроса)?",
+        "a": "Оператор @> проверяет вложенность документа (что объект содержит указанные пары ключ-значение), а ? — наличие ключа верхнего уровня или строкового элемента массива."
+      },
+      {
+        "q": "Можно ли навесить уникальность на значение внутри JSONB?",
+        "a": "Да, через уникальный индекс по выражению, например CREATE UNIQUE INDEX ON t ((payload->>'email')), если извлечение детерминировано."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "jsonb",
+      "json",
+      "sql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: JSON Types",
+        "url": "https://www.postgresql.org/docs/current/datatype-json.html"
+      },
+      {
+        "title": "PostgreSQL: JSON Functions and Operators",
+        "url": "https://www.postgresql.org/docs/current/functions-json.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-arrays",
+    "track": "databases",
+    "topic": "Массивы",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда в PostgreSQL стоит использовать массивы? Как делать ANY, unnest, array_agg и проверять пересечение?",
+    "shortAnswer": "Массивы удобны для упорядоченных списков простых значений в одной строке: их можно сравнивать, искать через ANY/ALL и разворачивать unnest. Для значений, которые связывают таблицы или часто обновляются по одному, лучше отдельная таблица связей.",
+    "answer": "### Объявление и литералы\n```sql\nCREATE TABLE posts (\n  id     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  title  text  NOT NULL,\n  tags   text[] NOT NULL DEFAULT '{}',\n  scores int[]  NOT NULL DEFAULT '{}'\n);\nINSERT INTO posts (title, tags, scores)\nVALUES ('SQL', ARRAY['postgres','sql'], '{10,20,30}');\n```\nИндексы массивов начинаются с 1; есть срезы `tags[1:2]` и конкатенация `||`. Двумерные массивы существуют, но требуют одинаковой длины подмассивов.\n\n### Операторы и функции\n```sql\n-- есть ли тег\nSELECT * FROM posts WHERE 'sql' = ANY(tags);\nSELECT * FROM posts WHERE tags @> ARRAY['postgres','sql']; -- содержит все\nSELECT * FROM posts WHERE tags && ARRAY['pg','node'];      -- пересекается хотя бы одним\n\n-- развернуть массив в строки\nSELECT p.id, t.tag\nFROM posts p\nCROSS JOIN LATERAL unnest(p.tags) AS t(tag);\n\n-- собрать обратно\nSELECT p.id, array_agg(t.tag ORDER BY t.tag) AS tags\nFROM posts p\nLEFT JOIN post_tags t ON t.post_id = p.id\nGROUP BY p.id;\n```\n`= ANY(array)` — аналог `IN`, удобный с параметрами: `WHERE id = ANY($1::bigint[])` — типичный батч-запрос из приложения. `array_agg` сохраняет NULL-элементы и поддерживает `ORDER BY` внутри; `string_agg` игнорирует NULL.\n\n### Когда массив — плохо\n- Если элементы связывают сущности (FK, JOIN, агрегация по тегам), таблица связей `post_tags(post_id, tag_id)` даёт целостность и нормальные индексы.\n- Обновление одного элемента — это перезапись всего массива и раздувание версий строк.\n- Хорошо: теги как денормализованный атрибут только для чтения, наборы ID для батч-выборки, результаты `array_agg` для API.\n\n### Ловушки\n`array_length(ARRAY[]::int[], 1)` возвращает `NULL`, а не 0 — используйте `cardinality(tags)`. `array_position` и `array_remove` сравнивают и NULL-элементы.",
+    "pitfalls": [
+      "Ждать, что array_length пустого массива вернёт 0: будет NULL, используйте cardinality().",
+      "Хранить связи между сущностями в массиве, а потом пытаться сделать нормальный JOIN или FK.",
+      "Передать массив в ANY($1) без явного приведения — драйвер может не вывести тип, пишите $1::text[]."
+    ],
+    "followUps": [
+      {
+        "q": "Чем tags @> ARRAY['a','b'] отличается от tags && ARRAY['a','b']?",
+        "a": "@> требует, чтобы левый массив содержал все элементы правого, а && проверяет наличие хотя бы одного общего элемента."
+      },
+      {
+        "q": "Как проверить, что массив пуст?",
+        "a": "cardinality(tags) = 0 или tags = '{}'; array_length на пустом массиве вернёт NULL."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "arrays",
+      "unnest",
+      "array-agg"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Arrays",
+        "url": "https://www.postgresql.org/docs/current/arrays.html"
+      },
+      {
+        "title": "PostgreSQL: Array Functions and Operators",
+        "url": "https://www.postgresql.org/docs/current/functions-array.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-dates-intervals",
+    "track": "databases",
+    "topic": "Даты, время и интервалы",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как в PostgreSQL работать с датами, моментами времени и интервалами: timestamptz против timestamp, date_trunc, арифметика интервалов и таймзоны?",
+    "shortAnswer": "Для моментов времени используйте timestamptz: он хранит момент в UTC и корректно сравнивается при разных часовых поясах; timestamp — это «настенное» время без зоны. С timestamptz работают интервалы и date_trunc, а границы периода лучше задавать полуинтервалом [from, to).",
+    "answer": "### Типы\n- `date` — календарный день; `time` — время суток; `timestamp` — дата и время без зоны; `timestamptz` — момент времени; `interval` — длительность.\n- `timestamptz '2026-12-23 10:00+03'` и `'2026-12-23 07:00+00'` — один и тот же момент. События храните в `timestamptz`; «настенное» время (`timestamp`) уместно для графика работы или даты рождения.\n- `AT TIME ZONE` переводит момент в локальное время и наоборот: `created_at AT TIME ZONE 'Europe/Moscow'` → `timestamp`, а `timestamp AT TIME ZONE 'Europe/Moscow'` → `timestamptz`. Один оператор делает противоположное в зависимости от типа.\n\n### Арифметика\n```sql\nSELECT now() + interval '7 days'                          AS in_a_week,\n       date '2026-12-31' - date '2026-12-23'             AS days_diff,   -- 8\n       timestamptz '2026-12-23 10:00+00' - interval '1 hour' AS hour_ago,\n       age(timestamptz '2026-12-23', timestamptz '2020-01-15') AS age;    -- interval\n```\n- `timestamp - timestamp` → `interval`; `date - date` → `integer` дней.\n- `date '2026-01-31' + interval '1 month'` → `2026-02-28 00:00:00`: прибавление месяца прижимается к последнему дню.\n- `date_trunc('month', created_at)` усекает до месяца; с `timestamptz` можно сразу указать зону: `date_trunc('day', created_at, 'Europe/Moscow')`.\n- Для группировки по дням в нужной зоне: `GROUP BY date_trunc('day', created_at AT TIME ZONE 'Europe/Moscow')`.\n\n### Фильтры по периоду\nПолуинтервал `[from, to)` устойчив к долям секунды и переходам DST:\n```sql\nWHERE created_at >= timestamptz '2026-12-01 00:00+03'\n  AND created_at <  timestamptz '2027-01-01 00:00+03'\n```\n`BETWEEN` с `23:59:59` теряет последнюю секунду и микросекунды — для «целого дня» используйте `< next_day`. `now()` — это время начала транзакции; `clock_timestamp()` — фактическое время выполнения оператора. `current_date` и `current_timestamp` зависят от `TimeZone` сессии.",
+    "pitfalls": [
+      "Хранить моменты событий в timestamp и сравнивать с now(): результат зависит от таймзоны сервера или сессии.",
+      "Использовать BETWEEN с 23:59:59 — теряются доли секунды и граница следующего дня.",
+      "Путать timestamp AT TIME ZONE zone и timestamptz AT TIME ZONE zone — направление преобразования противоположное."
+    ],
+    "followUps": [
+      {
+        "q": "Почему now() внутри одной транзакции не меняется?",
+        "a": "now() — это transaction_timestamp(), время начала транзакции; для текущего времени используйте clock_timestamp()."
+      },
+      {
+        "q": "Как сгруппировать заказы по дням в московском времени?",
+        "a": "GROUP BY date_trunc('day', created_at AT TIME ZONE 'Europe/Moscow') или date_trunc('day', created_at, 'Europe/Moscow')."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "datetime",
+      "timestamptz",
+      "interval"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Date/Time Types",
+        "url": "https://www.postgresql.org/docs/current/datatype-datetime.html"
+      },
+      {
+        "title": "PostgreSQL: Date/Time Functions and Operators",
+        "url": "https://www.postgresql.org/docs/current/functions-datetime.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-generate-series",
+    "track": "databases",
+    "topic": "Генерация данных",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как сгенерировать ряд дат или чисел через generate_series и как с его помощью построить отчёт по календарю или найти пропуски в данных?",
+    "shortAnswer": "generate_series(start, stop, step) возвращает набор дат, чисел или меток времени с шагом; его джойнят с данными, чтобы получить сплошной календарь, нули за пустые дни и найти пропуски через LEFT JOIN ... IS NULL.",
+    "answer": "### Генерация\n```sql\nSELECT * FROM generate_series(1, 5);                 -- 1..5\nSELECT * FROM generate_series(10, 0, -2);            -- 10, 8, 6, 4, 2, 0\n\nSELECT gs::date AS day\nFROM generate_series(date '2026-12-01', date '2026-12-31', interval '1 day') AS gs;\n\nSELECT gs AS month\nFROM generate_series(\n       timestamptz '2026-01-01 00:00+00',\n       timestamptz '2026-12-01 00:00+00',\n       interval '1 month'\n     ) AS gs;\n```\nДля `date` с шагом `interval` результат приходит как `timestamp`, поэтому нужен `::date`.\n\n### Сплошной календарь\n```sql\nSELECT d::date AS day, count(o.id) AS orders\nFROM generate_series(date '2026-12-01', date '2026-12-07', interval '1 day') AS d\nLEFT JOIN orders o\n  ON o.created_at >= d::date AT TIME ZONE 'Europe/Moscow'\n AND o.created_at <  (d + interval '1 day')::date AT TIME ZONE 'Europe/Moscow'\nGROUP BY d\nORDER BY d;\n```\nТак в отчёте появляются дни с нулём заказов, а не только дни с данными. Границы рабочего дня зависят от таймзоны — выбирайте её явно.\n\n### Пропуски\n```sql\nWITH days AS (\n  SELECT gs::date AS day\n  FROM generate_series(date '2026-12-01', date '2026-12-31', interval '1 day') gs\n), active AS (\n  SELECT DISTINCT (created_at AT TIME ZONE 'Europe/Moscow')::date AS day\n  FROM orders\n)\nSELECT d.day\nFROM days d\nLEFT JOIN active a ON a.day = d.day\nWHERE a.day IS NULL\nORDER BY d.day;\n```\nТот же приём ищет пропуски в нумерации: `generate_series(min(id), max(id))` + `LEFT JOIN ... WHERE id IS NULL`, либо окно `lead(id) OVER (ORDER BY id) - id > 1`. `generate_series` также удобен для генерации тестовых строк и развёртки периодов.",
+    "pitfalls": [
+      "Соединять календарь с created_at через BETWEEN или равенство — строки с временем внутри дня не попадут в отчёт.",
+      "Забыть LEFT JOIN и получить только дни, в которые были заказы, вместо полного календаря.",
+      "Ожидать от generate_series(date, date, interval) сразу тип date — возвращается timestamp, нужен каст ::date."
+    ],
+    "followUps": [
+      {
+        "q": "Как найти пропуски в нумерации счетов?",
+        "a": "Сгенерировать generate_series(min, max) и сделать LEFT JOIN ... WHERE id IS NULL либо на оконной функции проверить lead(id) - id > 1."
+      },
+      {
+        "q": "Что даёт generate_series с шагом interval '1 month' для 31 января?",
+        "a": "31 января + 1 месяц прижимается к последнему дню февраля — 28 или 29 февраля; это стоит учитывать в помесячных отчётах."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "generate-series",
+      "calendar",
+      "gaps"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Set Returning Functions",
+        "url": "https://www.postgresql.org/docs/current/functions-srf.html"
+      },
+      {
+        "title": "PostgreSQL: Date/Time Functions and Operators",
+        "url": "https://www.postgresql.org/docs/current/functions-datetime.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-distinct-on",
+    "track": "databases",
+    "topic": "DISTINCT ON",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как с помощью DISTINCT ON получить последнюю строку на группу (например, последний заказ каждого клиента) и чем это отличается от GROUP BY и ROW_NUMBER()?",
+    "shortAnswer": "DISTINCT ON (col) — расширение PostgreSQL: после ORDER BY он оставляет первую строку для каждого значения col. Чтобы получить последнюю строку группы, сортируют ORDER BY customer_id, created_at DESC; по гибкости это близко к ROW_NUMBER() в CTE, но короче и может дать лучший план.",
+    "answer": "### Как работает\n```sql\nSELECT DISTINCT ON (customer_id)\n       customer_id, id, status, created_at\nFROM orders\nORDER BY customer_id, created_at DESC, id DESC;\n```\nПравила:\n1. `DISTINCT ON (expr, ...)` стоит сразу после `SELECT`.\n2. `ORDER BY` обязан начинаться с тех же выражений в том же порядке, иначе ошибка `SELECT DISTINCT ON expressions must match initial ORDER BY expressions`.\n3. Остальные ключи сортировки решают, какая строка станет первой в группе: `created_at DESC, id DESC` — самая свежая, при равенстве времени — с большим `id`.\n4. Это `DISTINCT ON`, а не `DISTINCT`: последний дедуплицирует строки целиком.\n\n### Эквивалент через окно\n```sql\nSELECT customer_id, id, status, created_at\nFROM (\n  SELECT o.*,\n         row_number() OVER (\n           PARTITION BY customer_id\n           ORDER BY created_at DESC, id DESC\n         ) AS rn\n  FROM orders o\n) t\nWHERE rn = 1;\n```\nОконный вариант переносимый (MySQL 8+, SQL Server), а `DISTINCT ON` лаконичнее. `GROUP BY` не подходит, если нужно вернуть много столбцов строки: пришлось бы считать `max(created_at)` и джойнить обратно, а при равных максимумах получить дубликаты.\n\n### Производительность\nПри индексе `(customer_id, created_at DESC, id DESC)` PostgreSQL может идти по индексу и брать первую строку на группу (top-N per group). Оконная функция обычно сортирует больше. Сравнивайте `EXPLAIN (ANALYZE, BUFFERS)`.\n\n`DISTINCT ON` работает и с выражениями: `DISTINCT ON (customer_id, date_trunc('month', created_at))` — последний заказ клиента в каждом месяце, если выражения совпадают с началом `ORDER BY`.",
+    "pitfalls": [
+      "Писать DISTINCT ON (customer_id) с ORDER BY created_at DESC без customer_id первым — ошибка.",
+      "Использовать DISTINCT вместо DISTINCT ON, ожидая одну строку на клиента: дедупликация идёт по всем выбранным столбцам.",
+      "Забыть tie-breaker id DESC — при равном created_at выбранная строка недетерминирована."
+    ],
+    "followUps": [
+      {
+        "q": "Почему ORDER BY customer_id, created_at DESC важен именно в таком порядке?",
+        "a": "DISTINCT ON сравнивает префикс ORDER BY и берёт первую строку в каждой группе; если customer_id не первый, группы будут разорваны."
+      },
+      {
+        "q": "Можно ли сделать DISTINCT ON с выражением?",
+        "a": "Да, например DISTINCT ON (customer_id, date_trunc('month', created_at)), если те же выражения стоят в начале ORDER BY."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "distinct-on",
+      "top-n",
+      "sql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: SELECT (DISTINCT ON)",
+        "url": "https://www.postgresql.org/docs/current/sql-select.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-pagination-keyset",
+    "track": "databases",
+    "topic": "Пагинация запросов",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Сравните LIMIT/OFFSET и keyset-пагинацию. Как написать keyset-запрос для ленты по (created_at, id) и какие подводные камни есть у обоих подходов?",
+    "shortAnswer": "LIMIT/OFFSET прост, но с ростом смещения всё дороже: СУБД пропускает и выбрасывает OFFSET строк, а параллельные вставки сдвигают страницы. Keyset-пагинация фильтрует по последней увиденной строке: WHERE (created_at, id) < ($1, $2) ORDER BY created_at DESC, id DESC LIMIT $3 — стабильна и быстра при индексе, но не даёт перехода на произвольную страницу.",
+    "answer": "### LIMIT/OFFSET\n```sql\nSELECT id, created_at, title\nFROM posts\nORDER BY created_at DESC, id DESC\nLIMIT 20 OFFSET 10000;\n```\n- Чем больше `OFFSET`, тем больше строк нужно прочитать и выбросить; на глубине тысяч это заметно.\n- Сортировка обязательна и должна быть детерминированной (`id` как tie-breaker), иначе страницы могут повторяться или теряться.\n- `COUNT(*)` для общего числа страниц — отдельный тяжёлый запрос; чаще ограничиваются «есть ли ещё» через `LIMIT page_size + 1`.\n- Удобен в админках и небольших таблицах, где нужен прыжок на страницу N.\n\n### Keyset (cursor)\n```sql\n-- первая страница\nSELECT id, created_at, title\nFROM posts\nORDER BY created_at DESC, id DESC\nLIMIT 20;\n\n-- следующая: курсор = (created_at, id) последней строки предыдущей страницы\nSELECT id, created_at, title\nFROM posts\nWHERE (created_at, id) < ($1, $2)\nORDER BY created_at DESC, id DESC\nLIMIT 20;\n```\nСравнение строк `(created_at, id) < ($1, $2)` разворачивается в `created_at < $1 OR (created_at = $1 AND id < $2)` и ложится на индекс `(created_at DESC, id DESC)`. Для сортировки по возрастанию — знак `>` и `ASC`.\n\n- Сортировка должна быть уникальной: добавляйте PK в конец ключа.\n- Для ленты с фильтром (`user_id = $3`) индекс начинается с фильтрующего столбца: `(user_id, created_at DESC, id DESC)`.\n- Плюсы: стабильность при вставках, чтение только страницы, меньше нагрузки.\n- Минусы: нельзя прыгнуть на произвольную страницу; курсор нужно кодировать непрозрачно и сбрасывать при смене сортировки или фильтра.",
+    "pitfalls": [
+      "Сортировать только по created_at без id — при одинаковом времени строки дублируются на стыке страниц или пропадают.",
+      "Считать COUNT(*) для каждого запроса ленты — лишняя нагрузка; достаточно limit + 1 или приближённой оценки.",
+      "Забыть индекс под (created_at DESC, id DESC) — keyset будет сортировать всю таблицу."
+    ],
+    "followUps": [
+      {
+        "q": "Как узнать, есть ли следующая страница, без COUNT(*)?",
+        "a": "Запросить LIMIT page_size + 1: если вернулось page_size + 1 строк, следующая страница есть, а лишнюю строку не показывать."
+      },
+      {
+        "q": "Подходит ли keyset для произвольного перехода на страницу 50?",
+        "a": "Нет, курсор последовательный. Для прыжков по страницам оставляют OFFSET (если глубина приемлема) или кэшируют страницы и счётчики."
+      }
+    ],
+    "tags": [
+      "sql",
+      "pagination",
+      "keyset",
+      "limit-offset"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: LIMIT and OFFSET",
+        "url": "https://www.postgresql.org/docs/current/queries-limit.html"
+      },
+      {
+        "title": "PostgreSQL: SELECT",
+        "url": "https://www.postgresql.org/docs/current/sql-select.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-n-plus-one",
+    "track": "databases",
+    "topic": "N+1 на уровне SQL",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое проблема N+1 на уровне SQL и как её избежать: JOIN, json_agg, батч через = ANY($1) и LATERAL?",
+    "shortAnswer": "N+1 — это один запрос за списком сущностей и затем отдельный запрос на каждую (N запросов) для связанных данных. Лечится одним JOIN с агрегацией, сборкой вложенного JSON через json_agg либо батчем WHERE parent_id = ANY($1) вместо запроса в цикле.",
+    "answer": "### Как выглядит\n```sql\n-- 1 запрос\nSELECT * FROM posts LIMIT 20;\n-- затем 20 запросов\nSELECT * FROM comments WHERE post_id = $1; -- для каждого поста\n```\nИтого 21 round-trip, каждый запрос планируется отдельно, задержки и повторное чтение индексов умножаются. Ленивая загрузка связей в ORM (`post.comments` в цикле) — типичный источник.\n\n### Способы исправить\n**1. JOIN с агрегацией** — для счётчиков и плоских данных:\n```sql\nSELECT p.id, p.title, count(c.id) AS comments_count\nFROM posts p\nLEFT JOIN comments c ON c.post_id = p.id\nWHERE p.id = ANY($1::bigint[])\nGROUP BY p.id;\n```\n\n**2. Вложенный JSON одним запросом**:\n```sql\nSELECT p.id, p.title,\n       coalesce(\n         json_agg(json_build_object('id', c.id, 'text', c.text)\n                  ORDER BY c.created_at)\n           FILTER (WHERE c.id IS NOT NULL),\n         '[]'::json\n       ) AS comments\nFROM posts p\nLEFT JOIN comments c ON c.post_id = p.id\nWHERE p.id = ANY($1::bigint[])\nGROUP BY p.id;\n```\n`FILTER (WHERE c.id IS NOT NULL)` даёт `[]` вместо `[null]` для постов без комментариев — частая ошибка при LEFT JOIN + `json_agg`.\n\n**3. LATERAL** — когда на каждого родителя нужен свой `LIMIT`:\n```sql\nSELECT p.id, p.title, c.id AS comment_id, c.text\nFROM posts p\nLEFT JOIN LATERAL (\n  SELECT id, text FROM comments\n  WHERE post_id = p.id\n  ORDER BY created_at DESC\n  LIMIT 3\n) c ON true\nWHERE p.id = ANY($1::bigint[]);\n```\nПри индексе `comments(post_id, created_at DESC)` это быстрые index-lookup внутри одного запроса, а не N round-trip. Для больших выборок проверяйте план.\n\n**4. Батчинг в приложении** (DataLoader, сбор ID за тик): один `WHERE parent_id = ANY($1)` вместо запроса на каждую строку.",
+    "pitfalls": [
+      "Считать JOIN всегда лучшим: при JOIN один-ко-многим родитель дублируется, и LIMIT 20 ограничит комментарии, а не посты — сначала LIMIT родителей в CTE, потом JOIN.",
+      "Забыть FILTER в json_agg после LEFT JOIN — у постов без комментариев в JSON попадёт null.",
+      "Батчить по 10 000 ID одним ANY — огромный план и память; ограничивайте размер батча."
+    ],
+    "followUps": [
+      {
+        "q": "Почему LEFT JOIN + LIMIT 20 может вернуть меньше 20 постов?",
+        "a": "LIMIT ограничивает строки результата JOIN, а не родительские сущности: если у постов много комментариев, 20 строк займёт один пост. Нужно сначала отобрать 20 постов в CTE или подзапросе."
+      },
+      {
+        "q": "Когда json_agg хуже, чем отдельный батч-запрос?",
+        "a": "Когда комментариев много, они сами пагинируются или содержат большие поля: раздувается ответ и память. Тогда лучше два запроса с = ANY(parent_ids)."
+      }
+    ],
+    "tags": [
+      "sql",
+      "n-plus-one",
+      "json-agg",
+      "lateral",
+      "batching"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Aggregate Functions (json_agg)",
+        "url": "https://www.postgresql.org/docs/current/functions-aggregate.html"
+      },
+      {
+        "title": "PostgreSQL: LATERAL Subqueries",
+        "url": "https://www.postgresql.org/docs/current/queries-table-expressions.html"
+      },
+      {
+        "title": "PostgreSQL: ANY/SOME (array)",
+        "url": "https://www.postgresql.org/docs/current/functions-comparison.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-transactions-savepoints-quiz",
+    "track": "databases",
+    "topic": "Транзакции и savepoints",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Какие строки окажутся в таблице accounts после выполнения блока?",
+    "shortAnswer": "В таблице останутся строки с id = 1 и 3. ROLLBACK TO SAVEPOINT откатывает только изменения после savepoint (строку 2), не завершая транзакцию, поэтому строка 1 и последующая строка 3 фиксируются по COMMIT.",
+    "answer": "### Разбор\n- `BEGIN` открывает транзакцию.\n- `INSERT (1, 100)` выполняется до savepoint и откату не подлежит.\n- `SAVEPOINT sp1` запоминает точку внутри транзакции.\n- `INSERT (2, 200)` — вставка после savepoint.\n- `ROLLBACK TO SAVEPOINT sp1` откатывает только изменения **после** `sp1`, то есть удаляет строку 2. Транзакция остаётся открытой, а savepoint сохраняется — к нему можно откатиться ещё раз.\n- `INSERT (3, 300)` выполняется после отката и фиксируется вместе со строкой 1 по `COMMIT`.\n\n| id | balance |\n|---|---|\n| 1 | 100 |\n| 3 | 300 |\n\n### Важные отличия\n- `ROLLBACK` (без `TO`) завершает транзакцию и откатывает всё, включая строку 1.\n- `RELEASE SAVEPOINT sp1` лишь удаляет точку отката, не отменяя изменения.\n- Если внутри транзакции произошла ошибка (например, `unique_violation`), PostgreSQL переводит её в состояние `aborted`: до `ROLLBACK` или `ROLLBACK TO` последующие команды отклоняются. Savepoint позволяет откатить только проблемный шаг и продолжить работу.\n\n```sql\nBEGIN;\nUPDATE accounts SET balance = balance - 100 WHERE id = 1;\nSAVEPOINT transfer;\nINSERT INTO accounts (id, balance) VALUES (1, 0); -- ошибка unique_violation\nROLLBACK TO SAVEPOINT transfer;                    -- транзакция снова рабочая\nUPDATE accounts SET balance = balance + 100 WHERE id = 1;\nCOMMIT;\n```\nВажно: `UPDATE` по несуществующему `id` не ошибка, а 0 затронутых строк; транзакцию переводит в `aborted` только реальная ошибка — нарушение ограничения, типа или синтаксиса.",
+    "code": "CREATE TABLE accounts (id int PRIMARY KEY, balance int NOT NULL);\n\nBEGIN;\nINSERT INTO accounts (id, balance) VALUES (1, 100);\nSAVEPOINT sp1;\nINSERT INTO accounts (id, balance) VALUES (2, 200);\nROLLBACK TO SAVEPOINT sp1;\nINSERT INTO accounts (id, balance) VALUES (3, 300);\nCOMMIT;",
+    "options": [
+      "Строки с id = 1, 2 и 3",
+      "Строки с id = 1 и 3",
+      "Только строка с id = 1",
+      "Таблица останется пустой: ROLLBACK TO откатывает всю транзакцию"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Думать, что ROLLBACK TO SAVEPOINT завершает транзакцию — она продолжает выполняться.",
+      "Считать, что после ошибки в транзакции можно продолжить без ROLLBACK TO или ROLLBACK: PostgreSQL пометит транзакцию как aborted.",
+      "Путать ROLLBACK TO SAVEPOINT и RELEASE SAVEPOINT: второй только удаляет точку отката."
+    ],
+    "followUps": [
+      {
+        "q": "Что делает RELEASE SAVEPOINT sp1?",
+        "a": "Удаляет savepoint, сохраняя все изменения; откатиться к нему уже нельзя, а транзакция продолжается."
+      },
+      {
+        "q": "Как откатить только часть транзакции в приложении?",
+        "a": "Обернуть шаг в SAVEPOINT (в ORM — вложенная транзакция) и при ошибке выполнить ROLLBACK TO SAVEPOINT, затем продолжить или завершить транзакцию."
+      }
+    ],
+    "tags": [
+      "sql",
+      "transactions",
+      "savepoint",
+      "rollback"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: SAVEPOINT",
+        "url": "https://www.postgresql.org/docs/current/sql-savepoint.html"
+      },
+      {
+        "title": "PostgreSQL: Transactions Tutorial",
+        "url": "https://www.postgresql.org/docs/current/tutorial-transactions.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-views-matviews",
+    "track": "databases",
+    "topic": "Views и materialized views",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем обычное представление отличается от материализованного и когда его обновлять? Что важно знать про REFRESH MATERIALIZED VIEW CONCURRENTLY?",
+    "shortAnswer": "Обычное VIEW — сохранённый запрос, который вычисляется при каждом обращении и всегда актуален; материализованное представление хранит результат на диске, читается быстро, но устаревает до REFRESH. CONCURRENTLY обновляет без блокировки чтения, но требует уникального индекса и работает медленнее.",
+    "answer": "### VIEW\n```sql\nCREATE VIEW active_customers AS\nSELECT id, name, email\nFROM customers\nWHERE deleted_at IS NULL;\n```\n- Хранит только определение запроса; каждый `SELECT` раскрывает его в план (view merging).\n- Данные всегда свежие на момент запроса, отдельного кэша нет.\n- Простое представление из одной таблицы без агрегатов и `DISTINCT` может быть обновляемым; для сложных случаев используют `INSTEAD OF`-триггеры и `WITH CHECK OPTION`.\n- Удобно для инкапсуляции логики и ограничения доступа через гранты.\n\n### MATERIALIZED VIEW\n```sql\nCREATE MATERIALIZED VIEW monthly_sales AS\nSELECT date_trunc('month', created_at) AS month,\n       sum(total) AS revenue\nFROM orders\nWHERE status = 'paid'\nGROUP BY 1\nWITH NO DATA;\n\nREFRESH MATERIALIZED VIEW monthly_sales;\n\nCREATE UNIQUE INDEX ON monthly_sales (month);\nREFRESH MATERIALIZED VIEW CONCURRENTLY monthly_sales;\n```\n- Хранит строки и читается как таблица; полезно для тяжёлых агрегатов, дашбордов и отчётов, где допустима задержка данных.\n- `REFRESH` пересчитывает запрос целиком. Без `CONCURRENTLY` берётся сильная блокировка, и читатели ждут окончания refresh.\n- `CONCURRENTLY` не блокирует чтение, но требует хотя бы одного уникального индекса по столбцам без выражений и не может выполняться внутри блока транзакции. Обновление идёт дольше и может упасть, если уникальность нарушена.\n- Автообновления нет: его организуют через cron, `pg_cron` или фоновую задачу приложения; полезно хранить время последнего refresh и следить за свежестью данных.",
+    "pitfalls": [
+      "Ждать от MATERIALIZED VIEW актуальных данных без REFRESH — они фиксируются на момент последнего обновления.",
+      "Запускать REFRESH ... CONCURRENTLY без уникального индекса — ошибка; без CONCURRENTLY чтение блокируется на время пересчёта.",
+      "Пытаться выполнить REFRESH ... CONCURRENTLY внутри транзакции или функции — PostgreSQL это запрещает."
+    ],
+    "followUps": [
+      {
+        "q": "Когда выбрать обычное VIEW вместо материализованного?",
+        "a": "Когда данные должны быть всегда актуальными, запрос лёгкий или выполняется редко, а также для инкапсуляции логики и прав доступа."
+      },
+      {
+        "q": "Как обновлять материализованное представление по расписанию?",
+        "a": "Через внешний планировщик (cron, pg_cron) или фоновую задачу приложения, вызывая REFRESH MATERIALIZED VIEW [CONCURRENTLY], при необходимости только после изменений."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "views",
+      "materialized-views",
+      "refresh"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Materialized Views",
+        "url": "https://www.postgresql.org/docs/current/rules-materializedviews.html"
+      },
+      {
+        "title": "PostgreSQL: CREATE VIEW",
+        "url": "https://www.postgresql.org/docs/current/sql-createview.html"
+      },
+      {
+        "title": "PostgreSQL: REFRESH MATERIALIZED VIEW",
+        "url": "https://www.postgresql.org/docs/current/sql-refreshmaterializedview.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-top-n-per-group",
+    "track": "databases",
+    "topic": "Практическая SQL-задача",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Напишите запрос: для каждого отдела вывести двух сотрудников с самой высокой зарплатой. Почему WHERE rn <= 2 нельзя написать в том же SELECT, где считается row_number(), и чем поможет LATERAL?",
+    "shortAnswer": "Нужно пронумеровать сотрудников внутри отдела через row_number() OVER (PARTITION BY department_id ORDER BY salary DESC, id), затем отфильтровать rn <= 2 во внешнем запросе или CTE. Альтернатива — CROSS JOIN LATERAL с коррелированным подзапросом ORDER BY salary DESC LIMIT 2 на каждый отдел; в том же SELECT фильтровать окно нельзя, потому что оно вычисляется после WHERE.",
+    "answer": "### Решение через окно\n```sql\nWITH ranked AS (\n  SELECT e.id, e.name, e.department_id, e.salary,\n         row_number() OVER (\n           PARTITION BY e.department_id\n           ORDER BY e.salary DESC, e.id\n         ) AS rn\n  FROM employees e\n)\nSELECT d.name AS department, r.name AS employee, r.salary\nFROM ranked r\nJOIN departments d ON d.id = r.department_id\nWHERE r.rn <= 2\nORDER BY d.name, r.salary DESC, r.id;\n```\nПорядок вычисления: `FROM → WHERE → GROUP BY → HAVING → window → SELECT → DISTINCT → ORDER BY → LIMIT`. Оконная функция появляется только на шаге window, а `WHERE` выполняется раньше, поэтому псевдоним `rn` в `WHERE` того же уровня недоступен. Отсюда CTE или подзапрос; `id` в `ORDER BY` окна — детерминированный tie-breaker.\n\n### Альтернатива через LATERAL\n```sql\nSELECT d.name AS department, e.name AS employee, e.salary\nFROM departments d\nCROSS JOIN LATERAL (\n  SELECT e.name, e.salary\n  FROM employees e\n  WHERE e.department_id = d.id\n  ORDER BY e.salary DESC, e.id\n  LIMIT 2\n) e\nORDER BY d.name, e.salary DESC;\n```\n`LATERAL` позволяет подзапросу ссылаться на `d.id` из левой таблицы. При индексе `employees(department_id, salary DESC, id)` это два быстрых index-lookup на отдел без сортировки всей таблицы. Если нужны и отделы без сотрудников, замените `CROSS` на `LEFT JOIN LATERAL ... ON true`.\n\n### Что выбрать\n- **Оконный вариант** — отделов много или нужна дополнительная логика: `rank()` с ничьими, ранги по нескольким метрикам.\n- **LATERAL + LIMIT** — групп немного и нужен именно top-N по индексу.\n- Если на границе нужны все с одинаковой зарплатой, используйте `rank()`/`dense_rank()` в оконном варианте: `LIMIT 2` в `LATERAL` обрежет равных.",
+    "pitfalls": [
+      "Пытаться отфильтровать WHERE rn <= 2 в том же запросе, где определён row_number(): оконная функция ещё не вычислена на шаге WHERE.",
+      "Забыть tie-breaker в ORDER BY окна — при равных зарплатах выбор двух сотрудников случаен.",
+      "Для топ-1 по группе тащить оконную функцию, когда достаточно DISTINCT ON (department_id) ... ORDER BY department_id, salary DESC, id."
+    ],
+    "followUps": [
+      {
+        "q": "Как выбрать ровно по одному лучшему сотруднику на отдел?",
+        "a": "DISTINCT ON (department_id) с ORDER BY department_id, salary DESC, id или row_number() с rn = 1; при равных зарплатах критерий нужно задать явно."
+      },
+      {
+        "q": "Почему WHERE не может использовать алиас оконной функции?",
+        "a": "WHERE вычисляется до оконных функций по логическому порядку выполнения; фильтрация по окну идёт во внешнем запросе."
+      }
+    ],
+    "tags": [
+      "sql",
+      "top-n",
+      "window-functions",
+      "lateral",
+      "practice"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Window Functions",
+        "url": "https://www.postgresql.org/docs/current/functions-window.html"
+      },
+      {
+        "title": "PostgreSQL: LATERAL and Table Expressions",
+        "url": "https://www.postgresql.org/docs/current/queries-table-expressions.html"
+      },
+      {
+        "title": "PostgreSQL: SELECT",
+        "url": "https://www.postgresql.org/docs/current/sql-select.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

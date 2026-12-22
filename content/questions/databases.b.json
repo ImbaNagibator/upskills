@@ -1,0 +1,1107 @@
+[
+  {
+    "id": "db-btree-composite-index",
+    "track": "databases",
+    "topic": "Индексы",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как устроен B-tree-индекс в PostgreSQL и почему порядок колонок в составном индексе важен?",
+    "shortAnswer": "B-tree хранит ключи в отсортированном виде и даёт O(log n) на поиск, диапазон и сортировку. Составной индекс применяется по левому префиксу: колонки с равенством ставят первыми, колонки с диапазоном — последними.",
+    "answer": "### Как устроен B-tree\nВ PostgreSQL B-tree — сбалансированное дерево, листовые страницы которого связаны в двусвязный список и отсортированы по ключу. Индекс хранит ключи и ссылки на версии строк (ctid); он ускоряет `=`, диапазоны, `ORDER BY` и префиксный `LIKE 'foo%'`. Запись в индекс происходит на каждом изменении индексируемых колонок (кроме HOT-обновлений).\n\n### Порядок колонок\nДля индекса `(tenant_id, created_at)` работают условия `tenant_id = ?` и `tenant_id = ? AND created_at > ?`, но не `created_at > ?` без первого столбца. Правило: сначала колонки с равенством, затем диапазон или сортировка. Наиболее селективные колонки обычно ставят раньше, но это не догма — зависит от запросов.\n\n```sql\nCREATE INDEX idx_orders_tenant_created\n  ON orders (tenant_id, created_at DESC);\n\n-- индекс применим\nSELECT * FROM orders\nWHERE tenant_id = 42 AND created_at >= now() - interval '7 days';\n```\n\n### Covering-индекс\n`INCLUDE (status)` добавляет неключевые колонки, чтобы получить Index Only Scan без чтения heap (visibility map должна быть актуальна). Это экономит I/O, но увеличивает размер индекса и цену записи.",
+    "pitfalls": [
+      "Считать, что составной индекс работает по любой колонке из него: без ведущих колонок планировщик обычно не может его применить.",
+      "Путать INCLUDE с ключевыми колонками: включённые колонки не участвуют в упорядочивании и поиске по префиксу.",
+      "Добавлять покрывающий индекс ради пары запросов, забывая про рост стоимости INSERT/UPDATE и bloat."
+    ],
+    "followUps": [
+      {
+        "q": "Почему Index Only Scan всё равно иногда читает heap?",
+        "a": "Если страницы не помечены в visibility map как полностью видимые, Postgres проверяет видимость строк в heap."
+      },
+      {
+        "q": "Когда индекс (tenant_id, created_at) хуже, чем индекс по (created_at)?",
+        "a": "Когда запросы фильтруют только по created_at без tenant_id: индекс с ведущим tenant_id для них неприменим."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "indexes",
+      "btree",
+      "composite-index"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Multicolumn Indexes",
+        "url": "https://www.postgresql.org/docs/current/indexes-multicolumn.html"
+      },
+      {
+        "title": "PostgreSQL: Index-Only Scans and Covering Indexes",
+        "url": "https://www.postgresql.org/docs/current/indexes-index-only-scans.html"
+      },
+      {
+        "title": "PostgreSQL: Index Types",
+        "url": "https://www.postgresql.org/docs/current/indexes-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-partial-expression-indexes",
+    "track": "databases",
+    "topic": "Индексы",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда нужны частичные и функциональные (expression) индексы и почему запрос должен совпадать с выражением?",
+    "shortAnswer": "Частичный индекс индексирует только строки, подходящие под WHERE-предикат, а функциональный — результат выражения от колонок. Оба уменьшают размер и стоимость записи, но планировщик применит их, только если условие запроса логически следует из предиката или совпадает с выражением.",
+    "answer": "### Частичные индексы\n`CREATE INDEX ... WHERE status = 'active'` индексирует только активные строки. Это меньше, быстрее пишется и часто используется для горячего подмножества данных или уникальности среди «живых» записей:\n\n```sql\nCREATE INDEX idx_orders_active ON orders (created_at)\nWHERE status = 'active';\n\nCREATE UNIQUE INDEX uq_users_email_alive ON users (email)\nWHERE deleted_at IS NULL;\n```\n\nПланировщик применит индекс, только если поймёт, что условие запроса подразумевает предикат индекса (например, запрос тоже содержит `status = 'active'`). С параметрами при generic-плане это может не сработать.\n\n### Функциональные индексы\nИндекс хранит результат выражения, а не сырую колонку. Запрос обязан использовать то же выражение, а функция должна быть `IMMUTABLE`:\n\n```sql\nCREATE INDEX idx_users_lower_email ON users (lower(email));\nSELECT * FROM users WHERE lower(email) = 'ann@example.com';\n\nCREATE INDEX idx_payload_status ON events ((payload->>'status'));\n```\n\n`WHERE email = lower($1)` такой индекс не использует. Частичные и функциональные индексы можно комбинировать. Цена — больше специализированных индексов: каждая запись обслуживает их все, а при смене выражения нужна отдельная миграция.",
+    "pitfalls": [
+      "Ожидать, что индекс по lower(email) ускорит WHERE email ILIKE ...: выражение в запросе должно совпадать.",
+      "Создавать индекс на now() или random(): не-IMMUTABLE функции в индексе запрещены.",
+      "Забывать, что частичный индекс с параметром в generic-плане может не выбраться; проверяйте EXPLAIN."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем частичный уникальный индекс вместо обычного UNIQUE?",
+        "a": "Он позволяет, например, уникальность email только среди неудалённых пользователей, не мешая хранить историю с soft delete."
+      },
+      {
+        "q": "Можно ли использовать выражение из функционального индекса в JOIN?",
+        "a": "Да, если в условии JOIN написано то же самое выражение и оно IMMUTABLE."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "indexes",
+      "partial-index",
+      "expression-index"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Partial Indexes",
+        "url": "https://www.postgresql.org/docs/current/indexes-partial.html"
+      },
+      {
+        "title": "PostgreSQL: Indexes on Expressions",
+        "url": "https://www.postgresql.org/docs/current/indexes-expressional.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-index-not-used",
+    "track": "databases",
+    "topic": "Индексы",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему планировщик не использует индекс, даже если он есть, и что проверять в первую очередь?",
+    "shortAnswer": "Чаще всего условие написано не под индекс: функция от колонки, неявное приведение типа, ведущий wildcard или нарушен левый префикс. Также влияют низкая селективность, маленькая таблица и устаревшая статистика — смотрите EXPLAIN ANALYZE и ANALYZE.",
+    "answer": "### Частые причины\n1. **Не-sargable условие**: `WHERE created_at::date = '2026-01-01'`, `WHERE lower(email) = ...`, `WHERE id + 0 = 5` — функция от колонки не даёт использовать обычный B-tree.\n2. **Левый wildcard**: `LIKE '%foo'`; для него нужен trigram-индекс GIN/GiST.\n3. **Несовпадение типов**: сравнение `varchar` с другим типом может добавить приведение, убивающее индекс.\n4. **Нарушен левый префикс** составного индекса.\n5. **Низкая селективность или маленькая таблица**: Seq Scan дешевле случайного чтения страниц.\n6. **Устаревшая статистика** после массовой загрузки — нужен `ANALYZE`; для коррелированных колонок — extended statistics.\n7. **Индекс раздут или невалиден** (`indisvalid = false` после неудачного `CREATE INDEX CONCURRENTLY`).\n\n### Что делать\n```sql\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT * FROM orders WHERE created_at >= $1;\nANALYZE orders;\n```\nСмотрите `Index Cond` vs `Filter`, `Rows Removed by Filter`, оценку `rows` и buffers. Переписывайте условие под индекс (диапазон вместо функции от колонки) или создавайте expression/partial-индекс. `enable_seqscan = off` используйте только для диагностики, не для продакшена.",
+    "pitfalls": [
+      "Безусловно включать enable_seqscan = off в продакшене: это не ускоряет, а ломает стоимостную оценку.",
+      "Делать ANALYZE только вручную раз в месяц: после массовых загрузок статистика быстро устаревает.",
+      "Считать Seq Scan признаком проблемы: на маленькой таблице или при чтении большой доли строк это нормальный и более дешёвый план."
+    ],
+    "followUps": [
+      {
+        "q": "Как ускорить LIKE '%abc%'?",
+        "a": "Расширением pg_trgm и GIN/GiST-индексом с операторным классом gin_trgm_ops или движком полнотекстового поиска."
+      },
+      {
+        "q": "Почему индекс может не помочь при фильтре по колонке после OR?",
+        "a": "Планировщику приходится объединять условия; иногда нужен BitmapOr или переписывание запроса через UNION ALL."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "indexes",
+      "query-planner",
+      "explain"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Using EXPLAIN",
+        "url": "https://www.postgresql.org/docs/current/using-explain.html"
+      },
+      {
+        "title": "PostgreSQL: Indexes",
+        "url": "https://www.postgresql.org/docs/current/indexes.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-index-types-vector",
+    "track": "databases",
+    "topic": "Индексы",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какие типы индексов есть в PostgreSQL и чем GIN, GiST, BRIN и векторные HNSW/IVFFlat отличаются от B-tree?",
+    "shortAnswer": "B-tree — универсальный для скалярных сравнений и сортировки. GIN — обратный индекс для массивов, JSONB и tsvector, GiST — для геометрии и диапазонов, BRIN — компактные min/max по блокам, а pgvector добавляет HNSW и IVFFlat для приближённого поиска ближайших соседей.",
+    "answer": "### Специализированные индексы PostgreSQL\n- **B-tree** — по умолчанию: `=`, `<`, `>`, `BETWEEN`, сортировка, префиксный `LIKE`.\n- **Hash** — только `=`, обычно проигрывает B-tree по универсальности.\n- **GIN** — инвертированный индекс по составным значениям: массивы, `jsonb`, `tsvector`, `pg_trgm`. Быстрое чтение, но дорогая запись и больший размер; для `jsonb` может хватить `jsonb_path_ops`.\n- **GiST** — обобщённое дерево поиска: геометрия, диапазоны, полнотекстовый поиск; индекс может быть lossy и требовать перепроверки.\n- **SP-GiST** — для не-сбалансированных пространственных разбиений (точки, `inet`).\n- **BRIN** — хранит min/max для диапазонов блоков; крошечный, но полезен только на больших таблицах с естественной корреляцией (append-only по времени).\n\n```sql\nCREATE INDEX idx_doc_tags ON documents USING gin (tags);\nCREATE INDEX idx_events_time ON events USING brin (created_at);\n```\n\n### Векторный поиск и pgvector\nРасширение `pgvector` добавляет тип `vector` и приближённый поиск ближайших соседей (ANN):\n- **HNSW** — граф связей: быстрые запросы и высокая точность, но больше памяти и времени на построение; настраивают `m`, `ef_construction`, `ef_search`.\n- **IVFFlat** — кластеризация векторов на списки: меньше памяти, но индекс нужно строить после наполнения данными и подбирать число проб.\n\n```sql\nCREATE INDEX idx_embedding ON items\n  USING hnsw (embedding vector_cosine_ops);\n```\n\nБез индекса pgvector считает точные расстояния — на малых объёмах это нормально. Отдельная векторная БД (Qdrant, Milvus) имеет смысл при больших объёмах, жёстких требованиях к задержке и сложной фильтрации; pgvector выигрывает транзакционной согласованностью с остальными таблицами.",
+    "pitfalls": [
+      "Ставить GIN на колонку с интенсивной записью и удивляться деградации INSERT/UPDATE.",
+      "Ждать пользы от BRIN на хаотично вставленных данных: корреляция с физическим порядком обязательна.",
+      "Считать HNSW точным поиском: ANN может пропустить ближайшего соседа, если параметры подобраны агрессивно."
+    ],
+    "followUps": [
+      {
+        "q": "Когда BRIN лучше B-tree?",
+        "a": "На очень больших таблицах, где значения монотонно растут и физически упорядочены, а нужно ускорить диапазонные запросы при минимальном размере индекса."
+      },
+      {
+        "q": "Чем GIN отличается от GiST для полнотекстового поиска?",
+        "a": "GIN обычно точнее и быстрее на чтении, но медленнее обновляется; GiST компактнее и допускает lossy-поиск с перепроверкой."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "indexes",
+      "gin",
+      "pgvector"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Index Types",
+        "url": "https://www.postgresql.org/docs/current/indexes-types.html"
+      },
+      {
+        "title": "pgvector: README",
+        "url": "https://github.com/pgvector/pgvector"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-explain-analyze-plan",
+    "track": "databases",
+    "topic": "EXPLAIN и статистика",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как читать EXPLAIN (ANALYZE, BUFFERS) и на что смотреть в первую очередь?",
+    "shortAnswer": "Читайте план изнутри наружу и сравнивайте оценку rows с actual rows, умноженным на loops: большое расхождение указывает на проблему статистики или оценки. Затем смотрите на самые дорогие узлы по actual time × loops, строки, вытесненные Filter, и Buffers: hit/read.",
+    "answer": "### Что добавляет ANALYZE и BUFFERS\n`EXPLAIN` показывает только оценку стоимости в условных единицах (не в миллисекундах). `ANALYZE` реально выполняет запрос и добавляет `actual time`, `actual rows`, `loops`; `BUFFERS` — сколько страниц взято из кеша (`hit`) и прочитано с диска (`read`). Для UPDATE/DELETE выполняйте в транзакции с ROLLBACK, чтобы не менять данные.\n\n```sql\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT * FROM orders WHERE customer_id = 42;\n```\n\n### Как читать\n- **Порядок**: листья дерева выполняются первыми; итог — сверху, но реальное время берите по узлам.\n- **rows vs actual rows**: оценка даётся на один вызов узла; `actual rows` — среднее на loop, суммарно примерно `actual rows × loops`. Расхождение в разы — сигнал устаревшей статистики, корреляции колонок или не-sargable условия.\n- **Узлы**: Seq Scan читает всю таблицу; Index Scan — индекс плюс heap; Index Only Scan — без heap, если visibility map актуальна; Bitmap Heap Scan — пакетная выборка страниц; вложенные Loop/Hash Join показывают, где тратится время.\n- **Filter vs Index Cond**: большой `Rows Removed by Filter` значит, что индекс выбрал много лишних строк.\n- **Buffers**: `shared read` при малом кеше или холодной выборке объясняет медленный запрос; `hit` — работа из памяти.\n- **Дорогие операции**: `Sort Method: external merge Disk: ...`, Hash Batches > 1 означают нехватку `work_mem`.\n\n### Статистика\nПосле массовых изменений запускайте `ANALYZE`; для коррелированных колонок — `CREATE STATISTICS`; для понимания нагрузки в целом — `pg_stat_statements`.",
+    "pitfalls": [
+      "Сравнивать actual rows с оценкой без учёта loops — для Nested Loop внутри оценка часто «в разы» отличается, потому что считается на итерацию.",
+      "Оценивать план по полю cost как по миллисекундам: это абстрактные единицы.",
+      "Запускать EXPLAIN ANALYZE для INSERT/UPDATE/DELETE без транзакции с откатом и менять продовые данные."
+    ],
+    "followUps": [
+      {
+        "q": "Что значит Index Only Scan с Heap Fetches: 10000?",
+        "a": "Часть строк не была помечена видимой в visibility map, поэтому Postgres сходил в heap проверить видимость — после VACUUM число может упасть."
+      },
+      {
+        "q": "Почему один и тот же запрос даёт разные планы?",
+        "a": "Из-за параметров (custom vs generic plan), свежести статистики и конкуренции/кеша; сравнивайте EXPLAIN ANALYZE на репрезентативных значениях."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "explain-analyze",
+      "query-planner",
+      "performance"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Using EXPLAIN",
+        "url": "https://www.postgresql.org/docs/current/using-explain.html"
+      },
+      {
+        "title": "PostgreSQL: ANALYZE",
+        "url": "https://www.postgresql.org/docs/current/sql-analyze.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-quiz-plan-reading",
+    "track": "databases",
+    "topic": "EXPLAIN и статистика",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "В плане запроса планировщик ожидал 100 строк, но фактически их 50 000, а Seq Scan удалил фильтром ещё 500 000 строк. Какой вывод наиболее обоснован?",
+    "code": "Seq Scan on orders  (cost=0.00..18334.00 rows=100 width=64)\n                      (actual time=0.120..95.300 rows=50000 loops=1)\n  Filter: (status = 'paid'::text)\n  Rows Removed by Filter: 499950\n  Buffers: shared hit=4425 read=1000",
+    "shortAnswer": "Оценка селективности занижена примерно в 500 раз: статистика устарела или не отражает распределение status. Сначала нужен ANALYZE и проверка индекса/условия, а не слепое отключение Seq Scan.",
+    "answer": "### Разбор\nПлан ожидал 100 строк, получил 50 000 (`actual rows`), а фильтром отбросил почти 500 000 строк. Оценка селективности ошиблась в сотни раз, поэтому планировщик мог недооценить стоимость Seq Scan и не выбрать индекс (если подходящий вообще есть).\n\nТипичные причины:\n- после массовой загрузки или обновления не запускался `ANALYZE`, autovacuum не успел;\n- значение `status = 'paid'` встречается гораздо чаще, чем предполагает гистограмма;\n- условие не-sargable (функция от колонки, приведение типа);\n- колонки коррелированы, и обычной статистики по одной колонке мало — нужны extended statistics;\n- индекс отсутствует или не подходит по левому префиксу.\n\n### Что делать\n```sql\nANALYZE orders;\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT * FROM orders WHERE status = 'paid';\n```\nЕсли после `ANALYZE` оценка выровнялась, но Seq Scan остался, сравните реальную стоимость с альтернативой (можно временно проверить с `enable_seqscan = off` только в сессии). Добавьте индекс по `status` (или частичный/составной) и сравните `hit/read` и время. Само по себе расхождение оценок — не приговор плану, но это первый сигнал, что статистика или условия требуют внимания.",
+    "options": [
+      "Статистика или селективность оценены неверно; стоит выполнить ANALYZE, проверить подходящий индекс и переписать условие при необходимости",
+      "Seq Scan всегда означает, что индекс физически повреждён и его нужно пересоздать",
+      "Поле actual rows — это среднее на один цикл, а rows — суммарно за все циклы, поэтому расхождения на самом деле нет",
+      "Buffers: shared hit=4425 означает, что таблица полностью лежит на диске и индекс не поможет"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Чинить только план, не перепроверив статистику и распределение данных.",
+      "Читать Buffers hit как дисковые чтения: на самом деле hit — это попадания в разделяемый кеш."
+    ],
+    "followUps": [
+      {
+        "q": "Почему actual rows в Nested Loop может быть меньше оценки?",
+        "a": "Оценка rows показывает ожидание на один запуск узла, а фактические строки зависят от реально пришедших строк с внешней стороны; смотрите loops и произведение."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "explain-analyze",
+      "statistics",
+      "query-planner"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Using EXPLAIN",
+        "url": "https://www.postgresql.org/docs/current/using-explain.html"
+      },
+      {
+        "title": "PostgreSQL: Statistics Used by the Planner",
+        "url": "https://www.postgresql.org/docs/current/planner-statistics.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-quiz-isolation-anomalies",
+    "track": "databases",
+    "topic": "Транзакции и изоляция",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Сессия A в PostgreSQL с уровнем READ COMMITTED дважды читает баланс счёта. Между чтениями сессия B меняет баланс и коммитит. Что увидит A при втором SELECT и как это называется?",
+    "code": "-- сессия A (READ COMMITTED)\nBEGIN;\nSELECT balance FROM accounts WHERE id = 1; -- 100\n-- сессия B выполняет: UPDATE accounts SET balance = 200 WHERE id = 1; COMMIT;\nSELECT balance FROM accounts WHERE id = 1; -- ?\nCOMMIT;",
+    "shortAnswer": "A увидит 200: в READ COMMITTED каждый оператор берёт новый снимок данных. Это non-repeatable read — классическая аномалия, которую READ COMMITTED не запрещает.",
+    "answer": "### Разбор\nВ PostgreSQL `READ COMMITTED` каждый отдельный оператор видит снимок данных на момент начала этого оператора. Второй `SELECT` стартует после коммита B, поэтому видит `200`. Это **non-repeatable read**: повторное чтение той же строки дало другое значение.\n\n`READ COMMITTED` допускает также dirty read? Нет — грязное чтение в PostgreSQL невозможно ни на одном уровне. Но при `READ COMMITTED` возможны lost update (два UPDATE читают одно значение и перезаписывают друг друга) и непредсказуемое поведение при UPDATE, где `WHERE` перепроверяется на новой версии строки.\n\n### Другие уровни\n- **REPEATABLE READ** — снимок фиксируется на первом запросе транзакции: второе чтение вернёт `100`; phantom reads в PostgreSQL тоже исключены. При попытке изменить строку, изменённую и закоммиченную другой транзакцией, будет `serialization_failure`.\n- **SERIALIZABLE** — плюс SSI (serializable snapshot isolation) отсекает аномалии сериализации, включая **write skew** (например, два врача снимают дежурство одновременно, и ни одно правило по отдельности не нарушается). Тоже требует retry при ошибке сериализации.\n\n```sql\nBEGIN ISOLATION LEVEL REPEATABLE READ;\n```\n\n### ACID\nУровни изоляции — часть буквы I (Isolation); A — атомарность, C — согласованность инвариантов, D — долговечность после коммита (в PostgreSQL — через WAL).",
+    "options": [
+      "200; это non-repeatable read, и для READ COMMITTED такое поведение ожидаемо",
+      "100, потому что снимок данных фиксируется на всю транзакцию",
+      "200; это dirty read, так как A видит незакоммиченные данные",
+      "Ошибку serialization_failure: транзакция A будет прервана при втором SELECT"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Называть прочитанное закоммиченное значение dirty read: грязное чтение — это чтение незакоммиченных данных.",
+      "Думать, что REPEATABLE READ в PostgreSQL не защищает от phantom reads: защищает, но не от write skew.",
+      "Забывать про retry транзакций при REPEATABLE READ/SERIALIZABLE в приложении."
+    ],
+    "followUps": [
+      {
+        "q": "Какой уровень изоляции нужен для write skew?",
+        "a": "SERIALIZABLE: в PostgreSQL он использует SSI и может аварийно завершить одну из конфликтующих транзакций с serialization_failure."
+      },
+      {
+        "q": "Как избежать lost update без SERIALIZABLE?",
+        "a": "Атомарным UPDATE с арифметикой в SQL, оптимистичной версией строки, SELECT FOR UPDATE или проверкой rowCount."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "transactions",
+      "isolation-levels",
+      "mvcc"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Transaction Isolation",
+        "url": "https://www.postgresql.org/docs/current/transaction-iso.html"
+      },
+      {
+        "title": "PostgreSQL: Transactions",
+        "url": "https://www.postgresql.org/docs/current/tutorial-transactions.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-mvcc-vacuum-bloat",
+    "track": "databases",
+    "topic": "Транзакции и MVCC",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как работает MVCC в PostgreSQL и почему без VACUUM таблицы и индексы распухают?",
+    "shortAnswer": "Каждая версия строки помечена xmin/xmax: UPDATE создаёт новую версию, а старая остаётся видимой для прежних снимков. VACUUM удаляет мёртвые версии; если он не успевает или транзакции долго живут, файлы растут (bloat).",
+    "answer": "### MVCC на уровне версий строк\nВ заголовке каждой версии строки хранятся `xmin` (кто создал) и `xmax` (кто удалил/обновил). Снимок транзакции (snapshot) определяет, какие транзакции считаются завершёнными. Поэтому читатели не блокируют писателей: `UPDATE` не меняет строку на месте, а вставляет новую версию и помечает старую `xmax`; `DELETE` помечает строку удалённой.\n\n```sql\nSELECT xmin, xmax, ctid, * FROM accounts WHERE id = 1;\n```\n\n### VACUUM и bloat\nСтарые версии больше не нужны, когда их не видит ни один снимок. `VACUUM` помечает их места как свободные для повторного использования и обновляет visibility map и free space map. Если мёртвых версий накапливается больше, чем успевает убирать autovacuum, файл таблицы и индексы растут быстрее полезных данных — это **bloat**: Seq Scan читает больше страниц, кеш расходуется впустую.\n\n**HOT-обновления** (изменение неиндексированных колонок при свободном месте на странице) не создают записей в индексах и дешевле, но частично зависят от свободного места.\n\n### Что мешает VACUUM\n- долгие открытые транзакции, особенно `idle in transaction`, держат горизонт `xmin`;\n- забытые replication slots удерживают WAL и старые снимки;\n- отключённый autovacuum или слишком редкие пороги.\n\nСмотрите `pg_stat_user_tables` (`n_dead_tup`, `last_autovacuum`), `pg_stat_activity` и `age(datfrozenxid)` для контроля wraparound (32-битные XID). `VACUUM FULL` и `REINDEX` переписывают файлы и блокируют доступ; для продакшена предпочтительнее `vg_repack`/`pg_repack` или `REINDEX CONCURRENTLY`.",
+    "pitfalls": [
+      "Оставлять транзакцию открытой на время внешнего HTTP-вызова: это блокирует очистку старых версий и усиливает bloat.",
+      "Считать VACUUM FULL обычным обслуживанием: он блокирует таблицу и требует свободного места.",
+      "Игнорировать предупреждения о wraparound: исчерпание XID грозит остановкой записи."
+    ],
+    "followUps": [
+      {
+        "q": "Почему UPDATE иногда не попадает в HOT?",
+        "a": "Если меняется индексированная колонка или на странице нет свободного места, создаётся новая запись в индексе."
+      },
+      {
+        "q": "Чем bloat индекса отличается от bloat таблицы?",
+        "a": "В индексе накапливаются ссылки на удалённые/обновлённые версии; лечится REINDEX CONCURRENTLY или перестроением через pg_repack."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "mvcc",
+      "vacuum",
+      "bloat"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Multiversion Concurrency Control",
+        "url": "https://www.postgresql.org/docs/current/mvcc.html"
+      },
+      {
+        "title": "PostgreSQL: Routine Vacuuming",
+        "url": "https://www.postgresql.org/docs/current/routine-vacuuming.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-row-locks-optimistic-pessimistic",
+    "track": "databases",
+    "topic": "Блокировки",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Пессимистичная и оптимистичная блокировки: как выбрать, и что делают SELECT FOR UPDATE, SKIP LOCKED и advisory locks в PostgreSQL?",
+    "shortAnswer": "Пессимистичная блокировка захватывает строку заранее и держит до конца транзакции, оптимистичная проверяет версию при записи и просит повторить при конфликте. FOR UPDATE блокирует строки, SKIP LOCKED берёт только свободные (очереди), advisory locks — прикладные блокировки по числовому ключу.",
+    "answer": "### Пессимистичная блокировка\n`SELECT ... FOR UPDATE` блокирует выбранные версии строк до конца транзакции: другие писатели ждут или получают ошибку с `NOWAIT`. Варианты: `FOR NO KEY UPDATE` (мягче, не блокирует ссылки FK), `FOR SHARE` (разделяемая). Это защищает инварианты при высокой конкуренции, но уменьшает параллелизм и повышает риск deadlock.\n\n```sql\nBEGIN;\nSELECT * FROM jobs\nWHERE status = 'new'\nORDER BY id\nLIMIT 10\nFOR UPDATE SKIP LOCKED;\n-- обработали и обновили status\nCOMMIT;\n```\n`SKIP LOCKED` позволяет нескольким воркерам разбирать очередь без взаимных ожиданий.\n\n### Оптимистичная блокировка\nНе блокируем заранее, а добавляем колонку `version`:\n\n```sql\nUPDATE accounts\nSET balance = balance - 100, version = version + 1\nWHERE id = 1 AND version = 7;\n-- rowCount = 0 -> кто-то изменил строку: повтор или 409\n```\n\nПодходит при низкой вероятности конфликтов и длительном времени «думанья» пользователя. Альтернативы: атомарный `UPDATE ... SET balance = balance - 100`, ограничения БД, UPSERT. В REPEATABLE READ/SERIALIZABLE конфликтующая запись сама завершится ошибкой сериализации.\n\n### Advisory locks\n`pg_advisory_lock(key)` — сессионная блокировка прикладного уровня, `pg_advisory_xact_lock(key)` — транзакционная (автоматически снимается при commit/rollback), `pg_try_advisory_lock` — без ожидания. Удобны для координации миграций, singleton-задач и защиты внешнего ресурса; не заменяют блокировки строк и не видны другим СУБД.",
+    "pitfalls": [
+      "Держать транзакцию с FOR UPDATE, пока идёт запрос к внешнему API: блокировка живёт до коммита.",
+      "Применять оптимистичную блокировку без retry: при UPDATE с rowCount = 0 пользователь получит тихую потерю обновления.",
+      "Использовать сессионный advisory lock в пуле транзакций: следующий запрос может уйти в другое соединение и не увидеть блокировку."
+    ],
+    "followUps": [
+      {
+        "q": "Чем FOR UPDATE отличается от FOR NO KEY UPDATE?",
+        "a": "FOR NO KEY UPDATE не мешает вставке дочерних строк по внешнему ключу, поэтому менее ограничивает параллелизм."
+      },
+      {
+        "q": "Когда SKIP LOCKED опасен?",
+        "a": "Когда нужна гарантированная обработка всех строк: пропущенные строки не попадут в выборку, и это нормально только для очередей."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "locks",
+      "optimistic-locking",
+      "advisory-locks"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Explicit Locking",
+        "url": "https://www.postgresql.org/docs/current/explicit-locking.html"
+      },
+      {
+        "title": "PostgreSQL: SELECT — locking clause",
+        "url": "https://www.postgresql.org/docs/current/sql-select.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-deadlocks-avoidance",
+    "track": "databases",
+    "topic": "Блокировки",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое deadlock в PostgreSQL, как СУБД его обрабатывает и как снизить вероятность взаимоблокировок?",
+    "shortAnswer": "Deadlock — цикл транзакций, каждая из которых ждёт блокировку, удерживаемую другой. PostgreSQL периодически запускает детектор и аварийно завершает одну транзакцию с ошибкой 40P01; приложение должно уметь повторять такие транзакции, а в коде помогает единый порядок захвата блокировок.",
+    "answer": "### Как возникает\nКлассика: T1 блокирует строку A и затем хочет B; T2 одновременно блокирует B и хочет A. Обе ждут вечно, поэтому PostgreSQL после `deadlock_timeout` (по умолчанию 1 секунда) проверяет граф ожиданий, находит цикл и откатывает одну транзакцию с SQLSTATE `40P01` (`deadlock_detected`). Вторая продолжает работу. Это не значит, что СУБД «сломалась»: deadlock — нормальная ситуация конкуренции.\n\n### Как снизить вероятность\n- **Единый порядок захвата**: блокируйте строки в отсортированном порядке ключей.\n```sql\n-- безопаснее, чем блокировать по одной в произвольном порядке\nSELECT id FROM accounts\nWHERE id IN (1, 2)\nORDER BY id\nFOR UPDATE;\n```\n- Делайте транзакции короткими, не держите блокировки во время сетевых вызовов и не захватывайте строки в цикле.\n- Используйте `SKIP LOCKED` для очередей и `NOWAIT`, если можно сразу вернуть ошибку.\n- Задавайте `lock_timeout` и `statement_timeout`, чтобы не копить зависшие транзакции.\n- Применяйте подходящий уровень изоляции; в SERIALIZABLE ошибки сериализации (`40001`) тоже требуют retry.\n\n### Retry\nОбрабатывайте `40P01` и `40001` повтором всей транзакции с новой попыткой и backoff (с ограничением числа попыток). Транзакция должна быть идемпотентной. Для диагностики смотрите `pg_locks`, `pg_stat_activity` и логи PostgreSQL.",
+    "pitfalls": [
+      "Ловить ошибку deadlock внутри транзакции и продолжать её: после ошибки транзакция уже прервана, нужен откат и повтор целиком.",
+      "Считать, что deadlock можно полностью исключить: это вопрос вероятности, а не гарантии.",
+      "Захватывать блокировки в разном порядке в разных сервисах/код-путях."
+    ],
+    "followUps": [
+      {
+        "q": "Чем deadlock отличается от обычного ожидания блокировки?",
+        "a": "Обычное ожидание закончится, когда владелец блокировки commit/rollback; deadlock — цикл ожиданий, который сам не разрешится, поэтому СУБД его обнаруживает и обрывает."
+      },
+      {
+        "q": "Помогает ли REPEATABLE READ избежать deadlock?",
+        "a": "Нет, аномалии сериализации и блокировки остаются; уровень влияет на набор конфликтов, но не отменяет необходимость порядка захвата и retry."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "locks",
+      "deadlocks",
+      "transactions"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Explicit Locking — Deadlocks",
+        "url": "https://www.postgresql.org/docs/current/explicit-locking.html"
+      },
+      {
+        "title": "PostgreSQL: Lock Management Parameters",
+        "url": "https://www.postgresql.org/docs/current/runtime-config-locks.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-orm-n-plus-one-strategies",
+    "track": "databases",
+    "topic": "ORM и N+1",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему N+1 возникает в ORM с ленивой загрузкой и какие стратегии исправления выбрать: eager loading, батчинг или DataLoader?",
+    "shortAnswer": "Это один запрос за списком сущностей и ещё N запросов за связанными данными для каждой. Лечится JOIN/агрегацией, пакетной выборкой WHERE IN, eager loading и батчерами вроде DataLoader, а не кешированием по одной строке.",
+    "answer": "### Как выглядит проблема\n```ts\nconst users = await db.user.findMany();\nfor (const user of users) {\n  const posts = await db.post.findMany({\n    where: { userId: user.id },\n  });\n}\n```\nПолучается 1 запрос за пользователями и N запросов за постами: на странице с 100 пользователями — 101 round-trip. Симптомы: в логах много однотипных запросов, время ответа растёт линейно с числом записей, БД нагружена мелкими запросами.\n\n### Как лечить\n1. ** JOIN + агрегация**: один запрос с `LEFT JOIN` и `json_agg`/`array_agg` или маппингом строк. Минус — декартово произведение при нескольких коллекциях.\n2. **Пакетная выборка**: два запроса — список и `WHERE user_id = ANY($1)`.\n```ts\nconst users = await db.user.findMany();\nconst posts = await db.post.findMany({\n  where: { userId: { in: users.map((u) => u.id) } },\n});\n```\n3. **Eager loading** средствами ORM (`include`/`relations`/`joinGraph` в зависимости от ORM) — но проверяйте, не генерирует ли он всё те же N+1 или огромный JOIN.\n4. **DataLoader** для GraphQL/RPC: батчинг и кеш в пределах одного запроса, а не глобально.\n5. **Денормализация/материализованные представления** для тяжёлых чтений.\n\nВсегда проверяйте число запросов на реальном сценарии, а не только на dev с тремя строками. Один большой JOIN не всегда лучше двух пакетных запросов: при нескольких отношениях лучше несколько батчей.",
+    "pitfalls": [
+      "Считать, что включение lazy/eager loading в ORM автоматически решает проблему: eager loading по нескольким коллекциям даёт взрыв числа строк.",
+      "Кешировать результаты DataLoader глобально между запросами — будут устаревшие данные и утечки памяти.",
+      "Оптимизировать N+1 только уменьшением числа строк на странице вместо батчинга."
+    ],
+    "followUps": [
+      {
+        "q": "Почему JOIN с двумя one-to-many коллекциями может быть хуже двух запросов?",
+        "a": "Получается декартово произведение строк, дублирование данных и большой объём передачи; пакетные запросы часто дешевле."
+      },
+      {
+        "q": "Как найти N+1 в продакшене?",
+        "a": "По логам запросов, pg_stat_statements (много вызовов одного шаблона) и APM-трассам; полезно логировать число запросов на HTTP-запрос."
+      }
+    ],
+    "tags": [
+      "orm",
+      "n-plus-one",
+      "sql",
+      "performance",
+      "eager-loading"
+    ],
+    "sources": [
+      {
+        "title": "DataLoader: Batching and Caching",
+        "url": "https://github.com/graphql/dataloader"
+      },
+      {
+        "title": "PostgreSQL: Array Functions and Operators",
+        "url": "https://www.postgresql.org/docs/current/functions-array.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-connection-pooling-pgbouncer",
+    "track": "databases",
+    "topic": "Пул соединений",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Зачем нужен PgBouncer и чем transaction pooling отличается от session pooling?",
+    "shortAnswer": "Каждое соединение PostgreSQL — отдельный процесс с памятью, поэтому тысячи соединений от приложений и serverless обходятся дорого. PgBouncer мультиплексирует клиентов на небольшой пул; в transaction-режиме серверное соединение возвращается в пул после каждой транзакции, поэтому нельзя полагаться на сессионное состояние.",
+    "answer": "### Зачем пулер\nPostgreSQL обслуживает каждое соединение отдельным backend-процессом: это память, планировщик ОС и ограничение `max_connections`. Приложение может поднять десятки инстансов, serverless — сотни короткоживущих соединений. PgBouncer держит лёгкие клиентские соединения и переиспользует небольшое число реальных подключений к БД.\n\n```ini\n[pgbouncer]\npool_mode = transaction\nmax_client_conn = 1000\ndefault_pool_size = 20\n```\n\n### Режимы\n- **session**: серверное соединение закреплено за клиентом на всю сессию. Поддерживает всё: prepared statements, временные таблицы, `SET SESSION`, `LISTEN/NOTIFY`, сессионные advisory locks. Но параллелизм ограничен числом серверных соединений.\n- **transaction**: соединение возвращается в пул после `COMMIT`/`ROLLBACK`. Отлично подходит для обычных OLTP-запросов и коротких транзакций, но запрещает полагаться на состояние между транзакциями: `SET SESSION`, `LISTEN`, `WITH HOLD`-курсоры, временные таблицы и сессионные advisory locks применять нельзя. Используйте `SET LOCAL`, транзакционные advisory locks, prepared statements с поддержкой в актуальном PgBouncer и `max_prepared_statements` (зависит от версии и драйвера).\n- **statement**: соединение освобождается после каждого оператора, подходит только для autocommit-нагрузки без мультиоператорных транзакций.\n\n### На практике\nНе делайте пул огромным: десятки-сотни активных соединений к БД обычно лучше тысяч. Настраивайте таймауты (`idle_in_transaction_session_timeout`, `query_wait_timeout`), следите за очередью и `server_login_retry`. Приложение тоже должно иметь свой пул, а PgBouncer стоит перед БД как общий слой.",
+    "pitfalls": [
+      "Использовать сессионные advisory locks или LISTEN/NOTIFY через transaction pooling: запросы попадут в разные серверные соединения.",
+      "Оставлять транзакцию открытой на время внешнего вызова: соединение занято, пул исчерпывается.",
+      "Поднимать default_pool_size до тысяч и перегружать БД контекстными переключениями."
+    ],
+    "followUps": [
+      {
+        "q": "Почему PgBouncer в transaction-режиме может ломать prepared statements?",
+        "a": "Подготовленный запрос привязан к серверному соединению; при переходе между соединениями нужна поддержка протокола на стороне пулера или отключение server-side prepared statements."
+      },
+      {
+        "q": "Зачем пул соединений приложению, если уже есть PgBouncer?",
+        "a": "Клиентский пул снижает накладные расходы на установку соединений к пулеру и ограничивает конкуренцию внутри процесса."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "pgbouncer",
+      "connection-pool",
+      "performance"
+    ],
+    "sources": [
+      {
+        "title": "PgBouncer: Features",
+        "url": "https://www.pgbouncer.org/features.html"
+      },
+      {
+        "title": "PgBouncer: Configuration",
+        "url": "https://www.pgbouncer.org/config.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-replication-lag",
+    "track": "databases",
+    "topic": "Репликация",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Синхронная и асинхронная репликация: откуда берётся replication lag и как обеспечить read-your-writes?",
+    "shortAnswer": "Асинхронная реплика подтверждает коммит, не дожидаясь standby, поэтому возможны лаг и потеря последних транзакций при failover. Синхронная ждёт подтверждения от standby, платя задержкой; read-your-writes решают маршрутизацией чтения на primary или ожиданием нужного LSN.",
+    "answer": "### Как работает потоковая репликация\nPrimary пишет WAL и отправляет его через WAL sender; standby принимает через WAL receiver, записывает и применяет. Лаг — это отставание standby по apply/flush относительно primary.\n\n- **Асинхронная**: `COMMIT` не ждёт standby. Плюсы — низкая задержка и доступность при потере реплики; минусы — при аварии primary можно потерять последние транзакции, а чтение с реплики может быть устаревшим.\n- **Синхронная**: `synchronous_standby_names` задаёт, сколько реплик должны подтвердить запись; `synchronous_commit` управляет уровнем подтверждения (`on` — flush, `remote_write`, `remote_apply` — применение). `COMMIT` ждёт реплику: выше надёжность, но больше latency и риск блокировки, если реплика пропала (в зависимости от конфигурации).\n\n### Причины лага\nСеть, медленный диск/CPU реплики, большой поток изменений, долгие запросы на standby (recovery conflicts), а также репликационные слоты на primary.\n\n### Как измерять и лечить\n```sql\n-- на primary\nSELECT client_addr, state, write_lag, flush_lag, replay_lag\nFROM pg_stat_replication;\n-- на standby\nSELECT pg_last_wal_replay_lsn();\n```\nДля read-your-writes: читать с primary после записи (sticky-сессия), ждать, пока реплика применит нужный LSN, или включать синхронный `remote_apply` для критичных операций. Реплика масштабирует чтение, но не запись; асинхронная реплика — не замена бэкапу.",
+    "pitfalls": [
+      "Считать, что реплика — это резервная копия: её могут испортить те же ошибки, а потеря primary с асинхронной репликой теряет данные.",
+      "Читать сразу после записи со случайной реплики и жаловаться на «пропавшие» данные.",
+      "Забывать про replication slot, который при отставшей реплике копит WAL и заполняет диск."
+    ],
+    "followUps": [
+      {
+        "q": "Почему слот репликации может переполнить диск?",
+        "a": "Он удерживает WAL, необходимый отстающей реплике; если реплика не вернулась, WAL не удаляется."
+      },
+      {
+        "q": "Что выбирать для чтения с реплик?",
+        "a": "Только запросы, терпимые к небольшому устареванию; для read-your-writes — маршрут на primary или ожидание LSN."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "replication",
+      "high-availability",
+      "consistency"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: High Availability, Load Balancing, and Replication",
+        "url": "https://www.postgresql.org/docs/current/high-availability.html"
+      },
+      {
+        "title": "PostgreSQL: Replication and Recovery Parameters",
+        "url": "https://www.postgresql.org/docs/current/runtime-config-replication.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-sharding-partitioning-cap",
+    "track": "databases",
+    "topic": "Масштабирование и распределённые данные",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем шардирование отличается от партиционирования и как CAP/PACELC помогают при выборе БД?",
+    "shortAnswer": "Партиционирование делит таблицу на секции внутри одного инстанса — это помогает обслуживанию и pruning, но не даёт горизонтального масштабирования записи. Шардирование распределяет данные по узлам и требует выбора ключа и решения кросс-шардовых запросов; CAP/PACELC напоминают о trade-off согласованности, доступности и задержки.",
+    "answer": "### Партиционирование\nДекларативное партиционирование PostgreSQL (RANGE/LIST/HASH) разбивает логическую таблицу на физические партиции в одном экземпляре. Планировщик отсекает лишние партиции (partition pruning), если фильтр включает ключ. Плюсы: архивация и удаление старых данных через `DROP`/`DETACH`, меньшие индексы, обслуживание по частям. Ограничения: первичный ключ и уникальные индексы должны включать ключ партиционирования, глобальных индексов нет, слишком много партиций увеличивает планирование. **Масштабирование записи по узлам это не даёт.**\n\n```sql\nCREATE TABLE events (id bigint, created_at timestamptz, payload jsonb)\nPARTITION BY RANGE (created_at);\nCREATE TABLE events_2026_12 PARTITION OF events\nFOR VALUES FROM ('2026-12-01') TO ('2027-01-01');\n```\n\n### Шардирование\nЭто горизонтальное распределение данных по независимым узлам: каждый шард — часть данных со своей репликацией. Ключевые вопросы: выбор shard key (tenant_id, user_id), маршрутизация запросов, кросс-шардовые JOIN и транзакции (дорогие или недоступные), ребалансировка при росте, генерация ID (UUIDv7/Snowflake), бэкапы и миграции. Шардирование стоит вводить, когда один узел исчерпан и есть понятный ключ доступа; преждевременное шардирование резко усложняет систему. Решения: Citus/распределённые Postgres, шардирование MongoDB, прикладной роутинг.\n\n### CAP и PACELC\n**CAP**: при сетевом разделении система выбирает между согласованностью (C) и доступностью (A), P — свойство сети. **PACELC** расширяет: при отсутствии разделения (Else) — trade-off между латентностью (L) и согласованностью (C).\n\nНе сводите всё к ярлыкам: PostgreSQL на одном узле даёт строгую согласованность, но реплики с асинхронным чтением — уже нет; MongoDB replica set обслуживает запись через primary (сильная согласованность для основных записей), но чтение с secondary может быть устаревшим; Cassandra/DynamoDB настраивают уровень кворумов. Выбор БД определяют модель данных, транзакционные инварианты, паттерн доступа, требования к латентности и операционная зрелость команды.",
+    "pitfalls": [
+      "Ждать, что партиционирование в PostgreSQL ускорит запись на несколько серверов.",
+      "Выбирать ключ шардирования, по которому идут почти все запросы, но который ведёт к горячему шарду (например, date без tenant).",
+      "Называть MongoDB или Cassandra «AP» без уточнения уровня чтения/записи и консистентности кворумов."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое partition pruning?",
+        "a": "Отсечение партиций, которые не могут содержать подходящие строки, на этапе планирования или выполнения."
+      },
+      {
+        "q": "Почему кросс-шардовые транзакции сложны?",
+        "a": "Нужна распределённая координация (2PC/сага), которая добавляет задержку и точки отказа; поэтому часто проектируют данные так, чтобы транзакция жила в одном шарде."
+      }
+    ],
+    "tags": [
+      "partitioning",
+      "sharding",
+      "cap-theorem",
+      "distributed-systems"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Table Partitioning",
+        "url": "https://www.postgresql.org/docs/current/ddl-partitioning.html"
+      },
+      {
+        "title": "InfoQ: CAP Twelve Years Later",
+        "url": "https://www.infoq.com/articles/cap-twelve-years-later-how-the-rules-have-changed/"
+      },
+      {
+        "title": "IEEE: Consistency Tradeoffs in Modern Distributed Database System Design (PACELC)",
+        "url": "https://ieeexplore.ieee.org/document/6127847"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-zero-downtime-migrations",
+    "track": "databases",
+    "topic": "Миграции",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как проводить миграции схемы без простоя: в чём суть expand-contract, online DDL и REINDEX CONCURRENTLY?",
+    "shortAnswer": "Большинство ALTER TABLE берут сильную блокировку, поэтому схему меняют в несколько обратно совместимых шагов: expand — добавить новое, приложению разрешить dual write, backfill батчами, затем contract — переключить чтение и удалить старое. Тяжёлые операции делают через CREATE/REINDEX CONCURRENTLY и NOT VALID.",
+    "answer": "### Почему простой ALTER опасен\nМногие `ALTER TABLE` берут `ACCESS EXCLUSIVE` и ждут завершения старых запросов; пока миграция в очереди, новые запросы тоже встают за ней. Поэтому длинные изменения схемы и перестроения индексов на большой таблице лучше делать онлайн.\n\n### Expand-contract\n1. **Expand**: добавить новую nullable-колонку/таблицу/индекс, не ломая старое приложение.\n2. **Dual write/backfill**: приложение пишет в старое и новое (или триггер), бэкфилл батчами с паузами, чтобы не держать долгую транзакцию и не перегревать репликацию.\n3. **Switch**: переключить чтение на новое, задеплоить и проверить.\n4. **Contract**: после того как старое приложение выведено, дропнуть старую колонку/таблицу.\n\nДля `NOT NULL` используйте проверку через валидированный CHECK:\n\n```sql\nALTER TABLE users ADD CONSTRAINT users_phone_not_null\n  CHECK (phone IS NOT NULL) NOT VALID;\nALTER TABLE users VALIDATE CONSTRAINT users_phone_not_null;\nALTER TABLE users ALTER COLUMN phone SET NOT NULL;\n```\n\n### Online DDL в PostgreSQL\n```sql\nCREATE INDEX CONCURRENTLY idx_orders_status ON orders (status);\nREINDEX INDEX CONCURRENTLY idx_orders_status;\nDROP INDEX CONCURRENTLY idx_orders_status;\n```\n`CREATE INDEX CONCURRENTLY` не блокирует запись и не может выполняться внутри транзакции; при сбое остаётся невалидный индекс (`indisvalid = false`), его нужно удалить и повторить. `ADD COLUMN` с константным DEFAULT в современных версиях PostgreSQL метаданный и быстрый, но volatile DEFAULT вызывает перезапись таблицы. `VALIDATE CONSTRAINT` берёт более мягкую блокировку. В миграциях полезно выставлять `lock_timeout`, чтобы не копить очередь, и проверять совместимость приложения с обеими версиями схемы.",
+    "pitfalls": [
+      "Запускать CREATE INDEX CONCURRENTLY в транзакции миграционного фреймворка — он упадёт или оставит невалидный индекс.",
+      "Добавлять NOT NULL-колонку без DEFAULT на большую таблицу в одном шаге.",
+      "Удалять старую колонку раньше, чем на всех инстансах приложение перестало её читать."
+    ],
+    "followUps": [
+      {
+        "q": "Что делать с невалидным индексом после сбоя CREATE INDEX CONCURRENTLY?",
+        "a": "Он не используется планировщиком; удалите его через DROP INDEX CONCURRENTLY и создайте заново, либо REINDEX CONCURRENTLY."
+      },
+      {
+        "q": "Почему lock_timeout важен для миграций?",
+        "a": "Он не даёт миграции бесконечно ждать и блокировать очередь запросов; лучше отступить и повторить позже."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "migrations",
+      "zero-downtime",
+      "online-ddl"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: CREATE INDEX",
+        "url": "https://www.postgresql.org/docs/current/sql-createindex.html"
+      },
+      {
+        "title": "PostgreSQL: REINDEX",
+        "url": "https://www.postgresql.org/docs/current/sql-reindex.html"
+      },
+      {
+        "title": "PostgreSQL: ALTER TABLE",
+        "url": "https://www.postgresql.org/docs/current/sql-altertable.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-fulltext-search",
+    "track": "databases",
+    "topic": "Поиск",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как устроен полнотекстовый поиск в PostgreSQL и когда пора брать внешний поисковый движок?",
+    "shortAnswer": "PostgreSQL превращает текст в tsvector с леммами и стоп-словами, индексирует его GIN и ищет через tsquery с ранжированием. Для базового поиска и подсветки этого достаточно, а для фасетов, опечаток, больших объёмов и распределения обычно берут Elasticsearch/OpenSearch/Meilisearch.",
+    "answer": "### Базовый полнотекстовый поиск\n`to_tsvector('russian', ...)` нормализует текст (лексемы, стемминг, стоп-слова), а `websearch_to_tsquery` или `plainto_tsquery` разбирает запрос. Оператор `@@` проверяет совпадение.\n\n```sql\nALTER TABLE articles\n  ADD COLUMN search tsvector\n  GENERATED ALWAYS AS (\n    to_tsvector('russian', title || ' ' || body)\n  ) STORED;\n\nCREATE INDEX idx_articles_search ON articles USING gin (search);\n\nSELECT id, ts_rank(search, q) AS rank\nFROM articles, websearch_to_tsquery('russian', 'postgres индексы') AS q\nWHERE search @@ q\nORDER BY rank DESC\nLIMIT 20;\n```\n\nМожно назначать веса (`setweight`) заголовку и телу, использовать `ts_headline` для подсветки, `ts_rank_cd` — для ранжирования по покрытию. Словари настраиваются на язык и морфологию.\n\n### Опечатки и подстроки\nРасширение `pg_trgm` и индексы GIN/GiST с `gin_trgm_ops` ускоряют `ILIKE '%...%'`, нечёткий поиск и similarity; для опечаток это дополняется триграммной дистанцией.\n\n### Когда PostgreSQL мало\n- нужны фасеты, сложные релевантностные модели, синонимы и морфология под все языки;\n- миллионы документов и горизонтальное масштабирование поиска;\n- частые сложные агрегации по запросу и геопоиск по тексту;\n- требования к поиску по опечаткам и ранжированию «как в Google».\n\nТогда подключают выделенный движок (Elasticsearch/OpenSearch/Meilisearch), но синхронизация данных с ним — отдельная сложность. Для умеренного блога или каталога встроенный поиск PostgreSQL проще и транзакционно согласован.",
+    "pitfalls": [
+      "Индексировать сырую конкатенацию без общей конфигурации словаря: запросы и документы должны использовать один и тот же regconfig.",
+      "Ждать от GIN-индекса ускорения записи: на активных таблицах он замедляет INSERT/UPDATE.",
+      "Забывать про pg_trgm для опечаток и подстрок: обычный tsvector не ищет «abc» внутри слова."
+    ],
+    "followUps": [
+      {
+        "q": "Почему generated column нужна с константным regconfig?",
+        "a": "Функция to_tsvector(regconfig, text) с фиксированной конфигурацией IMMUTABLE, поэтому её можно использовать в generated column и индексе."
+      },
+      {
+        "q": "Можно ли обновлять tsvector триггером вместо generated column?",
+        "a": "Да, если текст собирается из нескольких таблиц или нужна более сложная логика; generated column проще для одной таблицы."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "full-text-search",
+      "gin",
+      "pg-trgm"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Full Text Search",
+        "url": "https://www.postgresql.org/docs/current/textsearch.html"
+      },
+      {
+        "title": "PostgreSQL: pg_trgm",
+        "url": "https://www.postgresql.org/docs/current/pgtrgm.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-output-jsonb",
+    "track": "databases",
+    "topic": "PostgreSQL JSONB",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что вернёт этот SQL-запрос PostgreSQL?",
+    "code": "SELECT\n  '{\"user\":{\"name\":\"Ann\"},\"tags\":[\"a\",\"b\"]}'::jsonb -> 'user' ->> 'name' AS name,\n  '{\"user\":{\"name\":\"Ann\"},\"tags\":[\"a\",\"b\"]}'::jsonb -> 'tags' -> 0     AS first_tag,\n  '{\"user\":{\"name\":\"Ann\"},\"tags\":[\"a\",\"b\"]}'::jsonb #>> '{tags,1}'     AS second_tag;",
+    "shortAnswer": "Запрос вернёт Ann, \"a\" и b: операторы -> и #> возвращают jsonb (строка остаётся в кавычках), а ->> и #>> — текст без кавычек. Индексы массивов здесь 0 и 1, как в JSON.",
+    "answer": "### Разбор операторов\n- `-> 'user'` достаёт jsonb-объект, затем `->> 'name'` достаёт из него **text** `Ann` — без кавычек.\n- `-> 'tags'` возвращает jsonb-массив, `-> 0` возвращает его первый элемент как **jsonb**, поэтому строка выводится как `\"a\"` (с кавычками).\n- `#>> '{tags,1}'` идёт по пути `tags` → индекс 1 и возвращает **text**, поэтому это `b`.\n\nИтог: `Ann | \"a\" | b`.\n\n### Почему так\n`jsonb` — бинарное представление JSON: при вставке убираются пробелы и дублирующиеся ключи, ключи сортируются. Операторы `->`, `#>`, `->`, `#>` возвращают `jsonb`; их аналоги с двумя стрелками (`->>`, `#>>`) разворачивают скаляр в `text`. Если нужен текст из jsonb-строки без кавычек, используйте `->>` или `#>>`, а не `->`.\n\n### JSONB в реальных задачах\nJSONB хорош для динамических/разреженных атрибутов, внешних payload'ов, настроек и логов; по нему работают индексы GIN (`jsonb_path_ops` для `@>`), есть `jsonb_path_query` и выражения. Когда JSONB **не надо** использовать: для основных сущностей с часто меняющимися полями, внешними ключами, строгими ограничениями и аналитикой — там лучше нормальные колонки и таблицы. JSONB не проверяет типы и не заменяет схему; размер документа ограничен (TOAST), а сложные запросы по нему хуже оптимизируются. Для горячих полей часто делают отдельные колонки или функциональные индексы.",
+    "options": [
+      "Ann | \"a\" | b",
+      "Ann | a | \"b\"",
+      "\"Ann\" | \"a\" | \"b\"",
+      "NULL | \"a\" | b"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Ждать от -> текста без кавычек: -> возвращает jsonb, для text нужен ->>.",
+      "Считать JSONB заменой нормализованной схеме, где нужны FK, CHECK и частое обновление отдельных полей.",
+      "Забывать, что jsonb переупорядочивает ключи и удаляет дубликаты при сохранении."
+    ],
+    "followUps": [
+      {
+        "q": "Чем jsonb отличается от json?",
+        "a": "json хранит исходный текст и не поддерживает индексацию GIN; jsonb хранит разобранное бинарное представление, компактнее для запросов, но дороже при вставке."
+      },
+      {
+        "q": "Как индексировать поиск по вложенному ключу JSONB?",
+        "a": "GIN с jsonb_path_ops для операторов @> / jsonb_path_query или функциональный B-tree-индекс на конкретном выражении."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "jsonb",
+      "sql",
+      "query"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: JSON Types",
+        "url": "https://www.postgresql.org/docs/current/datatype-json.html"
+      },
+      {
+        "title": "PostgreSQL: JSON Functions and Operators",
+        "url": "https://www.postgresql.org/docs/current/functions-json.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-output-redis-command",
+    "track": "databases",
+    "topic": "Redis",
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что вернут команды TTL counter и GET counter после выполнения этого скрипта в Redis?",
+    "code": "SET counter 10\nINCR counter\nEXPIRE counter 60\nSET counter 5\nTTL counter\nGET counter",
+    "shortAnswer": "TTL вернёт -1, а GET вернёт \"5\". Обычный SET перезаписывает ключ и сбрасывает его TTL, поэтому установленный ранее EXPIRE пропадает; -1 означает, что ключ существует без срока жизни.",
+    "answer": "### По шагам\n1. `SET counter 10` — строка `10`, TTL нет.\n2. `INCR counter` — атомарно увеличивает до `11`.\n3. `EXPIRE counter 60` — задаёт TTL 60 секунд.\n4. `SET counter 5` — **перезаписывает ключ и удаляет TTL** (по умолчанию SET сбрасывает время жизни).\n5. `TTL counter` — ключ есть, но без истечения, поэтому `-1` (`-2` означало бы, что ключа нет).\n6. `GET counter` — строка `\"5\"`.\n\n### Как задавать TTL правильно\n```\nSET counter 5 EX 60      # значение и TTL одной командой\nSET counter 5 KEEPTTL    # сохранить текущий TTL\nEXPIRE counter 60        # обновить TTL существующему ключу\n```\nTTL обновляется командами вроде `GET`? Нет, в Redis по умолчанию только некоторые команды (например, `GET` не продлевает TTL; `GETEX` может). Истечение ленивое при обращении и активное фоновое — ключ может быть логически истёкшим, но ещё не удалённым физически, поэтому `DBSIZE` и память не мгновенно отражают удаление.\n\n### Структуры и ограничения\nRedis — key-value хранилище с типами: string, hash, list, set, sorted set, stream, а также bitmap/HLL/geospatial. Команды атомарны, но одиночный Redis-инстанс ограничен памятью и может потерять последние данные при сбое, если не настроены AOF и репликация; для системы-источника истины он не подходит. TTL и eviction — разные механизмы: TTL убирает ключ по времени, eviction освобождает память по политике `maxmemory-policy`.",
+    "options": [
+      "-1 и \"5\"",
+      "60 и \"5\"",
+      "-2 и \"5\"",
+      "-1 и \"11\""
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Думать, что SET сохраняет прежний TTL: без KEEPTTL/EX он сбрасывается.",
+      "Путать -1 (ключ без TTL) и -2 (ключа нет).",
+      "Считать Redis надёжным хранилищем без настройки персистентности и репликации."
+    ],
+    "followUps": [
+      {
+        "q": "Как одной командой поставить значение с TTL?",
+        "a": "SET key value EX seconds (или PX milliseconds), при необходимости с NX/XX."
+      },
+      {
+        "q": "Продлевает ли GET время жизни ключа?",
+        "a": "Обычный GET — нет; для этого есть GETEX с опциями EX/PERSIST."
+      }
+    ],
+    "tags": [
+      "redis",
+      "ttl",
+      "commands",
+      "cache"
+    ],
+    "sources": [
+      {
+        "title": "Redis: SET",
+        "url": "https://redis.io/docs/latest/commands/set/"
+      },
+      {
+        "title": "Redis: TTL",
+        "url": "https://redis.io/docs/latest/commands/ttl/"
+      },
+      {
+        "title": "Redis: Data Types",
+        "url": "https://redis.io/docs/latest/develop/data-types/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-quiz-redis-eviction",
+    "track": "databases",
+    "topic": "Redis",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Redis работает с maxmemory 2gb и maxmemory-policy allkeys-lru. Что произойдёт, когда память достигнет лимита?",
+    "shortAnswer": "Redis начнёт вытеснять наименее недавно использованные ключи среди всех ключей, включая те, у которых нет TTL. Это политика allkeys-lru, а не noeviction и не удаление только истёкших ключей.",
+    "answer": "### Политики вытеснения\nПри достижении `maxmemory` Redis применяет `maxmemory-policy` на каждой команде, которой нужна память:\n- `noeviction` — не вытесняет, а возвращает ошибку на запись, требующую памяти; чтение и удаление работают.\n- `allkeys-lru` / `allkeys-lfu` / `allkeys-random` — выбирают жертву среди **всех** ключей, включая ключи без TTL. LRU в Redis приближённый: хранится время последнего доступа, выборка идёт по сэмплу, а не по точному списку; LFU учитывает частоту.\n- `volatile-lru` / `volatile-lfu` / `volatile-ttl` / `volatile-random` — вытесняют только ключи, у которых есть TTL. При `volatile-ttl` первыми уходят ключи с наименьшим оставшимся временем жизни. Если у всех ключей нет TTL, такой режим в итоге начнёт возвращать OOM на запись.\n\n### TTL vs eviction\nTTL — это срок жизни ключа: истёкшие ключи удаляются лениво при доступе и активным фоновым циклом. Eviction — освобождение памяти по политике, когда лимит достигнут. Ключ без TTL при `allkeys-lru` всё равно может быть вытеснен. Для кеша это обычно нормально, но кеш нельзя использовать как надёжное хранилище без осознанного выбора `noeviction` и персистентности.\n\n### Наблюдаемость\n`INFO memory` (used_memory, maxmemory), `INFO stats` (evicted_keys, keyspace_hits/misses), `MONITOR`/SLOWLOG — базовый набор, чтобы понять, не превращается ли кеш в постоянные промахи из-за слишком агрессивного вытеснения.",
+    "options": [
+      "Redis начнёт возвращать ошибку OOM на запись, пока ключи не удалят вручную",
+      "Redis начнёт вытеснять наименее недавно использованные ключи среди всех ключей, включая ключи без TTL",
+      "Redis удалит только ключи с истёкшим TTL, а затем начнёт возвращать OOM",
+      "Redis запретит новые подключения, но чтение и запись продолжат работать"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Думать, что allkeys-lru трогает только ключи с TTL: для этого нужны volatile-* политики.",
+      "Считать LRU в Redis точным: это приближённый алгоритм по выборке.",
+      "Ожидать, что истёкшие по TTL ключи исчезают ровно в момент истечения."
+    ],
+    "followUps": [
+      {
+        "q": "Что выбрать для кеша, где недопустима потеря «тёплых» ключей?",
+        "a": "Обычно volatile-lru/volatile-ttl с обязательным TTL у всех кешируемых ключей; noeviction подходит для хранилища, но тогда нужно следить за памятью и ошибками записи."
+      },
+      {
+        "q": "Как истечение ключа связано с задержкой?",
+        "a": "Истечение ленивое (на обращении) и активное (выборочно в фоне); освобождение большого числа ключей может добавлять всплески задержки."
+      }
+    ],
+    "tags": [
+      "redis",
+      "eviction",
+      "ttl",
+      "caching"
+    ],
+    "sources": [
+      {
+        "title": "Redis: Client-side caching / eviction",
+        "url": "https://redis.io/docs/latest/develop/reference/eviction/"
+      },
+      {
+        "title": "Redis: EXPIRE",
+        "url": "https://redis.io/docs/latest/commands/expire/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-redis-persistence-delivery",
+    "track": "databases",
+    "topic": "Redis",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как Redis сохраняет данные (RDB и AOF) и чем pub/sub, Streams и PostgreSQL LISTEN/NOTIFY отличаются для передачи событий?",
+    "shortAnswer": "RDB — снимок на диск, компактный, но с потерей последних записей; AOF — журнал команд с fsync по политике, надёжнее и тяжелее. Pub/sub — мгновенная доставка без хранения и подтверждений, Streams — журнал с группами потребителей и replay, а LISTEN/NOTIFY в PostgreSQL — транзакционные уведомления без очереди.",
+    "answer": "### Персистентность Redis\n- **RDB**: периодический снимок всего датасета (`BGSAVE`, fork). Компактный и быстро загружается, подходит для бэкапов. При сбое между снимками теряются последние изменения; fork на больших данных даёт пик памяти/CPU.\n- **AOF**: журнал команд с настройкой `appendfsync` (`always` — надёжнее и медленнее, `everysec` — компромисс, `no` — быстрее, но можно потерять больше). Файл периодически переписывается (`BGREWRITEAOF`); можно включать гибридный формат с RDB-преамбулой.\n\nРепликация Redis асинхронная; персистентность помогает восстановлению, но не заменяет репликацию и бэкапы.\n\n```\nCONFIG SET appendonly yes\nBGREWRITEAOF\n```\n\n### Доставка событий\n- **Pub/Sub** (`PUBLISH`/`SUBSCRIBE`): fire-and-forget, без хранения, без подтверждений и replay. Если подписчик отключился или не успевает читать, сообщения теряются. Годится для лёгких уведомлений и инвалидации кеша.\n- **Streams** (`XADD`, `XREADGROUP`, `XACK`): журнал событий с группами потребителей, pending entries list и переобработкой зависших сообщений через `XAUTOCLAIM`; поддерживает replay и at-least-once, но требует продумывания trimming (`MAXLEN`), идемпотентности и dead-letter.\n- **PostgreSQL LISTEN/NOTIFY**: `NOTIFY` доставляется после коммита транзакции (транзакционно), payload ограничен (порядка 8000 байт), нет гарантии доставки при отключённом слушателе, нет очереди и повторов. Отлично подходит для «данные изменились/сбрось кеш», но не как очередь задач.\n\nДля фоновых задач и событий между сервисами надёжнее Kafka/RabbitMQ/Redis Streams; для простого уведомления об изменении в той же БД — LISTEN/NOTIFY или outbox + воркер.",
+    "pitfalls": [
+      "Использовать pub/sub как очередь задач: без подписчика сообщения исчезают навсегда.",
+      "Считать LISTEN/NOTIFY долговечной очередью: уведомления не сохраняются для отключённых сессий и не имеют подтверждений.",
+      "Полагаться на everysec как на гарантию нулевой потери при падении сервера."
+    ],
+    "followUps": [
+      {
+        "q": "Почему Redis Streams требуют идемпотентности потребителя?",
+        "a": "Доставка at-least-once: при сбое и повторном чтении из pending-списка обработчик может получить сообщение дважды."
+      },
+      {
+        "q": "Что даёт LISTEN/NOTIFY за счёт транзакционности?",
+        "a": "Уведомление уходит только после успешного COMMIT; при откате его не будет — это удобно для инвалидации кеша."
+      }
+    ],
+    "tags": [
+      "redis",
+      "persistence",
+      "streams",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "Redis: Persistence",
+        "url": "https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/"
+      },
+      {
+        "title": "Redis: Streams",
+        "url": "https://redis.io/docs/latest/develop/data-types/streams/"
+      },
+      {
+        "title": "PostgreSQL: NOTIFY",
+        "url": "https://www.postgresql.org/docs/current/sql-notify.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-cache-patterns",
+    "track": "databases",
+    "topic": "Кеширование",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Cache-aside и write-through: в чём разница, и как защитить БД от cache stampede и cache penetration?",
+    "shortAnswer": "Cache-aside читает кеш по требованию и при промахе идёт в БД, write-through пишет в БД и кеш вместе; write-behind откладывает запись. Stampede лечится коалесценцией/одним пересчётщиком и TTL-джиттером, penetration — негативным кешированием, валидацией и bloom-фильтром.",
+    "answer": "### Паттерны\n- **Cache-aside (lazy)**: приложение сначала читает кеш; при промахе читает БД и кладёт результат в кеш с TTL. Просто и устойчиво к сбоям Redis, но возможны гонки инвалидации и устаревшие данные.\n- **Write-through**: запись одновременно в БД и кеш (через приложение или слой кеширования). Чтение всегда актуальное, но каждая запись платит за кеш и его сбои.\n- **Write-behind (write-back)**: запись сначала в кеш, в БД асинхронно. Быстро, но при падении узла можно потерять данные.\n- **Read-through**: логику загрузки при промахе берёт на себя библиотека/слой кеша.\n\n```ts\nconst cached = await redis.get(key);\nif (cached !== null) return JSON.parse(cached);\nconst lock = await redis.set(lockKey, token, \"PX\", 5000, \"NX\");\n// если lock получен — идём в БД, кладём значение и снимаем lock по токену\n```\n\n### Cache penetration\nЭто запросы к несуществующим ключам (часто вредоносные), которые каждый раз промахиваются и бьют в БД. Лечение: валидация параметров и rate limiting, негативное кеширование (`null`/маркер с коротким TTL), bloom-фильтр для «точно нет» и проверка существования.\n\n### Cache stampede\nОдновременное истечение горячего ключа поднимает лавину одинаковых пересчётов. Лечение: единый пересчётщик на ключ (Redis lock/`SET NX`, single-flight в процессе), раннее вероятностное обновление до истечения TTL, jitter на TTL, stale-while-revalidate с фоновым обновлением. Похожая проблема — cache avalanche: массовое одновременное истечение множества ключей; помогает джиттер TTL.\n\n### Консистентность\nИнвалидируйте кеш после коммита в БД (delete, а не update, чтобы уменьшить гонки), используйте версию/ETag в ключе или значении, учитывайте, что кеш может вытеснить запись в любой момент. Кеш — ускорение, а не источник истины.",
+    "pitfalls": [
+      "Считать кеш источником истины и хранить там единственную копию данных.",
+      "Обновлять кеш до коммита в БД: читатель может закешировать старое значение после отката.",
+      "Ставить одинаковый TTL всем ключам: массовое истечение даёт лавину запросов в БД."
+    ],
+    "followUps": [
+      {
+        "q": "Почему при инвалидации часто удаляют ключ, а не обновляют его?",
+        "a": "Удаление проще и уменьшает гонки: следующий читатель загрузит актуальные данные из БД, хотя возможен лишний промах."
+      },
+      {
+        "q": "Как защититься от stampede без распределённой блокировки?",
+        "a": "В пределах процесса — single-flight; по TTL — раннее обновление и jitter; можно отдавать устаревшее значение, пока один воркер обновляет кеш."
+      }
+    ],
+    "tags": [
+      "redis",
+      "caching",
+      "cache-aside",
+      "performance"
+    ],
+    "sources": [
+      {
+        "title": "AWS: Caching Patterns",
+        "url": "https://docs.aws.amazon.com/whitepapers/latest/database-caching-strategies-using-redis/caching-patterns.html"
+      },
+      {
+        "title": "Redis: Distributed Locks",
+        "url": "https://redis.io/docs/latest/develop/use/patterns/distributed-locks/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-quiz-redlock",
+    "track": "databases",
+    "topic": "Распределённые блокировки",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Почему распределённая блокировка на Redis (в том числе Redlock) не даёт абсолютной гарантии взаимного исключения и что использовать для критичных операций?",
+    "shortAnswer": "Безопасность зависит от таймаутов, часов и предположений о сети: при паузе процесса дольше TTL или задержке блокировку может получить второй клиент. Для критичных операций нужны fencing token и идемпотентность, а иногда — транзакция или блокировка в БД либо координатор с консенсусом.",
+    "answer": "### Как устроена блокировка в Redis\nОдиночный инстанс: `SET lock:resource <token> NX PX 30000`, снятие — через Lua-скрипт, проверяющий токен. TTL защищает от вечно занятой блокировки, но означает, что владелец должен завершить работу до истечения.\n\n**Redlock** пытается повысить надёжность за счёт нескольких независимых мастеров: клиент получает блокировку на большинстве (N/2+1) с ограничением по времени. Это защищает от потери одного узла, но не от проблем времени и пауз.\n\n### Ограничения (критика Клеппманна)\n- **Пауза процесса**: GC-пауза или остановка контейнера дольше TTL — блокировка истекает, второй клиент её берёт, а старый владелец после пробуждения продолжает работу, считая, что всё ещё держит блокировку.\n- **Задержки сети и дрейф часов**: подтверждение «получено вовремя» зависит от локального времени и оценок задержки; при скачке часов/сети границы владения размываются.\n- **Split-brain и синхронизация**: несколько мастеров могут независимо выдать блокировку при разделении сети, если клиент не получил кворум или неправильно оценил время.\n- **Зависшие блокировки**: TTL истекает, а операция могла не завершиться; освобождение по токену не гарантирует, что работа завершена.\n\n### Что делать\n- Проектировать операции **идемпотентными**, а результат проверять на уровне хранилища: уникальные ограничения, `UPDATE ... WHERE version = ?`, условная запись.\n- Использовать **fencing token** — монотонно растущий номер владения, который ресурс проверяет и отклоняет старые запросы.\n- Если ресурс — строка в PostgreSQL, локальная транзакция и `SELECT FOR UPDATE`/`pg_advisory_xact_lock` часто надёжнее Redis.\n- Для критичной координации — etcd/ZooKeeper/Consul с консенсусом.\n\nRedis-блокировка полезна как оптимизация (не делать одну работу дважды), но не как единственная гарантия безопасности.",
+    "options": [
+      "Redlock гарантирует строгую безопасность при любых задержках сети и паузах процессов, ограничений нет",
+      "Безопасность зависит от таймаутов и предположений о сети: при паузе дольше TTL блокировку может получить другой клиент; для критичных операций нужны fencing token и идемпотентность",
+      "Redlock работает только на одном Redis-инстансе и не поддерживает TTL",
+      "Redlock не умеет освобождать блокировку автоматически, её всегда удаляют вручную"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Считать Redlock гарантией строгого взаимного исключения без проверки результата на стороне ресурса.",
+      "Не проверять токен владельца при удалении блокировки — можно снять чужую блокировку после истечения TTL.",
+      "Использовать сессионную блокировку в окружении с паузами процесса без идемпотентности."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое fencing token?",
+        "a": "Монотонно увеличивающийся номер, который клиент получает вместе с блокировкой и передаёт в запрос; ресурс отклоняет запросы с токеном меньше последнего виденного."
+      },
+      {
+        "q": "Когда достаточно простой блокировки Redis?",
+        "a": "Когда операция идемпотентна или повторная работа не опасна, а блокировка лишь снижает лишнюю нагрузку."
+      }
+    ],
+    "tags": [
+      "redis",
+      "redlock",
+      "distributed-locking",
+      "fencing-token"
+    ],
+    "sources": [
+      {
+        "title": "Redis: Distributed Locks",
+        "url": "https://redis.io/docs/latest/develop/use/patterns/distributed-locks/"
+      },
+      {
+        "title": "Martin Kleppmann: How to do distributed locking",
+        "url": "https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-mongodb-embedding-vs-referencing",
+    "track": "databases",
+    "topic": "MongoDB",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "MongoDB: когда встраивать документы, а когда ссылаться на другие коллекции? Какие ограничения у модели документов?",
+    "shortAnswer": "Встраивают ограниченные связи «один к немногим», которые читаются вместе и обновляются атомарно в одном документе. Ссылаются для неограниченных массивов, многие-ко-многим и независимых сущностей; документ ограничен 16 МБ, а глубокую вложенность и бесконтрольный рост массивов использовать нельзя.",
+    "answer": "### Встраивание (embedding)\nЕсли дочерние данные всегда читаются вместе с родителем, их немного и они не растут без ограничений — встраивайте. Например, адрес доставки в заказе или позиции заказа в пределах разумного размера:\n\n```json\n{\n  \"_id\": \"ord_42\",\n  \"customerId\": \"usr_7\",\n  \"items\": [\n    { \"sku\": \"A-1\", \"qty\": 2, \"price\": 990 },\n    { \"sku\": \"B-2\", \"qty\": 1, \"price\": 1490 }\n  ],\n  \"status\": \"paid\"\n}\n```\n\nПлюсы: одно чтение, атомарное обновление в одном документе (без транзакций), меньше JOIN-ов. Минусы: дублирование, риск бесконтрольного роста массива, документ переписывается целиком.\n\n### Ссылки (referencing)\nКогда связь неограниченная (комментарии, логи, заказы пользователя), много-много (товары и категории), данные большие или используются независимо, — храните ID и отдельную коллекцию. В MongoDB нет жёстких внешних ключей, поэтому целостность обеспечивает приложение, транзакции или schema validation. Для соединений в агрегации есть `$lookup`, но сложные реляционные JOIN-ы и транзакции по многим коллекциям — не сильная сторона MongoDB.\n\n### Ограничения и практика\n- Максимальный размер BSON-документа — **16 МБ**; большие файлы хранят в GridFS.\n- Избегайте глубокой вложенности и массивов, растущих без границы (например, ленты событий): лучше коллекция с ссылкой.\n- Индексируйте вложенные поля через точечную нотацию (`items.sku`) — это multikey-индекс; убедитесь, что запросы действительно его используют.\n- `$jsonSchema`-валидация помогает зафиксировать обязательные поля и типы, хотя MongoDB остается гибкой по схеме.\n- Выбирайте MongoDB ради документной модели, гибкой схемы и горизонтального шардирования, а не «просто потому что NoSQL».",
+    "pitfalls": [
+      "Встраивать неограниченные массивы (события, сообщения), из-за чего документ растёт до 16 МБ и постоянно переписывается.",
+      "Забывать, что MongoDB не обеспечивает ссылочную целостность: битые ссылки надо обрабатывать в приложении.",
+      "Делать глубоко вложенные документы, которые неудобно индексировать и обновлять точечно."
+    ],
+    "followUps": [
+      {
+        "q": "Чем $lookup отличается от SQL JOIN?",
+        "a": "Это этап агрегации, который подтягивает документы из другой коллекции; он не заменяет все реляционные сценарии и может быть дорогим на больших объёмах."
+      },
+      {
+        "q": "Зачем MongoDB schema validation, если она schemaless?",
+        "a": "Она задаёт правила для новых/изменённых документов, снижая риск грязных данных, оставаясь гибкой для эволюции схемы."
+      }
+    ],
+    "tags": [
+      "mongodb",
+      "data-modeling",
+      "embedding",
+      "documents"
+    ],
+    "sources": [
+      {
+        "title": "MongoDB: Data Modeling",
+        "url": "https://www.mongodb.com/docs/manual/data-modeling/"
+      },
+      {
+        "title": "MongoDB: Documents",
+        "url": "https://www.mongodb.com/docs/manual/core/document/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-quiz-mongodb-query-model",
+    "track": "databases",
+    "topic": "MongoDB",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "В коллекции orders MongoDB массив items, и приложение регулярно ищет заказы по items.sku. Какой индекс уместен и что важно помнить?",
+    "shortAnswer": "Индекс по пути items.sku — это multikey-индекс: MongoDB индексирует элементы массива и может использовать его для поиска. Важно помнить об ограничениях на параллельные массивы и о том, что для агрегаций и транзакций есть свои нюансы.",
+    "answer": "### Индекс по массиву\n```javascript\ndb.orders.createIndex({ \"items.sku\": 1 })\ndb.orders.find({ \"items.sku\": \"A-1\" }).explain(\"executionStats\")\n```\nMongoDB автоматически делает индекс **multikey**, если индексируемое поле — массив: на каждый элемент создаётся запись индекса. Это основной способ ускорить поиск по вложенным элементам.\n\nОграничения multikey:\n- нельзя создать составной индекс, где больше одного поля-массива (parallel arrays);\n- индекс по массиву объектов индексирует значения по указанному пути, но не документ целиком;\n- `$elemMatch` нужен, когда условия должны выполниться для **одного и того же** элемента массива.\n\n### Агрегации\n`$match` в начале пайплайна позволяет использовать индекс; затем `$unwind` разворачивает массив, `$lookup` подтягивает данные из других коллекций (аналог LEFT JOIN), `$group` агрегирует, `$project`/`$facet` формируют результат. Не тащите `$lookup` на большие данные без индекса по внешнему ключу.\n\n### Транзакции и валидация\nМногодокументные транзакции в MongoDB поддерживаются через сессии для replica set и шардированных кластеров, но требуют реплики (не standalone) и ограничены по времени/ресурсам. `$jsonSchema`-валидация задаёт обязательные поля и типы.\n\n### Когда выбирать MongoDB\nДокументная модель выигрывает, когда данные естественно читаются документом, схема часто меняется, нужны гибкость и горизонтальное шардирование. Тяжёлые JOIN-ы, строгая реляционная целостность и сложные многосущностные транзакции — сигнал в пользу PostgreSQL.",
+    "options": [
+      "Индекс по items.sku (multikey-индекс по массиву) — MongoDB проиндексирует элементы массива",
+      "Индекс по items целиком не поддерживается, поэтому нужен только $lookup на отдельную коллекцию",
+      "Составной индекс { _id: 1, items.sku: 1 } — иначе поиск по массиву невозможен",
+      "Индексы по массивам работают только с $elemMatch и только в aggregation pipeline"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать, что индекс по items.sku индексирует документ как единое целое — нет, это multikey-индекс.",
+      "Делать составной индекс по двум массивам: MongoDB не поддерживает параллельные массивы в одном индексном ключе.",
+      "Ожидать от $lookup производительности JOIN без индекса по внешнему ключу."
+    ],
+    "followUps": [
+      {
+        "q": "Когда нужен $elemMatch, а не два условия по массиву?",
+        "a": "Когда оба условия должны относиться к одному элементу массива, а не к разным элементам."
+      },
+      {
+        "q": "Зачем MongoDB транзакциям replica set?",
+        "a": "Для multi-document транзакций нужен лог операций (oplog) и репликация, чтобы обеспечить атомарность и восстановление."
+      }
+    ],
+    "tags": [
+      "mongodb",
+      "indexes",
+      "aggregation",
+      "transactions"
+    ],
+    "sources": [
+      {
+        "title": "MongoDB: Multikey Indexes",
+        "url": "https://www.mongodb.com/docs/manual/core/indexes/index-types/index-multikey/"
+      },
+      {
+        "title": "MongoDB: Aggregation Pipeline",
+        "url": "https://www.mongodb.com/docs/manual/core/aggregation-pipeline/"
+      },
+      {
+        "title": "MongoDB: Transactions",
+        "url": "https://www.mongodb.com/docs/manual/core/transactions/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

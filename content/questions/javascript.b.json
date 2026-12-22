@@ -1,0 +1,1364 @@
+[
+  {
+    "id": "js-event-loop-architecture",
+    "track": "javascript",
+    "topic": "Event loop",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как устроен event loop в JavaScript и что происходит с вызовом, когда он встречает асинхронную операцию?",
+    "shortAnswer": "JavaScript однопоточный: синхронный код идёт в call stack, а асинхронные операции делегируются среде — браузеру или Node.js. Когда операция завершается, её колбэк ставится в очередь, и event loop выполняет его, только когда стек вызовов пуст.",
+    "answer": "### Кто что выполняет\n\nУ движка JavaScript один поток, один **call stack** и один **event loop**. Сам движок умеет только синхронный JS; асинхронность обеспечивает host environment: браузер (Web APIs, таймеры, сеть) или Node.js (libuv, встроенные модули).\n\n### Путь асинхронного вызова\n\n```js\nconsole.log('start');\nsetTimeout(() => console.log('timer'), 0);\nfetch('/api').then(() => console.log('fetch'));\nconsole.log('end');\n```\n\n1. `setTimeout` регистрирует таймер в среде и сразу возвращает управление.\n2. `fetch` запускает запрос, а `.then` только подписывает промис.\n3. Синхронный код (`start`, `end`) выполняется до конца, стек пустеет.\n4. Когда таймер сработал или пришёл ответ, колбэк попадает в очередь задач.\n5. Event loop берёт следующую задачу, только когда стек пуст.\n\n### Очереди\n\n- **Macrotasks (задачи):** таймеры, события ввода, сетевые колбэки, `MessageChannel`.\n- **Microtasks (микрозадачи):** реакции промисов, `queueMicrotask`, `MutationObserver`.\n\nПосле каждой макрозадачи движок полностью опустошает очередь микрозадач, и только затем может выполнить рендер или следующую задачу. В Node.js к этому добавляются фазы libuv и отдельная очередь `process.nextTick`.\n\n### Почему это важно\n\nДолгая синхронная задача блокирует event loop: таймеры, промисы и отрисовка ждут, пока стек не освободится.",
+    "pitfalls": [
+      "Говорить, что асинхронные операции выполняет сам движок JavaScript, а не среда выполнения.",
+      "Считать, что колбэк выполнится сразу по завершении операции, даже если стек занят.",
+      "Путать очередь задач и очередь микрозадач и порядок их разбора."
+    ],
+    "followUps": [
+      {
+        "q": "Почему бесконечный цикл в JS «вешает» страницу?",
+        "a": "Он занимает единственный call stack, поэтому event loop не может взять ни одну задачу и не доходит до рендера и обработки событий."
+      },
+      {
+        "q": "Где выполняются Web Workers?",
+        "a": "В отдельном потоке со своим event loop и стеком; общение с основным потоком идёт через postMessage, поэтому тяжёлые вычисления не блокируют UI."
+      }
+    ],
+    "tags": [
+      "event-loop",
+      "call-stack",
+      "async",
+      "web-apis"
+    ],
+    "sources": [
+      {
+        "title": "MDN: JavaScript execution model",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model"
+      },
+      {
+        "title": "Node.js: The Node.js event loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-microtasks-vs-macrotasks",
+    "track": "javascript",
+    "topic": "Event loop",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем микрозадачи отличаются от макрозадач и почему промисы выполняются раньше setTimeout?",
+    "shortAnswer": "Микрозадачи (реакции промисов, queueMicrotask) выполняются сразу после текущей макрозадачи и до следующего рендера, причём очередь микрозадач опустошается полностью, включая добавленные в процессе. Макрозадачи — таймеры, события, I/O — выполняются по одной за виток event loop.",
+    "answer": "### Две очереди\n\n| | Макрозадачи (tasks) | Микрозадачи (microtasks) |\n|---|---|---|\n| Примеры | `setTimeout`, `setInterval`, события, сетевые колбэки, `setImmediate` в Node | реакции `then/catch/finally`, `await`, `queueMicrotask`, `MutationObserver` |\n| Когда выполняются | по одной за виток event loop | после каждой макрозадачи, до рендера и следующей задачи |\n| Сколько за раз | одна задача | очередь опустошается целиком |\n\n```js\nsetTimeout(() => console.log('macro'), 0);\nPromise.resolve().then(() => console.log('micro 1'));\nqueueMicrotask(() => console.log('micro 2'));\nconsole.log('sync');\n// sync, micro 1, micro 2, macro\n```\n\n### Ключевое правило\n\nПосле завершения задачи (и после каждого колбэка в Node.js) наступает **microtask checkpoint**: движок выполняет микрозадачи, пока очередь не опустеет. Если микрозадача добавляет новую микрозадачу, та выполнится в этом же checkpoint, до таймеров и отрисовки.\n\n### Практические следствия\n\n- Продолжение после `await` — микрозадача, поэтому оно выполняется раньше `setTimeout`.\n- Рекурсивный `queueMicrotask` или бесконечная цепочка `.then` навсегда занимает поток: таймеры и рендер не наступают.\n- `requestAnimationFrame` вызывается перед отрисовкой, после разбора микрозадач, между задачами.",
+    "pitfalls": [
+      "Думать, что микрозадача может прервать текущую синхронную функцию.",
+      "Считать, что `setTimeout(fn, 0)` и промис выполняются в одном «раунде» и в порядке регистрации.",
+      "Забывать, что микрозадачи, созданные внутри микрозадач, выполняются до следующей макрозадачи."
+    ],
+    "followUps": [
+      {
+        "q": "Может ли микрозадача прервать текущий синхронный код?",
+        "a": "Нет. Она выполнится только после того, как стек опустеет, то есть после завершения текущей задачи."
+      },
+      {
+        "q": "Когда браузер выполняет requestAnimationFrame?",
+        "a": "Перед отрисовкой кадра, после того как опустошена очередь микрозадач и завершена текущая задача; в скрытых вкладках rAF не вызывается."
+      }
+    ],
+    "tags": [
+      "event-loop",
+      "microtasks",
+      "macrotasks",
+      "promises"
+    ],
+    "sources": [
+      {
+        "title": "MDN: In depth: Microtasks and the JavaScript runtime environment",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide/In_depth"
+      },
+      {
+        "title": "MDN: The event loop",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Event_loop"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-queue-microtask",
+    "track": "javascript",
+    "topic": "Queueing microtasks",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Зачем нужен queueMicrotask и когда выбрать его вместо Promise.resolve().then() или setTimeout(fn, 0)?",
+    "shortAnswer": "queueMicrotask ставит колбэк в ту же очередь микрозадач, что и реакции промисов, но без создания промиса. В отличие от setTimeout(fn, 0), он выполняется до следующего рендера и следующей задачи; ошибки в колбэке становятся обычными необработанными исключениями, а не rejection промиса.",
+    "answer": "### Что делает API\n\n`queueMicrotask(fn)` добавляет `fn` в очередь микрозадач. Колбэк выполнится после завершения текущего синхронного кода, в порядке регистрации, до рендера и до следующей макрозадачи.\n\n```js\nconsole.log('A');\nqueueMicrotask(() => console.log('B'));\nPromise.resolve().then(() => console.log('C'));\nsetTimeout(() => console.log('D'), 0);\nconsole.log('E');\n// A, E, B, C, D\n```\n\n### Сравнение\n\n- **`queueMicrotask` vs `Promise.resolve().then()`:** одинаковый момент выполнения, но `queueMicrotask` не создаёт промис и не превращает ошибку в rejection. Брошенное исключение всплывёт как uncaught error (в браузере — событие `error`, в Node.js — `uncaughtException`), а не как `unhandledRejection`.\n- **`queueMicrotask` vs `setTimeout(fn, 0)`:** таймер — это макрозадача. Она выполнится позже, после возможного рендера и других задач, с задержкой и округлением, и вернёт идентификатор для `clearTimeout`.\n\n### Когда использовать\n\nКогда нужно гарантировать порядок «после текущего стека, но до следующей задачи»: отложить уведомление после изменения состояния, освободить флаг занятости, выполнить согласованный cleanup. Для «дать браузеру отрисовать кадр» нужен уже `setTimeout` или `requestAnimationFrame`.",
+    "pitfalls": [
+      "Ожидать, что ошибка внутри queueMicrotask попадёт в ближайший catch или reject промиса.",
+      "Использовать queueMicrotask, чтобы «уступить поток» для рендера — он не даёт браузеру отрисовать кадр.",
+      "Считать, что queueMicrotask выполняется синхронно или раньше уже поставленных микрозадач."
+    ],
+    "followUps": [
+      {
+        "q": "Чем закончится рекурсивный вызов queueMicrotask?",
+        "a": "Очередь микрозадач никогда не опустеет: event loop застрянет в microtask checkpoint, таймеры и рендер не выполнятся."
+      },
+      {
+        "q": "Почему ошибка в queueMicrotask не вызывает unhandledrejection?",
+        "a": "Потому что колбэк не связан с промисом: исключение всплывает как обычное необработанное исключение в текущем контексте выполнения."
+      }
+    ],
+    "tags": [
+      "queueMicrotask",
+      "microtasks",
+      "timers"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Window.queueMicrotask()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/queueMicrotask"
+      },
+      {
+        "title": "MDN: Microtask guide",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-nexttick-vs-microtask",
+    "track": "javascript",
+    "topic": "Node.js event loop",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "В Node.js чем process.nextTick отличается от Promise.then и queueMicrotask? Что выполнится первым?",
+    "shortAnswer": "В Node.js есть отдельная очередь nextTick, которая разбирается раньше очереди микрозадач промисов после каждой операции event loop. Поэтому process.nextTick-колбэк выполнится раньше Promise.then и queueMicrotask, а рекурсивный nextTick может навсегда заморить таймеры и I/O.",
+    "answer": "### Две очереди в Node.js\n\nВ браузере есть только очередь микрозадач. В Node.js к ней добавляется **nextTick queue**: она обрабатывается после текущей операции (колбэка, фазы event loop) и **до** микрозадач промисов.\n\n```js\nsetTimeout(() => console.log('timeout'), 0);\nPromise.resolve().then(() => console.log('promise'));\nprocess.nextTick(() => console.log('nextTick'));\nqueueMicrotask(() => console.log('microtask'));\nconsole.log('sync');\n// sync, nextTick, promise, microtask, timeout\n```\n\n`Promise.then` и `queueMicrotask` попадают в одну очередь микрозадач и выполняются в порядке регистрации. `process.nextTick` всегда вклинивается перед ними. Если внутри `nextTick` поставить ещё один `nextTick`, он тоже выполнится раньше промисов — очередь nextTick опустошается полностью.\n\n### Почему так сделано\n\n`process.nextTick` появился до нативных промисов и позволяет отложить работу до конца текущей операции, не дожидаясь фаз event loop. Например, чтобы пользовательский код мог навесить обработчики на только что созданный объект.\n\n### Что выбрать\n\n- В переносимом коде (браузер и Node.js) — `queueMicrotask` или промисы.\n- `process.nextTick` — когда нужен приоритет перед промисами в Node.js или есть legacy-код.\n- Бесконечный рекурсивный `nextTick` (и бесконечная цепочка микрозадач) не даёт event loop перейти к таймерам и I/O — это starvation.",
+    "pitfalls": [
+      "Считать process.nextTick обычной микрозадачей одного уровня с Promise.then.",
+      "Не знать, что nextTick-очередь опустошается до микрозадач промисов.",
+      "Строить рекурсивный nextTick для ожидания события — так можно заморозить процесс."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли использовать process.nextTick в браузере?",
+        "a": "Нет, это API Node.js; в браузере его аналог по смыслу — queueMicrotask, но приоритета перед промисами там нет."
+      },
+      {
+        "q": "Что выполнится раньше: nextTick, поставленный внутри setTimeout, или промис, поставленный до таймера?",
+        "a": "Промис, поставленный до срабатывания таймера, выполнится в своём checkpoint раньше; когда начнётся колбэк таймера, его nextTick обгонит только микрозадачи, созданные внутри этого же колбэка."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "nextTick",
+      "microtasks",
+      "event-loop"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: process.nextTick()",
+        "url": "https://nodejs.org/api/process.html#processnexttickcallback-args"
+      },
+      {
+        "title": "Node.js: The Node.js event loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-promise-states",
+    "track": "javascript",
+    "topic": "Promises",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие состояния есть у промиса и можно ли его «переразрешить»?",
+    "shortAnswer": "У промиса три состояния: pending, fulfilled и rejected. Переход из pending возможен только один раз; после settlement состояние и значение или причина больше не меняются, а повторные вызовы resolve и reject игнорируются.",
+    "answer": "### Три состояния\n\n- **pending** — результат ещё не известен.\n- **fulfilled** — промис выполнен со значением.\n- **rejected** — промис отклонён с причиной.\n\nПервые два и последнее вместе называются **settled**. Из `pending` промис переходит в `fulfilled` или `rejected` ровно один раз.\n\n```js\nlet resolve;\nconst p = new Promise((r) => { resolve = r; });\nresolve(1);\nresolve(2); // игнорируется\np.then(console.log); // 1\n\nnew Promise((resolve, reject) => {\n  resolve('ok');\n  reject(new Error('too late')); // игнорируется\n}).then(console.log); // ok\n```\n\n### Важные нюансы\n\n- `resolve(otherPromise)` не «выполняет» промис значением-промисом, а **принимает его состояние**: промис останется pending, пока не завершится переданный, и получит его значение или причину.\n- `.then` всегда асинхронный: колбэк попадёт в микрозадачу, даже если промис уже settled.\n- `Promise.resolve(p)` вернёт сам `p`, если `p` — нативный промис с тем же конструктором; `new Promise` всегда создаёт новый.\n- Отменить промис извне нельзя: у него нет метода `cancel`, отмена делается через внешний сигнал.\n\n### Частая ошибка\n\nПутать `resolve(thenable)` с `fulfill(thenable)`: вернуть thenable как значение через `resolve` нельзя, он будет ассимилирован.",
+    "pitfalls": [
+      "Думать, что reject после resolve переведёт промис в rejected.",
+      "Ожидать синхронного вызова then для уже завершённого промиса.",
+      "Путать resolve с чужим промисом и fulfill значением-промисом."
+    ],
+    "followUps": [
+      {
+        "q": "Что вернёт Promise.resolve(existingPromise)?",
+        "a": "Если existingPromise — нативный промис с тем же конструктором, вернётся он сам; иначе создаётся новый промис, который примет его состояние."
+      },
+      {
+        "q": "Можно ли узнать состояние промиса синхронно?",
+        "a": "Нет, стандартного API для этого нет; состояние можно наблюдать только через then/catch/finally или служебные средства вроде util.inspect в Node.js для отладки."
+      }
+    ],
+    "tags": [
+      "promises",
+      "promise-states",
+      "microtasks"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Promise",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise"
+      },
+      {
+        "title": "MDN: Using promises",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Using_promises"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-promise-chaining",
+    "track": "javascript",
+    "topic": "Promises",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как работает цепочка промисов и что делает return внутри then?",
+    "shortAnswer": "then всегда возвращает новый промис. Его судьбу определяет результат колбэка: обычное значение разрешает промис, возвращённый промис «усыновляется», а выброшенное исключение переводит промис в rejected. Если забыть return, следующий then получит undefined.",
+    "answer": "### then возвращает новый промис\n\n```js\nPromise.resolve(1)\n  .then((v) => v + 1) // вернули 2\n  .then((v) => Promise.resolve(v * 10)) // вернули промис: усыновление\n  .then((v) => { throw new Error('fail'); })\n  .then(() => console.log('пропущено'))\n  .catch((e) => { console.log(e.message); return 100; })\n  .then((v) => console.log(v)); // fail, 100\n```\n\n- `then(onFulfilled, onRejected)` принимает до двух колбэков; `catch(fn)` эквивалентен `then(undefined, fn)`.\n- Возврат обычного значения разрешает следующий промис этим значением.\n- Возврат промиса или thenable заставляет следующий промис ждать его завершения и принять его результат.\n- `throw` внутри колбэка отклоняет следующий промис; ошибка «проскакивает» все `then` без reject-колбэка до ближайшего `catch`.\n- Если `catch` вернул обычное значение, цепочка восстановилась и следующие `then` выполнятся с этим значением.\n- `finally(fn)` не получает значение и передаёт его дальше без изменений; если `fn` вернул промис, цепочка дождётся его.\n\n### Почему важен return\n\n```js\nfetch(url)\n  .then((res) => { res.json(); }) // забыли return\n  .then((data) => console.log(data)); // undefined\n```\n\nБез `return` следующий шаг получает `undefined`, а ошибка из потерянного промиса может стать unhandled rejection. Возврат промиса из `then` добавляет лишние микрозадачи на усыновление, но порядок в цепочке сохраняет.",
+    "pitfalls": [
+      "Не возвращать значение или промис из колбэка then — следующий шаг получает undefined.",
+      "Ожидать, что catch поймает ошибки из параллельной ветки цепочки, а не только своей.",
+      "Использовать finally для обработки ошибок или изменения значения."
+    ],
+    "followUps": [
+      {
+        "q": "Почему return await в async-функции иногда нужен?",
+        "a": "Внутри try/catch return await позволяет поймать отклонение возвращаемого промиса этим же catch; без await промис вернётся наружу и ошибка уйдёт вызывающему коду."
+      },
+      {
+        "q": "Что вернёт then, если колбэк вернул rejected-промис?",
+        "a": "Новый промис станет rejected с той же причиной, и ошибка пойдёт по цепочке до ближайшего catch."
+      }
+    ],
+    "tags": [
+      "promises",
+      "promise-chaining",
+      "error-handling"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Promise.prototype.then()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/then"
+      },
+      {
+        "title": "MDN: Promise.prototype.finally()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/finally"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-thenable-assimilation",
+    "track": "javascript",
+    "topic": "Promises",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое thenable и как промисы с ним работают?",
+    "shortAnswer": "Thenable — любой объект или функция с методом then. Промис ассимилирует его: вызывает then(resolve, reject) асинхронно, в микрозадаче, учитывает только первый вызов resolve или reject и игнорирует последующие. Это обеспечивает совместимость с библиотеками и кастомными «промисоподобными» объектами.",
+    "answer": "### Определение\n\nThenable — всё, у чего есть вызываемое свойство `then`. Это не обязательно настоящий `Promise`: `then` может быть у jQuery Deferred, ORM-запроса, обёртки над колбэком. Настоящий промис отличается гарантиями: состояние меняется один раз, а `then`-колбэки всегда асинхронны.\n\n```js\nconst thenable = {\n  then(resolve, reject) {\n    console.log('then called');\n    resolve(42);\n    resolve(99); // игнорируется\n    throw new Error('ignored'); // уже поздно\n  },\n};\n\nconsole.log('before');\nPromise.resolve(thenable).then((v) => console.log(v));\nconsole.log('after');\n// before, after, then called, 42\n```\n\n### Как происходит ассимиляция\n\n1. `Promise.resolve(x)` или `resolve(x)` видит, что `x` — объект с вызываемым `then`.\n2. Промис становится `pending` и планирует вызов `then` отдельной микрозадачей (PromiseResolveThenableJob).\n3. `then` вызывается с функциями `resolve` и `reject`; учитывается только первый вызов.\n4. Если `then` бросил исключение до вызова resolve или reject, промис отклоняется; исключение после уже принятого решения игнорируется.\n5. `then` может вызвать resolve с новым thenable — ассимиляция продолжается рекурсивно.\n\n`Promise.all`, `await` и `.then` возвращают thenable так же: `await thenable` дождётся его. Если `then` — геттер, он читается один раз; если чтение бросает, промис отклоняется.\n\n### Подвох\n\nНекорректный thenable может никогда не вызвать resolve/reject — промис зависнет навсегда, или вызовет resolve дважды. Нативный промис от этого защищён, сам thenable — нет.",
+    "pitfalls": [
+      "Считать, что thenable гарантирует однократный вызов resolve/reject и асинхронность.",
+      "Ожидать, что then из thenable вызовется синхронно внутри Promise.resolve.",
+      "Думать, что await умеет ждать только настоящие Promise."
+    ],
+    "followUps": [
+      {
+        "q": "Почему вызов then в PromiseResolveThenableJob откладывается на микрозадачу?",
+        "a": "Чтобы сохранить единый асинхронный контракт промисов и избежать синхронного выполнения пользовательского кода до того, как промис будет создан и возвращён."
+      },
+      {
+        "q": "Что произойдёт с await, если thenable бросит исключение в then?",
+        "a": "Промис, оборачивающий thenable, станет rejected с этим исключением, и await выбросит его в месте ожидания."
+      }
+    ],
+    "tags": [
+      "promises",
+      "thenable",
+      "promise-resolution"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Promise.resolve()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/resolve"
+      },
+      {
+        "title": "ECMAScript: Promise Objects",
+        "url": "https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-promise-objects"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-unhandled-rejection",
+    "track": "javascript",
+    "topic": "Promises",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое unhandled rejection и когда промис считается необработанным?",
+    "shortAnswer": "Отклонённый промис без обработчика считается необработанным, если к концу микротаска никто не добавил к нему reject-колбэк. В браузере это событие unhandledrejection, в Node.js — событие process unhandledRejection, причём по умолчанию Node.js завершает процесс.",
+    "answer": "### Когда промис «необработан»\n\nДвижок помечает промис как unhandled, если тот отклонён и к нему не прикреплён обработчик (`catch`, второй аргумент `then`, `await` внутри `try`). Проверка происходит после разбора очереди микрозадач, а не в момент `reject`.\n\n```js\nconst p = Promise.reject(new Error('boom'));\n// обработчик в этом же тике успевает: уведомления не будет\np.catch(() => {});\n\nPromise.reject(new Error('late'))\n  .then(() => {});\nsetTimeout(() => {\n  // в браузере unhandledrejection уже сработал; здесь catch уже поздно\n}, 0);\n```\n\n### Браузер\n\nСобытие `unhandledrejection` на `window`: `event.reason`, `event.promise`. Вызов `event.preventDefault()` подавляет стандартное логирование, но не «лечит» ошибку. Если позже добавить обработчик, сработает `rejectionhandled`.\n\n```js\nwindow.addEventListener('unhandledrejection', (event) => {\n  reportToMonitoring(event.reason);\n  event.preventDefault();\n});\n```\n\n### Node.js\n\nСобытие `unhandledRejection` у `process`. Начиная с Node.js 15 режим по умолчанию — `throw`: необработанный rejection завершает процесс с ненулевым кодом. Обработчик `process.on('unhandledRejection')` можно поставить только для логирования и контролируемого завершения.\n\n### Как избегать\n\n- `await` или `return` каждый промис; для «запустил и забыл» — `void task().catch(logError)`.\n- Ловить ошибки внутри `async`-колбэков `forEach`/`map`: `forEach` не ждёт промисы.\n- Включать правила линтера `no-floating-promises` и `no-misused-promises`.",
+    "pitfalls": [
+      "Добавлять catch в следующем setTimeout или задаче и считать, что этого достаточно.",
+      "Логировать ошибку в catch и не пробрасывать её дальше, когда вызывающий код должен узнать о сбое.",
+      "Использовать async-колбэк в forEach и терять его промисы."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли поймать unhandledrejection через try/catch?",
+        "a": "Нет, try/catch ловит только синхронные исключения и ошибки await в своём блоке; глобальное событие — отдельный механизм."
+      },
+      {
+        "q": "Почему промис, отклонённый внутри асинхронной функции без await, может стать unhandled?",
+        "a": "Потому что возвращённый ею промис никто не ожидает и не обрабатывает; ошибка остаётся внутри этого промиса."
+      }
+    ],
+    "tags": [
+      "promises",
+      "unhandled-rejection",
+      "nodejs",
+      "error-handling"
+    ],
+    "sources": [
+      {
+        "title": "MDN: unhandledrejection event",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/unhandledrejection_event"
+      },
+      {
+        "title": "Node.js: Event unhandledRejection",
+        "url": "https://nodejs.org/api/process.html#event-unhandledrejection"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-promise-combinators",
+    "track": "javascript",
+    "topic": "Promises",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем Promise.all отличается от allSettled, race и any и когда какой использовать?",
+    "shortAnswer": "Promise.all ждёт все промисы и отклоняется при первой ошибке, allSettled ждёт все и возвращает статусы каждого, race отдаёт первый завершившийся (успех или ошибку), any — первый успешный, а при полном провале отклоняется с AggregateError.",
+    "answer": "### Сводка\n\n| Метод | Успех | Провал | Когда использовать |\n|---|---|---|---|\n| `Promise.all` | массив значений | первая же ошибка | все шаги обязательны |\n| `Promise.allSettled` | массив `{status, value \\| reason}` | не отклоняется | нужны результаты всех, ошибки допустимы |\n| `Promise.race` | первый завершившийся | первая ошибка | таймаут, гонка |\n| `Promise.any` | первый успешный | `AggregateError` со всеми причинами | достаточно одного успешного источника |\n\n### Детали\n\n- **Порядок результатов `all` и `allSettled`** соответствует порядку входного массива, а не порядку завершения промисов.\n- **`race`** завершается первым settled-промисом: если первым упал запрос, `race` отклонится.\n- **`any`** игнорирует ошибки, пока есть шанс на успех; если все отклонены, причины лежат в `error.errors`.\n- **Отмена:** ни один комбинатор не отменяет остальные промисы. Запросы продолжат работу, их результаты просто не будут использованы — для отмены нужен `AbortController`.\n- **Пустой массив:** `all` и `allSettled` сразу разрешаются `[]`; `race` и `any` остаются pending навсегда.\n- Вход — любой итерируемый объект; значения оборачиваются через `Promise.resolve`.\n\n```js\nconst results = await Promise.allSettled(urls.map((u) => fetch(u)));\nconst ok = results.filter((r) => r.status === 'fulfilled').map((r) => r.value);\n```",
+    "pitfalls": [
+      "Думать, что Promise.all отменяет остальные запросы при первой ошибке.",
+      "Ожидать, что Promise.any отклонится на первой ошибке, как race.",
+      "Путать порядок результатов: all сохраняет порядок входа, а не завершения."
+    ],
+    "followUps": [
+      {
+        "q": "Как сделать таймаут для запроса через Promise.race?",
+        "a": "Гонка fetch и промиса, отклоняющегося по setTimeout; но сам fetch продолжит выполняться, поэтому сейчас предпочтительнее AbortSignal.timeout."
+      },
+      {
+        "q": "Что такое AggregateError?",
+        "a": "Встроенный класс ошибки, который Promise.any использует при отклонении всех промисов; массив причин доступен в свойстве errors."
+      }
+    ],
+    "tags": [
+      "promises",
+      "promise-combinators",
+      "error-handling"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Promise.all()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all"
+      },
+      {
+        "title": "MDN: Promise.any()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/any"
+      },
+      {
+        "title": "MDN: AggregateError",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AggregateError"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-promise-with-resolvers",
+    "track": "javascript",
+    "topic": "Promises",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что решает Promise.withResolvers и когда он удобнее конструктора new Promise?",
+    "shortAnswer": "Promise.withResolvers() возвращает объект { promise, resolve, reject }, позволяя вынести функции управления промисом наружу без обёртки-исполнителя. Это стандарт ES2024, доступный в актуальных браузерах и Node.js 22+.",
+    "answer": "### Было и стало\n\n```js\n// Классический способ: приходится объявлять переменные снаружи\nlet resolve, reject;\nconst promise = new Promise((res, rej) => {\n  resolve = res;\n  reject = rej;\n});\n\n// С Promise.withResolvers\nconst { promise, resolve, reject } = Promise.withResolvers();\n```\n\nСемантика та же, что у `new Promise`: `resolve` принимает значение, промис или thenable, `reject` отклоняет, повторные вызовы игнорируются. Отличие только в форме: не нужен исполнитель и переменные, объявленные через `let`.\n\n### Когда удобно\n\n- **Deferred-очередь:** промис создаётся заранее, а завершается позже по событию или таймеру.\n- **Связка «запрос — ответ»:** `resolve` кладут в `Map` по идентификатору и вызывают, когда пришёл ответ.\n- **Обёртки над событиями и колбэками:** `once`, «дождаться первого из событий», паузы.\n- **Собственные примитивы:** семафоры, очереди, ожидание освобождения ресурса.\n\n```js\nfunction once(emitter, event) {\n  const { promise, resolve, reject } = Promise.withResolvers();\n  emitter.addEventListener(event, resolve, { once: true });\n  // при необходимости reject можно вызвать извне по таймауту или сигналу\n  return promise;\n}\n```\n\n### Ограничения\n\n- Отмены как не было, так и нет: промис нельзя «отменить», можно лишь отклонить его через `reject` или гонку с сигналом.\n- Если `promise` никогда не разрешится и на него никто не подпишется, получится утечка или вечно висящее ожидание.\n- В старых средах нужен полифилл — он занимает несколько строк.",
+    "pitfalls": [
+      "Считать, что resolve возвращает значение или что промис можно разрешить повторно.",
+      "Оставлять промис без обработчика и получать unhandled rejection при отказе.",
+      "Путать withResolvers с отменяемым промисом."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Promise.withResolvers отличается от Promise.resolve?",
+        "a": "Promise.resolve создаёт уже разрешённый (или принявший чужое состояние) промис, а withResolvers возвращает новый pending-промис вместе с функциями resolve и reject."
+      },
+      {
+        "q": "Как отменить такой промис?",
+        "a": "Сам промис не отменяется: нужно либо отклонить его через reject, либо гонять с сигналом отмены и игнорировать поздний результат."
+      }
+    ],
+    "tags": [
+      "promises",
+      "es2024",
+      "withResolvers"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Promise.withResolvers()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/withResolvers"
+      },
+      {
+        "title": "MDN: Promise constructor",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/Promise"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-async-await-desugaring",
+    "track": "javascript",
+    "topic": "Async/await",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Во что примерно трансформируется async/await и сколько микрозадач добавляет await?",
+    "shortAnswer": "async-функция всегда возвращает промис, а await — синтаксис над его ожиданием: функция приостанавливается, а продолжение ставится в очередь микрозадач после завершения ожидаемого промиса. Каждый await добавляет как минимум одну микрозадачу, даже для уже готового значения.",
+    "answer": "### Синтаксический сахар над промисами\n\n```js\nasync function getData(url) {\n  const res = await fetch(url);\n  return res.json();\n}\n\n// примерно эквивалент без async/await:\nfunction getData(url) {\n  return fetch(url).then((res) => res.json());\n}\n```\n\nДвижок не обязан буквально превращать код в `then`-цепочку: в спецификации async-функция использует промисы и реакции, а реализации вроде V8 компилируют её в генератор с раннером. Смысл один: `await` подписывается на промис и приостанавливает функцию.\n\n### Сколько тиков\n\n- `await` над **уже разрешённым** нативным промисом всё равно приостанавливает функцию: продолжение выполнится в микрозадаче, а не синхронно. Например, `await 42` — это как минимум один тик.\n- `await` над **pending-промисом** продолжит работу после его завершения, тоже в микрозадаче.\n- Возврат значения из async-функции разрешает её промис; `return` без промиса не добавляет лишнего ожидания, а `return somePromise` заставляет внешний промис принять состояние внутреннего.\n- Возврат промиса из `then`-колбэка добавляет отдельные микрозадачи на усыновление, поэтому «ручная» цепочка и async/await могут отличаться на 1–2 тика.\n\n```js\nasync function f() { return 1; }\nf().then(() => console.log('then'));\nPromise.resolve().then(() => console.log('tick'));\n// tick, then — async-функция возвращает уже разрешённый промис,\n// но обработчики всё равно идут через микрозадачи в порядке подписки\n```\n\n### Почему это важно на собеседовании\n\nПорядок вывода в задачах с `async/await` определяется тем, что `await` всегда уступает текущий стек и продолжает работу в микрозадаче, зарегистрированной в момент `await`.",
+    "pitfalls": [
+      "Говорить, что await блокирует поток или выполняется синхронно для готового значения.",
+      "Считать, что async/await и then дают строго одинаковое число микрозадач в любом сценарии.",
+      "Забывать, что async-функция всегда возвращает промис, даже без явного return."
+    ],
+    "followUps": [
+      {
+        "q": "Почему код после await выполняется после синхронного кода, идущего следом за вызовом?",
+        "a": "Потому что await приостанавливает функцию и ставит её продолжение в очередь микрозадач, а синхронный код вызывающего продолжает выполняться сразу."
+      },
+      {
+        "q": "Что произойдёт с исключением до первого await?",
+        "a": "Оно не вылетит синхронно наружу: async-функция вернёт rejected-промис с этим исключением."
+      }
+    ],
+    "tags": [
+      "async-await",
+      "promises",
+      "microtasks",
+      "desugaring"
+    ],
+    "sources": [
+      {
+        "title": "MDN: async function",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function"
+      },
+      {
+        "title": "MDN: await",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-async-error-handling",
+    "track": "javascript",
+    "topic": "Async/await",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как в async/await обрабатывать ошибки и почему ошибка иногда становится unhandled rejection?",
+    "shortAnswer": "Любое исключение в async-функции превращает её возвращаемый промис в rejected, поэтому ошибки ловятся через try/catch вокруг await или через catch на вызове. Если вызов не ожидается и не обёрнут в catch, получается unhandled rejection.",
+    "answer": "### try/catch работает только вокруг await\n\n```js\nasync function load() {\n  try {\n    const res = await fetch('/api/data');\n    if (!res.ok) throw new Error('HTTP ' + res.status);\n    return await res.json();\n  } catch (err) {\n    console.error('load failed', err);\n    throw err; // пробрасываем, чтобы вызывающий знал\n  } finally {\n    console.log('done');\n  }\n}\n\nload().catch(() => {}); // иначе при ошибке — unhandled rejection\n```\n\n- **Синхронный throw** до первого `await` тоже не вылетает наружу: async-функция возвращает rejected-промис.\n- **Без await внутри try** ошибка не поймается: `try { return load(); } catch {}` не сработает, потому что `load()` вернёт промис, а не бросит исключение. Нужно `return await load()`, если хотим ловить здесь.\n- **Ошибка в `new Promise`-исполнителе** автоматически отклоняет промис; ошибка в обычном колбэке (`setTimeout`, `addEventListener`) к промису отношения не имеет.\n- **Параллельные операции:** `Promise.all` внутри `try` отклонится при первой ошибке; `allSettled` позволит обработать частичные сбои.\n- **finally** выполняется и при успехе, и при ошибке; `return` или `throw` внутри `finally` перекрывает результат `try`.\n\n### Почему получается unhandled rejection\n\nЧастые причины: забыли `await` у вызова, использовали `async`-колбэк в `forEach` или `map` без последующего ожидания, создали промис и не подписались на него. `void asyncFn()` без `.catch` проблему не решает — ошибка просто теряется. Правило: каждый промис должен быть либо ожидаем, либо обработан.",
+    "pitfalls": [
+      "Писать try { return task(); } catch — без await ошибка промиса не поймается.",
+      "Использовать async-колбэк в forEach и не обрабатывать его промисы.",
+      "Логировать ошибку и продолжать выполнение, когда вызывающий код должен узнать о сбое."
+    ],
+    "followUps": [
+      {
+        "q": "Всегда ли return await избыточен?",
+        "a": "Нет: вне try/catch его можно опустить, а внутри try/catch он нужен, чтобы отклонение вернувшегося промиса обработал этот же catch."
+      },
+      {
+        "q": "Как обработать ошибки сразу у нескольких параллельных запросов, не прерываясь на первой?",
+        "a": "Через Promise.allSettled и разбор статусов каждого результата или через отдельные catch у каждого промиса."
+      }
+    ],
+    "tags": [
+      "async-await",
+      "error-handling",
+      "promises"
+    ],
+    "sources": [
+      {
+        "title": "MDN: async function",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function"
+      },
+      {
+        "title": "MDN: Using promises",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Using_promises"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-await-loop-vs-parallel",
+    "track": "javascript",
+    "topic": "Async/await",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "В чём разница между последовательным await в цикле и Promise.all и как выбрать?",
+    "shortAnswer": "await внутри цикла выполняет операции строго по одной: каждая следующая стартует после завершения предыдущей, и суммарное время растёт как N × T. Независимые операции запускают параллельно через Promise.all или пул с лимитом конкурентности.",
+    "answer": "### Последовательно vs параллельно\n\n```js\n// Последовательно: N запросов по очереди, время ≈ N * T\nconst results = [];\nfor (const id of ids) {\n  results.push(await fetchItem(id));\n}\n\n// Параллельно: все запросы стартуют сразу, время ≈ T\nconst results = await Promise.all(ids.map((id) => fetchItem(id)));\n```\n\n### Когда нужно последовательно\n\n- Следующий шаг зависит от результата предыдущего: пагинация по `nextPageToken`, обновление токена, запись в БД в рамках транзакции.\n- Сервер явно ограничивает частоту запросов, а конкурентность нужно строго контролировать — тогда не «всё сразу», а пул на 3–5 воркеров.\n- Нужен пошаговый backpressure: обработать элемент, дождаться записи, перейти к следующему.\n\n### Когда параллельно\n\nНезависимые запросы, загрузка нескольких ресурсов, чтение нескольких ключей. Помните: `Promise.all` не отменяет остальные промисы при ошибке. Если часть операций может упасть, берите `allSettled`; если после первой ошибки дальнейшая работа бессмысленна, передавайте общий `AbortController`.\n\n### Частая ошибка\n\n`ids.forEach(async (id) => { await fetchItem(id); })` не ждёт выполнения: `forEach` игнорирует возвращённые промисы, результат непредсказуем, а ошибки становятся unhandled rejection. Для параллельного запуска используйте `map` + `Promise.all`, для последовательного — `for...of` с `await`.",
+    "pitfalls": [
+      "Запускать async-функцию в forEach и думать, что цикл дождётся результатов.",
+      "Слать Promise.all на тысячи запросов без лимита конкурентности и без отмены.",
+      "Параллелить зависимые шаги, где следующий запрос нужен токен или id из предыдущего."
+    ],
+    "followUps": [
+      {
+        "q": "Как ограничить конкурентность, если запросов тысячи?",
+        "a": "Запустить фиксированное число воркеров, которые разбирают общий индекс или очередь задач, и дождаться Promise.all по воркерам."
+      },
+      {
+        "q": "Отменит ли Promise.all остальные запросы, если один упал?",
+        "a": "Нет, промисы продолжат выполняться; чтобы прервать их, нужен AbortController, который вызовут в обработчике ошибки."
+      }
+    ],
+    "tags": [
+      "async-await",
+      "parallelism",
+      "promises",
+      "performance"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Promise.all()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all"
+      },
+      {
+        "title": "MDN: await",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-for-await-async-iteration",
+    "track": "javascript",
+    "topic": "Async iteration",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как работает for await...of и что такое асинхронно итерируемый объект?",
+    "shortAnswer": "for await...of последовательно перебирает объекты с методом Symbol.asyncIterator: на каждой итерации вызывает next() и ждёт его промис, а также разворачивает возвращённые значения-промисы. Его реализуют async-генераторы, ReadableStream и многие драйверы и SDK.",
+    "answer": "### Протокол\n\nАсинхронно итерируемый объект имеет метод `[Symbol.asyncIterator]()`, который возвращает итератор с методом `next()`, возвращающим промис вида `{ value, done }`. `for await...of` на каждом шаге ждёт этот промис и, если `value` тоже промис, ждёт и его.\n\n```js\nasync function* paginate(url) {\n  let next = url;\n  while (next) {\n    const res = await fetch(next);\n    const page = await res.json();\n    for (const item of page.items) yield item;\n    next = page.next;\n  }\n}\n\nfor await (const item of paginate('/api/items')) {\n  if (item.stop) break; // вызывает return() итератора, выполняются finally\n  consume(item);\n}\n```\n\n### Что важно помнить\n\n- **Последовательность:** следующая итерация начинается только после обработки текущей. Это естественный backpressure для потоков и пагинации; для параллельной обработки нужны отдельные воркеры или `Promise.all`.\n- **Синхронные итерируемые объекты** тоже можно передавать: `for await (const x of [p1, p2])` дождётся промисов по очереди, а не параллельно.\n- **Ранний выход:** `break`, `return` или исключение вызывают `iterator.return()`, что закрывает генератор, выполняет его `finally` и освобождает ресурсы (например, reader потока).\n- **Ошибки:** rejection из `next()` или из значения прерывает цикл и всплывает в месте `for await`; его можно поймать через `try/catch` вокруг цикла.\n- **Чем отличается от `Promise.all`:** не требует держать все результаты в памяти и умеет бесконечные источники.",
+    "pitfalls": [
+      "Ожидать, что for await обрабатывает элементы параллельно.",
+      "Забывать, что break вызывает return() итератора и закрывает поток или генератор.",
+      "Использовать for await для гигантского массива независимых запросов, теряя параллелизм без необходимости."
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт при break внутри for await по async-генератору?",
+        "a": "Вызовется метод return() итератора: генератор завершится, выполнив блок finally, а удерживаемые им ресурсы освободятся."
+      },
+      {
+        "q": "Можно ли перебрать через for await массив промисов?",
+        "a": "Да, но они будут ожидаться по очереди, а не одновременно; для параллельного ожидания используйте Promise.all."
+      }
+    ],
+    "tags": [
+      "async-iteration",
+      "for-await",
+      "async-generators",
+      "streams"
+    ],
+    "sources": [
+      {
+        "title": "MDN: for await...of",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/for-await...of"
+      },
+      {
+        "title": "MDN: Symbol.asyncIterator",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/asyncIterator"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-timers-ordering",
+    "track": "javascript",
+    "topic": "Timers",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Можно ли полагаться на точность setTimeout и в каком порядке выполнятся таймеры с одинаковой задержкой?",
+    "shortAnswer": "setTimeout гарантирует лишь, что колбэк не выполнится раньше указанной задержки, но не точное время: колбэк становится макрозадачей и ждёт свободного стека. После пяти вложенных таймеров браузеры поднимают задержку меньше 4 мс до 4 мс, а Node.js округляет задержку меньше 1 мс до 1 мс.",
+    "answer": "### Задержка — это минимум\n\n`setTimeout(fn, delay)` не обещает вызов ровно через `delay` мс. Он ставит задачу, которая выполнится, когда event loop освободится и подойдёт её время. Тяжёлый синхронный код, длинные микрозадачи или рендер сдвигают фактический момент вызова.\n\n```js\nconst start = performance.now();\nsetTimeout(() => {\n  console.log(performance.now() - start); // почти всегда больше 100\n}, 100);\n```\n\n### Округления и ограничения\n\n- **Вложенность:** по HTML-спецификации, если таймер создан внутри таймера глубже 5 уровней и задержка меньше 4 мс, она поднимается до 4 мс. Браузеры также могут применять свои минимумы.\n- **Node.js:** задержка меньше 1 мс или больше 2^31 − 1 мс приводится к 1 мс; дробные значения усекаются.\n- **Фоновые вкладки:** таймеры дополнительно замедляются (см. вопрос про throttling).\n- **Порядок:** таймеры с одинаковой задержкой, поставленные в одном тике, обычно срабатывают в порядке регистрации (FIFO). Но если один таймер поставлен позже в другом тике, он встанет в очередь позже.\n- **В Node.js** `setTimeout(fn, 0)` и `setImmediate(fn)` в главном модуле могут выполниться в любом порядке; внутри I/O-колбэка `setImmediate` обычно раньше, так как относится к фазе check.\n\n### setInterval и дрейф\n\n`setInterval` не ждёт выполнения асинхронного колбэка: если обработка дольше интервала или поток занят, вызовы могут накапливаться и срабатывать пачкой. Для равномерного шага надёжнее рекурсивный `setTimeout` с пересчётом времени или `setInterval` с защитой от наложения. `clearTimeout` и `clearInterval` отменяют запланированный вызов (в Node.js возвращается объект `Timeout`, в браузере — число).",
+    "pitfalls": [
+      "Использовать setTimeout(0) как гарантию выполнения после рендера или «в следующем кадре».",
+      "Считать setInterval точным расписанием, особенно при асинхронном колбэке.",
+      "Ожидать, что задержка 0 или 1 мс сработает без задержек и в фоне.",
+      "Сравнивать идентификаторы таймеров между браузером и Node.js как числа."
+    ],
+    "followUps": [
+      {
+        "q": "Что выполнится раньше в Node.js: setTimeout(fn, 0) или setImmediate(fn)?",
+        "a": "В главном модуле порядок не гарантирован и зависит от таймингов; внутри колбэка I/O setImmediate обычно выполняется раньше, потому что фаза check идёт сразу после poll."
+      },
+      {
+        "q": "Почему setInterval может «догонять» пропущенные вызовы?",
+        "a": "Он планирует следующий вызов по расписанию, не дожидаясь завершения предыдущего колбэка; если обработчик медленный или поток занят, несколько тиков могут сработать подряд."
+      }
+    ],
+    "tags": [
+      "timers",
+      "setTimeout",
+      "setInterval",
+      "event-loop"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Window.setTimeout()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout"
+      },
+      {
+        "title": "Node.js: Timers",
+        "url": "https://nodejs.org/api/timers.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-background-tab-throttling",
+    "track": "javascript",
+    "topic": "Timers",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как браузеры замедляют таймеры в фоновых вкладках и как это учитывать в коде?",
+    "shortAnswer": "В скрытых вкладках браузеры ограничивают таймеры: обычно примерно до одного срабатывания в секунду, а Chrome после нескольких минут скрытости включает intensive throttling с проверками примерно раз в минуту. Поэтому на setTimeout нельзя опираться как на точные часы, а текущее время нужно считать по Date.now или performance.now.",
+    "answer": "### Что происходит в фоне\n\nКогда вкладка скрыта (`document.visibilityState === 'hidden'`), браузер экономит батарею и CPU и замедляет таймеры. В Chrome таймеры в фоновых вкладках ограничиваются примерно одним срабатыванием в секунду, а после нескольких минут скрытости включается **intensive throttling**: проверки происходят примерно раз в минуту. У браузера есть исключения (например, воспроизведение звука или активная WebRTC-сессия), но полагаться на них как на гарантию не стоит. В `requestAnimationFrame` в скрытой вкладке вообще не вызывается, а анимации останавливаются.\n\n### Как писать код\n\n- **Не считайте тики.** Время считайте по `Date.now()` или `performance.now()`: они идут по реальным часам.\n- **Реагируйте на возврат пользователя:** по `visibilitychange` пересчитывайте состояние и запрашивайте свежие данные, а не ждите очередного тика.\n- **Сворачивайте бесполезную работу в фоне:** останавливайте polling и анимации, когда вкладка скрыта, и возобновляйте при показе.\n- **Realtime-события** (`WebSocket`, `EventSource`) доставляются и в фоне, но их обработка может быть отложена; для точного времени на сервере используйте серверные планировщики.\n- **Web Workers** не панацея: фоновое замедление касается и таймеров воркеров, а тяжёлую работу в фоне всё равно стоит останавливать.\n\n```js\nlet last = Date.now();\nsetInterval(() => {\n  const now = Date.now();\n  const elapsed = now - last; // реальное время, а не «1 секунда»\n  last = now;\n  if (document.visibilityState === 'visible') render(elapsed);\n}, 1000);\n\ndocument.addEventListener('visibilitychange', () => {\n  if (document.visibilityState === 'visible') resync();\n});\n```",
+    "pitfalls": [
+      "Считать количество тиков setInterval точным измерением времени.",
+      "Ожидать, что анимация или обновление графика идут в скрытой вкладке.",
+      "Держать интенсивный polling в фоне без необходимости — батарея и сеть тратятся впустую."
+    ],
+    "followUps": [
+      {
+        "q": "Почему setInterval в фоне может сработать реже, чем ожидается?",
+        "a": "Браузер ограничивает частоту таймеров для скрытых страниц, а после долгой скрытости может проверять их примерно раз в минуту."
+      },
+      {
+        "q": "Что использовать для обновления UI при возврате на вкладку?",
+        "a": "Событие visibilitychange: при переходе в visible пересчитать время, обновить данные и перезапустить анимации."
+      }
+    ],
+    "tags": [
+      "timers",
+      "browser",
+      "throttling",
+      "performance"
+    ],
+    "sources": [
+      {
+        "title": "Chrome for Developers: Heavy throttling of chained JS timers beginning in Chrome 88",
+        "url": "https://developer.chrome.com/blog/timer-throttling-in-chrome-88"
+      },
+      {
+        "title": "MDN: Window.setTimeout()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-abort-controller",
+    "track": "javascript",
+    "topic": "Cancellation",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как отменить fetch с помощью AbortController и что ещё умеет AbortSignal?",
+    "shortAnswer": "Создают AbortController, передают controller.signal в fetch или в addEventListener, а затем вызывают controller.abort(). Операция отклоняется с AbortError или указанной причиной, а слушатели, подписанные с этим сигналом, автоматически снимаются.",
+    "answer": "### Базовый шаблон\n\n```js\nconst controller = new AbortController();\nconst { signal } = controller;\nconst timer = setTimeout(() => controller.abort(new Error('timeout')), 5000);\n\ntry {\n  const res = await fetch('/api/search?q=js', { signal });\n  return await res.json();\n} catch (err) {\n  if (signal.aborted) {\n    console.warn('cancelled:', signal.reason);\n    return null;\n  }\n  throw err;\n} finally {\n  clearTimeout(timer);\n}\n```\n\n### Что важно знать\n\n- `abort(reason)` переводит сигнал в состояние `aborted` и сохраняет причину в `signal.reason`. Без аргумента это `DOMException` с именем `AbortError`.\n- `abort()` идемпотентен: повторный вызов ничего не меняет. Переиспользовать уже отменённый контроллер для нового запроса нельзя — создайте новый.\n- Если сигнал уже отменён, `fetch` сразу отклонится, не делая запроса. В своём коде проверяйте `signal.aborted` или вызывайте `signal.throwIfAborted()`.\n- `addEventListener('click', handler, { signal })` автоматически снимет слушатель при отмене — удобно для очистки.\n- Один контроллер может отменить несколько операций, если им передать один и тот же сигнал.\n- Отмена `fetch` прекращает ожидание на клиенте и чтение тела ответа, но не гарантирует, что сервер не выполнит запрос. Для изменяющих операций нужны идемпотентность и, при необходимости, отдельная отмена на сервере.\n\n### Чего AbortController не умеет\n\nОн не отменяет произвольные промисы и не является универсальным `cancel`. В собственных асинхронных функциях поддержку сигнала нужно реализовать: проверять `signal.aborted`, подписываться на `abort` и завершать работу.",
+    "pitfalls": [
+      "Думать, что abort отменяет выполнение запроса на сервере.",
+      "Переиспользовать отменённый контроллер для следующего запроса.",
+      "Забывать clearTimeout для ручного таймаута и получать лишнюю отмену.",
+      "Обрабатывать отмену как ошибку и показывать пользователю сообщение."
+    ],
+    "followUps": [
+      {
+        "q": "Как отличить отмену пользователем от таймаута?",
+        "a": "По signal.reason: у ручного abort() это AbortError, у AbortSignal.timeout — TimeoutError, а свою причину можно передать в abort(reason) и сравнить по ссылке или полю."
+      },
+      {
+        "q": "Поддерживают ли AbortSignal только fetch?",
+        "a": "Нет: его принимают addEventListener, ряд браузерных API и Node.js-функций вроде timers/promises и stream; в собственном коде сигнал обрабатывается вручную."
+      }
+    ],
+    "tags": [
+      "abort-controller",
+      "abort-signal",
+      "fetch",
+      "cancellation"
+    ],
+    "sources": [
+      {
+        "title": "MDN: AbortController",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortController"
+      },
+      {
+        "title": "MDN: AbortSignal",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-abort-signal-timeout-any",
+    "track": "javascript",
+    "topic": "Cancellation",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как современно делать таймаут запроса и комбинировать несколько сигналов отмены?",
+    "shortAnswer": "AbortSignal.timeout(ms) возвращает сигнал, который отменяется через ms с причиной TimeoutError, без ручного clearTimeout. AbortSignal.any([a, b]) создаёт композитный сигнал, срабатывающий при отмене любого из входных; его передают в fetch или собственную асинхронную функцию.",
+    "answer": "### Таймаут без ручного таймера\n\n```js\nconst timeout = AbortSignal.timeout(3000); // reason: DOMException TimeoutError\nconst userCancel = controller.signal;\nconst signal = AbortSignal.any([timeout, userCancel]);\n\ntry {\n  const res = await fetch(url, { signal });\n  return await res.json();\n} catch (err) {\n  if (signal.aborted) {\n    if (signal.reason?.name === 'TimeoutError') return fallback();\n    if (signal.reason?.name === 'AbortError') return; // отменил пользователь\n  }\n  throw err;\n}\n```\n\n### Детали\n\n- **`AbortSignal.timeout(ms)`** не требует `clearTimeout`: таймер привязан к сигналу (в Node.js он не удерживает процесс от завершения). При срабатывании `signal.reason` — `DOMException` с именем `TimeoutError`, а не `AbortError`.\n- **`AbortSignal.any(signals)`** возвращает сигнал, который отменяется, как только отменяется любой из входных, с той же причиной. Если один из сигналов уже отменён, результат сразу отменён с его причиной.\n- **Различайте причину:** проверка `err.name === 'AbortError'` не поймает таймаут; надёжнее смотреть `signal.reason` или `err.name`.\n- **`signal.throwIfAborted()`** удобно вызывать в собственных асинхронных функциях между шагами, чтобы поддержать отмену и таймаут без дублирования проверок.\n- **`AbortSignal.abort(reason)`** даёт уже отменённый сигнал — полезно для заглушек и раннего выхода.\n- **Совместимость:** `AbortSignal.timeout` и `AbortSignal.any` поддерживаются современными браузерами и Node.js (в Node.js 26 доступны); для старых окружений нужен полифилл или ручной контроллер с `setTimeout`.\n\n### Ограничение\n\nОтмена сигнала прекращает ожидание на клиенте, но не отменяет работу сервера. Таймаут на клиенте стоит дублировать серверным дедлайном и учитывать при ретраях.",
+    "pitfalls": [
+      "Проверять только имя AbortError и путать таймаут с отменой пользователем.",
+      "Создавать таймаут вручную через setTimeout и забывать clearTimeout в finally.",
+      "Ожидать, что по таймауту сервер прекратит обработку запроса.",
+      "Передавать в AbortSignal.any один и тот же сигнал или пустой массив без понимания поведения."
+    ],
+    "followUps": [
+      {
+        "q": "Как отличить таймаут от отмены пользователем?",
+        "a": "По signal.reason.name: TimeoutError у AbortSignal.timeout, AbortError у abort() без причины, либо по собственной причине, переданной в abort(reason)."
+      },
+      {
+        "q": "Что вернёт AbortSignal.any, если один из сигналов уже отменён?",
+        "a": "Сразу отменённый сигнал с той же причиной, что у уже отменённого входного сигнала."
+      }
+    ],
+    "tags": [
+      "abort-signal",
+      "timeout",
+      "cancellation",
+      "fetch"
+    ],
+    "sources": [
+      {
+        "title": "MDN: AbortSignal.timeout()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static"
+      },
+      {
+        "title": "MDN: AbortSignal.any()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static"
+      },
+      {
+        "title": "MDN: AbortSignal.throwIfAborted()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/throwIfAborted"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-request-race-conditions",
+    "track": "javascript",
+    "topic": "Async patterns",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как бороться с race condition при запросах, например в поиске с автодополнением?",
+    "shortAnswer": "Ответы могут прийти в любом порядке, поэтому поздний ответ на старый запрос не должен перезаписывать новый. Решение — отменять предыдущий запрос через AbortController и дополнительно нумеровать запросы, применяя только ответ последнего.",
+    "answer": "### Проблема\n\nПользователь печатает «ja», затем «java». Запрос на «ja» может завершиться позже запроса на «java», и UI покажет устаревшие результаты. Порядок ответов не совпадает с порядком запросов.\n\n### Решение: отмена + проверка актуальности\n\n```js\nlet controller;\nlet lastId = 0;\n\nasync function search(query) {\n  controller?.abort();\n  controller = new AbortController();\n  const id = ++lastId;\n\n  try {\n    const res = await fetch('/api/search?q=' + encodeURIComponent(query), {\n      signal: controller.signal,\n    });\n    const data = await res.json();\n    if (id !== lastId) return; // страховка, если отмена не сработала\n    renderResults(data);\n  } catch (err) {\n    if (err.name !== 'AbortError') showError(err);\n  }\n}\n```\n\n- **AbortController** отменяет предыдущий запрос и освобождает соединение. Но отмена клиентская: сервер может продолжить обработку, поэтому для изменяющих запросов важны идемпотентность и версионирование.\n- **Идентификатор запроса или счётчик** нужен как страховка: если API не поддерживает `signal` или запрос идёт не через `fetch`, устаревший ответ всё равно отбрасывается.\n- **Debounce** уменьшает число запросов, но сам по себе не устраняет гонку — его комбинируют с отменой.\n- **Оптимистичные обновления** и `last-write-wins` стоит применять осознанно: для форм и корзины лучше версионирование или повторное чтение после мутации.\n- **В React** отмена вешается на cleanup эффекта: при смене зависимости или размонтировании предыдущий запрос отменяется.\n\n### Где ещё встречается\n\nПараллельные `Promise.race`-таймауты, повторные клики, несколько вкладок, обновление одного и того же ресурса из разных мест. Общий принцип один: определять, какой результат актуален, и не давать устаревшему перезаписать состояние.",
+    "pitfalls": [
+      "Надеяться на порядок ответов и просто присваивать последний пришедший результат.",
+      "Показывать пользователю ошибку AbortError при отмене запроса.",
+      "Считать, что abort останавливает обработку запроса на сервере.",
+      "Полагаться только на debounce, не защищаясь от гонки."
+    ],
+    "followUps": [
+      {
+        "q": "Чем debounce отличается от throttle?",
+        "a": "Debounce откладывает вызов до паузы после последнего события, throttle пропускает вызов не чаще заданного интервала."
+      },
+      {
+        "q": "Как отменить запрос в useEffect?",
+        "a": "Создать AbortController внутри эффекта, передать signal в запрос и вернуть из эффекта cleanup, который вызывает controller.abort()."
+      }
+    ],
+    "tags": [
+      "race-conditions",
+      "fetch",
+      "abort-controller",
+      "debounce"
+    ],
+    "sources": [
+      {
+        "title": "MDN: AbortController",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortController"
+      },
+      {
+        "title": "MDN: Fetch API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-retry-backoff-jitter",
+    "track": "javascript",
+    "topic": "Async patterns",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как правильно реализовать повторные попытки запроса с экспоненциальной задержкой?",
+    "shortAnswer": "Повторяют только временные ошибки — сеть, 429, 5xx — с экспоненциально растущей задержкой и случайным разбросом (jitter), ограничением числа попыток и отменой. Для неидемпотентных операций нужен ключ идемпотентности, а для 429 и 503 полезно учитывать Retry-After.",
+    "answer": "### Базовый шаблон\n\n```js\nasync function withRetry(fn, { retries = 4, base = 300, max = 5000, signal } = {}) {\n  for (let attempt = 0; ; attempt++) {\n    try {\n      return await fn(signal);\n    } catch (err) {\n      if (attempt >= retries || signal?.aborted || !isTransient(err)) throw err;\n      const exp = Math.min(max, base * 2 ** attempt);\n      const delay = Math.random() * exp; // full jitter\n      await sleep(delay, signal);\n    }\n  }\n}\n```\n\n### Правила\n\n- **Классификация ошибок:** повторять сетевые сбои, таймауты, 408, 429, 500, 502, 503, 504. Не повторять 400, 401, 403, 404, 409, 422 и ошибки валидации.\n- **Экспоненциальная задержка:** `base * 2 ** attempt`, но с потолком `max`, чтобы последняя пауза не стала огромной.\n- **Jitter обязателен:** без случайности все клиенты, упавшие одновременно, повторят запрос синхронно и создадут новую волну нагрузки (thundering herd). Random в диапазоне от нуля до вычисленной задержки — простейший вариант.\n- **Лимиты:** максимум попыток и общий дедлайн; `AbortSignal` должен прерывать и сам запрос, и `sleep`.\n- **`Retry-After`:** для 429 и 503 сервер может явно указать паузу; её стоит учитывать.\n- **Идемпотентность:** повторять `POST` без ключа идемпотентности опасно — запрос мог выполниться, но ответ потерялся. Ключ на клиенте и дедупликация на сервере защищают от дублей.\n- **Наблюдаемость:** логируйте номер попытки и причину; при устойчивых сбоях подключайте circuit breaker.\n- **Транзакции и очереди:** не повторяйте всю операцию вслепую, если часть побочных эффектов уже применена.",
+    "pitfalls": [
+      "Повторять все ошибки подряд, включая 400 и 404.",
+      "Использовать одинаковую фиксированную задержку у всех клиентов без jitter.",
+      "Делать бесконечные ретраи без лимита, дедлайна и отмены.",
+      "Повторять POST без ключа идемпотентности."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен jitter?",
+        "a": "Он разносит повторы разных клиентов во времени и не даёт им одновременно ударить по уже перегруженному сервису."
+      },
+      {
+        "q": "Как отменить ожидание между попытками?",
+        "a": "Функция sleep должна слушать AbortSignal и отклоняться с причиной отмены, очищая таймер; тот же сигнал передаётся в запрос."
+      }
+    ],
+    "tags": [
+      "retry",
+      "backoff",
+      "jitter",
+      "reliability",
+      "fetch"
+    ],
+    "sources": [
+      {
+        "title": "AWS Architecture Blog: Exponential Backoff And Jitter",
+        "url": "https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/"
+      },
+      {
+        "title": "MDN: AbortSignal.timeout()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-concurrency-limit",
+    "track": "javascript",
+    "topic": "Async patterns",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как ограничить конкурентность асинхронных задач в JavaScript без сторонних библиотек?",
+    "shortAnswer": "Запускают фиксированное число воркеров, которые берут задачи из общего индекса или очереди до исчерпания. Такой динамический пул, в отличие от разбиения на чанки и Promise.all, не простаивает, когда одни задачи длиннее других.",
+    "answer": "### Пул воркеров\n\n```js\nasync function mapLimit(items, limit, worker) {\n  const results = new Array(items.length);\n  let next = 0;\n\n  async function run() {\n    while (true) {\n      const i = next++;\n      if (i >= items.length) return;\n      results[i] = await worker(items[i], i);\n    }\n  }\n\n  const workers = Array.from(\n    { length: Math.min(limit, items.length) },\n    () => run(),\n  );\n  await Promise.all(workers);\n  return results;\n}\n```\n\n### Как это работает\n\n- Воркеров ровно `limit`; каждый в цикле берёт следующий индекс, пока задачи не кончатся. Пока один воркер ждёт сеть, остальные продолжают работать.\n- Результаты раскладываются по исходным индексам, поэтому порядок сохраняется независимо от порядка завершения.\n- При ошибке `Promise.all` отклонится, но уже запущенные воркеры продолжат работу. Если нужно остановить всё, передайте общий `AbortController` и вызывайте `abort` в обработчике.\n- Для частичных ошибок оборачивайте `worker` в `try/catch` и сохраняйте `{ status, value | reason }`, как в `Promise.allSettled`.\n\n### Где применять\n\nОграничение нужно для HTTP-запросов, обращений к БД (пул соединений), файловых операций, парсинга и любых задач, где неограниченный `Promise.all` съест память, сокеты или лимиты сервера. На фронте это защищает от сотен параллельных `fetch`, в Node.js — от перегрузки пула БД и event loop.\n\n### Альтернативы\n\n- Нарезать массив на чанки по `limit` и ждать `Promise.all` по каждому — проще, но медленнее из-за «хвоста» самых долгих задач.\n- Готовые библиотеки: `p-limit`, `fastq`; для распределённых очередей — отдельные брокеры.\n- Для CPU-задач конкурентность в одном потоке не поможет: нужны `worker_threads` или Web Workers.\n- Лимит стоит делать настраиваемым и сочетать с ретраями и таймаутами на уровне задачи.",
+    "pitfalls": [
+      "Запускать Promise.all на десятки тысяч URL без ограничения.",
+      "Ждать, что Promise.all остановит уже запущенные воркеры при первой ошибке.",
+      "Путать конкурентность с параллельным выполнением CPU-кода в одном потоке."
+    ],
+    "followUps": [
+      {
+        "q": "Как остановить остальные воркеры при первой ошибке?",
+        "a": "Создать AbortController, передавать его signal в worker и вызывать abort в catch; воркеры должны проверять signal и завершаться."
+      },
+      {
+        "q": "Чем конкурентность отличается от параллелизма в JS?",
+        "a": "Конкурентность — это одновременное ожидание нескольких операций в одном потоке (I/O), а параллелизм — реальное одновременное выполнение кода на разных ядрах, например в worker_threads."
+      }
+    ],
+    "tags": [
+      "concurrency",
+      "async",
+      "patterns",
+      "promises"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Promise.all()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all"
+      },
+      {
+        "title": "MDN: Promise.allSettled()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-structured-clone-vs-json",
+    "track": "javascript",
+    "topic": "Cloning",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем structuredClone отличается от JSON.parse(JSON.stringify(obj)) и что выбрать для глубокого клонирования?",
+    "shortAnswer": "structuredClone — встроенный алгоритм структурного клонирования: он сохраняет Date, Map, Set, RegExp, ArrayBuffer и циклические ссылки, но выбрасывает DataCloneError на функции и DOM-узлы. JSON-трюк проще, но теряет типы: Date превращает в строку, Map и Set — в пустые объекты, NaN и Infinity — в null, а undefined и функции удаляет.",
+    "answer": "### Что ломается в JSON-трюке\n\n`JSON.stringify` работает только с JSON-совместимыми значениями:\n\n- `Date` становится строкой, `RegExp` и `Map`/`Set` — пустыми объектами `{}`.\n- `NaN`, `Infinity` и `-Infinity` становятся `null`.\n- `undefined`, функции и символы в объектах пропадают, в массивах превращаются в `null`.\n- `BigInt` выбрасывает `TypeError`.\n- Циклические ссылки выбрасывают `TypeError`.\n- Теряются прототипы и дескрипторы, вызывается `toJSON`.\n\n### Что умеет structuredClone\n\n```js\nconst original = {\n  date: new Date(),\n  map: new Map([['a', 1]]),\n  set: new Set([1, 2]),\n  nested: { arr: [1, undefined, NaN] },\n};\noriginal.self = original;\n\nconst clone = structuredClone(original);\nclone.self === clone; // true\nclone.map.get('a'); // 1\nclone.nested.arr[2]; // NaN\nclone.date instanceof Date; // true\n```\n\n- Поддерживает `Date`, `RegExp`, `Map`, `Set`, `ArrayBuffer`, типизированные массивы, `Error`, `Blob`, `File` и другие платформенные объекты.\n- **Циклы** клонирует корректно.\n- **Не клонирует:** функции, символы, DOM-узлы, `WeakMap`/`WeakSet`, `Promise` — бросает `DataCloneError`.\n- **Прототипы не сохраняет:** экземпляр класса превращается в обычный объект без методов и цепочки прототипов.\n- Умеет **transfer** для `ArrayBuffer`: `structuredClone(buf, { transfer: [buf] })` переносит буфер без копирования, а исходный становится detached.\n- Доступен в современных браузерах, Node.js 17+ и Web Workers; тот же алгоритм используется при `postMessage` и в IndexedDB.\n\n### Что выбрать\n\nДля данных, состоящих из JSON-примитивов, `structuredClone` тоже подойдёт и будет понятнее. Если в объекте есть даты, коллекции, бинарные данные или циклы — только `structuredClone`. Для экземпляров классов с методами нужно писать собственный метод клонирования или использовать библиотеку.",
+    "pitfalls": [
+      "Ожидать, что structuredClone сохранит класс и его методы.",
+      "Клонировать через JSON объекты с Date, Map, Set или undefined.",
+      "Пытаться клонировать функции или DOM-узлы через structuredClone.",
+      "Забывать, что при transfer исходный ArrayBuffer становится недоступен."
+    ],
+    "followUps": [
+      {
+        "q": "Как перенести ArrayBuffer без копирования?",
+        "a": "Передать его в опции transfer: structuredClone(buffer, { transfer: [buffer] }); исходный буфер станет detached, а клон получит данные."
+      },
+      {
+        "q": "Почему structuredClone не подходит для экземпляров классов?",
+        "a": "Он копирует только структуру данных и не восстанавливает прототип, поэтому у клона не будет методов и он не пройдёт instanceof."
+      }
+    ],
+    "tags": [
+      "structuredClone",
+      "json",
+      "cloning",
+      "web-api"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Window.structuredClone()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/structuredClone"
+      },
+      {
+        "title": "MDN: The structured clone algorithm",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-output-microtask-order",
+    "track": "javascript",
+    "topic": "Event loop",
+    "level": "middle",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что выведет код?",
+    "code": "console.log('1');\nsetTimeout(() => console.log('2'), 0);\nPromise.resolve()\n  .then(() => console.log('3'))\n  .then(() => console.log('4'));\nqueueMicrotask(() => console.log('5'));\nconsole.log('6');",
+    "shortAnswer": "Сначала синхронные 1 и 6, затем микрозадачи в порядке постановки: 3, 5 и 4 (второй then встаёт в очередь после выполнения первого), и только потом таймер 2. Ответ: 1, 6, 3, 5, 4, 2.",
+    "answer": "### Разбор\n\n1. Синхронно выполняются `console.log('1')` и `console.log('6')`. `setTimeout` ставит макрозадачу, `Promise.resolve().then` и `queueMicrotask` — микрозадачи.\n2. Стек пуст → event loop разбирает очередь микрозадач: сначала выполняется первый `then` и печатает `3`. Он возвращает `undefined`, что разрешает следующий промис цепочки, и его колбэк (`4`) встаёт **в конец** очереди микрозадач.\n3. Следом выполняется уже стоявшая в очереди микрозадача `5`.\n4. Затем — `4`.\n5. Очередь микрозадач пуста, наступает черёд макрозадачи таймера: `2`.\n\nИтог: `1, 6, 3, 5, 4, 2`.\n\n### Ключевой момент\n\nЦепочка `.then().then()` не выполняется синхронно целиком: каждая следующая реакция планируется только после завершения предыдущей, поэтому `queueMicrotask` успевает вклиниться между `3` и `4`.",
+    "options": [
+      "1, 6, 3, 5, 4, 2",
+      "1, 6, 5, 3, 4, 2",
+      "1, 6, 3, 4, 5, 2",
+      "1, 3, 5, 4, 2, 6"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Ставить 5 раньше 3, забывая, что порядок микрозадач определяется порядком постановки.",
+      "Ожидать, что оба then выполнятся подряд до queueMicrotask.",
+      "Считать, что setTimeout(0) выполнится раньше микрозадач."
+    ],
+    "followUps": [
+      {
+        "q": "Что изменилось бы, если поменять местами queueMicrotask и Promise.resolve().then?",
+        "a": "Порядок микрозадач стал бы 5, 3, 4: queueMicrotask выполнился бы первым, а 4 всё равно после 3."
+      },
+      {
+        "q": "Почему 4 выполняется позже 5?",
+        "a": "Второй then подписывается на промис, который станет разрешённым только после выполнения первого then, поэтому его микрозадача ставится в очередь позже."
+      }
+    ],
+    "tags": [
+      "output",
+      "microtasks",
+      "promises",
+      "event-loop"
+    ],
+    "sources": [
+      {
+        "title": "MDN: In depth: Microtasks and the JavaScript runtime environment",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide/In_depth"
+      },
+      {
+        "title": "MDN: Promise.prototype.then()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/then"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-output-async-await-order",
+    "track": "javascript",
+    "topic": "Async/await",
+    "level": "middle",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что выведет код?",
+    "code": "async function foo() {\n  console.log('A');\n  await Promise.resolve();\n  console.log('B');\n}\n\nconsole.log('C');\nfoo();\nPromise.resolve().then(() => console.log('D'));\nconsole.log('E');",
+    "shortAnswer": "Синхронно печатаются C, A и E, после чего выполняются микрозадачи. Продолжение foo после await было поставлено в очередь раньше, чем then с D, поэтому сначала B, затем D. Ответ: C, A, E, B, D.",
+    "answer": "### Разбор\n\n1. `console.log('C')` — синхронно.\n2. Вызов `foo()` начинает выполнение тела: печатается `A`.\n3. `await Promise.resolve()` приостанавливает функцию. Продолжение (печать `B`) ставится в очередь микрозадач, даже несмотря на то что промис уже разрешён.\n4. Регистрируется `Promise.resolve().then(...)` — микрозадача с `D` встаёт в очередь **после** продолжения `foo`.\n5. `console.log('E')` — синхронно.\n6. Стек пуст, разбираются микрозадачи: `B`, затем `D`.\n\nИтог: `C, A, E, B, D`.\n\n### Ключевой момент\n\n`await` всегда уступает текущий стек и продолжает выполнение в микрозадаче. Новички часто ожидают `C, A, E, D, B` или даже синхронное продолжение после `await`, но порядок определяется моментом, когда `await` зарегистрировал продолжение, — это произошло раньше подписки на `D`.",
+    "options": [
+      "C, A, E, B, D",
+      "C, A, E, D, B",
+      "A, C, E, B, D",
+      "C, E, A, B, D"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать, что await Promise.resolve() продолжает выполнение синхронно.",
+      "Ставить D раньше B, забывая, что foo() вызван раньше регистрации then.",
+      "Ожидать, что тело async-функции начнёт выполняться после синхронного кода."
+    ],
+    "followUps": [
+      {
+        "q": "Что выведет код, если убрать await внутри foo?",
+        "a": "Тогда B напечатается синхронно сразу после A: C, A, B, E, потом D."
+      },
+      {
+        "q": "Что будет, если await заменить на await new Promise((r) => setTimeout(r, 0))?",
+        "a": "Продолжение foo станет макрозадачей и выполнится после D и других микрозадач: C, A, E, D, B."
+      }
+    ],
+    "tags": [
+      "output",
+      "async-await",
+      "microtasks",
+      "event-loop"
+    ],
+    "sources": [
+      {
+        "title": "MDN: await",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await"
+      },
+      {
+        "title": "MDN: async function",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-output-nexttick-order",
+    "track": "javascript",
+    "topic": "Node.js event loop",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что выведет этот код при запуске в Node.js?",
+    "code": "setTimeout(() => console.log('timeout'), 0);\nPromise.resolve().then(() => console.log('promise'));\nprocess.nextTick(() => console.log('nextTick'));\nqueueMicrotask(() => console.log('microtask'));\nconsole.log('sync');",
+    "shortAnswer": "Сначала sync, затем очередь nextTick — nextTick, потом очередь микрозадач в порядке постановки: promise и microtask, и только затем таймер timeout. Ответ: sync, nextTick, promise, microtask, timeout.",
+    "answer": "### Разбор\n\n1. `console.log('sync')` выполняется синхронно первым.\n2. `setTimeout` ставит макрозадачу в фазу timers, `Promise.resolve().then` и `queueMicrotask` — в очередь микрозадач, `process.nextTick` — в отдельную nextTick-очередь.\n3. В Node.js после завершения текущей операции сначала полностью разбирается nextTick-очередь: печатается `nextTick`.\n4. Затем — очередь микрозадач в порядке регистрации: сначала `promise` (подписка была раньше), затем `microtask`.\n5. Только после этого event loop доходит до таймера: `timeout`.\n\nИтог: `sync, nextTick, promise, microtask, timeout`.\n\n### Ключевой момент\n\n`nextTick` в Node.js имеет приоритет над промисами и `queueMicrotask`. Если бы внутри `nextTick` поставить ещё один `process.nextTick`, он выполнился бы раньше `promise`. В браузере `process.nextTick` не существует, и порядок был бы `sync, promise, microtask, timeout`.",
+    "options": [
+      "sync, nextTick, promise, microtask, timeout",
+      "sync, promise, microtask, nextTick, timeout",
+      "sync, nextTick, microtask, promise, timeout",
+      "nextTick, sync, promise, microtask, timeout"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Ставить promise раньше nextTick, забывая про приоритет nextTick-очереди в Node.js.",
+      "Менять местами promise и microtask: обе — обычные микрозадачи и идут в порядке регистрации.",
+      "Ожидать timeout раньше микрозадач, путая macrotask и microtask."
+    ],
+    "followUps": [
+      {
+        "q": "Что выведет код, если добавить второй process.nextTick внутри первого?",
+        "a": "Он выполнится до promise: sync, nextTick, nextTick 2, promise, microtask, timeout — nextTick-очередь опустошается целиком."
+      },
+      {
+        "q": "Изменится ли порядок в браузере, если заменить process.nextTick на queueMicrotask?",
+        "a": "Да: тогда все три колбэка (promise, nextTick-аналог, microtask) пойдут в порядке регистрации, а таймер останется последним."
+      }
+    ],
+    "tags": [
+      "output",
+      "nodejs",
+      "nextTick",
+      "microtasks",
+      "timers"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: process.nextTick()",
+        "url": "https://nodejs.org/api/process.html#processnexttickcallback-args"
+      },
+      {
+        "title": "Node.js: The Node.js event loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-output-promise-chain",
+    "track": "javascript",
+    "topic": "Promises",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код?",
+    "code": "Promise.resolve(1)\n  .then((v) => { console.log(v); return v + 1; })\n  .then((v) => { console.log(v); return Promise.resolve(v + 1); })\n  .then((v) => { console.log(v); throw new Error('boom'); })\n  .then((v) => console.log('not reached', v))\n  .catch((e) => { console.log('caught', e.message); return 'ok'; })\n  .finally(() => console.log('finally'))\n  .then((v) => console.log('after', v));",
+    "shortAnswer": "Первый then печатает 1 и возвращает 2, второй печатает 2 и возвращает промис со значением 3, третий печатает 3 и бросает ошибку. Следующий then пропускается, catch печатает caught boom и возвращает ok, finally печатает finally, последний then — after ok.",
+    "answer": "### Пошаговый разбор\n\n1. `then` №1 получает `1`, печатает `1` и возвращает `2` — следующий промис разрешается значением `2`.\n2. `then` №2 получает `2`, печатает `2` и возвращает `Promise.resolve(3)`. Промис усыновляет его, поэтому следующий колбэк получит `3` (возврат промиса добавляет лишние микрозадачи, но на порядок вывода это не влияет).\n3. `then` №3 получает `3`, печатает `3` и выбрасывает ошибку `boom` — промис становится rejected.\n4. `then` №4 не имеет reject-колбэка, поэтому пропускается: `not reached` не печатается.\n5. `catch` получает ошибку, печатает `caught boom` и возвращает строку `ok` — цепочка восстановлена.\n6. `finally` ничего не получает и не меняет значение, печатает `finally`; дальше по-прежнему идёт `ok`.\n7. Последний `then` печатает `after ok`.\n\nИтог: `1`, `2`, `3`, `caught boom`, `finally`, `after ok`.\n\n### Ключевые моменты\n\n- Возвращённый из `then` промис не «проваливает» цепочку: он усыновляется, и следующий `then` получает его значение.\n- `throw` уходит в ближайший `catch`, минуя промежуточные `then` без reject-колбэка.\n- `finally` прозрачен для значения, если сам не бросает ошибку и не возвращает rejected-промис.",
+    "options": [
+      "1, 2, 3, caught boom, finally, after ok",
+      "1, 2, 3, not reached undefined, caught boom, finally, after ok",
+      "1, 2, caught boom, 3, finally, after ok",
+      "1, 2, 3, caught boom, after ok, finally"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Ожидать, что then с not reached выполнится и получит undefined.",
+      "Считать, что finally выполнится после последнего then.",
+      "Думать, что catch теряет значение и последний then получит undefined, а не ok."
+    ],
+    "followUps": [
+      {
+        "q": "Что напечатает последний then, если убрать return ok из catch?",
+        "a": "after undefined: catch без возврата значения разрешает следующий промис значением undefined."
+      },
+      {
+        "q": "Что будет, если finally вернёт Promise.reject(new Error(\"fin\"))?",
+        "a": "Цепочка отклонится с ошибкой fin, и последний then не выполнится; finally перекрывает исходное значение."
+      }
+    ],
+    "tags": [
+      "output",
+      "promises",
+      "promise-chaining",
+      "error-handling"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Promise.prototype.then()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/then"
+      },
+      {
+        "title": "MDN: Promise.prototype.finally()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/finally"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-output-nested-microtasks",
+    "track": "javascript",
+    "topic": "Event loop",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код?",
+    "code": "setTimeout(() => {\n  console.log('timeout');\n  Promise.resolve().then(() => console.log('timeout microtask'));\n}, 0);\n\nPromise.resolve()\n  .then(() => {\n    console.log('then 1');\n    queueMicrotask(() => console.log('microtask inside then'));\n    Promise.resolve().then(() => console.log('then inner'));\n  })\n  .then(() => console.log('then 2'));",
+    "shortAnswer": "Микрозадачи, созданные внутри микрозадач, выполняются в том же checkpoint до таймеров. После then 1 в очередь встают microtask inside then, then inner и then 2, затем наступает черёд timeout и его микрозадачи. Ответ: then 1, microtask inside then, then inner, then 2, timeout, timeout microtask.",
+    "answer": "### Разбор\n\n1. Синхронно регистрируется таймер (макрозадача) и внешняя цепочка промисов (микрозадачи). Стек пуст.\n2. Выполняется первый `then`: печатает `then 1`. Внутри него в очередь добавляются:\n   - `queueMicrotask` → `microtask inside then`;\n   - `Promise.resolve().then` → `then inner`.\n3. Колбэк завершается и возвращает `undefined`, поэтому промис цепочки разрешается и планируется `then 2` — он встаёт в очередь **после** двух только что добавленных микрозадач.\n4. Очередь микрозадач продолжает разбираться в том же checkpoint: `microtask inside then`, `then inner`, `then 2`.\n5. Только когда очередь микрозадач полностью пуста, event loop берёт макрозадачу таймера: печатает `timeout` и ставит свою микрозадачу, которая выполняется сразу после колбэка таймера: `timeout microtask`.\n\nИтог: `then 1, microtask inside then, then inner, then 2, timeout, timeout microtask`.\n\n### Ключевой момент\n\nТаймер не может «влезть» между микрозадачами: checkpoint разбирает очередь до конца, включая микрозадачи, порождённые другими микрозадачами.",
+    "options": [
+      "then 1, microtask inside then, then inner, then 2, timeout, timeout microtask",
+      "then 1, then 2, microtask inside then, then inner, timeout, timeout microtask",
+      "then 1, microtask inside then, then 2, then inner, timeout, timeout microtask",
+      "then 1, microtask inside then, then inner, timeout, then 2, timeout microtask"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Думать, что then 2 выполнится сразу после then 1 и обгонит вложенные микрозадачи.",
+      "Ожидать, что timeout может выполниться между вложенными микрозадачами.",
+      "Забывать, что микрозадача, созданная внутри таймера, выполнится сразу после его колбэка, до следующей макрозадачи."
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт, если внутри then 1 вызвать queueMicrotask рекурсивно без условия выхода?",
+        "a": "Очередь микрозадач никогда не опустеет, таймер не выполнится, страница или процесс зависнут."
+      },
+      {
+        "q": "Почему timeout microtask не выполнится раньше then 2?",
+        "a": "Потому что колбэк таймера ещё не начал выполняться: до него event loop не дойдёт, пока не опустеет очередь микрозадач с then 2."
+      }
+    ],
+    "tags": [
+      "output",
+      "microtasks",
+      "timers",
+      "event-loop"
+    ],
+    "sources": [
+      {
+        "title": "MDN: In depth: Microtasks and the JavaScript runtime environment",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide/In_depth"
+      },
+      {
+        "title": "MDN: Window.queueMicrotask()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/queueMicrotask"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-output-try-finally-await",
+    "track": "javascript",
+    "topic": "Async/await",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код?",
+    "code": "async function f() {\n  try {\n    await Promise.reject(new Error('fail'));\n  } catch (e) {\n    console.log('catch');\n    return 'from catch';\n  } finally {\n    console.log('finally');\n  }\n}\n\nf().then((v) => console.log(v));\nconsole.log('sync');",
+    "shortAnswer": "Сначала синхронно печатается sync, затем в микрозадаче продолжается f(): срабатывает catch, печатается catch, затем перед возвратом значения выполняется finally, печатается finally, и только после этого промис f разрешается значением from catch. Ответ: sync, catch, finally, from catch.",
+    "answer": "### Разбор\n\n1. `console.log('sync')` выполняется синхронно: вызов `f()` только запускает тело функции до первого `await`.\n2. `await Promise.reject(...)` приостанавливает `f` и планирует её продолжение в микрозадаче. Синхронный код завершается, печатается `sync`.\n3. В микрозадаче `await` выбрасывает ошибку `fail`, её ловит `catch`: печатается `catch`, формируется возвращаемое значение `'from catch'`.\n4. Перед тем как функция реально вернёт значение, выполняется `finally`: печатается `finally`.\n5. Промис, возвращённый `f()`, разрешается значением `'from catch'`, срабатывает `.then`: печатается `from catch`.\n\nИтог: `sync, catch, finally, from catch`.\n\n### Ключевой момент\n\n`return` внутри `try` или `catch` не отменяет `finally`: он выполняется до завершения функции. При этом `finally` не перекрывает возвращаемое значение, если сам не делает `return` или `throw`. А `await` гарантирует, что продолжение функции произойдёт асинхронно, поэтому `sync` печатается первым.",
+    "options": [
+      "sync, catch, finally, from catch",
+      "sync, catch, from catch, finally",
+      "sync, from catch, catch, finally",
+      "catch, finally, sync, from catch"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Ставить from catch раньше finally, забывая, что finally выполняется до возврата из функции.",
+      "Ожидать catch раньше sync, хотя await приостанавливает функцию до конца синхронного кода.",
+      "Думать, что finally отменяет return из catch."
+    ],
+    "followUps": [
+      {
+        "q": "Что выведет код, если в finally добавить return \"from finally\"?",
+        "a": "Возврат из finally перекроет значение catch: вывод будет sync, catch, finally, from finally."
+      },
+      {
+        "q": "Изменится ли порядок, если убрать await перед Promise.reject?",
+        "a": "Да: тогда ошибка попадёт в catch синхронно, и вывод будет catch, finally, sync, from catch — промис разрешится уже во время синхронного вызова."
+      }
+    ],
+    "tags": [
+      "output",
+      "async-await",
+      "try-finally",
+      "microtasks"
+    ],
+    "sources": [
+      {
+        "title": "MDN: async function",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function"
+      },
+      {
+        "title": "MDN: try...catch",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/try...catch"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-quiz-promise-any",
+    "track": "javascript",
+    "topic": "Promises",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Что произойдёт при выполнении Promise.any, если все переданные промисы отклонены?",
+    "shortAnswer": "Promise.any ждёт первое успешное выполнение; если успешных нет, он отклоняется с AggregateError, в свойстве errors которого лежат все причины.",
+    "answer": "### Поведение Promise.any\n\n`Promise.any` разрешается значением первого успешно выполненного промиса. Отклонения отдельных промисов игнорируются, пока остаётся шанс на успех. Если отклонены **все**, возвращается отклонённый промис с `AggregateError`, где в `error.errors` лежат причины в порядке входного массива.\n\n```js\ntry {\n  const value = await Promise.any([\n    Promise.reject(new Error('a')),\n    Promise.reject(new Error('b')),\n  ]);\n} catch (err) {\n  console.log(err instanceof AggregateError); // true\n  console.log(err.errors.map((e) => e.message)); // ['a', 'b']\n}\n```\n\n### Чем отличается от соседей\n\n- `Promise.race` отклонился бы с первой ошибкой `a`, потому что реагирует на первое settled-событие.\n- `Promise.all` тоже отклонился бы с первой ошибкой, не дожидаясь остальных.\n- `Promise.allSettled` разрешился бы массивом статусов и не отклонялся бы вовсе.\n- `Promise.any` с хотя бы одним успешным промисом разрешился бы его значением, даже если остальные упали.\n\nПоэтому `any` удобен, когда есть несколько зеркал или источников данных и достаточно самого быстрого успешного ответа.",
+    "options": [
+      "Промис отклонится с первой по порядку ошибкой",
+      "Промис отклонится с AggregateError, в свойстве errors которого лежат все причины",
+      "Промис разрешится со значением undefined",
+      "Промис останется навсегда в состоянии pending"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Путать Promise.any с Promise.race и ожидать отклонение с первой ошибкой.",
+      "Не знать про AggregateError и свойство errors.",
+      "Считать, что при отклонённых промисах any вернёт undefined."
+    ],
+    "followUps": [
+      {
+        "q": "Какой комбинатор выбрать, если нужно дождаться всех запросов и обработать частичные ошибки?",
+        "a": "Promise.allSettled: он дождётся всех промисов и вернёт массив статусов fulfilled/rejected."
+      },
+      {
+        "q": "Что вернёт Promise.any для пустого массива?",
+        "a": "Он сразу отклонится с AggregateError, у которого пустой массив errors."
+      }
+    ],
+    "tags": [
+      "quiz",
+      "promises",
+      "promise-combinators",
+      "aggregate-error"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Promise.any()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/any"
+      },
+      {
+        "title": "MDN: AggregateError",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AggregateError"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-quiz-abort-timeout-reason",
+    "track": "javascript",
+    "topic": "Cancellation",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Сервер отвечает 5 секунд, а запрос выполняется как fetch(url, { signal: AbortSignal.timeout(100) }). С какой ошибкой отклонится fetch?",
+    "shortAnswer": "AbortSignal.timeout(100) отменяет сигнал через 100 мс с причиной в виде DOMException с именем TimeoutError, поэтому fetch отклонится именно с ней, а не с AbortError.",
+    "answer": "### Что происходит\n\n`AbortSignal.timeout(100)` возвращает сигнал, который через 100 мс переходит в состояние `aborted`, а в `signal.reason` кладёт `DOMException` с именем `TimeoutError`. Поскольку `fetch` ещё не получил ответ (сервер отвечает 5 секунд), промис отклоняется с этой причиной.\n\n```js\ntry {\n  await fetch(url, { signal: AbortSignal.timeout(100) });\n} catch (err) {\n  console.log(err.name); // 'TimeoutError'\n  console.log(err instanceof DOMException); // true\n}\n```\n\n### Как отличить от других случаев\n\n- **Ручная отмена** через `controller.abort()` без причины даёт `DOMException` с именем `AbortError`.\n- **Своя причина** `controller.abort(new Error('user left'))` сохраняется как есть, и именно она будет в `signal.reason` и в ошибке `fetch`.\n- **Сетевые сбои** (DNS, отсутствие соединения, CORS) дают `TypeError`, а не `DOMException` об отмене.\n- Сравнивать `err.name === 'AbortError'` для таймаута неверно: таймаут придёт как `TimeoutError`. Надёжнее проверять `signal.reason` или имя ошибки.\n\n`fetch` при этом не отменяет обработку на сервере: сервер может завершить запрос и спустя 5 секунд, просто клиент уже не ждёт результат.",
+    "options": [
+      "С DOMException с именем AbortError",
+      "С DOMException с именем TimeoutError",
+      "С обычным Error с сообщением 'timeout'",
+      "fetch разрешится со значением null"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Проверять только AbortError и считать таймаут обычной отменой.",
+      "Ожидать, что fetch вернёт null или undefined вместо отклонения.",
+      "Думать, что таймаут на клиенте останавливает обработку запроса на сервере."
+    ],
+    "followUps": [
+      {
+        "q": "Как сделать так, чтобы отмена пользователем и таймаут различались в одном запросе?",
+        "a": "Скомбинировать сигналы через AbortSignal.any([controller.signal, AbortSignal.timeout(ms)]) и смотреть на signal.reason.name: AbortError или TimeoutError."
+      },
+      {
+        "q": "Нужно ли очищать таймер, созданный AbortSignal.timeout?",
+        "a": "Нет, он привязан к сигналу; в Node.js такой таймер не удерживает процесс от завершения."
+      }
+    ],
+    "tags": [
+      "quiz",
+      "abort-signal",
+      "timeout",
+      "fetch",
+      "errors"
+    ],
+    "sources": [
+      {
+        "title": "MDN: AbortSignal.timeout()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static"
+      },
+      {
+        "title": "MDN: AbortSignal.any()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

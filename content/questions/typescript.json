@@ -1,0 +1,1283 @@
+[
+  {
+    "id": "ts-structural-typing",
+    "track": "typescript",
+    "topic": "Структурная типизация",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое структурная типизация и чем TypeScript отличается от языков с номинальной типизацией? Где это помогает, а где становится проблемой?",
+    "shortAnswer": "TypeScript сравнивает типы по форме: важно, какие свойства и методы есть у значения и совместимы ли их типы, а не как тип называется и где объявлен. Это даёт утиную типизацию без лишних интерфейсов, но позволяет случайно подставить объект «не той» сущности с той же формой.",
+    "answer": "### Как работает\n\nСовместимость определяется набором членов типа. Если функции нужен `{ name: string }`, ей подойдёт любой объект с таким свойством, даже без явного `implements`.\n\n```ts\ninterface Named { name: string }\n\nclass User {\n  constructor(public name: string, public email: string) {}\n}\n\nfunction greet(x: Named) {\n  return `Hi, ${x.name}`;\n}\n\ngreet(new User(\"Ann\", \"a@b.c\")); // ok: у User есть name\nconst bob = { name: \"Bob\", age: 30 };\ngreet(bob); // ok: лишнее свойство не мешает\n```\n\nИсключение — проверка лишних свойств (excess property check) для «свежих» объектных литералов:\n\n```ts\ngreet({ name: \"Bob\", age: 30 }); // error: age не описан в Named\n```\n\n### Где помогает\n\n- Утиная типизация: функции важна форма аргумента, а не класс-наследник.\n- Легко мокать зависимости в тестах: достаточно объекта с нужными методами.\n- Типы из разных библиотек и версий совместимы, если совпадают по форме.\n\n### Где мешает\n\n- `UserId` и `OrderId` — оба `string`, компилятор их не различает. Решение — branded types.\n- Классы с `private`/`protected` членами становятся номинальными: совместим только тот же класс или его наследник.\n- Пустой тип `{}` принимает почти всё, кроме `null` и `undefined` (при `strictNullChecks`).\n\nЕсли нужно номинальное поведение для примитивов, форму намеренно «ломают» уникальным брендом.",
+    "pitfalls": [
+      "Думать, что совпадение имён интерфейсов гарантирует совместимость: TypeScript смотрит на структуру, а не на имя типа.",
+      "Считать, что лишние свойства запрещены всегда: excess property check срабатывает только для свежих объектных литералов в позиции присваивания.",
+      "Забывать, что private/protected в классе делают тип номинальным: два одинаковых по полям класса с private-членами несовместимы."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `{ name: 'Bob', age: 30 }` не присваивается в переменную типа Named, а через промежуточную переменную — присваивается?",
+        "a": "Литерал прямо в позиции присваивания проверяется на лишние свойства; промежуточная переменная выводится как `{ name: string; age: number }` и дальше проверяется только совместимость формы."
+      },
+      {
+        "q": "Как смоделировать номинальную типизацию для ID?",
+        "a": "Пересечь строку с уникальным символом-брендом и создавать значение только через функцию-валидатор — подробнее в вопросе про branded types."
+      }
+    ],
+    "tags": [
+      "structural-typing",
+      "type-system",
+      "compatibility"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Type Compatibility",
+        "url": "https://www.typescriptlang.org/docs/handbook/type-compatibility.html"
+      },
+      {
+        "title": "TypeScript Handbook: Everyday Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-any-unknown-never-void",
+    "track": "typescript",
+    "topic": "any, unknown, never, void",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "В чём разница между any, unknown, never и void и когда какой выбирать?",
+    "shortAnswer": "`any` отключает проверки и заражает ими код; `unknown` — безопасная альтернатива, которую нужно сузить до использования; `never` — тип без значений для недостижимого кода и исчерпывающих проверок; `void` — тип возврата функции, результат которой игнорируют.",
+    "answer": "### Четыре разных роли\n\n| Тип | Смысл | Присваивается в | Что принимает |\n|---|---|---|---|\n| `any` | проверка типов выключена | куда угодно | что угодно |\n| `unknown` | «значение неизвестного типа» | только в `unknown` и `any` | что угодно |\n| `never` | пустое множество значений | куда угодно | только `never` |\n| `void` | отсутствие значимого результата | `void` и `any` | `undefined` |\n\n`unknown` — вершина иерархии типов (top type), `never` — дно (bottom type).\n\n### unknown вместо any\n\n```ts\nfunction parse(input: unknown) {\n  // input.toFixed(); // error: сначала сужаем\n  if (typeof input === \"string\") return input.trim();\n  if (typeof input === \"number\") return input.toFixed(2);\n  return String(input);\n}\n```\n\nИз `any` можно присвоить куда угодно и что угодно присвоить в `any` — ошибка «уезжает» в место использования. `unknown` принимает любое значение, но не даёт с ним ничего делать без сужения. Это правильный тип для `JSON.parse`, данных из сети и `catch`.\n\n### never\n\n```ts\nfunction fail(msg: string): never {\n  throw new Error(msg);\n}\n\ntype Shape = { kind: \"circle\"; r: number } | { kind: \"square\"; s: number };\n\nfunction area(s: Shape): number {\n  switch (s.kind) {\n    case \"circle\": return Math.PI * s.r ** 2;\n    case \"square\": return s.s * s.s;\n    default: {\n      const _exhaustive: never = s; // ошибка, если забыли вариант\n      return _exhaustive;\n    }\n  }\n}\n```\n\n`never` также возникает из невозможного сужения и из `never[]`. Его главная практическая польза — заставить компилятор ругаться при добавлении нового варианта union.\n\n### void\n\n```ts\ntype Handler = (e: Event) => void;\n\nconst h1: Handler = (e) => console.log(e.type); // ok\nconst h2: Handler = () => 42;                   // тоже ok\n```\n\nСпециальное правило: функция, возвращающая значение, присваивается к типу с `void` в возврате — результат просто игнорируется. Это нужно для колбэков вроде `array.forEach`. Обратное неверно: если функция объявлена возвращающей `void`, использовать её результат нельзя.\n\n### Что выбрать\n\n- Внешние данные, `catch`, `JSON.parse` — `unknown` плюс сужение или валидатор.\n- Исчерпывающие `switch` и функции, которые всегда бросают, — `never`.\n- Колбэки и функции без результата — `void`.\n- `any` — только для миграции легаси или точечного обхода бага, с комментарием и правилом `no-explicit-any` в ESLint.",
+    "pitfalls": [
+      "Считать `unknown` просто «строгим any» и обращаться к свойствам без сужения — компилятор не пропустит.",
+      "Ожидать, что функция с типом возврата void не может возвращать значение: может, просто вызывающий код не вправе им воспользоваться.",
+      "Забывать про `const _: never = x` в default у switch: без этого новый вариант union не даст ошибки.",
+      "Использовать `any` в публичном API: он стирает типы у всех, кто им пользуется."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `JSON.parse` возвращает `any` и как сделать безопасно?",
+        "a": "Исторически сигнатура `any`; безопасный вариант — своя обёртка, возвращающая `unknown`, и валидация схемой (Zod, Valibot) с выводом типа из неё."
+      },
+      {
+        "q": "Чем `never` полезен в utility-типах?",
+        "a": "Например, `Exclude<T, U>` возвращает `never` для отфильтрованных вариантов, а объединение с `never` исчезает: `'a' | never` — это `'a'`."
+      }
+    ],
+    "tags": [
+      "any",
+      "unknown",
+      "never",
+      "void"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Everyday Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      },
+      {
+        "title": "TypeScript 3.0 Release Notes: unknown",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-3-0.html"
+      },
+      {
+        "title": "TypeScript Handbook: Functions",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/functions.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-union-intersection",
+    "track": "typescript",
+    "topic": "Union и intersection",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Даны два типа. Какое утверждение о них верно?",
+    "code": "type A = { id: string } & { createdAt: Date };\ntype B = { id: string } | { createdAt: Date };",
+    "options": [
+      "Значение типа `A` должно иметь оба свойства, а значение типа `B` — хотя бы одно из двух",
+      "`A` и `B` эквивалентны: `&` и `|` различаются только на примитивах",
+      "Значение `{ id: \"1\" }` подходит и для `A`, и для `B`",
+      "`A` — это union, потому что `&` сильнее `|` только в выражениях"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "`A` — пересечение: объект обязан содержать и `id`, и `createdAt`. `B` — объединение: достаточно одного из свойств, а до сужения доступны только общие члены (здесь их нет).",
+    "answer": "### Пересечение `&`\n\n`A` требует оба набора свойств — «и то, и другое»:\n\n```ts\nconst a: A = { id: \"1\", createdAt: new Date() }; // ok\nconst bad: A = { id: \"1\" };                      // error: нет createdAt\n```\n\nПересечение не всегда осмысленно: `string & number` даёт `never`, потому что значение не может быть одновременно строкой и числом. Зато пересечение распределяется по union: `(A | B) & C` эквивалентно `(A & C) | (B & C)`.\n\n### Объединение `|`\n\n`B` принимает любой объект, у которого есть хотя бы одно из свойств:\n\n```ts\nconst b1: B = { id: \"1\" };\nconst b2: B = { createdAt: new Date() };\nconst b3: B = { id: \"1\", createdAt: new Date() }; // тоже ok\n```\n\nПока значение не сужено, обращаться можно только к общим свойствам. Здесь их нет — `b.id` вызовет ошибку. После `\"id\" in b` компилятор разрешит `b.id`, а в ветке `else` — `b.createdAt`.\n\n### Почему остальные варианты неверны\n\n- `{ id: \"1\" }` подходит для `B`, но не для `A`: в `A` обязательны оба поля.\n- `&` и `|` — разные операции над множествами значений: пересечение сужает множество, объединение расширяет.\n- По той же причине `keyof (A & B)` — объединение ключей (`\"id\" | \"createdAt\"`), а `keyof (A | B)` — только общие ключи, здесь `never`.",
+    "pitfalls": [
+      "Путать объединение и пересечение: `A & B` — «оба», `A | B` — «хотя бы одно».",
+      "Пытаться прочитать свойство из union без сужения: доступны только общие поля.",
+      "Строить пересечение несовместимых примитивов и получать `never` вместо ожидаемого типа."
+    ],
+    "followUps": [
+      {
+        "q": "Как сузить union объектов без общего поля-дискриминанта?",
+        "a": "Через `in` (`'id' in b`), `typeof`, проверку на `undefined` или пользовательский type predicate."
+      },
+      {
+        "q": "Что даст `keyof (A & B)` и `keyof (A | B)`?",
+        "a": "Для пересечения — объединение ключей (`'id' | 'createdAt'`), для union — только общие ключи, здесь `never`."
+      }
+    ],
+    "tags": [
+      "union",
+      "intersection",
+      "types"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Everyday Types — Union Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Object Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/objects.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing",
+    "track": "typescript",
+    "topic": "Narrowing",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какими способами TypeScript сужает типы и в чём разница между type predicate и assertion function?",
+    "shortAnswer": "Сужение — это анализ потока управления: `typeof`, `in`, `instanceof`, сравнение с литералом, discriminant-поле, проверки на truthy и `null`. Для своих проверок пишут type predicate (`x is T`), возвращающий boolean, или assertion function (`asserts x is T`), которая бросает исключение и сужает тип у вызывающего кода.",
+    "answer": "### Встроенные механизмы\n\n```ts\nfunction format(value: string | number | Date | null) {\n  if (value === null) return \"—\";                     // сравнение\n  if (typeof value === \"number\") return value.toFixed(2);\n  if (value instanceof Date) return value.toISOString();\n  return value.trim();                                // остался string\n}\n```\n\n- `typeof` — для примитивов: `\"string\"`, `\"number\"`, `\"boolean\"`, `\"undefined\"`, `\"object\"`, `\"function\"`, `\"symbol\"`, `\"bigint\"`.\n- `in` — есть ли свойство у объекта; полезно для union без общего дискриминанта.\n- `instanceof` — для классов и встроенных объектов (включая `Error`, `Date`, `Array`).\n- Проверка на `null`/`undefined`, truthiness, `Array.isArray`, сравнение с литералом.\n\n### Discriminated union\n\nСамый надёжный способ — общее поле-дискриминант с литеральным типом:\n\n```ts\ntype Result<T> =\n  | { ok: true; value: T }\n  | { ok: false; error: string };\n\nfunction unwrap<T>(r: Result<T>) {\n  if (r.ok) return r.value; // r сузился до { ok: true; value: T }\n  throw new Error(r.error);\n}\n```\n\nПосле `switch (r.kind)` в каждой ветке известен точный вариант, а `default` с присваиванием в `never` ловит добавление нового варианта.\n\n### Type predicate\n\n```ts\nfunction isString(x: unknown): x is string {\n  return typeof x === \"string\";\n}\n\nconst v: unknown = \"hi\";\nif (isString(v)) v.toUpperCase(); // v: string\n```\n\nВозвращает boolean; сужение действует в ветке `if`, где предикат истинен.\n\n### Assertion function\n\n```ts\nfunction assertIsString(x: unknown): asserts x is string {\n  if (typeof x !== \"string\") throw new TypeError(\"not a string\");\n}\n\nfunction f(x: unknown) {\n  assertIsString(x);\n  x.toUpperCase(); // x уже string до конца блока\n}\n```\n\nНичего не возвращает, но при несоответствии бросает исключение. Важно: assertion function должна иметь явную аннотацию возврата; если объявлять её через `const`, тип тоже нужно указывать явно — иначе TS не применит сужение при вызове.\n\n### Ограничение\n\nКомпилятор верит предикату и assertion function на слово: если внутри `isString` написать `return true`, ошибки не будет. Поэтому предикаты делают простыми и тестируемыми, а сложные структуры проверяют схемой.",
+    "pitfalls": [
+      "Думать, что type predicate проверяется компилятором: сигнатура `x is T` — обещание разработчика, неверный предикат ошибки не даст.",
+      "Забыть явный тип возврата у assertion function — без `: asserts x is T` сужение не сработает.",
+      "Проверить `typeof x === 'object'` и сразу обращаться к полям: `null` тоже имеет тип `'object'`, нужна дополнительная проверка.",
+      "Строить discriminated union с `status: string` вместо литералов — сужение по `switch` перестанет работать."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `x is T` отличается от `asserts x is T`?",
+        "a": "Предикат возвращает `true`/`false`, и сужение работает только в ветке условия. Assertion бросает исключение и сужает тип до конца текущего блока."
+      },
+      {
+        "q": "Когда `in` лучше дискриминанта?",
+        "a": "Когда union приходит из внешнего API и общего поля-метки нет; но `in` хуже ловит опечатки и не даёт исчерпывающей проверки через `never`."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "type-guards",
+      "discriminated-union"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "TypeScript 3.7 Release Notes: Assertion Functions",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-3-7.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-literal-as-const",
+    "track": "typescript",
+    "topic": "Литеральные типы и as const",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Зачем нужны литеральные типы и `as const`? Чем `as const` отличается от аннотации типа и от `satisfies`?",
+    "shortAnswer": "Литеральный тип — конкретное значение (`\"GET\"`, `42`), а не широкий `string` или `number`. `as const` запрещает расширение литералов и делает объекты и массивы `readonly`, поэтому конфиг сохраняет точные ключи и значения. Аннотация, наоборот, расширяет литералы до типа аннотации.",
+    "answer": "### Расширение литералов\n\n```ts\nlet method = \"GET\";        // string\nconst method2 = \"GET\";     // \"GET\"\n\nconst config = {\n  url: \"/api\",\n  method: \"GET\",\n};                         // method: string — литерал «расширился»\n```\n\nСвойства `let`-объекта изменяемы, поэтому компилятор расширяет `\"GET\"` до `string`. Такой `method` уже нельзя передать туда, где ждут `\"GET\" | \"POST\"`.\n\n### as const\n\n```ts\nconst config = {\n  url: \"/api\",\n  method: \"GET\",\n  retries: [1, 2, 3],\n} as const;\n\n// тип:\n// {\n//   readonly url: \"/api\";\n//   readonly method: \"GET\";\n//   readonly retries: readonly [1, 2, 3];\n// }\n```\n\n`as const`:\n- сохраняет литеральные типы у всех вложенных значений;\n- помечает свойства и массивы `readonly`, а массив превращает в `readonly`-кортеж;\n- применяется только к литеральным выражениям: к переменной или вызову функции его так не применить.\n\nИз такого объекта удобно получать union:\n\n```ts\ntype Method = typeof config.method;          // \"GET\"\ntype Retry = typeof config.retries[number];  // 1 | 2 | 3\n```\n\n### Аннотация vs as const vs satisfies\n\n```ts\ntype Route = { path: string; method: \"GET\" | \"POST\" };\n\nconst a: Route = { path: \"/\", method: \"GET\" };\n// a.method: \"GET\" | \"POST\" — аннотация расширила\n\nconst b = { path: \"/\", method: \"GET\" } as const;\n// b.method: \"GET\" — точно, но b нельзя менять, а форма Route не проверялась\n\nconst c = { path: \"/\", method: \"GET\" } satisfies Route;\n// c.method: \"GET\" — литерал сохранён, и форма проверена\n```\n\n### Подводный камень\n\n`as const` не делает объект неизменяемым в рантайме:\n\n```ts\n(config as { method: string }).method = \"POST\"; // компилятор пропустит через приведение\nObject.freeze(config);                          // рантайм-защита\n```\n\nТо есть `as const` — про типы; для реальной защиты нужен `Object.freeze` (или заморозка на уровне архитектуры).",
+    "pitfalls": [
+      "Ждать от `as const` рантайм-иммутабельности: это только типы, для защиты нужен `Object.freeze`.",
+      "Применять `as const` к переменной или результату функции: он допустим только для литеральных выражений.",
+      "Аннотировать конфиг широким типом и удивляться, что `keyof typeof config` — `string`, а не список ключей."
+    ],
+    "followUps": [
+      {
+        "q": "Как из массива строк получить union его элементов?",
+        "a": "`const arr = ['a', 'b'] as const; type El = typeof arr[number]` — получится `'a' | 'b'`."
+      },
+      {
+        "q": "Чем `as const` отличается от `const enum`?",
+        "a": "`as const` даёт обычные значения и точные типы без генерации кода; `const enum` — enum, который компилятор подставляет в места использования и который имеет ограничения при `isolatedModules`."
+      }
+    ],
+    "tags": [
+      "literal-types",
+      "as-const",
+      "type-inference"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Everyday Types — Literal Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      },
+      {
+        "title": "TypeScript 3.4 Release Notes: const assertions",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-3-4.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-tuples-optional-rest",
+    "track": "typescript",
+    "topic": "Кортежи, optional и rest",
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Какое из присваиваний вызовет ошибку компиляции?",
+    "code": "type Args = [name: string, age?: number, ...tags: string[]];\n\nconst a: Args = [\"Ann\"];\nconst b: Args = [\"Ann\", 30, \"admin\", \"ops\"];\nconst c: Args = [\"Ann\", 30];\nconst d: Args = [\"Ann\", 30, true];",
+    "options": [
+      "Строка `a`",
+      "Строка `b`",
+      "Строка `c`",
+      "Строка `d`"
+    ],
+    "correctOption": 3,
+    "shortAnswer": "Ошибка в строке `d`: после `name` и `age` все остальные элементы должны быть `string`, а `true` — это `boolean`. `a` и `c` корректно опускают необязательный `age`, `b` передаёт допустимый rest.",
+    "answer": "### Разбор типа\n\n`Args = [name: string, age?: number, ...tags: string[]]` — кортеж с:\n- обязательным первым элементом `string`;\n- необязательным вторым `number?`: его можно опустить или передать `undefined`;\n- rest-хвостом из нуля и более `string`.\n\n```ts\nconst a: Args = [\"Ann\"];                         // ok: age опущен, tags = []\nconst b: Args = [\"Ann\", 30, \"admin\", \"ops\"];     // ok: tags = [\"admin\", \"ops\"]\nconst c: Args = [\"Ann\", 30];                     // ok: tags = []\nconst d: Args = [\"Ann\", 30, true];               // error: boolean не string\nconst e: Args = [\"Ann\", undefined, \"ops\"];       // ok: age = undefined\n```\n\n### Что важно помнить\n\n- Метки (`name`, `age`, `tags`) — только документация, на совместимость они не влияют.\n- При чтении `age` имеет тип `number | undefined`, а `tags` — `string[]`.\n- Без rest длина кортежа `[string, number?]` — `1 | 2`; с rest-элементом длина становится `number`.\n- `readonly`-кортеж (например, из `as const`) нельзя мутировать, и он несовместим с изменяемым.\n\n### Почему остальные варианты неверны\n\n- `a` валиден: после `name` можно ничего не передавать.\n- `b` валиден: `age = 30`, остальное уходит в `tags`.\n- `c` валиден: `age = 30`, rest пуст.\n- В `d` третий элемент попадает в rest и обязан быть `string`.\n\n### Частая ошибка\n\nНеобязательный элемент нельзя «перепрыгнуть»: `[\"Ann\", \"ops\"]` — ошибка, потому что `\"ops\"` окажется на месте `age`. Для таких случаев либо передают `undefined`, либо меняют порядок элементов.",
+    "pitfalls": [
+      "Думать, что после необязательного элемента можно сразу передать значение для следующего: `['Ann', 'ops']` не скомпилируется, `'ops'` попадёт в `age`.",
+      "Забывать, что rest-элементы обязаны быть совместимы с типом rest, и передавать туда `boolean`.",
+      "Ожидать, что метки кортежа проверяются по имени при присваивании — они не влияют на совместимость."
+    ],
+    "followUps": [
+      {
+        "q": "Как типизировать функцию, где после первого аргумента идёт переменное число однотипных?",
+        "a": "`function log(name: string, ...args: unknown[])` — rest-параметр собирает остаток в массив; если типы позиционные, задают кортеж `...args: [string, ...number[]]`."
+      },
+      {
+        "q": "Чем tuple отличается от массива `string[]`?",
+        "a": "Кортеж фиксирует тип и длину каждой позиции, а массив — только общий тип элементов и произвольную длину."
+      }
+    ],
+    "tags": [
+      "tuples",
+      "optional",
+      "rest-parameters"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Object Types — Tuple Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/objects.html"
+      },
+      {
+        "title": "TypeScript Handbook: Functions — Rest Parameters",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/functions.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-interface-vs-type",
+    "track": "typescript",
+    "topic": "interface vs type",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем `interface` отличается от `type` и что выбрать для описания объекта?",
+    "shortAnswer": "Для объектных типов возможности почти совпадают: оба расширяются и реализуются. Разница в том, что `interface` поддерживает declaration merging и `extends`, а `type` умеет алиасы union, кортежей, примитивов, mapped и conditional типов и не сливается.",
+    "answer": "### Что умеет только type\n\n```ts\ntype Id = string | number;                 // union\ntype Point = [number, number];             // tuple\ntype Keys = keyof User;                    // запрос к типу\ntype ReadonlyUser = { readonly [K in keyof User]: User[K] }; // mapped\ntype Unwrap<T> = T extends Promise<infer U> ? U : T;         // conditional\n```\n\n`interface` описывает только объектную форму (включая функции и конструкторы) и не может быть алиасом для union, примитива или кортежа.\n\n### Что умеет только interface\n\n```ts\ninterface User { id: string }\ninterface User { name: string } // declaration merging\n\ninterface Admin extends User {\n  role: \"admin\";\n}\n```\n\n- Слияние объявлений: два `interface User` в одной области видимости объединяются. На этом держатся module augmentation и глобальные расширения через `declare module`.\n- `extends` может наследовать сразу от нескольких интерфейсов и от класса (с оговорками про private/protected).\n\n### Что одинаково\n\nОба структурно проверяются, оба можно `implements`, оба могут быть generic:\n\n```ts\ntype Point = { x: number; y: number };\ninterface IPoint { x: number; y: number }\n\nclass P implements Point, IPoint {\n  constructor(public x: number, public y: number) {}\n}\n```\n\n### Что выбрать\n\n- Публичные объектные контракты, которые потребители библиотеки могут расширять, — `interface`: их можно merge, а сообщения об ошибках обычно читабельнее.\n- Union, кортежи, примитивы, mapped/conditional-конструкции — `type`.\n- Внутри приложения для простых объектов выбор вкусовой; важно не смешивать в одном контракте merge и `type`.\n\n### Нюанс про extends\n\n```ts\ninterface A { x: string }\ninterface B extends A { x: \"a\" }   // ok: сужение\ninterface C extends A { x: number } // error: несовместимое переопределение\n```\n\nДля `type` аналог — пересечение `A & { x: number }`: оно не падает сразу, а даёт `x: never`, и ошибка проявится позже, при использовании. В этом смысле `interface` строже.",
+    "pitfalls": [
+      "Пытаться объявить один и тот же `type` дважды в одной области видимости — это ошибка дублирования идентификатора, в отличие от merge у `interface`.",
+      "Расширять интерфейс через `&` и получать `never` в конфликтующем поле вместо ошибки в месте объявления.",
+      "Заводить `interface` для union: `interface X extends 'a' | 'b'` не скомпилируется, нужен `type`."
+    ],
+    "followUps": [
+      {
+        "q": "Когда declaration merging становится проблемой?",
+        "a": "Когда одноимённый интерфейс случайно объявлен в двух файлах или глобально: поля незаметно складываются, и тип может оказаться шире ожидаемого."
+      },
+      {
+        "q": "Почему в DefinitelyTyped и расширениях библиотек используют interface?",
+        "a": "Именно из-за augmentation: потребитель может добавить поле в `Request`, `Window` или `Session`, не трогая исходный пакет."
+      }
+    ],
+    "tags": [
+      "interface",
+      "type-alias",
+      "declaration-merging"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Everyday Types — Interfaces",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Declaration Merging",
+        "url": "https://www.typescriptlang.org/docs/handbook/declaration-merging.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-extends-declaration-merging",
+    "track": "typescript",
+    "topic": "Наследование и declaration merging",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое declaration merging, как он связан с `extends` и module augmentation и где может выстрелить?",
+    "shortAnswer": "Если объявить одноимённый `interface`, `namespace` или пару «класс + namespace» несколько раз в одной области видимости, TypeScript сольёт их члены в один тип. На этом строятся расширения библиотек через `declare module` и глобальные аугментации; `extends` же наследует члены и проверяет конфликты сразу.",
+    "answer": "### Какие объявления сливаются\n\n- `interface` + `interface` — члены объединяются, одноимённые свойства обязаны иметь одинаковый тип.\n- `namespace` + `namespace`, а также `class`/`function`/`enum` + `namespace` — статические члены.\n- `type` не сливается никогда: два `type User` в одной области — ошибка.\n\n```ts\ninterface Session { userId: string }\ninterface Session { role: \"admin\" | \"user\" }\n// Session = { userId: string; role: \"admin\" | \"user\" }\n```\n\nСлияние работает и между файлами, если они глобальные скрипты (без `import`/`export`), либо внутри `declare global` в модуле.\n\n### extends\n\n`extends` — явное наследование, а не слияние: интерфейс видит члены базового типа, может переопределять их только совместимо и наследовать несколько интерфейсов сразу.\n\n```ts\ninterface A { x: string }\ninterface B extends A { y: number }\ninterface C extends A, B { z: boolean } // ok: члены A и B объединяются\n```\n\nКласс в `extends` наследует и `private`/`protected`-члены: это делает подтип номинальным — наследником может быть только класс, объявивший те же private-поля в той же иерархии.\n\n### Module augmentation\n\nТак типизируют то, что библиотека добавляет в чужие объекты. Файл с `import` — модуль, поэтому `declare module` здесь расширяет существующий модуль, а не создаёт новый:\n\n```ts\n// types/session.d.ts\nimport \"express\";\n\ndeclare module \"express-serve-static-core\" {\n  interface Request {\n    user?: { id: string };\n  }\n}\n\nexport {};\n```\n\nПосле подключения файла (`include`, `types` или импорт) во всём проекте `req.user` типизирован. Глобальные типы из модуля расширяют через `declare global`:\n\n```ts\ndeclare global {\n  interface Window { featureFlags: Record<string, boolean> }\n}\nexport {};\n```\n\n### Где выстреливает\n\n- Глобальный `.d.ts` с `interface Window` или `interface Array<T>` меняет типы во всём проекте, включая зависимости.\n- Два файла-скрипта без `import`/`export` с одноимённым `interface` незаметно расширяют друг друга.\n- `declare module \"pkg\"` с неверным именем модуля даёт ошибку «Invalid module name in augmentation» или молча ничего не расширяет.\n- `type` нельзя дополнить аугментацией — поэтому публичные расширяемые контракты библиотек описывают через `interface`.\n\n### Правило\n\nАугментацию применяют точечно и на границе приложения, а не для «заплаток» типов повсюду: она глобальна по эффекту и переживает обновления зависимостей.",
+    "pitfalls": [
+      "Объявить `type` и пытаться расширить его через module augmentation: сливаются только interface и namespace.",
+      "Забыть, что файл без `import`/`export` — глобальный скрипт, поэтому его интерфейсы влияют на весь проект.",
+      "Аугментировать несуществующий модуль или не подключить `.d.ts` в `tsconfig` — расширение не применится."
+    ],
+    "followUps": [
+      {
+        "q": "Как добавить поле в глобальный `Window`?",
+        "a": "В модуле: `declare global { interface Window { analytics?: Analytics } } export {}`."
+      },
+      {
+        "q": "Почему два `interface` с одноимённым свойством разных типов не сливаются?",
+        "a": "Компилятор требует, чтобы одноимённые не-функциональные члены имели идентичный тип; иначе ошибка в месте объявления."
+      }
+    ],
+    "tags": [
+      "declaration-merging",
+      "module-augmentation",
+      "extends"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Declaration Merging",
+        "url": "https://www.typescriptlang.org/docs/handbook/declaration-merging.html"
+      },
+      {
+        "title": "TypeScript Handbook: Modules",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/modules.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-generics-basics",
+    "track": "typescript",
+    "topic": "Generics: основы",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как работают generics: ограничения, значения по умолчанию и вывод типов? Почему это лучше `any`?",
+    "shortAnswer": "Generic-параметр — переменная типа, которая связывает вход и выход функции: компилятор выводит её из аргументов или берёт явно. `extends` задаёт ограничение, `= Default` — значение по умолчанию, а `any` разрывает связь и стирает информацию о типе.",
+    "answer": "### Зачем\n\n```ts\nfunction firstAny(arr: any[]): any { return arr[0]; }        // any протекает наружу\nfunction first<T>(arr: T[]): T | undefined { return arr[0]; }\n\nconst a = first([1, 2, 3]);   // number | undefined\nconst b = first([\"x\", \"y\"]);  // string | undefined\n```\n\n`T` сохраняет связь между входом и выходом. Без generics пришлось бы писать перегрузки под каждый тип или терять тип.\n\n### Ограничения\n\n```ts\nfunction byId<T extends { id: string }>(items: T[], id: string): T | undefined {\n  return items.find((item) => item.id === id);\n}\n```\n\n`T extends { id: string }` означает: аргумент обязан иметь `id`, но сохраняет свои дополнительные поля (`T` — точный тип элемента). Без ограничения обратиться к `item.id` нельзя — компилятор не знает форму `T`.\n\n### Значения по умолчанию\n\n```ts\ninterface ApiResponse<T = unknown> {\n  data: T;\n  status: number;\n}\n\ntype Empty = ApiResponse;        // ApiResponse<unknown>\ntype Users = ApiResponse<User[]>;\n```\n\nПравило порядка: обязательные параметры идут первыми, параметры с дефолтом — после них. При явном указании аргументов дефолт можно опустить только у хвостовых параметров.\n\n### Вывод типов (inference)\n\n```ts\nfunction pair<A, B>(a: A, b: B): [A, B] {\n  return [a, b];\n}\n\nconst p = pair(\"a\", 1);          // [string, number]\nconst q = pair<string, number>(\"a\", 1); // явно, без вывода\n```\n\nКомпилятор собирает кандидатов из аргументов и выбирает лучший общий тип; если кандидаты несовместимы, может получиться union или ошибка. Обычно тип-параметры не указывают руками, чтобы не навязать слишком широкий тип.\n\n### Почему не any\n\n| | generic | any |\n|---|---|---|\n| Связь вход → выход | сохраняется | теряется |\n| Проверка внутри | типобезопасна | отключена |\n| Автодополнение у вызывающего | есть | нет |\n| Контракт в .d.ts | читаемый | бесполезный |\n\nЕсли параметр не встречается в сигнатуре или тип не связан со входом, generic не поможет — нужен явный тип или перегрузка.",
+    "pitfalls": [
+      "Ставить параметр со значением по умолчанию перед обязательным — компилятор потребует порядок «обязательные, затем опциональные».",
+      "Использовать generic `T` без ограничения и обращаться к свойствам — компилятор не знает форму `T`.",
+      "Указывать `<T>` руками там, где тип выводится: лишний явный аргумент может навязать слишком широкий тип.",
+      "Думать, что `T` внутри функции — конкретный тип: это «неизвестный, но зафиксированный для данного вызова» тип."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое `const` type parameter в TypeScript 5.x?",
+        "a": "`function f<const T>(x: T)` заставляет компилятор сохранять литеральные типы аргументов (как `as const`); полезно для вывода кортежей и точных значений."
+      },
+      {
+        "q": "Зачем нужен `NoInfer<T>`?",
+        "a": "Он запрещает выводить `T` из указанной позиции, чтобы тип брался только из основного аргумента; помогает со значениями по умолчанию и кэшами."
+      }
+    ],
+    "tags": [
+      "generics",
+      "constraints",
+      "inference"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Generics",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      },
+      {
+        "title": "TypeScript 5.0 Release Notes: const Type Parameters",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html"
+      },
+      {
+        "title": "TypeScript 5.4 Release Notes: NoInfer",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-4.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-keyof-k-extends",
+    "track": "typescript",
+    "topic": "keyof и K extends keyof T",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что TypeScript выведет в строке `a` и что произойдёт в строке `b`?",
+    "code": "function get<T, K extends keyof T>(obj: T, key: K): T[K] {\n  return obj[key];\n}\n\nconst user = { id: 1, name: \"Ann\", active: true };\n\nconst a = get(user, \"name\");\nconst b = get(user, \"age\");",
+    "options": [
+      "`a: string`; строка `b` компилируется, `b: undefined`",
+      "`a: string`; строка `b` — ошибка компиляции: `\"age\"` не входит в `\"id\" | \"name\" | \"active\"`",
+      "`a: string | number | boolean`; строка `b` — ошибка компиляции",
+      "`a: unknown`; строка `b` компилируется, `b: never`"
+    ],
+    "correctOption": 1,
+    "shortAnswer": "`a` получит тип `string`: `K` вывелся как литерал `\"name\"`, а `T[K]` — как `T[\"name\"]`. Строка `b` не скомпилируется: `\"age\"` не входит в `keyof typeof user`.",
+    "answer": "### Как выводятся параметры\n\n1. `T` выводится из `user` как `{ id: number; name: string; active: boolean }`.\n2. `keyof T` — объединение ключей: `\"id\" | \"name\" | \"active\"`.\n3. `K` ограничен этим union и выводится из аргумента `\"name\"` как литерал `\"name\"`.\n4. `T[K]` — indexed access type: `T[\"name\"]`, то есть `string`.\n\n```ts\nconst a = get(user, \"name\");   // string\nconst c = get(user, \"active\"); // boolean\nconst d = get(user, \"age\");    // error: Argument of type '\"age\"' is not\n                               // assignable to parameter of type\n                               // '\"id\" | \"name\" | \"active\"'\n```\n\n### Почему без K тип хуже\n\n```ts\nfunction getBad<T>(obj: T, key: keyof T) {\n  return obj[key]; // T[keyof T] = string | number | boolean\n}\n```\n\nТеряется связь «конкретный ключ → конкретный тип». Параметр `K extends keyof T` нужен именно для того, чтобы сохранить литерал ключа и вычислить `T[K]`.\n\n### Почему внутри функции безопасно\n\n`obj[key]` типобезопасен: `K` гарантированно один из ключей `T`, поэтому indexed access допустим без приведения. Тот же приём с массивами и кортежами даёт `T[number]` — тип элемента.\n\n### Когда `keyof` даёт `string | number`\n\nЕсли у типа есть index signature (`Record<string, number>`), `keyof` — `string | number`. У массива `keyof` — `number | \"length\" | \"map\" | ...`. Если ключ приходит динамически из внешнего источника, его нужно проверить (guard или схема), а затем уже приводить к `keyof T`.",
+    "pitfalls": [
+      "Объявить `key: keyof T` без отдельного `K` и вернуть `T[keyof T]` — тип станет объединением всех значений.",
+      "Забыть, что `keyof` для типа с index signature — `string | number`, и удивиться, что литеральные ключи не проверяются.",
+      "Ждать, что динамическая строка `string` подойдёт под `K extends keyof T`: нужен литерал или приведение после проверки."
+    ],
+    "followUps": [
+      {
+        "q": "Как типизировать `Object.keys`?",
+        "a": "Он возвращает `string[]`, а не `(keyof T)[]`: в рантайме ключей может быть больше, чем в типе. Безопаснее проверить ключ или использовать `Object.entries` с валидацией."
+      },
+      {
+        "q": "Что такое `T[K]` и где ещё встречается indexed access?",
+        "a": "Тип значения свойства `K` у `T`; применяется в mapped types, `Pick`, `Omit` и generic-функциях вроде `get`."
+      }
+    ],
+    "tags": [
+      "keyof",
+      "generics",
+      "indexed-access-types"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Keyof Type Operator",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/keyof-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Indexed Access Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/indexed-access-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Generics",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-conditional-infer",
+    "track": "typescript",
+    "topic": "Conditional types и infer",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как работают conditional types и `infer`? Приведи примеры извлечения типов и назови ограничения.",
+    "shortAnswer": "Conditional type выбирает ветку по проверке `T extends U ? X : Y`; `infer` объявляет переменную типа, которую компилятор выводит из сопоставления шаблона. На этом построены `ReturnType`, `Parameters`, `Awaited` и извлечение элемента массива или промиса.",
+    "answer": "### Базовая форма\n\n```ts\ntype IsString<T> = T extends string ? true : false;\n\ntype A = IsString<\"hi\">;  // true\ntype B = IsString<42>;    // false\n```\n\n`extends` здесь — проверка «присваивается ли `T` к `string`», а не наследование классов. Если `T` — union, условие распределяется по вариантам (см. вопрос про distributive conditional types).\n\n### infer\n\n`infer U` можно использовать только в `extends`-части и означает «выведи тип из этого места шаблона»:\n\n```ts\ntype Unwrap<T> = T extends Promise<infer U> ? U : T;\ntype ElementOf<T> = T extends readonly (infer U)[] ? U : never;\ntype FirstArg<T> = T extends (first: infer A, ...rest: any[]) => any ? A : never;\n\ntype R1 = Unwrap<Promise<number>>;        // number\ntype R2 = Unwrap<string>;                 // string\ntype R3 = ElementOf<[1, \"a\", true]>;      // 1 | \"a\" | true\ntype R4 = FirstArg<(id: string) => void>; // string\n```\n\nНесколько `infer` в одном шаблоне выводятся независимо:\n\n```ts\ntype Split<S extends string> =\n  S extends `${infer Head}/${infer Tail}` ? [Head, Tail] : [S];\n\ntype P = Split<\"users/42\">; // [\"users\", \"42\"]\n```\n\n### Рекурсия и вложенность\n\n```ts\ntype DeepUnwrap<T> = T extends Promise<infer U> ? DeepUnwrap<U> : T;\n\ntype X = DeepUnwrap<Promise<Promise<number>>>; // number\n```\n\nРекурсивные conditional types — основа `Awaited`, разбора строк и кортежей. У компилятора есть пределы глубины инстанцирования, поэтому бесконечная рекурсия без базового случая даёт ошибку.\n\n### Ограничения\n\n- `infer` допустим только в `extends`-части conditional type.\n- В TS 4.7+ переменную можно ограничить: `T extends Promise<infer U extends string> ? U : never`.\n- `any` в проверяемой позиции даёт объединение обеих веток: `IsString<any>` — `true | false`, то есть `boolean`.\n- `ReturnType` и `Parameters` для перегруженной функции берут последнюю сигнатуру.\n\n### Зачем на практике\n\nДостать тип ответа API (`Awaited<ReturnType<typeof fetchUser>>`), элемент массива, пропсы компонента, реализовать собственный utility-тип, если стандартного не хватает.",
+    "pitfalls": [
+      "Пытаться использовать `infer` вне `extends`-части conditional type — там он недопустим.",
+      "Забывать, что проверка с голым `T` распределяется по union и может дать неожиданный union результатов.",
+      "Ждать, что `ReturnType` вернёт тип для конкретной перегрузки: берётся последняя сигнатура.",
+      "Строить бесконечную рекурсию шаблона без базового случая — компилятор упрётся в лимит глубины."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `Awaited<T>` отличается от самодельного `Unwrap`?",
+        "a": "`Awaited` рекурсивно разворачивает вложенные промисы и корректно обрабатывает `thenable`, `null` и `undefined`; простой `Unwrap` снимает только один уровень."
+      },
+      {
+        "q": "Что вернёт `ReturnType<() => Promise<void>>`?",
+        "a": "`Promise<void>`; чтобы получить `void`, нужно обернуть в `Awaited<ReturnType<...>>`."
+      }
+    ],
+    "tags": [
+      "conditional-types",
+      "infer",
+      "type-level"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Conditional Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/conditional-types.html"
+      },
+      {
+        "title": "TypeScript 4.7 Release Notes: infer extends",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-7.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-distributive-conditional",
+    "track": "typescript",
+    "topic": "Distributive conditional types",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Какой тип получится у `Result`?",
+    "code": "type ToArray<T> = T extends unknown ? T[] : never;\n\ntype Result = ToArray<\"a\" | \"b\" | \"c\">;",
+    "options": [
+      "`(\"a\" | \"b\" | \"c\")[]`",
+      "`\"a\"[] | \"b\"[] | \"c\"[]`",
+      "`string[]`",
+      "`never`"
+    ],
+    "correctOption": 1,
+    "shortAnswer": "`\"a\"[] | \"b\"[] | \"c\"[]`. Conditional type распределяется по union, когда проверяемый параметр стоит «голым»: условие применяется к каждому варианту отдельно, а результаты объединяются.",
+    "answer": "### Правило распределения\n\nЕсли слева в `T extends U` стоит naked type parameter (без обёртки в кортеж, массив, объект и т.п.), conditional type применяется к каждому члену union отдельно:\n\n```ts\ntype ToArray<T> = T extends unknown ? T[] : never;\n\n// ToArray<\"a\" | \"b\" | \"c\">\n// = (\"a\" extends unknown ? \"a\"[] : never)\n//   | (\"b\" extends unknown ? \"b\"[] : never)\n//   | (\"c\" extends unknown ? \"c\"[] : never)\n// = \"a\"[] | \"b\"[] | \"c\"[]\n```\n\n`unknown` в условии всегда истинен, поэтому результатом становится union массивов. Для `boolean` распределение идёт по `true | false`, для `never` — пустое объединение, то есть `never`.\n\n### Как отключить распределение\n\nОбернуть `T` в кортеж с обеих сторон:\n\n```ts\ntype ToArrayNonDist<T> = [T] extends [unknown] ? T[] : never;\n\ntype R1 = ToArrayNonDist<\"a\" | \"b\">; // (\"a\" | \"b\")[]\ntype R2 = ToArrayNonDist<never>;    // never[]\n```\n\nВажно оборачивать обе стороны: `[T] extends [U]`, иначе `U` тоже может распределиться.\n\n### Откуда это полезно\n\nНа распределении работают `Exclude`, `Extract`, `NonNullable`:\n\n```ts\ntype MyExclude<T, U> = T extends U ? never : T;\ntype OnlyStrings = MyExclude<string | number | null, number | null>; // string\n```\n\n`never` в ветке «выкинуть» исчезает при объединении: `X | never` — это `X`.\n\n### Частая ловушка\n\nЕсли `T` обёрнут, распределения нет:\n\n```ts\ntype IsString<T> = T extends string ? true : false;\ntype A = IsString<\"a\" | 1>;   // true | false — распределилось\ntype B = IsString<[\"a\" | 1]>; // false — массив не присваивается string\n```\n\nА `any` в проверяемой позиции даёт объединение обеих веток условия.",
+    "pitfalls": [
+      "Забыть, что распределение работает только для «голого» параметра типа: `T[] extends ...` или `[T] extends ...` уже не распределяют.",
+      "Оборачивать в кортеж только левую часть условия и удивляться, что результат всё ещё union.",
+      "Ждать распределения для `never`: он даёт `never`, а не массив."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `Exclude<boolean, true>` — это `false`?",
+        "a": "`boolean` — это `true | false`; условие распределяется, `true` отбрасывается как `never`, остаётся `false`."
+      },
+      {
+        "q": "Что даст `ToArray<never>` в исходном примере?",
+        "a": "`never`: у пустого union нет вариантов, объединять нечего."
+      }
+    ],
+    "tags": [
+      "conditional-types",
+      "distributive",
+      "union"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Conditional Types — Distributive Conditional Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/conditional-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Utility Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-mapped-types",
+    "track": "typescript",
+    "topic": "Mapped types и модификаторы",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое mapped types, как в них работают модификаторы (`readonly`, `?`, `+`, `-`) и key remapping через `as`?",
+    "shortAnswer": "Mapped type строит новый объектный тип, проходя по ключам `K in keyof T` и вычисляя тип каждого свойства. Модификаторы `+`/`-` добавляют или убирают `readonly` и `?`, а `as` переименовывает или отфильтровывает ключи, в том числе через template literal types. На них основаны `Partial`, `Required`, `Pick`, `Record`.",
+    "answer": "### Базовая форма\n\n```ts\ntype MyPartial<T> = { [K in keyof T]?: T[K] };\ntype MyReadonly<T> = { readonly [K in keyof T]: T[K] };\ntype MyPick<T, K extends keyof T> = { [P in K]: T[P] };\n```\n\nЭто гомоморфные mapped types: они «ходят» по `keyof T` и переносят модификаторы исходных свойств, если не переопределить их явно.\n\n### Модификаторы\n\n```ts\ntype Mutable<T> = { -readonly [K in keyof T]: T[K] };\ntype Required<T> = { [K in keyof T]-?: T[K] };\ntype Optional<T> = { [K in keyof T]+?: T[K] };\n\ninterface User { readonly id: string; name?: string }\n\ntype M = Mutable<User>;  // id: string — readonly снят\ntype R = Required<User>; // name: string — optional снят, id остался readonly\n```\n\n`+` — значение по умолчанию (добавить), `-` — снять.\n\n### Переименование и фильтрация ключей (as)\n\n```ts\ntype Getters<T> = {\n  [K in keyof T as `get${Capitalize<string & K>}`]: () => T[K];\n};\n\ntype UserGetters = Getters<{ name: string; age: number }>;\n// { getName: () => string; getAge: () => number }\n```\n\nЕсли вернуть `never`, ключ удаляется:\n\n```ts\ntype OnlyStrings<T> = {\n  [K in keyof T as T[K] extends string ? K : never]: T[K];\n};\n\ntype S = OnlyStrings<{ id: number; name: string; city: string }>;\n// { name: string; city: string }\n```\n\n### Mapped types и union\n\n```ts\ntype Obj = { [K in \"a\" | \"b\"]: number }; // { a: number; b: number }\n```\n\nГомоморфный mapped type распределяется по union объектов: `Partial<A | B>` — это `Partial<A> | Partial<B>`. А если нужно «схлопнуть» union вариантов в один объект, применяют `keyof (A | B)` — останутся только общие ключи.\n\n### Где используются\n\n`Partial`, `Required`, `Readonly`, `Pick`, `Omit`, `Record`, типы форм, нормализация DTO и API-ответов. Гомоморфные mapped types сохраняют массивы и кортежи как массивы и кортежи.",
+    "pitfalls": [
+      "Забывать, что гомоморфный mapped type (`[K in keyof T]`) распределяется по union: `Partial<A | B>` — это `Partial<A> | Partial<B>`.",
+      "Ожидать, что `-?` уберёт `undefined` из самого типа свойства: для `name?: string | undefined` после снятия опциональности `undefined` останется.",
+      "Забыть `string & K` в `Capitalize<string & K>` внутри `as`: `Capitalize` требует строковый параметр."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое гомоморфный mapped type?",
+        "a": "Mapped type вида `{ [K in keyof T]: ... }` с голым `keyof T`: он сохраняет модификаторы (`readonly`, `?`), а также структуру массивов и кортежей исходного типа."
+      },
+      {
+        "q": "Как получить тип, где все свойства необязательные, но без `undefined` в значении?",
+        "a": "Обычный `{ [K in keyof T]?: T[K] }` подходит; при `exactOptionalPropertyTypes` он как раз запрещает явный `undefined`, а значение `T[K]` не расширяет."
+      }
+    ],
+    "tags": [
+      "mapped-types",
+      "utility-types",
+      "key-remapping"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Mapped Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/mapped-types.html"
+      },
+      {
+        "title": "TypeScript 4.1 Release Notes: Key Remapping via as",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-1.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-template-literal-types",
+    "track": "typescript",
+    "topic": "Template literal types",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое template literal types и как с их помощью типизировать строковые шаблоны?",
+    "shortAnswer": "Template literal type — строковый тип, собранный из литералов и подстановок `${T}`; комбинации подстановок автоматически дают union. С ними работают встроенные `Uppercase`/`Capitalize`, вывод частей строки через `infer` и рекурсивный разбор имён событий, маршрутов и CSS-переменных.",
+    "answer": "### Основа\n\n```ts\ntype Event = `on${Capitalize<\"click\" | \"focus\">}`;\n// \"onClick\" | \"onFocus\"\n\ntype Size = \"sm\" | \"md\" | \"lg\";\ntype ClassName = `btn-${Size}`;\n// \"btn-sm\" | \"btn-md\" | \"btn-lg\"\n\ntype Grid = `${\"a\" | \"b\"}${1 | 2}`;\n// \"a1\" | \"a2\" | \"b1\" | \"b2\"\n```\n\nПодстановка union автоматически распределяется.\n\n### Встроенные intrinsic-типы\n\n`Uppercase<S>`, `Lowercase<S>`, `Capitalize<S>`, `Uncapitalize<S>` работают со строковыми литералами:\n\n```ts\ntype T = Capitalize<\"hello\">;   // \"Hello\"\ntype U = Uppercase<\"hello\">;    // \"HELLO\"\ntype Wide = Capitalize<string>; // string\n```\n\n### Разбор строки через infer\n\n```ts\ntype ParseRoute<S extends string> =\n  S extends `${infer Method} ${infer Path}` ? [Method, Path] : never;\n\ntype R = ParseRoute<\"GET /users/42\">; // [\"GET\", \"/users/42\"]\n```\n\nРекурсивный пример — разбор пути на сегменты:\n\n```ts\ntype Segments<S extends string> =\n  S extends `${infer Head}/${infer Tail}`\n    ? [Head, ...Segments<Tail>]\n    : [S];\n\ntype P = Segments<\"users/42/posts\">; // [\"users\", \"42\", \"posts\"]\n```\n\n### Практика: типизированные события\n\n```ts\ntype PropEventSource<T> = {\n  on<K extends string & keyof T>(\n    event: `${K}Changed`,\n    handler: (newValue: T[K]) => void\n  ): void;\n};\n\ndeclare function watch(user: { name: string; age: number }): PropEventSource<typeof user>;\n\nconst w = watch({ name: \"Ann\", age: 30 });\nw.on(\"nameChanged\", (v) => v.toUpperCase()); // v: string\nw.on(\"ageChanged\", (v) => v + 1);            // v: number\n// w.on(\"ageChange\", () => {});              // error: опечатка\n```\n\nТак типизируют имена событий, CSS-переменные, пути API и ключи кэша.\n\n### Ограничения\n\n- `string` и `number` в подстановке превращают тип в широкий шаблон: `` `id-${string}` `` — не список значений, а любой подходящий строковый литерал.\n- Рекурсивный разбор ограничен глубиной инстанцирования компилятора; длинные строки и сложные шаблоны могут упереться в лимит.\n- Типы существуют только на этапе компиляции: валидация значения в рантайме всё равно нужна.",
+    "pitfalls": [
+      "Подставлять `number` в шаблон и ждать списка конкретных чисел: `${number}` — широкий шаблон, а не union цифр.",
+      "Забыть, что рекурсивные шаблоны упираются в лимит глубины, и получить ошибку «excessively deep» на длинных строках.",
+      "Считать, что template literal type проверяет строку в рантайме — он лишь ограничивает тип на этапе компиляции."
+    ],
+    "followUps": [
+      {
+        "q": "Как ограничить строку, начинающуюся с `/`?",
+        "a": "Шаблонный тип `` `/${string}` ``: он примет любую строку с ведущим слэшем и отвергнет остальные."
+      },
+      {
+        "q": "Как превратить union имён в union с префиксом?",
+        "a": "`` type Prefixed<T extends string> = `prefix-${T}` `` — распределение по union произойдёт автоматически."
+      }
+    ],
+    "tags": [
+      "template-literal-types",
+      "type-level",
+      "string-manipulation"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Template Literal Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/template-literal-types.html"
+      },
+      {
+        "title": "TypeScript 4.1 Release Notes",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-1.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-utility-types",
+    "track": "typescript",
+    "topic": "Utility types",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Какой тип получится в результате?",
+    "code": "type User = {\n  id: number;\n  name: string;\n  email: string;\n  createdAt: Date;\n};\n\ntype T = Omit<User, \"id\" | \"createdAt\" | \"email\"> & Partial<Pick<User, \"email\">>;",
+    "options": [
+      "`{ name: string; email?: string }`",
+      "`{ id?: number; name: string; email?: string; createdAt?: Date }`",
+      "`{ name: string; email: string }`",
+      "`{ name: string; email?: string; createdAt: Date }`"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "`Omit<User, \"id\" | \"createdAt\" | \"email\">` оставляет `{ name: string }`, а `Partial<Pick<User, \"email\">>` добавляет `email?`. В пересечении получается `{ name: string; email?: string }`.",
+    "answer": "### Пошаговый разбор\n\n1. `Omit<User, \"id\" | \"createdAt\" | \"email\">` — это `Pick<User, Exclude<keyof User, ...>>`, то есть `{ name: string }`.\n2. `Pick<User, \"email\">` — `{ email: string }`; `Partial` делает свойство необязательным: `{ email?: string }`.\n3. Пересечение `{ name: string } & { email?: string }` — `{ name: string; email?: string }`.\n\n### Полезные utility types\n\n| Тип | Что делает |\n|---|---|\n| `Partial<T>` / `Required<T>` | делает все свойства опциональными / обязательными |\n| `Readonly<T>` | делает все свойства `readonly` |\n| `Pick<T, K>` / `Omit<T, K>` | оставить / исключить ключи `K extends keyof T` |\n| `Record<K, V>` | объект с ключами `K` и значениями `V` |\n| `Exclude<T, U>` / `Extract<T, U>` | выкинуть / оставить члены union |\n| `NonNullable<T>` | убрать `null` и `undefined` |\n| `ReturnType<F>` / `Parameters<F>` | тип возврата / кортеж параметров функции |\n| `Awaited<T>` | рекурсивно развернуть промис |\n\n```ts\ntype Role = \"admin\" | \"user\" | null;\ntype ActiveRole = NonNullable<Role>;  // \"admin\" | \"user\"\ntype OnlyAdmin = Extract<Role, \"admin\">; // \"admin\"\n\ntype Fn = (id: string, force?: boolean) => Promise<User>;\ntype R = Awaited<ReturnType<Fn>>; // User\ntype P = Parameters<Fn>;          // [id: string, force?: boolean]\n```\n\n### Что помнить\n\n- `Partial`, `Readonly`, `Required` поверхностные: вложенные объекты не меняются.\n- `Omit` не распределяется по union: `Omit<A | B, \"id\">` схлопывает union и оставляет только общие ключи.\n- `ReturnType`/`Parameters` для перегруженной функции берут последнюю сигнатуру.",
+    "pitfalls": [
+      "Считать `Omit` распределяющим по union: `Omit<A | B, 'id'>` схлопывает union и оставляет только общие ключи.",
+      "Забывать, что `Partial`, `Readonly` и `Required` поверхностные — вложенные объекты не меняются.",
+      "Ждать от `ReturnType`/`Parameters` учёта перегрузок: берётся последняя сигнатура."
+    ],
+    "followUps": [
+      {
+        "q": "Как сделать глубокий `Partial`?",
+        "a": "Рекурсивным mapped type: `{ [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] }` с оговорками для массивов и функций."
+      },
+      {
+        "q": "Чем `Exclude` отличается от `Omit`?",
+        "a": "`Exclude` работает с union типов, `Omit` — с ключами объекта; оба реализованы через conditional и mapped типы."
+      }
+    ],
+    "tags": [
+      "utility-types",
+      "omit",
+      "pick",
+      "partial"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Utility Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-index-signatures-record",
+    "track": "typescript",
+    "topic": "Index signatures и Record",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем index signature отличается от `Record<K, V>` и как с ним работают `noUncheckedIndexedAccess` и `keyof`?",
+    "shortAnswer": "Index signature `{ [key: string]: V }` говорит, что любой строковый ключ есть и ведёт к `V`; `Record<K, V>` при литеральном `K` описывает ровно набор ключей `K`. Доступ по индексу без `noUncheckedIndexedAccess` типизируется как `V`, а с ним — как `V | undefined`.",
+    "answer": "### Index signature\n\n```ts\ninterface Scores {\n  [player: string]: number;\n}\n\nconst s: Scores = { ann: 10, bob: 20 };\nconst v = s.charlie; // number — но в рантайме это undefined\n```\n\nКомпилятор считает, что любой ключ существует. Это удобно для словарей, но небезопасно. Остальные свойства обязаны вписываться в сигнатуру:\n\n```ts\ninterface Mixed {\n  id: string;\n  [key: string]: string | number; // id: string входит в union\n}\n```\n\n### Record\n\n```ts\ntype Roles = Record<\"admin\" | \"user\", string[]>;\n// { admin: string[]; user: string[] } — оба ключа обязательны\n\ntype Dict = Record<string, unknown>; // то же, что { [key: string]: unknown }\n```\n\n- `Record<\"a\" | \"b\", number>` — точный набор ключей: пропуск или лишний ключ в литерале даст ошибку.\n- `Record<string, T>` — index signature, ключей «слишком много».\n- `Record<number, T>` — числовой индекс.\n\n### noUncheckedIndexedAccess\n\n```ts\n// \"noUncheckedIndexedAccess\": true\nconst s: Scores = {};\nconst v = s.ann;        // number | undefined\nconst arr = [\"a\", \"b\"];\nconst first = arr[0];   // string | undefined\n```\n\nФлаг добавляет `undefined` к результату доступа по индексу — для массивов и `Record<string, T>`, но не к явно объявленным свойствам и не к известным индексам кортежа. Он заставляет проверить наличие ключа или использовать `Map.get`.\n\n### keyof и итерация\n\n```ts\ntype K = keyof Scores; // string | number\nconst keys = Object.keys(s);    // string[], а не (keyof Scores)[]\nconst entries = Object.entries(s); // [string, number][]\n```\n\nДля динамичного набора ключей `Map`/`Set` часто удобнее объекта: `get` честно возвращает `V | undefined`, а ключом может быть значение любого типа.\n\n### Что выбрать\n\n- Фиксированный набор ключей (конфиг, роли, маршруты) — `Record<\"a\" | \"b\", V>`.\n- Словарь с произвольными строковыми ключами — `Record<string, V>` или index signature.\n- Ответ внешнего API с неизвестным набором ключей — `Record<string, unknown>` плюс валидация.",
+    "pitfalls": [
+      "Считать, что `Record<string, number>` гарантирует наличие значения: любой ключ типизирован как `number`, хотя в рантайме его может не быть.",
+      "Объявить свойство, тип которого не входит в index signature, — компилятор потребует расширить сигнатуру.",
+      "Пытаться получить `keyof Record<string, T>` как список известных ключей — это `string | number`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `Record<'a' | 'b', number>` строже, чем `Record<string, number>`?",
+        "a": "Первый требует ровно ключи `'a'` и `'b'` и ловит лишние или недостающие; второй разрешает любой строковый ключ и не проверяет полноту."
+      },
+      {
+        "q": "Как безопасно прочитать значение из словаря?",
+        "a": "Проверить `key in obj` или `obj[key] !== undefined`; при `noUncheckedIndexedAccess` компилятор сам напомнит об этом."
+      }
+    ],
+    "tags": [
+      "index-signatures",
+      "record",
+      "noUncheckedIndexedAccess"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript TSConfig Reference",
+        "url": "https://www.typescriptlang.org/tsconfig/"
+      },
+      {
+        "title": "TypeScript Handbook: Object Types — Index Signatures",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/objects.html"
+      },
+      {
+        "title": "TypeScript 4.1 Release Notes: noUncheckedIndexedAccess",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-1.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-enums-vs-unions",
+    "track": "typescript",
+    "topic": "enum против union типов",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Почему для конечного набора значений в современном TypeScript обычно предпочитают union строковых литералов, а не `enum`?",
+    "code": "enum StatusEnum {\n  Active = \"active\",\n  Archived = \"archived\",\n}\n\ntype StatusUnion = \"active\" | \"archived\";",
+    "options": [
+      "Union не создаёт объект в рантайме, легко сериализуется и сужается, а enum ведёт себя номинально и добавляет JS-код",
+      "enum нельзя использовать в `switch` и union, а union можно",
+      "union поддерживает обратный маппинг значений, а enum нет",
+      "enum поддерживает только числа и не умеет строковые значения"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "Строковый union — это обычные строки: не генерирует JS-код, легко сериализуется в JSON, сужается в `switch` и не требует импорта значения. `enum` создаёт объект в рантайме, ведёт себя номинально (строка `\"active\"` не присваивается типу enum) и добавляет ограничения при сборке.",
+    "answer": "### Что даёт union\n\n```ts\ntype Status = \"active\" | \"archived\";\n\nfunction label(s: Status) {\n  switch (s) {\n    case \"active\": return \"Активен\";\n    case \"archived\": return \"В архиве\";\n    default: {\n      const _: never = s; // ошибка при добавлении нового статуса\n      return _;\n    }\n  }\n}\n\nconst status: Status = \"active\";\nconst fromApi = JSON.parse('\"active\"') as Status; // обычная строка\n```\n\n- В рантайме это просто строки — ни лишнего кода, ни импорта значения.\n- Удобно сериализовать, логировать, передавать в API и БД.\n- Работают автодополнение и сужение, как у любого литерального union.\n- Легко строить производные типы через шаблонные литералы:\n\n```ts\ntype StatusLabel = `status:${Status}`; // \"status:active\" | \"status:archived\"\n```\n\n### Что даёт enum\n\n```ts\nenum Status {\n  Active = \"active\",\n  Archived = \"archived\",\n}\n\nconst s: Status = Status.Active;\n// const bad: Status = \"active\"; // error: string не присваивается enum\n```\n\nПлюсы: именованные константы, группировка, для числовых enum — обратный маппинг (`{ 0: \"Active\", Active: 0 }`). Минусы:\n\n- Генерирует JS-объект, если это не `const enum`.\n- Ведёт себя номинально: значение из JSON или сети придётся приводить к enum.\n- `const enum` имеет ограничения: при `isolatedModules`/`verbatimModuleSyntax` и сборке по файлам его нельзя использовать через границы пакетов.\n- Нужен импорт значения там, где достаточно типа.\n\n### Когда enum ещё уместен\n\nЛегаси-код, где он уже используется; редкие случаи с числовыми константами и обратным маппингом; публичный контракт библиотеки, где enum уже часть API.\n\n### Альтернатива\n\n```ts\nconst Status = {\n  Active: \"active\",\n  Archived: \"archived\",\n} as const;\n\ntype Status = (typeof Status)[keyof typeof Status]; // \"active\" | \"archived\"\n```\n\nТак получают и объект констант, и тип-union без номинальности enum.",
+    "pitfalls": [
+      "Думать, что строка `\"active\"` автоматически совместима с `enum Status`: enum номинален, нужно `Status.Active` или приведение.",
+      "Использовать `const enum` в библиотеке с `isolatedModules`: компилятор не сможет подставить значение при сборке по файлам.",
+      "Забывать про `default: const _: never = s` в switch по union: без него новый статус не вызовет ошибку."
+    ],
+    "followUps": [
+      {
+        "q": "Чем числовой enum неудобен по сравнению со строковым union?",
+        "a": "Он создаёт обратный маппинг и хуже читается в логах и JSON, а значения-числа легко перепутать; строковый union проще сериализуется и проверяется."
+      },
+      {
+        "q": "Как получить union из объекта констант?",
+        "a": "`const Status = {...} as const; type Status = (typeof Status)[keyof typeof Status]`."
+      }
+    ],
+    "tags": [
+      "enum",
+      "union-types",
+      "literal-types"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Enums",
+        "url": "https://www.typescriptlang.org/docs/handbook/enums.html"
+      },
+      {
+        "title": "TypeScript 5.0 Release Notes: Enum Overhaul",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-type-assertions",
+    "track": "typescript",
+    "topic": "Type assertions и double assertion",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда нужны `as` и двойное приведение `as unknown as T`? Чем они опасны и какие есть альтернативы?",
+    "shortAnswer": "`as` — обещание компилятору, что значение имеет тип `T`: он не проверяет данные в рантайме и не преобразует их. Двойное приведение нужно, когда типы не пересекаются и однократное `as` запрещено. Лучше сужение, валидация или `satisfies`, а приведение оставлять на границах и оборачивать в проверку.",
+    "answer": "### Что делает as\n\n```ts\nconst input = document.getElementById(\"name\"); // HTMLElement | null\nconst el = input as HTMLInputElement;            // компилятор поверил\nel.value = \"Ann\";                                // если input === null — ошибка в рантайме\n```\n\n`as` — утверждение типа (type assertion), а не преобразование. Оно не вызывает конструктор, не парсит JSON и не проверяет поля.\n\n### Когда однократное приведение запрещено\n\nTypeScript разрешает `as T`, только если типы достаточно пересекаются. Для заведомо несовместимых нужен шаг через `unknown` или `any`:\n\n```ts\nconst x = \"hello\" as number;\n// Conversion of type 'string' to type 'number' may be a mistake...\n\nconst y = \"hello\" as unknown as number; // компилируется, но это ложь\n```\n\n`unknown` здесь — широкий промежуточный тип: в него можно привести что угодно и из него привести к чему угодно.\n\n### Опасности\n\n- Ошибка переезжает из компиляции в рантайм и всплывает далеко от приведения.\n- Приведение к `any` отключает проверки для всего, что дальше использует значение.\n- Двойное приведение маскирует несовместимость контрактов — часто признак неверной модели.\n\n### Не путать с as const\n\n`as const` — не утверждение о типе, а вывод литеральных `readonly`-типов; он безопасен и проверяется компилятором.\n\n### Альтернативы\n\n```ts\n// 1. Сужение\nif (input instanceof HTMLInputElement) input.value = \"Ann\";\n\n// 2. Валидация внешних данных схемой\nconst User = z.object({ id: z.string(), name: z.string() });\ntype User = z.infer<typeof User>;\nconst user = User.parse(JSON.parse(raw)); // проверено в рантайме\n\n// 3. satisfies — проверить соответствие, сохранив точный тип\nconst config = { retries: 3 } satisfies Record<string, number>;\n```\n\n### Когда приведение оправдано\n\nГраница с нетипизированной библиотекой или DOM, где вы точно знаете инвариант; тесты и моки (`{} as User`); место сразу после ручной проверки — но там лучше type predicate.\n\nПравило: `as` допустим на границе системы и в одном месте, а не россыпью по коду; каждое двойное приведение стоит объяснить комментарием.",
+    "pitfalls": [
+      "Считать, что `as` валидирует данные: `JSON.parse(raw) as User` не проверит ни одного поля.",
+      "Использовать `as any` для подавления ошибки — это отключает типы и у вызывающего кода.",
+      "Считать, что `'hello' as number` скомпилируется: без `unknown`/`any` компилятор запретит заведомо несовместимое приведение.",
+      "Путать `x as T` с non-null assertion `x!`: первый меняет тип на произвольный, второй лишь убирает `null` и `undefined`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `document.querySelector` возвращает `Element | null`, а не конкретный тег?",
+        "a": "Селектор — строка, компилятор не может вывести тег; уточняют через `querySelector<HTMLInputElement>(\"input\")` или проверку `instanceof`."
+      },
+      {
+        "q": "Чем `as` отличается от `satisfies`?",
+        "a": "`as` навязывает тип и может скрыть несоответствие, а `satisfies` проверяет значение на соответствие типу, оставляя выведенный тип точным."
+      }
+    ],
+    "tags": [
+      "type-assertions",
+      "double-assertion",
+      "safety"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Everyday Types — Type Assertions",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      },
+      {
+        "title": "TypeScript 4.9 Release Notes: satisfies",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-satisfies",
+    "track": "typescript",
+    "topic": "Оператор satisfies",
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Какой тип будет у объекта `routes` и что произойдёт в последней строке?",
+    "code": "type Route = { path: `/${string}`; method: \"GET\" | \"POST\" };\n\nconst routes = {\n  home: { path: \"/\", method: \"GET\" },\n  create: { path: \"/items\", method: \"POST\" },\n} satisfies Record<string, Route>;\n\nroutes.home.method = \"POST\";",
+    "options": [
+      "`routes` имеет тип `Record<string, Route>`, присваивание корректно",
+      "`routes` сохраняет точные литералы, поэтому `home.method` имеет тип `\"GET\"` и присваивание `\"POST\"` — ошибка компиляции",
+      "`routes` имеет тип `unknown`, ошибка в обеих строках",
+      "`routes` сохраняет литералы, присваивание корректно, потому что `method` не `readonly`"
+    ],
+    "correctOption": 1,
+    "shortAnswer": "`satisfies` проверяет, что объект подходит под `Record<string, Route>`, но не расширяет его тип: у `routes.home.method` остаётся литерал `\"GET\"`. Поэтому присваивание `\"POST\"` — ошибка компилятора, хотя в рантайме оно бы сработало.",
+    "answer": "### Чем satisfies отличается от аннотации\n\n```ts\nconst a: Record<string, Route> = {\n  home: { path: \"/\", method: \"GET\" },\n};\na.home.method; // \"GET\" | \"POST\" — аннотация расширила тип\n\nconst b = {\n  home: { path: \"/\", method: \"GET\" },\n} satisfies Record<string, Route>;\nb.home.method; // \"GET\" — литерал сохранён\n```\n\nАннотация (`const x: T`) задаёт тип переменной `T`, поэтому уточнения теряются. `satisfies T` проверяет выражение на совместимость с `T`, но тип выводится из самого выражения — с литералами и точными ключами.\n\n```ts\nconst routes = {\n  home: { path: \"/\", method: \"GET\" },\n  create: { path: \"/items\", method: \"POST\" },\n} satisfies Record<string, Route>;\n\n// тип routes:\n// {\n//   home: { path: \"/\"; method: \"GET\" };\n//   create: { path: \"/items\"; method: \"POST\" };\n// }\n```\n\n### Что проверяется\n\n- `path` обязан начинаться с `/` — шаблонный тип `/${string}`.\n- `method` — только `\"GET\" | \"POST\"`.\n- Опечатка в ключе или лишнее поле в литерале вызовут ошибку (excess property check).\n- `routes.home.method = \"GET\"` компилируется: `\"GET\"` совместим с `\"GET\"`.\n- `routes.home.method = \"POST\"` — ошибка: `\"POST\"` не присваивается типу `\"GET\"`.\n\n### Зачем это нужно\n\n- Конфиги, где важны и проверка формы, и точные значения (`keyof typeof routes`, литеральные методы).\n- Наборы вариантов: `satisfies Record<Color, string>` ловит пропущенный цвет, а `keyof typeof palette` остаётся `Color`.\n- Проверка, что объект реализует интерфейс, без потери вывода типов.\n\n### satisfies vs as\n\n`as` навязывает тип и может скрыть несоответствие; `satisfies` ничего не скрывает — если форма не подходит, будет ошибка. При этом `satisfies` не делает объект `readonly`: при желании можно комбинировать с `as const` (`{...} as const satisfies ...`).\n\n### Почему присваивание — ошибка\n\n`home.method` имеет литеральный тип `\"GET\"`, хотя само свойство не `readonly`. Присвоить в него можно только `\"GET\"`; чтобы положить `\"POST\"`, нужен объект типа `Route`.",
+    "pitfalls": [
+      "Ждать, что `satisfies` сохранит тип как аннотация: он, наоборот, оставляет точный выведенный тип.",
+      "Использовать `satisfies` для валидации рантайм-данных: он проверяет только типы на этапе компиляции.",
+      "Думать, что `satisfies` запрещает менять свойства: он не добавляет `readonly`, ограничение идёт только от литерального типа."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли комбинировать `as const` и `satisfies`?",
+        "a": "Да: `{...} as const satisfies Config` даст и `readonly`-литералы, и проверку формы."
+      },
+      {
+        "q": "Чем `satisfies` лучше `as` в конфиге?",
+        "a": "`as` пропустит неверное значение молча, а `satisfies` вызовет ошибку компиляции при несоответствии."
+      }
+    ],
+    "tags": [
+      "satisfies",
+      "type-inference",
+      "ts-4-9"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript 4.9 Release Notes: satisfies",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html"
+      },
+      {
+        "title": "TypeScript Handbook: Everyday Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-declaration-files",
+    "track": "typescript",
+    "topic": "Declaration files и ambient-модули",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое `.d.ts`-файлы, ambient-объявления и module augmentation? Как описать типы для библиотеки без типов?",
+    "shortAnswer": "`.d.ts` содержат только объявления типов и не попадают в рантайм. `declare` описывает значения, модули и глобалы, которые существуют во время выполнения (ambient), а `declare module` внутри модуля расширяет типы уже существующего пакета (augmentation). Для библиотеки без типов пишут ambient-модуль или ставят пакет из `@types`.",
+    "answer": "### Зачем .d.ts\n\nЭто декларации без реализации: компилятор использует их, чтобы знать типы JS-кода. При `\"declaration\": true` `tsc` сам генерирует `.d.ts` рядом с `.js` для библиотек.\n\n```ts\n// math.d.ts\nexport declare function sum(a: number, b: number): number;\nexport declare const PI: number;\n```\n\n### Ambient-объявления\n\n`declare` говорит: «этот идентификатор существует в рантайме, поверь мне».\n\n```ts\n// globals.d.ts\ndeclare const __APP_VERSION__: string;\ndeclare function track(event: string, payload?: Record<string, unknown>): void;\n\ninterface Window {\n  analytics?: { identify(id: string): void };\n}\n```\n\nФайл без `import`/`export` — глобальный скрипт: его объявления видны везде, если файл включён в проект (`include` или `files`).\n\n### Модули без типов\n\n```ts\n// assets.d.ts\ndeclare module \"*.svg\" {\n  const src: string;\n  export default src;\n}\n\ndeclare module \"legacy-chart\" {\n  export interface ChartOptions { type: \"bar\" | \"line\"; data: number[] }\n  export function createChart(el: HTMLElement, opts: ChartOptions): { destroy(): void };\n}\n```\n\nWildcard-модули полезны для ассетов в бандлере. Для популярных JS-библиотек типы обычно уже есть в `@types/<name>` (DefinitelyTyped) — их ставят как devDependency; свои `.d.ts` пишут, когда пакета нет или нужно уточнить API.\n\n### Module augmentation\n\nЕсли файл — модуль (есть `import`/`export`), `declare module \"pkg\"` не создаёт новый модуль, а расширяет существующий. Глобальные типы из модуля расширяют через `declare global`:\n\n```ts\n// types/session.d.ts\nimport \"express\";\n\ndeclare module \"express-serve-static-core\" {\n  interface Request { user?: { id: string } }\n}\n\ndeclare global {\n  interface Window { featureFlags: Record<string, boolean> }\n}\n\nexport {};\n```\n\n### Настройки\n\n- `typeRoots`/`types` — откуда брать глобальные пакеты `@types`.\n- `include` — какие файлы компилировать, включая свои `.d.ts`.\n- `skipLibCheck: true` — не проверять `.d.ts` из `node_modules` (быстрее, но скрывает конфликты версий).\n- `paths`/`baseUrl` — алиасы импортов, часто используются вместе с типами.\n\n### Ошибки, которых стоит избегать\n\n- `declare const x: any` — сводит пользу декларации к нулю.\n- `export =` / `export as namespace` — устаревший UMD-стиль, нужен только для старых CJS-библиотек.",
+    "pitfalls": [
+      "Ожидать, что `.d.ts` что-то делает в рантайме: это только типы, реализации там нет.",
+      "Объявить `declare module \"x\"` в файле с импортами и получить не новый модуль, а попытку аугментации с ошибкой, если `x` не найден.",
+      "Забыть `export {}` в файле с `declare global`, из-за чего он становится глобальным скриптом и ломает изоляцию."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `skipLibCheck` полезен и чем опасен?",
+        "a": "Пропускает проверку `.d.ts` зависимостей — сборка быстрее и меньше конфликтов, но реальные несовместимости типов между пакетами можно не заметить."
+      },
+      {
+        "q": "Как типизировать импорт CSS и картинок в Vite или Webpack?",
+        "a": "Через `declare module \"*.css\"` и `declare module \"*.svg\"` в `.d.ts`, подключённом в `include`; в Vite обычно уже есть готовые декларации `vite/client`."
+      }
+    ],
+    "tags": [
+      "declaration-files",
+      "ambient",
+      "module-augmentation"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Declaration Files — Introduction",
+        "url": "https://www.typescriptlang.org/docs/handbook/declaration-files/introduction.html"
+      },
+      {
+        "title": "TypeScript Handbook: Modules",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/modules.html"
+      },
+      {
+        "title": "TypeScript TSConfig Reference",
+        "url": "https://www.typescriptlang.org/tsconfig/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-modules-namespaces",
+    "track": "typescript",
+    "topic": "Модули и namespace",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Зачем в TypeScript были `namespace` и нужны ли они сейчас? Чем ES-модули лучше?",
+    "shortAnswer": "`namespace` — достандартный способ группировки кода, который компилируется в объект или IIFE и плохо сочетается с бандлерами и tree-shaking. Современный TypeScript использует ES-модули: `export`/`import`, `import type`, изоляцию по файлам. `namespace` остался в основном для описания глобальных типов в `.d.ts`.",
+    "answer": "### Что такое namespace\n\n```ts\nnamespace Validation {\n  export interface StringValidator {\n    isAcceptable(s: string): boolean;\n  }\n\n  export const lettersRegexp = /^[A-Za-z]+$/;\n  export class LettersOnlyValidator implements StringValidator {\n    isAcceptable(s: string) { return lettersRegexp.test(s); }\n  }\n}\n\nconst v = new Validation.LettersOnlyValidator();\n```\n\nВ JS это превращается в IIFE, который создаёт объект `Validation` и вешает на него экспорты. Внутри namespace есть своя область видимости, поэтому так раньше избегали загрязнения глобала.\n\n### Почему сегодня модули лучше\n\n- **Изоляция по файлам.** Модуль — файл с `import`/`export`; всё, что не экспортировано, недоступно снаружи. Namespace требует ручного `export` и всё равно живёт в общем файле или бандле.\n- **Бандлеры и tree-shaking.** ES-модули статичны: сборщик видит, какие экспорты используются, и выкидывает лишнее. Обращение к свойствам объекта namespace для статического анализа непрозрачно.\n- **Ленивая загрузка и циклы.** Модули поддерживают `import()`, `export *`, корректные циклические зависимости; namespace такого не даёт.\n- **Стандарт.** Модули — часть языка JavaScript, TypeScript лишь типизирует их. `namespace` — синтаксический сахар, которого в JS нет.\n- **Инструменты.** IDE, линтеры и сборщики ожидают модули; `verbatimModuleSyntax` и `isolatedModules` рассчитаны на них.\n\n### Где namespace ещё встречается\n\n- В `.d.ts` для глобальных объектов: `declare namespace NodeJS { interface ProcessEnv { ... } }` и подобные декларации фреймворков.\n- В легаси-коде и старых декларациях библиотек.\n- Для declaration merging (`class` + `namespace` добавляет статические члены). Нужно редко.\n\n### Аналогия через модуль\n\n```ts\n// validators.ts\nexport interface StringValidator { isAcceptable(s: string): boolean }\nexport const lettersRegexp = /^[A-Za-z]+$/;\nexport class LettersOnlyValidator implements StringValidator { /* ... */ }\n\n// usage.ts\nimport * as Validation from \"./validators\";\nconst v = new Validation.LettersOnlyValidator();\n```\n\n`import * as` даёт тот же «пространственный» доступ, но остаётся стандартным модулем.\n\n### Итог\n\nВ новом коде — только ES-модули. `namespace` допустим в ambient-декларациях и для совместимости; в прикладном коде он создаёт лишний рантайм-код и мешает сборке.\n\nОтдельно: `module` — старое ключевое слово для namespace, а `declare module \"x\"` в декларациях относится уже к модулям, а не к namespace.",
+    "pitfalls": [
+      "Использовать `namespace` как «модуль» в новом коде: каждый файл и так модуль, если в нём есть `import`/`export`.",
+      "Смешивать в одном файле `namespace` и ES-модуль, ожидая единого пространства имён — это разные механизмы.",
+      "Считать `import * as X` каким-то особенным namespace-объектом: это обычный объект-пространство имён модуля."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `import type` отличается от обычного импорта?",
+        "a": "Он импортирует только тип и полностью стирается при компиляции, поэтому не тянет модуль в рантайм и не конфликтует с `verbatimModuleSyntax`."
+      },
+      {
+        "q": "Почему `namespace` мешает tree-shaking?",
+        "a": "Он компилируется в IIFE, который выполняется целиком и создаёт объект; бандлер не может безопасно удалить неиспользуемые члены."
+      }
+    ],
+    "tags": [
+      "modules",
+      "namespaces",
+      "esm"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Namespaces",
+        "url": "https://www.typescriptlang.org/docs/handbook/namespaces.html"
+      },
+      {
+        "title": "TypeScript Handbook: Modules",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/modules.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-strict-flags",
+    "track": "typescript",
+    "topic": "strict-флаги, exactOptionalPropertyTypes, noUncheckedIndexedAccess",
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "В проекте включены `strict: true`, `exactOptionalPropertyTypes: true` и `noUncheckedIndexedAccess: true`. Какое описание поведения кода верно?",
+    "code": "type Config = { retries?: number };\n\nconst a: Config = {};\nconst b: Config = { retries: undefined };\n\nconst list: string[] = [\"x\"];\nconst first = list[0];\nconst second: string = list[1];",
+    "options": [
+      "`b` — ошибка; `first` имеет тип `string | undefined`; `second` — ошибка",
+      "`b` — ок; `first` имеет тип `string`; `second` — ошибка",
+      "`b` — ошибка; `first` имеет тип `string`; `second` — ок",
+      "`b` — ок; `first` имеет тип `string | undefined`; `second` — ок"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "`b` не скомпилируется: с `exactOptionalPropertyTypes` свойство `retries?: number` запрещает явный `undefined`. `list[0]` получает тип `string | undefined` из-за `noUncheckedIndexedAccess`, поэтому `second: string = list[1]` — тоже ошибка.",
+    "answer": "### strict — зонтичный флаг\n\n`strict: true` включает семейство проверок:\n- `noImplicitAny` — нельзя оставить параметр или переменную без типа, если это даёт неявный `any`;\n- `strictNullChecks` — `null` и `undefined` становятся отдельными типами, а не подтипами всего;\n- `strictFunctionTypes`, `strictBindCallApply`, `strictPropertyInitialization`, `noImplicitThis`, `alwaysStrict`, `useUnknownInCatchVariables`.\n\nНовые проекты начинают со `strict: true`; легаси мигрируют по флагам постепенно.\n\n### exactOptionalPropertyTypes\n\n```ts\ntype Config = { retries?: number };\n\nconst a: Config = {};                     // ok: свойства нет\nconst b: Config = { retries: undefined }; // error: undefined не number\n```\n\nБез флага `retries?: number` означает и «свойства нет», и «есть, но `undefined`». С флагом это разные вещи: если `undefined` допустим явно, пишут `retries?: number | undefined`. Важно для сериализации и `Object.keys`: «ключа нет» и «ключ со значением `undefined`» по-разному ведут себя в JSON и при деструктуризации.\n\n### noUncheckedIndexedAccess\n\n```ts\nconst list: string[] = [\"x\"];\nconst first = list[0];          // string | undefined\nconst second: string = list[1]; // error\nconst [head] = list;            // string | undefined\n\nconst tuple: [string, string] = [\"a\", \"b\"];\nconst t0 = tuple[0];            // string — известный индекс кортежа\n```\n\nДоступ по индексу массива или сигнатуре `[key: string]` может выйти за границы, поэтому тип расширяется `| undefined`. Явные свойства объектов и известные индексы кортежей не затрагиваются. Это заставляет проверять `first !== undefined` или использовать `??`.\n\n### Другие полезные флаги\n\n- `noImplicitOverride` — требовать `override` при переопределении методов класса.\n- `noPropertyAccessFromIndexSignature` — запрещать `obj.key` для index signature, оставляя `obj[\"key\"]`.\n- `noFallthroughCasesInSwitch`, `noImplicitReturns` — контроль потока.\n- `exactOptionalPropertyTypes` в `strict` не входит и включается отдельно.\n\n### Цена\n\nСтрогие флаги добавляют проверок и иногда требуют явных guard-ов или `??`, зато ловят ошибки «значения нет» до продакшена.",
+    "pitfalls": [
+      "Считать, что `exactOptionalPropertyTypes` входит в `strict` — это отдельный флаг.",
+      "Думать, что `noUncheckedIndexedAccess` ломает кортежи: известные индексы кортежа сохраняют тип, `undefined` добавляется к массивам и index signature.",
+      "Писать `retries?: number | undefined` без необходимости и возвращать старое нестрогое поведение."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `noUncheckedIndexedAccess` не делает `list[0]` всегда `undefined`?",
+        "a": "Он не знает длину массива, поэтому тип `T | undefined`; если проверить `length` или использовать кортеж, тип можно сузить."
+      },
+      {
+        "q": "Как включить строгие проверки в существующем проекте?",
+        "a": "Начать со `strict: true` на новых файлах или включать флаги по одному, фиксируя явные `any` через ESLint и `@ts-expect-error` с комментариями."
+      }
+    ],
+    "tags": [
+      "strict",
+      "tsconfig",
+      "exactOptionalPropertyTypes",
+      "noUncheckedIndexedAccess"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript TSConfig Reference: strict",
+        "url": "https://www.typescriptlang.org/tsconfig/"
+      },
+      {
+        "title": "TypeScript 4.4 Release Notes: exactOptionalPropertyTypes",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-4.html"
+      },
+      {
+        "title": "TypeScript 4.1 Release Notes: noUncheckedIndexedAccess",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-1.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-variance",
+    "track": "typescript",
+    "topic": "Вариантность типов",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое вариантность типов и почему функции контравариантны по параметрам? Как это проявляется в TypeScript?",
+    "shortAnswer": "Вариантность описывает, как подтипизация контейнера зависит от подтипизации его элементов. Возвращаемые типы и массивы ковариантны, а параметры функций контравариантны: функция, принимающая более общий тип (`Animal`), безопасно заменяет функцию, принимающую более узкий (`Dog`). В TS это включает `strictFunctionTypes`.",
+    "answer": "### Три вида вариантности\n\nПусть `Dog extends Animal`, то есть `Dog` — подтип `Animal`.\n\n- **Ковариантность**: `Container<Dog>` — подтип `Container<Animal>` (направление совпадает).\n- **Контравариантность**: `Container<Animal>` — подтип `Container<Dog>` (направление противоположно).\n- **Бивариантность**: совместимость в обе стороны (небезопасно, но иногда допускается).\n\n### Почему параметры контравариантны\n\n```ts\ntype Handler<T> = (value: T) => void;\n\ndeclare const animalHandler: Handler<Animal>;\ndeclare const dogHandler: Handler<Dog>;\n\nconst h1: Handler<Dog> = animalHandler; // ok\nconst h2: Handler<Animal> = dogHandler; // error при strictFunctionTypes\n```\n\nПочему `animalHandler` можно использовать как `Handler<Dog>`: вызывающий передаст `Dog`, а функция умеет работать с любым `Animal`, значит и с `Dog`. Это безопасно.\n\nПочему наоборот нельзя: `dogHandler` умеет только `Dog` (например, зовёт `dog.bark()`). Если передать его туда, где ожидают `Handler<Animal>`, вызовут с `Cat` — и в рантайме всё сломается. Поэтому сужать тип параметра в переопределении функции нельзя.\n\nС возвратом наоборот: `() => Dog` можно использовать как `() => Animal` (ковариантность) — результат «богаче» требуемого.\n\n### Что в TypeScript\n\n- Свойства и типы возврата ковариантны.\n- Параметры функций контравариантны при `strictFunctionTypes` (входит в `strict`).\n- **Методы классов и интерфейсов** сравниваются бивариантно — историческое исключение. Для строгой проверки объявляйте колбэки свойствами с функциональным типом: `onClick: (e: Event) => void`.\n- Массивы ковариантны, хотя изменяемы — известная дыра:\n\n```ts\nconst dogs: Dog[] = [new Dog()];\nconst animals: Animal[] = dogs; // разрешено\nanimals.push(new Cat());        // компилируется, но в dogs теперь Cat\ndogs[0].bark();                 // ошибка в рантайме\n```\n\nДля изменяемых коллекций безопаснее `readonly T[]` (ковариантность без записи) или `Map`/`Set` с осознанным использованием.\n\n### Аннотации вариантности\n\nВ TS 4.7+ у type-параметров можно явно указать `in`/`out`:\n\n```ts\ninterface Producer<out T> { get(): T }\ninterface Consumer<in T> { set(value: T): void }\ninterface Store<in out T> { get(): T; set(value: T): void }\n```\n\n`out` разрешает `T` только в ковариантных позициях, `in` — только в контравариантных; нарушение даст ошибку. Аннотации документируют намерение и помогают компилятору ловить несоответствия раньше.",
+    "pitfalls": [
+      "Говорить «функции ковариантны по аргументам»: по параметрам они контравариантны.",
+      "Забыть, что `strictFunctionTypes` не проверяет методы классов и интерфейсов: они остаются бивариантными.",
+      "Считать `Animal[]` безопасным подтипом `Dog[]`: изменяемый массив позволяет положить `Cat` и сломать инвариант."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `readonly Dog[]` можно присвоить к `readonly Animal[]` и это безопасно?",
+        "a": "Ковариантность безопасна, пока никто не может записать элемент; `readonly`-массив только читается."
+      },
+      {
+        "q": "Где контравариантность встречается в React-типах?",
+        "a": "В обработчиках: если проп ожидает `(e: React.MouseEvent<HTMLButtonElement>) => void`, можно передать функцию, принимающую более общий `React.MouseEvent<HTMLElement>` — это контравариантность."
+      }
+    ],
+    "tags": [
+      "variance",
+      "contravariance",
+      "strictFunctionTypes"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript 4.7 Release Notes: Variance Annotations",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-7.html"
+      },
+      {
+        "title": "TypeScript 2.6 Release Notes: strictFunctionTypes",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-6.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-react-props-events",
+    "track": "typescript",
+    "topic": "Типизация React-пропсов и событий",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как типизировать пропсы и события React-компонентов? Какие типы брать для пропсов, детей, обработчиков и `ref`?",
+    "shortAnswer": "Пропсы описывают типом или интерфейсом: `children` — `React.ReactNode`, события — `React.MouseEvent<HTMLButtonElement>`, `React.ChangeEvent<HTMLInputElement>` и т.п., состояние и сеттеры — `React.Dispatch<React.SetStateAction<T>>`. Для обёрток над нативными элементами удобно `React.ComponentPropsWithoutRef<\"button\">`.",
+    "answer": "### Базовые пропсы\n\n```tsx\ntype ButtonProps = {\n  label: string;\n  variant?: \"primary\" | \"ghost\";\n  children?: React.ReactNode;\n  onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;\n};\n\nfunction Button({ label, variant = \"primary\", children, onClick }: ButtonProps) {\n  return (\n    <button className={`btn btn-${variant}`} onClick={onClick}>\n      {children ?? label}\n    </button>\n  );\n}\n```\n\n- `React.ReactNode` — всё, что можно отрендерить: JSX, строки, числа, `null`, массивы, порталы.\n- `React.ReactElement` — только JSX-элемент; для `children` обычно слишком узко.\n- `React.FC` не обязателен; в актуальных типах React он не добавляет `children` неявно.\n\n### События\n\nТипы событий берутся из `React.*Event` и параметризуются элементом:\n\n```tsx\nfunction SearchInput({ onChange }: { onChange: (value: string) => void }) {\n  return (\n    <input\n      onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}\n    />\n  );\n}\n\nfunction Form() {\n  const submit = (e: React.FormEvent<HTMLFormElement>) => {\n    e.preventDefault();\n  };\n  return <form onSubmit={submit}>...</form>;\n}\n```\n\nЧастые: `React.ChangeEvent<HTMLInputElement>`, `React.MouseEvent<HTMLButtonElement>`, `React.KeyboardEvent<HTMLInputElement>`, `React.FormEvent<HTMLFormElement>`. Не путайте с DOM-типами `MouseEvent`/`SubmitEvent`: у React своя синтетическая обёртка.\n\n### Обёртки над нативными элементами\n\n```tsx\ntype IconButtonProps = React.ComponentPropsWithoutRef<\"button\"> & {\n  icon: React.ReactNode;\n};\n\nfunction IconButton({ icon, children, ...rest }: IconButtonProps) {\n  return (\n    <button {...rest}>\n      {icon}\n      {children}\n    </button>\n  );\n}\n```\n\n`ComponentPropsWithoutRef<\"button\">` исключает `ref`, чтобы не конфликтовать с собственным пробросом. `ComponentProps<\"input\">` включает `ref`: в React 19 `ref` у функций-компонентов — обычный проп, но `forwardRef` ещё встречается в легаси-коде.\n\n### Состояние и сеттеры\n\n```ts\ntype CounterProps = {\n  count: number;\n  setCount: React.Dispatch<React.SetStateAction<number>>;\n};\n```\n\n`SetStateAction<number>` — это `number | ((prev: number) => number)`, поэтому проп примет и значение, и функцию-апдейтер.\n\n### Дженерик-компоненты\n\n```tsx\nfunction List<T,>({ items, render }: {\n  items: T[];\n  render: (item: T) => React.ReactNode;\n}) {\n  return <ul>{items.map((item, i) => <li key={i}>{render(item)}</li>)}</ul>;\n}\n```\n\nВ `.tsx` после `<T>` нужна запятая или `extends` (`function List<T,>`), иначе парсер примет `<T>` за JSX-тег.\n\n### Частые ошибки\n\n- `onClick: () => void` вместо `(e: React.MouseEvent<HTMLButtonElement>) => void` — теряется событие.\n- `React.ReactNode` для пропа, который обязан быть строкой (`title: ReactNode` вместо `title: string`).\n- `style: any` вместо `React.CSSProperties` — теряется проверка и автодополнение CSS-свойств.",
+    "pitfalls": [
+      "Типизировать обработчик как `(e: any) => void` — теряется проверка `e.target` и `preventDefault`.",
+      "Использовать DOM-тип `MouseEvent` для React-обработчика: у React другой тип — `React.MouseEvent<...>`.",
+      "Оставить `React.ChangeEvent` без параметра элемента: у `e.target` не будет `value`, компилятор укажет на ошибку.",
+      "Забыть запятую в generic-компоненте в `.tsx` (`<T>`) и получить ошибку парсинга JSX."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `ReactNode` отличается от `JSX.Element`?",
+        "a": "`JSX.Element` — один элемент, а `ReactNode` — более широкий union: элементы, строки, числа, `null`, `undefined`, порталы и массивы (в React 19 — ещё и промисы)."
+      },
+      {
+        "q": "Как типизировать `forwardRef`-компонент?",
+        "a": "`forwardRef<HTMLInputElement, Props>((props, ref) => ...)`; в React 19 `ref` можно принимать обычным пропом `ref?: React.Ref<HTMLInputElement>`."
+      }
+    ],
+    "tags": [
+      "react",
+      "typescript",
+      "props",
+      "events"
+    ],
+    "sources": [
+      {
+        "title": "React: Using TypeScript",
+        "url": "https://react.dev/learn/typescript"
+      },
+      {
+        "title": "React: Common components (DOM elements)",
+        "url": "https://react.dev/reference/react-dom/components/common"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-generics-api-hooks",
+    "track": "typescript",
+    "topic": "Generics в API и хуках",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как использовать generics в API-клиенте и кастомных хуках так, чтобы типы помогали, а не создавали ложную уверенность?",
+    "shortAnswer": "Generic связывает вход и выход: `apiGet<User>` возвращает `Promise<User>`, `useLocalStorage<T>` выводит `T` из начального значения. Но generic в API-клиенте — это утверждение о контракте сервера, а не проверка: ответ нужно валидировать схемой и получать тип из неё.",
+    "answer": "### API-клиент\n\n```ts\nasync function apiGet<T>(url: string): Promise<T> {\n  const res = await fetch(url);\n  if (!res.ok) throw new Error(`HTTP ${res.status}`);\n  return res.json() as Promise<T>;\n}\n\nconst user = await apiGet<User>(\"/api/me\"); // тип User, но без проверки в рантайме\n```\n\n`res.json()` возвращает `Promise<any>`, поэтому `as Promise<T>` — приведение. Если сервер прислал другую форму, компилятор не узнает. Надёжнее выводить тип из валидатора:\n\n```ts\nconst UserSchema = z.object({ id: z.string(), name: z.string() });\ntype User = z.infer<typeof UserSchema>;\n\nasync function apiGet<S extends z.ZodType>(url: string, schema: S): Promise<z.infer<S>> {\n  const res = await fetch(url);\n  if (!res.ok) throw new Error(`HTTP ${res.status}`);\n  return schema.parse(await res.json());\n}\n\nconst user2 = await apiGet(\"/api/me\", UserSchema); // User, проверено в рантайме\n```\n\nОграничение `S extends z.ZodType` сохраняет конкретную схему, а `z.infer<S>` извлекает из неё тип. Схема может быть и обёрткой: `apiGet(\"/users\", z.array(UserSchema))`.\n\n### Generic-хук\n\n```ts\nfunction useLocalStorage<T>(key: string, initialValue: T) {\n  const [value, setValue] = useState<T>(() => {\n    const raw = localStorage.getItem(key);\n    return raw !== null ? (JSON.parse(raw) as T) : initialValue;\n  });\n\n  const set = (next: React.SetStateAction<T>) => {\n    setValue((prev) => {\n      const resolved = typeof next === \"function\"\n        ? (next as (prev: T) => T)(prev)\n        : next;\n      localStorage.setItem(key, JSON.stringify(resolved));\n      return resolved;\n    });\n  };\n\n  return [value, set] as const;\n}\n\nconst [theme, setTheme] = useLocalStorage(\"theme\", \"light\");\n// theme: string; setTheme: (next: React.SetStateAction<string>) => void\n```\n\n- `T` выводится из `initialValue`; благодаря `as const` возврат — кортеж, а не массив union.\n- Если начального значения нет, тип должен честно включать `undefined`: `T | undefined` или перегрузка с обязательным дефолтом.\n- `JSON.parse(raw) as T` здесь — тоже доверие к данным: для продакшена лучше схема и миграции формата.\n\n### Ключ к хорошему generic-API\n\n- Тип-параметр должен выводиться из аргумента, а не задаваться «на веру». Если данные приходят извне, передавайте валидатор, а не только `<T>`.\n- Ограничения (`extends`) сужают допустимые типы и дают доступ к нужным полям.\n- Возвращайте точные типы: кортеж через `as const`, `T | undefined` там, где значения может не быть, `readonly` для неизменяемых данных.\n- Не прячьте `any` за generic: `function get<T = any>()` — тот же `any`, только с видимостью типа.\n\n### Типичные ошибки\n\n- `apiGet<any>` в одном месте заражает типы дальше.\n- Хук возвращает `T | null`, а потребитель проверяет `if (!value)` и теряет `0`, `\"\"` и `false`.\n- `useState<T>()` без начального значения даёт `T | undefined` — это нужно обрабатывать.",
+    "pitfalls": [
+      "Верить, что `<User>` в `apiGet<User>` проверяет ответ сервера: это только приведение, валидация нужна в рантайме.",
+      "Возвращать из хука `T | null` и проверять `if (!value)`: значения `0`, `''` и `false` ошибочно считаются отсутствием.",
+      "Забыть `as const` или явную аннотацию кортежа в возврате хука: TypeScript выведет массив union и деструктуризация потеряет типы."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `useState<T>()` без аргумента возвращает `T | undefined`?",
+        "a": "Начального значения нет, поэтому до первого `setState` значение действительно `undefined`; это отражено в типах React."
+      },
+      {
+        "q": "Зачем передавать схему, а не просто `<T>`?",
+        "a": "Схема проверяет данные в рантайме и сама становится источником типа через `z.infer`, поэтому тип и проверка не расходятся."
+      }
+    ],
+    "tags": [
+      "generics",
+      "api",
+      "react-hooks",
+      "validation"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Generics",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      },
+      {
+        "title": "Zod: API and type inference",
+        "url": "https://zod.dev/api"
+      },
+      {
+        "title": "React: Using TypeScript",
+        "url": "https://react.dev/learn/typescript"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-branded-types",
+    "track": "typescript",
+    "topic": "Branded types",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое branded types и как они эмулируют номинальную типизацию? Какие у них ограничения?",
+    "shortAnswer": "Branded type — пересечение базового типа с уникальным «брендом» (обычно через `unique symbol`), который нельзя случайно получить: строку `UserId` не передать туда, где ждут `OrderId`. Создают такие значения только через валидатор или конструктор, а проверка происходит в рантайме на границе ввода.",
+    "answer": "### Проблема\n\n```ts\ntype UserId = string;\ntype OrderId = string;\n\nfunction getOrder(id: OrderId) { /* ... */ }\n\nconst userId: UserId = \"u_123\";\ngetOrder(userId); // компилируется: оба type — string\n```\n\nСтруктурная типизация не различает одинаковые по форме типы.\n\n### Решение: бренд\n\n```ts\ndeclare const brand: unique symbol;\n\ntype Brand<T, B extends string> = T & { readonly [brand]: B };\n\ntype UserId = Brand<string, \"UserId\">;\ntype OrderId = Brand<string, \"OrderId\">;\n```\n\n`unique symbol` — отдельный тип для конкретного объявления, а свойство с таким ключом нельзя получить в обычном строковом литерале или объекте. Поэтому `string` не присваивается `UserId`, и наоборот.\n\n### Как создавать значения\n\n```ts\nfunction parseUserId(raw: string): UserId | null {\n  return /^u_d+$/.test(raw) ? (raw as UserId) : null;\n}\n\nfunction assertUserId(raw: string): asserts raw is UserId {\n  if (!/^u_d+$/.test(raw)) throw new Error(\"Invalid UserId\");\n}\n\nconst id = parseUserId(\"u_123\"); // UserId | null\nif (id) getOrder(id);            // error: ожидается OrderId\n```\n\nПриведение `raw as UserId` — единственное место, где мы «врём» компилятору, и оно изолировано в валидаторе. Внешние данные (JSON, URL-параметры, ответы API) проходят через него.\n\n### Варианты конструкции\n\n- Один общий бренд: `type UserId = string & { __brand: \"UserId\" }`. Проще, но такое свойство можно подделать объектным литералом.\n- Через класс с `private` полем или `#private` — полноценный номинальный тип, но значения становятся объектами, а не строками.\n- Готовые библиотеки: например, `z.string().brand<\"UserId\">()` в Zod — бренд ставится при успешном парсинге.\n- Бренд можно параметризовать: `type Id<T extends string> = Brand<string, T>`.\n\n### Ограничения\n\n- Бренд существует только на этапе компиляции: в JSON, логах и БД это обычная строка. При десериализации тип нужно восстанавливать валидатором.\n- Приведение `as UserId` или `as any` обходит защиту — помогают код-ревью и правила ESLint.\n- Операции базового типа теряют бренд: `userId + \"_x\"` или `userId.trim()` дают `string`.\n- Генерация типов из OpenAPI/GraphQL/Prisma может не знать о брендах — нужен слой преобразования.\n- Не злоупотребляйте: бренды оправданы для ID, валют, единиц измерения, а не для каждого поля формы.\n\n### Итог\n\nBranded types дают номинальность поверх структурной системы: компилятор не даст перепутать `UserId` и `OrderId`, если создавать значения только через явные конструкторы или валидаторы.",
+    "pitfalls": [
+      "Ставить `as UserId` там, где данные не проверены: бренд ничего не валидирует, он лишь фиксирует результат проверки.",
+      "Считать, что бренд сохраняется в JSON, логах или после `JSON.parse` — это обычная строка, при десериализации нужен парсер.",
+      "Забыть, что операции над базовым типом теряют бренд: `userId.trim()` возвращает уже `string`."
+    ],
+    "followUps": [
+      {
+        "q": "Чем бренд через `unique symbol` лучше строкового поля `__brand`?",
+        "a": "Свойство с ключом-`unique symbol` нельзя случайно получить из строки или объектного литерала, поэтому подделать бренд структурно сложнее."
+      },
+      {
+        "q": "Где бренд создаётся в приложении с валидацией?",
+        "a": "В одном месте на границе ввода: в схеме Zod/Valibot или функции-парсере; дальше по коду тип уже гарантирован."
+      }
+    ],
+    "tags": [
+      "branded-types",
+      "nominal-typing",
+      "validation"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Symbols",
+        "url": "https://www.typescriptlang.org/docs/handbook/symbols.html"
+      },
+      {
+        "title": "Zod: Branded types",
+        "url": "https://zod.dev/api"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-errors-unknown-catch",
+    "track": "typescript",
+    "topic": "Типизация ошибок и catch",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как правильно типизировать ошибки в TypeScript: `catch`, `instanceof Error`, кастомные классы и вложенные ошибки?",
+    "shortAnswer": "С `useUnknownInCatchVariables` (входит в `strict`) переменная в `catch` имеет тип `unknown`, потому что бросить можно что угодно. Её сужают через `instanceof Error` или type guard; кастомные ошибки наследуют `Error`, переопределяют `name` и при необходимости передают `cause`.",
+    "answer": "### catch неизвестен\n\n```ts\ntry {\n  await saveUser(data);\n} catch (err: unknown) {\n  // err.message — ошибка: у unknown нет свойств\n  const message = err instanceof Error ? err.message : String(err);\n  logger.error(message);\n}\n```\n\nДо TS 4.4 переменная `catch` была `any`; с `useUnknownInCatchVariables` (часть `strict`) она `unknown`. Причина: JavaScript разрешает `throw \"строка\"`, `throw { code: 42 }` и даже `throw null`. Аннотация `catch (e: Error)` недопустима — разрешены только `any` или `unknown`.\n\n### Сужение\n\n```ts\nfunction isNodeError(err: unknown): err is NodeJS.ErrnoException {\n  return err instanceof Error && \"code\" in err;\n}\n\ntry {\n  await fs.readFile(path, \"utf8\");\n} catch (err: unknown) {\n  if (err instanceof Error) {\n    console.error(err.message, err.stack);\n  } else {\n    console.error(\"Неизвестная ошибка:\", err);\n  }\n\n  if (isNodeError(err) && err.code === \"ENOENT\") {\n    // файла нет — обрабатываем отдельно\n  }\n}\n```\n\n`instanceof Error` работает для встроенных ошибок и классов, наследующих `Error`, в пределах одного realm. Для ошибок из другого контекста (iframe, worker) `instanceof` может не сработать — тогда проверяют по форме или брендированному полю.\n\n### Кастомные классы\n\n```ts\nclass HttpError extends Error {\n  override readonly name = \"HttpError\";\n\n  constructor(\n    message: string,\n    readonly status: number,\n    options?: ErrorOptions,\n  ) {\n    super(message, options);\n  }\n}\n\nthrow new HttpError(\"Not found\", 404, { cause: originalErr });\n```\n\n- `override` требует `noImplicitOverride` и явно показывает, что `name` переопределён.\n- `cause` доступен из `ErrorOptions` (lib `es2022.error`) и сохраняет исходную ошибку в цепочке.\n- При цели сборки ниже ES2015 унаследованные от `Error` классы требуют ручной настройки прототипа (`Object.setPrototypeOf(this, new.target.prototype)`), иначе `instanceof` сломается. В современных проектах с `target: ES2022+` это не нужно.\n\n### Проверка своих ошибок\n\n```ts\ntry {\n  await load();\n} catch (err: unknown) {\n  if (err instanceof HttpError) {\n    if (err.status === 404) return null;\n    throw err;\n  }\n  throw err; // не глотаем неизвестные ошибки\n}\n```\n\n### Практические советы\n\n- Не бросайте строки и plain-объекты: только `Error` или его наследники.\n- Не глотайте ошибку без логирования; если перебрасываете — сохраняйте `cause`.\n- Для API-слоя выберите один подход: возвращайте `Result<T, E>`-union или бросайте доменные исключения, но не смешивайте оба вперемешку.\n- Для клиента используйте type guard, а не `as Error`: приведение не проверит наличие `message`.",
+    "pitfalls": [
+      "Писать `catch (err: Error)` — TypeScript разрешит только `unknown` или `any`, потому что бросить можно что угодно.",
+      "Использовать `err as Error` без проверки: у брошенной строки не будет `message`.",
+      "Глотать ошибку в пустом `catch {}` или перебрасывать новую без `cause`, теряя исходный стек.",
+      "Надеяться, что `instanceof Error` поймает ошибку из другого realm или библиотеки: проверяйте форму или бренд."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем в `Error` передавать `{ cause }`?",
+        "a": "Чтобы сохранить исходную ошибку в цепочке и не потерять контекст (например, ошибку сети внутри `HttpError`), не склеивая сообщения строками."
+      },
+      {
+        "q": "Почему `throw null` не поймается проверкой `err instanceof Error`?",
+        "a": "`null` не объект и не `Error`; в ветке `else` его нужно обработать отдельно, например через `String(err)` или явное сообщение."
+      }
+    ],
+    "tags": [
+      "errors",
+      "unknown",
+      "catch",
+      "strict"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript 4.4 Release Notes: useUnknownInCatchVariables",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-4.html"
+      },
+      {
+        "title": "TypeScript Handbook: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "MDN: Error",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-7-native-compiler",
+    "track": "typescript",
+    "topic": "TypeScript 7 и нативный компилятор",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что известно о TypeScript 7 и нативном компиляторе? Что меняется для разработчика, а что остаётся прежним?",
+    "shortAnswer": "TypeScript 7 — версия на нативном компиляторе (порт на Go), которая даёт кратное ускорение запуска и проверки типов по сравнению с JS-компилятором. Язык типов, синтаксис, семантика проверки и `tsconfig` сохраняются: это та же TypeScript, но быстрее.",
+    "answer": "### Что такое TypeScript 7\n\nИсторически `tsc` написан на TypeScript и выполняется в Node.js. В TypeScript 7 компилятор портирован на Go (нативный код) — проект, анонсированный Microsoft как native port. Цели:\n\n- в разы быстрее запуск и проверка больших проектов;\n- меньше памяти и времени в CI;\n- отзывчивее редактор и `tsc --watch`.\n\nПорт использует те же структуры данных и логику проверки, что и JS-компилятор, чтобы поведение совпадало.\n\n### Что НЕ меняется\n\nTypeScript 7 — прежде всего новый движок компилятора, а не новый язык типов:\n\n- синтаксис и семантика типов те же: структурная типизация, generics, conditional/mapped types, narrowing работают как раньше;\n- `tsconfig.json` и его флаги (`strict`, `target`, `module`, `noUncheckedIndexedAccess` и т.д.) сохраняются;\n- вывод `.js`/`.d.ts` и совместимость с ES-модулями остаются прежними.\n\n### Что меняется и на что смотреть\n\n- **Скорость.** Основной выигрыш — на больших кодовых базах, холодном старте и в watch-режиме.\n- **Совместимость инструментов.** Всё, что использует API компилятора (`ts-morph`, кастомные трансформеры, плагины `tsserver`), зависит от поддержки этого API в нативном компиляторе: проверяйте свои плагины и генераторы.\n- **Периферийные режимы.** Некоторые редко используемые возможности могли появляться в нативном компиляторе позже базовой проверки типов — сверяйтесь с release notes конкретной версии.\n- **Переход.** Какое-то время поддерживалась и JS-линия компилятора как мост для миграции; при переходе на 7 часть устаревших опций может быть удалена или помечена deprecated.\n\n### Что это значит на собеседовании\n\nНе стоит рассказывать, что «в TS 7 появились новые типы» или «изменилась система типов»: это не так. Корректный тезис: нативный порт ускоряет компилятор, сохраняя язык типов; проверять нужно совместимость тулинга и конфигов, а не переучивать типы.\n\n### Как проверять\n\n- Сравнить время `tsc --noEmit` и потребление памяти до и после на своём проекте.\n- Прогнать CI с тем же `tsconfig` и зафиксированной в `package.json` версией `typescript`.\n- Проверить плагины и генерацию типов (OpenAPI, GraphQL, Prisma), если они завязаны на API компилятора.",
+    "pitfalls": [
+      "Утверждать, что TypeScript 7 меняет систему типов или добавляет новый синтаксис: это в первую очередь новый нативный компилятор.",
+      "Ожидать одинакового ускорения везде: основной выигрыш — на больших кодовых базах и холодном старте.",
+      "Не проверить плагины и инструменты, завязанные на API `typescript`: после перехода они могут отвалиться."
+    ],
+    "followUps": [
+      {
+        "q": "Почему нативный компилятор быстрее, если алгоритм тот же?",
+        "a": "Go-код компилируется в машинный и тратит меньше времени на JIT-прогрев и сборку мусора; выше скорость запуска, меньше накладных расходов на память и проще параллелизм."
+      },
+      {
+        "q": "Что проверить перед миграцией проекта на TypeScript 7?",
+        "a": "Зафиксировать версию, прогнать `tsc --noEmit` в CI, проверить плагины и генераторы, связанные с API компилятора, и оценить время сборки на своей кодовой базе."
+      }
+    ],
+    "tags": [
+      "typescript-7",
+      "compiler",
+      "native"
+    ],
+    "sources": [
+      {
+        "title": "Microsoft DevBlogs: A 10x Faster TypeScript (native port)",
+        "url": "https://devblogs.microsoft.com/typescript/typescript-native-port/"
+      },
+      {
+        "title": "TypeScript Documentation",
+        "url": "https://www.typescriptlang.org/docs/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

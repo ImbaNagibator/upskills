@@ -1,0 +1,227 @@
+[
+  {
+    "slug": "js-memoize",
+    "title": "Реализуйте memoize",
+    "kind": "js",
+    "level": "middle",
+    "mustKnow": true,
+    "topics": [
+      "closures",
+      "caching",
+      "functions"
+    ],
+    "summary": "Напишите memoize(fn, resolver?), которая кеширует результаты вызовов по ключу из всех аргументов или пользовательскому resolver.",
+    "statement": "Реализуйте `memoize(fn, resolver?)`, которая кеширует результаты вызовов `fn`.\n\n**Контракт:**\n- `memoize` возвращает функцию-обёртку; при вызове она передаёт в `fn` все аргументы и сохраняет `this` (через `apply`/`call`).\n- Ключ кеша: если передан `resolver`, ключом становится `resolver(...args)` (он получает те же аргументы и тот же `this`); иначе ключ строится из всех аргументов, например `JSON.stringify(args)`.\n- При попадании в кеш `fn` не вызывается, возвращается сохранённое значение (включая `undefined`, `0`, `false`).\n- У обёртки должны быть метод `memoized.clear()` и свойство `memoized.cache` (экземпляр `Map`), чтобы можно было очистить или прочитать кеш.\n- Если `fn` бросил исключение, вызов не кешируется: ошибка пробрасывается, следующий вызов снова вызывает `fn`.\n\n```js\nconst add = memoize((a, b) => a + b);\nadd(2, 3); // 5\nadd(2, 3); // 5 из кеша\nconst byId = memoize(loadUser, (user) => user.id);\n```",
+    "starter": "function memoize(fn, resolver) {\n  // ваш код здесь\n  throw new Error(\"Not implemented\");\n}",
+    "tests": "test(\"кеширует результат и не вызывает fn повторно\", () => {\n  let calls = 0;\n  const memoized = memoize((a, b) => {\n    calls++;\n    return a + b;\n  });\n  expect(memoized(2, 3)).toBe(5);\n  expect(memoized(2, 3)).toBe(5);\n  expect(calls).toBe(1);\n  expect(memoized.cache.size).toBe(1);\n});\n\ntest(\"учитывает все аргументы и их порядок\", () => {\n  let calls = 0;\n  const memoized = memoize((a, b) => {\n    calls++;\n    return `${a}:${b}`;\n  });\n  expect(memoized(1, 2)).toBe(\"1:2\");\n  expect(memoized(2, 1)).toBe(\"2:1\");\n  expect(memoized(1, 2)).toBe(\"1:2\");\n  expect(memoized(1, 2, 3)).toBe(\"1:2\");\n  expect(calls).toBe(3);\n});\n\ntest(\"пользовательский resolver задаёт ключ\", () => {\n  let calls = 0;\n  const memoized = memoize(\n    (user) => {\n      calls++;\n      return user.name.toUpperCase();\n    },\n    (user) => user.id,\n  );\n  expect(memoized({ id: 1, name: \"ann\" })).toBe(\"ANN\");\n  expect(memoized({ id: 1, name: \"ignored\" })).toBe(\"ANN\");\n  expect(memoized({ id: 2, name: \"bob\" })).toBe(\"BOB\");\n  expect(calls).toBe(2);\n  expect(memoized.cache.size).toBe(2);\n});\n\ntest(\"clear очищает кеш, а cache доступен снаружи\", () => {\n  let calls = 0;\n  const memoized = memoize((x) => {\n    calls++;\n    return x * 10;\n  });\n  expect(memoized(4)).toBe(40);\n  memoized.clear();\n  expect(memoized.cache.size).toBe(0);\n  expect(memoized(4)).toBe(40);\n  expect(calls).toBe(2);\n});\n\ntest(\"сохраняет this при вызове fn\", () => {\n  const obj = {\n    factor: 3,\n    multiply: memoize(function (n) {\n      return n * this.factor;\n    }),\n  };\n  expect(obj.multiply(4)).toBe(12);\n  expect(obj.multiply(4)).toBe(12);\n  expect(obj.multiply.cache.size).toBe(1);\n});\n\ntest(\"кеширует falsy-значения, но не кеширует исключения\", () => {\n  let zeroCalls = 0;\n  const getZero = memoize(() => {\n    zeroCalls++;\n    return 0;\n  });\n  expect(getZero()).toBe(0);\n  expect(getZero()).toBe(0);\n  expect(zeroCalls).toBe(1);\n\n  let attempts = 0;\n  const flaky = memoize((x) => {\n    attempts++;\n    if (attempts === 1) throw new Error(\"boom\");\n    return x * 2;\n  });\n  expect(() => flaky(5)).toThrow(\"boom\");\n  expect(flaky(5)).toBe(10);\n  expect(attempts).toBe(2);\n});",
+    "solution": "function memoize(fn, resolver) {\n  const cache = new Map();\n\n  function memoized(...args) {\n    const key = resolver ? resolver.apply(this, args) : JSON.stringify(args);\n\n    if (cache.has(key)) {\n      return cache.get(key);\n    }\n\n    const result = fn.apply(this, args);\n    cache.set(key, result);\n    return result;\n  }\n\n  memoized.cache = cache;\n  memoized.clear = () => cache.clear();\n\n  return memoized;\n}",
+    "explanation": "Идея — замкнуть `Map` в замыкании и проверять наличие ключа через `cache.has`, а не `cache.get(key) !== undefined`, иначе закешированные `undefined`, `0` или `false` будут считаться промахом. Ключ по умолчанию строится из всех аргументов; `JSON.stringify(args)` удобен для примитивов, но теряет типы (`undefined` и `NaN` превращаются в `null`) и не различает объекты по ссылке — на интервью стоит проговорить это ограничение и предложить `resolver` или `WeakMap` для объектов. `fn.apply(this, args)` сохраняет контекст вызова. Исключение не попадает в кеш, потому что `cache.set` выполняется только после успешного возврата `fn`. Сложность: O(1) на попадание в кеш плюс стоимость вычисления ключа; память растёт с числом уникальных ключей, поэтому `clear` и ограничение размера (LRU) — логичное продолжение ответа.",
+    "hints": [
+      "Храните кеш в `Map` внутри замыкания, чтобы он был недоступен извне напрямую.",
+      "Проверяйте попадание через `cache.has(key)`, а не через сравнение значения с `undefined`.",
+      "Возвращайте `fn.apply(this, args)`, чтобы не потерять `this` и все аргументы.",
+      "Не забудьте повесить на обёртку `cache` и `clear`, а `cache.set` вызывайте только после успешного вызова `fn`."
+    ],
+    "estimatedMinutes": 15,
+    "tags": [
+      "memoize",
+      "cache",
+      "closures",
+      "resolver"
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "js-flatten-deep",
+    "title": "Реализуйте flattenDeep",
+    "kind": "js",
+    "level": "middle",
+    "mustKnow": false,
+    "topics": [
+      "recursion",
+      "arrays",
+      "closures"
+    ],
+    "summary": "Напишите рекурсивную flattenDeep(array, depth = Infinity) без встроенного flat, корректно обрабатывающую пустые и разреженные массивы.",
+    "statement": "Реализуйте `flattenDeep(array, depth = Infinity)`, которая рекурсивно «выравнивает» вложенные массивы в новый массив.\n\n**Требования:**\n- Не используйте встроенные `Array.prototype.flat` и `flatMap` (в том числе `flat` в цепочке вызовов).\n- `depth` — максимальная глубина раскрытия: `depth = 0` возвращает новый массив с элементами верхнего уровня, `depth = 1` раскрывает только первый уровень вложенности, по умолчанию (`Infinity`) — полностью.\n- В результат попадают только значения; вложенные массивы после исчерпания `depth` остаются элементом как есть.\n- Пустые массивы не добавляют элементов. Разреженные массивы (дырки) не должны давать `undefined`: пропущенные слоты пропускаются на любом уровне.\n- Исходный массив и вложенные массивы не мутируются.\n\n```js\nflattenDeep([1, [2, [3, [4]]]]); // [1, 2, 3, 4]\nflattenDeep([1, [2, [3, [4]]]], 1); // [1, 2, [3, [4]]]\nconst sparse = [1, , 3];\nflattenDeep(sparse); // [1, 3]\n```",
+    "starter": "function flattenDeep(array, depth = Infinity) {\n  // ваш код здесь\n  throw new Error(\"Not implemented\");\n}",
+    "tests": "test(\"полностью разворачивает вложенные массивы\", () => {\n  expect(flattenDeep([1, [2, [3, [4, 5]], 6], [], 7])).toEqual([1, 2, 3, 4, 5, 6, 7]);\n});\n\ntest(\"учитывает глубину depth\", () => {\n  const input = [1, [2, [3, [4]]]];\n  expect(flattenDeep(input, 0)).toEqual([1, [2, [3, [4]]]]);\n  expect(flattenDeep(input, 1)).toEqual([1, 2, [3, [4]]]);\n  expect(flattenDeep(input, 2)).toEqual([1, 2, 3, [4]]);\n  expect(flattenDeep(input, 10)).toEqual([1, 2, 3, 4]);\n});\n\ntest(\"пропускает дырки разреженного массива\", () => {\n  const sparse = [1, , 2];\n  sparse[5] = 3;\n  const result = flattenDeep([sparse, , [4, , [5, , 6]]]);\n  expect(result).toEqual([1, 2, 3, 4, 5, 6]);\n  expect(result).toHaveLength(6);\n  expect(result.every((item) => item !== undefined)).toBe(true);\n});\n\ntest(\"корректно обрабатывает пустые массивы и вложенность из пустых\", () => {\n  expect(flattenDeep([])).toEqual([]);\n  expect(flattenDeep([[], [[]], []])).toEqual([]);\n  expect(flattenDeep([[], [1], [], [[2]]], 1)).toEqual([1, [2]]);\n});\n\ntest(\"не мутирует исходный массив\", () => {\n  const nested = [2, [3]];\n  const input = [1, nested];\n  const snapshot = JSON.parse(JSON.stringify(input));\n  const result = flattenDeep(input);\n  expect(result).toEqual([1, 2, 3]);\n  expect(result).not.toBe(input);\n  expect(input).toEqual(snapshot);\n  expect(input[1]).toBe(nested);\n});\n\ntest(\"сохраняет объекты, null и массивы при depth = 0\", () => {\n  const obj = { a: 1 };\n  const inner = [1, 2];\n  const arr = [obj, null, \"x\", inner];\n  const result = flattenDeep(arr, 0);\n  expect(result).toHaveLength(4);\n  expect(result[0]).toBe(obj);\n  expect(result[1]).toBeNull();\n  expect(result[3]).toBe(inner);\n  expect(result).not.toBe(arr);\n});",
+    "solution": "function flattenDeep(array, depth = Infinity) {\n  const result = [];\n\n  function walk(items, currentDepth) {\n    for (let i = 0; i < items.length; i++) {\n      if (!(i in items)) continue;\n      const value = items[i];\n      if (Array.isArray(value) && currentDepth < depth) {\n        walk(value, currentDepth + 1);\n      } else {\n        result.push(value);\n      }\n    }\n  }\n\n  walk(array, 0);\n  return result;\n}",
+    "explanation": "Рекурсивный обход: на каждом уровне перебираем элементы по индексу и либо добавляем значение в результат, либо, если это массив и глубина ещё не достигнута, спускаемся внутрь. Условие `currentDepth < depth` при старте с нуля даёт нужную семантику: `depth = 0` не раскрывает ничего, `depth = 1` раскрывает только верхний уровень. Проверка `i in items` отличает реальный `undefined` от пропущенного слота — иначе разреженный массив превратился бы в последовательность `undefined`; `forEach` тоже пропускает дырки, но ручной цикл нагляднее. Пустые массивы просто не дают вложенных значений. Итеративный вариант со стеком избавил бы от переполнения стека на очень глубокой вложенности, но рекурсия читается проще. Сложность O(n) по числу посещённых элементов и O(depth) дополнительной памяти.",
+    "hints": [
+      "Заведите внешний массив `result` и рекурсивную функцию `walk(items, currentDepth)`.",
+      "Раскрывайте вложенный массив только если `Array.isArray(value)` и `currentDepth < depth`.",
+      "Чтобы пропустить дырки, проверяйте `i in items` или используйте `forEach`."
+    ],
+    "estimatedMinutes": 15,
+    "tags": [
+      "flatten",
+      "recursion",
+      "sparse-array",
+      "array"
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "js-promise-all",
+    "title": "Реализуйте promiseAll",
+    "kind": "js",
+    "level": "senior",
+    "mustKnow": true,
+    "topics": [
+      "promises",
+      "async",
+      "iterables"
+    ],
+    "summary": "Напишите собственную promiseAll(iterable) без встроенных Promise.all/allSettled/race/any: порядок результатов, пустой вход, не-промисы и причина отклонения.",
+    "statement": "Реализуйте собственную функцию `promiseAll(iterable)`, аналог `Promise.all`, не используя встроенные `Promise.all`, `Promise.allSettled`, `Promise.race` и `Promise.any`.\n\n**Контракт:**\n- Принимает любой итерируемый объект (массив, `Set`, генератор, строку) и возвращает новый промис.\n- Результат — массив значений в порядке исходных элементов, независимо от того, кто завершился раньше.\n- Элементы могут быть промисами, thenable-объектами или обычными значениями — последние попадают в результат как есть.\n- Пустой итерируемый объект → промис, который разрешается пустым массивом `[]`.\n- Если хотя бы один элемент отклонён (или при работе с ним возникло исключение), возвращаемый промис отклоняется с точной причиной первой по времени ошибки (тем же значением, даже если это `undefined`, `0` или строка). Остальные результаты игнорируются.\n- Возвращаемый промис должен разрешаться асинхронно, как и встроенный; повторные вызовы `resolve`/`reject` не должны ломать состояние.\n\n```js\nawait promiseAll([Promise.resolve(1), 2, Promise.resolve(3)]); // [1, 2, 3]\nawait promiseAll([]); // []\nawait promiseAll(new Set([Promise.resolve(\"a\"), \"b\"])); // [\"a\", \"b\"]\n```",
+    "starter": "function promiseAll(iterable) {\n  // ваш код здесь\n  throw new Error(\"Not implemented\");\n}",
+    "tests": "const delayValue = (ms, value) =>\n  new Promise((resolve) => setTimeout(() => resolve(value), ms));\n\nconst mute = (promise) => {\n  promise.catch(() => {});\n  return promise;\n};\n\ntest(\"сохраняет порядок результатов при разном времени выполнения\", async () => {\n  const result = await promiseAll([\n    delayValue(30, \"a\"),\n    delayValue(5, \"b\"),\n    Promise.resolve(\"c\"),\n    \"d\",\n  ]);\n  expect(result).toEqual([\"a\", \"b\", \"c\", \"d\"]);\n});\n\ntest(\"пустой вход даёт пустой массив\", async () => {\n  const fromArray = await promiseAll([]);\n  expect(Array.isArray(fromArray)).toBe(true);\n  expect(fromArray).toEqual([]);\n  expect(await promiseAll(new Set())).toEqual([]);\n});\n\ntest(\"принимает не-промисы, thenable и произвольные итерируемые\", async () => {\n  const thenable = {\n    then(resolve) {\n      resolve(\"thenable\");\n    },\n  };\n  function* gen() {\n    yield 1;\n    yield Promise.resolve(2);\n    yield thenable;\n  }\n  expect(await promiseAll(gen())).toEqual([1, 2, \"thenable\"]);\n  expect(await promiseAll(new Set([Promise.resolve(\"x\"), \"y\"]))).toEqual([\"x\", \"y\"]);\n  expect(await promiseAll(\"ab\")).toEqual([\"a\", \"b\"]);\n});\n\ntest(\"отклоняется с причиной первой по времени ошибки\", async () => {\n  const boom = new Error(\"boom\");\n  let caught;\n  try {\n    await promiseAll([\n      delayValue(30, \"late\"),\n      mute(new Promise((_, reject) => setTimeout(() => reject(boom), 5))),\n      mute(new Promise((_, reject) => setTimeout(() => reject(new Error(\"later\")), 20))),\n    ]);\n  } catch (error) {\n    caught = error;\n  }\n  expect(caught).toBe(boom);\n  await delayValue(35, null);\n});\n\ntest(\"сохраняет falsy-причину отклонения, включая undefined\", async () => {\n  let caught = \"not-called\";\n  try {\n    await promiseAll([Promise.resolve(1), mute(Promise.reject(undefined))]);\n  } catch (reason) {\n    caught = reason;\n  }\n  expect(caught).toBeUndefined();\n\n  let caughtZero = null;\n  try {\n    await promiseAll([mute(Promise.reject(0))]);\n  } catch (reason) {\n    caughtZero = reason;\n  }\n  expect(caughtZero).toBe(0);\n});\n\ntest(\"возвращает новый промис и обрабатывает повторяющиеся значения\", async () => {\n  const pending = promiseAll([1, Promise.resolve(1), Promise.resolve(2)]);\n  expect(pending).toBeInstanceOf(Promise);\n  expect(await pending).toEqual([1, 1, 2]);\n\n  const same = Promise.resolve(\"same\");\n  expect(await promiseAll([same, same])).toEqual([\"same\", \"same\"]);\n});",
+    "solution": "function promiseAll(iterable) {\n  return new Promise((resolve, reject) => {\n    let items;\n    try {\n      items = Array.from(iterable);\n    } catch (error) {\n      reject(error);\n      return;\n    }\n\n    const total = items.length;\n    const results = new Array(total);\n\n    if (total === 0) {\n      resolve(results);\n      return;\n    }\n\n    let remaining = total;\n\n    items.forEach((item, index) => {\n      Promise.resolve(item).then(\n        (value) => {\n          results[index] = value;\n          remaining -= 1;\n          if (remaining === 0) {\n            resolve(results);\n          }\n        },\n        (reason) => {\n          reject(reason);\n        },\n      );\n    });\n  });\n}",
+    "explanation": "Ключевая идея — не полагаться на порядок завершения промисов, а складывать значения по исходному индексу. Сначала материализуем итерируемый объект через `Array.from`: это заодно заставляет генератор выполниться и позволяет узнать длину. Затем для каждого элемента вызываем `Promise.resolve(item).then(...)`: так обычные значения, промисы и thenable обрабатываются единообразно, а синхронное исключение внутри thenable превращается в отклонение. Счётчик `remaining` уменьшается только при успехе; когда он дошёл до нуля, разрешаем внешний промис массивом `results`. При первой же ошибке вызываем `reject(reason)` с исходным значением — не оборачивайте в `new Error`, иначе потеряете тип и falsy-причины. Повторные `resolve`/`reject` после завершения безопасны. Пустой вход обрабатывается отдельной веткой, иначе `remaining === 0` никогда не вызовет `resolve`. Сложность O(n) по времени и памяти.",
+    "hints": [
+      "Сначала получите массив элементов через `Array.from(iterable)` и запомните длину.",
+      "Для каждого элемента используйте `Promise.resolve(item).then(...)`, чтобы поддержать значения и thenable.",
+      "Записывайте результат в `results[index]` и уменьшайте счётчик; при нуле вызывайте `resolve`.",
+      "При отклонении сразу вызывайте `reject(reason)` с исходным значением, не оборачивая его."
+    ],
+    "estimatedMinutes": 20,
+    "tags": [
+      "promise-all",
+      "promises",
+      "async",
+      "iterable"
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "js-retry-backoff",
+    "title": "Реализуйте retry с экспоненциальным backoff",
+    "kind": "js",
+    "level": "senior",
+    "mustKnow": true,
+    "topics": [
+      "async",
+      "promises",
+      "timers",
+      "error-handling"
+    ],
+    "summary": "Напишите retry(fn, { retries, baseDelayMs, factor, shouldRetry? }) с экспоненциальной задержкой, предикатом повтора и корректной обработкой синхронных исключений.",
+    "statement": "Реализуйте `retry(fn, options)`, которая повторяет вызов синхронной или асинхронной функции с экспоненциальной задержкой между попытками.\n\n**Опции:**\n- `retries = 3` — сколько повторов сделать после первой попытки (всего попыток `retries + 1`; при `retries = 0` попытка одна);\n- `baseDelayMs = 100` — задержка перед первым повтором;\n- `factor = 2` — множитель задержки: перед повтором № k (k = 1, 2, …) ждём `baseDelayMs * factor^(k-1)`;\n- `shouldRetry?(error, attempt)` — необязательный предикат, вызываемый после неудачной попытки перед планированием повтора (`attempt` — номер попытки с 1). Если вернул `false`, повторы прекращаются и промис отклоняется текущей ошибкой.\n\n**Контракт:**\n- `fn(attempt)` вызывается с номером попытки (1, 2, …) и может вернуть значение, промис или бросить исключение синхронно.\n- Первый успешный вызов разрешает промис его результатом; если все попытки исчерпаны — промис отклоняется ошибкой последней попытки.\n- `fn` не должна вызываться после того, как `shouldRetry` вернул `false`.\n- Ожидание реализуйте через `setTimeout`; задержки в тестах маленькие, поэтому точное время не проверяется.\n\n```js\nawait retry(fetchData, { retries: 2, baseDelayMs: 10, factor: 2 });\n// попытки 1, 2, 3; ожидания 10 мс и 20 мс\n```",
+    "starter": "function retry(fn, options = {}) {\n  // ваш код здесь\n  throw new Error(\"Not implemented\");\n}",
+    "tests": "test(\"разрешается результатом первой успешной попытки без повторов\", async () => {\n  let attempts = 0;\n  const result = await retry(\n    (attempt) => {\n      attempts++;\n      return `ok-${attempt}`;\n    },\n    { retries: 3, baseDelayMs: 10, factor: 2 },\n  );\n  expect(result).toBe(\"ok-1\");\n  expect(attempts).toBe(1);\n});\n\ntest(\"повторяет неудачные попытки до успеха и передаёт номер попытки\", async () => {\n  const seen = [];\n  const started = Date.now();\n  const result = await retry(\n    async (attempt) => {\n      seen.push(attempt);\n      if (attempt < 3) throw new Error(`fail-${attempt}`);\n      return \"done\";\n    },\n    { retries: 3, baseDelayMs: 10, factor: 2 },\n  );\n  const elapsed = Date.now() - started;\n  expect(result).toBe(\"done\");\n  expect(seen).toEqual([1, 2, 3]);\n  // Номинально 10 + 20 = 30 мс; проверяем только нижнюю границу с запасом.\n  expect(elapsed).toBeGreaterThanOrEqual(20);\n  expect(elapsed).toBeLessThan(1000);\n});\n\ntest(\"исчерпывает попытки и отклоняется ошибкой последней\", async () => {\n  let calls = 0;\n  const started = Date.now();\n  let caught;\n  try {\n    await retry(\n      async () => {\n        calls++;\n        throw new Error(`fail-${calls}`);\n      },\n      { retries: 2, baseDelayMs: 10, factor: 2 },\n    );\n  } catch (error) {\n    caught = error;\n  }\n  const elapsed = Date.now() - started;\n  expect(calls).toBe(3);\n  expect(caught).toBeInstanceOf(Error);\n  expect(caught.message).toBe(\"fail-3\");\n  expect(elapsed).toBeGreaterThanOrEqual(20);\n  expect(elapsed).toBeLessThan(1000);\n});\n\ntest(\"retries = 0 делает ровно одну попытку\", async () => {\n  let calls = 0;\n  let caught;\n  try {\n    await retry(\n      () => {\n        calls++;\n        throw new Error(\"only\");\n      },\n      { retries: 0, baseDelayMs: 10, factor: 2 },\n    );\n  } catch (error) {\n    caught = error;\n  }\n  expect(calls).toBe(1);\n  expect(caught.message).toBe(\"only\");\n});\n\ntest(\"shouldRetry = false останавливает повторы с исходной ошибкой\", async () => {\n  const nonRetryable = new Error(\"fatal\");\n  const calls = [];\n  let caught;\n  try {\n    await retry(\n      async (attempt) => {\n        calls.push(attempt);\n        if (attempt === 1) throw new Error(\"transient\");\n        throw nonRetryable;\n      },\n      {\n        retries: 5,\n        baseDelayMs: 5,\n        factor: 2,\n        shouldRetry: (error, attempt) => {\n          if (typeof attempt !== \"number\") throw new Error(\"attempt must be a number\");\n          return error.message !== \"fatal\";\n        },\n      },\n    );\n  } catch (error) {\n    caught = error;\n  }\n  expect(calls).toEqual([1, 2]);\n  expect(caught).toBe(nonRetryable);\n});\n\ntest(\"shouldRetry = true продолжает повторы до успеха\", async () => {\n  let calls = 0;\n  const result = await retry(\n    async (attempt) => {\n      calls++;\n      if (attempt <= 2) throw new Error(\"again\");\n      return attempt * 10;\n    },\n    {\n      retries: 3,\n      baseDelayMs: 5,\n      factor: 1,\n      shouldRetry: (error, attempt) => attempt < 3,\n    },\n  );\n  expect(result).toBe(30);\n  expect(calls).toBe(3);\n});\n\ntest(\"ловит синхронное исключение и повторяет вызов\", async () => {\n  let calls = 0;\n  const result = await retry(\n    (attempt) => {\n      calls++;\n      if (attempt < 3) throw new Error(\"sync\");\n      return \"recovered\";\n    },\n    { retries: 2, baseDelayMs: 5, factor: 2 },\n  );\n  expect(result).toBe(\"recovered\");\n  expect(calls).toBe(3);\n});",
+    "solution": "function retry(fn, options = {}) {\n  const { retries = 3, baseDelayMs = 100, factor = 2, shouldRetry } = options;\n  const maxRetries = Math.max(0, retries);\n  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\n\n  return (async () => {\n    let lastError;\n\n    for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {\n      try {\n        return await fn(attempt);\n      } catch (error) {\n        lastError = error;\n\n        if (attempt > maxRetries) break;\n        if (shouldRetry && !shouldRetry(error, attempt)) break;\n\n        const delay = baseDelayMs * Math.pow(factor, attempt - 1);\n        if (delay > 0) await sleep(delay);\n      }\n    }\n\n    throw lastError;\n  })();\n}",
+    "explanation": "Асинхронная обёртка строится вокруг цикла `for (let attempt = 1; attempt <= maxRetries + 1; attempt++)`. Вызов `await fn(attempt)` внутри `try` одновременно ловит и синхронные исключения, и отклонения промиса. В `catch` сохраняем ошибку и решаем, продолжать ли: сначала проверяем лимит попыток, затем `shouldRetry`; задержка перед повтором вычисляется как `baseDelayMs * factor ** (attempt - 1)`, поэтому перед первым повтором ждём `baseDelayMs`, перед вторым — `baseDelayMs * factor` и так далее. Если повторы исчерпаны, пробрасываем последнюю ошибку, а не первую — это важно для диагностики. Функция всегда возвращает промис, даже если `fn` синхронная. На интервью обсудите отмену через `AbortSignal`, добавление jitter против «стада» клиентов, ограничение максимальной задержки и то, что повторять стоит только идемпотентные операции или транзиентные ошибки.",
+    "hints": [
+      "Сделайте функцию `async` (или возвращайте IIFE-промис) и вызывайте `fn` внутри `try/catch`.",
+      "Всего попыток `retries + 1`; после неудачи проверьте лимит и `shouldRetry(error, attempt)`.",
+      "Задержка перед повтором с номером `attempt` равна `baseDelayMs * factor ** (attempt - 1)`; ждите через `setTimeout` в промисе.",
+      "После цикла пробросьте последнюю сохранённую ошибку, а не первую."
+    ],
+    "estimatedMinutes": 20,
+    "tags": [
+      "retry",
+      "backoff",
+      "async",
+      "timers"
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "js-concurrency-limit",
+    "title": "Реализуйте пул задач с ограничением конкурентности",
+    "kind": "js",
+    "level": "senior",
+    "mustKnow": true,
+    "topics": [
+      "promises",
+      "concurrency",
+      "async",
+      "queues"
+    ],
+    "summary": "Напишите promisePool(tasks, limit): не более limit активных задач, результаты в исходном порядке, первая ошибка отклоняет пул и останавливает запуск новых задач.",
+    "statement": "Реализуйте `promisePool(tasks, limit)`, которая запускает задачи из массива с ограничением конкурентности и возвращает промис с результатами.\n\n**Контракт:**\n- `tasks` — массив функций без аргументов: каждая возвращает значение, промис или бросает исключение синхронно.\n- `limit` — целое число ≥ 1; если оно не целое или меньше 1, функция синхронно бросает `RangeError`. Если `limit` больше числа задач, запускаются все задачи.\n- Одновременно выполняется не более `limit` задач: следующая задача стартует только после завершения одной из активных.\n- Успешный результат — массив значений в порядке исходных задач (а не в порядке завершения). Пустой массив задач → `[]`.\n- При первой по времени ошибке (отклонение промиса или синхронное исключение) возвращаемый промис отклоняется с этой же причиной. Новые задачи после ошибки не запускаются; уже запущенные дорабатывают, а их результаты и возможные поздние ошибки игнорируются (без unhandled rejection).\n- Если падают несколько задач, причиной становится ошибка той, что упала раньше по времени.\n\n```js\nconst results = await promisePool(\n  [() => fetchA(), () => fetchB(), () => fetchC()],\n  2,\n);\n// одновременно выполняется не более двух вызовов, результат — [A, B, C]\n```",
+    "starter": "function promisePool(tasks, limit) {\n  // ваш код здесь\n  throw new Error(\"Not implemented\");\n}",
+    "tests": "const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\n\ntest(\"возвращает результаты в порядке исходных задач\", async () => {\n  const result = await promisePool(\n    [\n      async () => {\n        await wait(30);\n        return \"a\";\n      },\n      async () => {\n        await wait(5);\n        return \"b\";\n      },\n      () => \"c\",\n      () => Promise.resolve(\"d\"),\n    ],\n    2,\n  );\n  expect(result).toEqual([\"a\", \"b\", \"c\", \"d\"]);\n});\n\ntest(\"держит не более limit активных задач одновременно\", async () => {\n  let active = 0;\n  let maxActive = 0;\n  const task = (value) => async () => {\n    active += 1;\n    maxActive = Math.max(maxActive, active);\n    await wait(15);\n    active -= 1;\n    return value;\n  };\n  const result = await promisePool([task(1), task(2), task(3), task(4), task(5)], 2);\n  expect(result).toEqual([1, 2, 3, 4, 5]);\n  expect(maxActive).toBe(2);\n  expect(active).toBe(0);\n});\n\ntest(\"limit больше числа задач запускает все задачи\", async () => {\n  let active = 0;\n  let maxActive = 0;\n  const tasks = [1, 2, 3].map((value) => async () => {\n    active += 1;\n    maxActive = Math.max(maxActive, active);\n    await wait(10);\n    active -= 1;\n    return value;\n  });\n  const result = await promisePool(tasks, 10);\n  expect(result).toEqual([1, 2, 3]);\n  expect(maxActive).toBe(3);\n});\n\ntest(\"пустой список задач и невалидный limit\", async () => {\n  expect(await promisePool([], 1)).toEqual([]);\n  expect(() => promisePool([], 0)).toThrow(RangeError);\n  expect(() => promisePool([() => 1], -1)).toThrow(RangeError);\n  expect(() => promisePool([() => 1], 1.5)).toThrow(RangeError);\n});\n\ntest(\"отклоняется первой ошибкой и не запускает новые задачи\", async () => {\n  const boom = new Error(\"boom\");\n  const started = [];\n  let caught;\n  try {\n    await promisePool(\n      [\n        async () => {\n          started.push(1);\n          await wait(25);\n          return 1;\n        },\n        async () => {\n          started.push(2);\n          await wait(5);\n          throw boom;\n        },\n        async () => {\n          started.push(3);\n          return 3;\n        },\n        async () => {\n          started.push(4);\n          return 4;\n        },\n      ],\n      2,\n    );\n  } catch (error) {\n    caught = error;\n  }\n  expect(caught).toBe(boom);\n  await wait(35);\n  expect(started).toEqual([1, 2]);\n});\n\ntest(\"синхронное исключение считается ошибкой задачи\", async () => {\n  const syncError = new Error(\"sync\");\n  let caught;\n  try {\n    await promisePool(\n      [\n        () => 1,\n        () => {\n          throw syncError;\n        },\n        () => \"never\",\n      ],\n      1,\n    );\n  } catch (error) {\n    caught = error;\n  }\n  expect(caught).toBe(syncError);\n});\n\ntest(\"при нескольких ошибках побеждает первая по времени\", async () => {\n  const slowError = new Error(\"slow\");\n  const fastError = new Error(\"fast\");\n  let caught;\n  try {\n    await promisePool(\n      [\n        async () => {\n          await wait(25);\n          throw slowError;\n        },\n        async () => {\n          await wait(5);\n          throw fastError;\n        },\n      ],\n      2,\n    );\n  } catch (error) {\n    caught = error;\n  }\n  expect(caught).toBe(fastError);\n  await wait(30);\n});",
+    "solution": "function promisePool(tasks, limit) {\n  if (!Number.isInteger(limit) || limit < 1) {\n    throw new RangeError(\"limit must be a positive integer\");\n  }\n\n  return new Promise((resolve, reject) => {\n    const total = tasks.length;\n\n    if (total === 0) {\n      resolve([]);\n      return;\n    }\n\n    const results = new Array(total);\n    let nextIndex = 0;\n    let active = 0;\n    let completed = 0;\n    let failed = false;\n\n    const launch = () => {\n      if (failed) return;\n\n      while (active < limit && nextIndex < total) {\n        const index = nextIndex;\n        nextIndex += 1;\n        active += 1;\n\n        Promise.resolve()\n          .then(() => tasks[index]())\n          .then(\n            (value) => {\n              results[index] = value;\n              active -= 1;\n              completed += 1;\n\n              if (completed === total) {\n                resolve(results);\n              } else {\n                launch();\n              }\n            },\n            (error) => {\n              active -= 1;\n\n              if (!failed) {\n                failed = true;\n                reject(error);\n              }\n            },\n          );\n      }\n    };\n\n    launch();\n  });\n}",
+    "explanation": "Пул строится на запуске задач по требованию: счётчики `nextIndex`, `active`, `completed` и флаг `failed`. Функция `launch()` в цикле запускает задачи, пока есть свободные слоты и задачи не кончились; каждая задача оборачивается в `Promise.resolve().then(() => tasks[index]())`, чтобы синхронный возврат и исключение стали одинаковыми промисами. При успехе результат пишется строго в `results[index]`, поэтому порядок не зависит от времени завершения; при ошибке внешний промис отклоняется один раз (`failed` защищает от повторного `reject`), а `launch()` больше не вызывается — новые задачи не стартуют, но обработчики уже назначены, так что поздние отклонения не всплывают как unhandled. Важно не забыть `RangeError` для `limit < 1`: иначе цикл никогда не запустит задачи. Альтернатива — фиксированные `limit` воркеров, берущих следующий индекс из общей очереди; сложность O(n) по времени и памяти.",
+    "hints": [
+      "Сначала проверьте `limit` через `Number.isInteger(limit) && limit >= 1` и синхронно бросьте `RangeError`.",
+      "Запускайте задачи в цикле, пока `active < limit` и есть необработанные индексы; при завершении задачи вызывайте запуск снова.",
+      "Результат записывайте по исходному индексу `results[index]`, а не через `push`.",
+      "При ошибке выставьте флаг `failed`, вызовите `reject(error)` и больше не запускайте новые задачи; обрабатывайте отклонения у всех запущенных промисов."
+    ],
+    "estimatedMinutes": 25,
+    "tags": [
+      "concurrency",
+      "promise-pool",
+      "async",
+      "limit"
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "js-once",
+    "title": "Реализуйте once",
+    "kind": "js",
+    "level": "middle",
+    "mustKnow": false,
+    "topics": [
+      "closures",
+      "functions",
+      "this"
+    ],
+    "summary": "Напишите once(fn): функция выполняется только один раз с сохранением this и аргументов первого вызова, последующие вызовы возвращают кешированный результат.",
+    "statement": "Реализуйте `once(fn)`, которая возвращает обёртку, вызывающую `fn` не более одного раза.\n\n**Контракт:**\n- Первый вызов обёртки вызывает `fn` с тем же `this` и теми же аргументами (включая их количество) и сохраняет результат.\n- Все последующие вызовы не вызывают `fn`, а возвращают результат первого успешного вызова — даже если `this` и аргументы другие.\n- Если `fn` впервые бросил исключение, оно пробрасывается вызывающему коду и не считается успешным вызовом: следующий вызов снова вызовет `fn`.\n- Если `fn` вернул промис, сохраняется сам промис (последующие вызовы получают тот же промис).\n- `fn` должна получить исходный `this` первого вызова (стрелочная обёртка его потеряет — используйте обычную функцию).\n\n```js\nconst init = once((config) => connect(config));\nconst connection = init({ url: \"db://local\" });\nconst same = init({ url: \"other\" }); // connect не вызывался, вернётся connection\n```",
+    "starter": "function once(fn) {\n  // ваш код здесь\n  throw new Error(\"Not implemented\");\n}",
+    "tests": "test(\"вызывает fn только один раз и возвращает тот же результат\", () => {\n  let calls = 0;\n  const result = { id: 1 };\n  const wrapped = once(() => {\n    calls++;\n    return result;\n  });\n  expect(wrapped()).toBe(result);\n  expect(wrapped()).toBe(result);\n  expect(wrapped()).toBe(result);\n  expect(calls).toBe(1);\n});\n\ntest(\"сохраняет аргументы первого вызова\", () => {\n  let calls = 0;\n  let received;\n  const wrapped = once((...args) => {\n    calls++;\n    received = args;\n    return args[0] * 10;\n  });\n  expect(wrapped(4, 5)).toBe(40);\n  expect(wrapped(7)).toBe(40);\n  expect(calls).toBe(1);\n  expect(received).toEqual([4, 5]);\n});\n\ntest(\"сохраняет this первого вызова\", () => {\n  const first = {\n    value: 21,\n    compute: once(function (extra) {\n      return this.value + extra;\n    }),\n  };\n  const second = { value: 100, compute: first.compute };\n  expect(first.compute(21)).toBe(42);\n  expect(second.compute(1)).toBe(42);\n  expect(first.compute(1000)).toBe(42);\n});\n\ntest(\"передаёт в fn ровно те аргументы, с которыми его вызвали впервые\", () => {\n  let calls = 0;\n  let argCount = -1;\n  const wrapped = once(function () {\n    calls++;\n    argCount = arguments.length;\n    return arguments.length;\n  });\n  expect(wrapped()).toBe(0);\n  expect(wrapped(1, 2, 3)).toBe(0);\n  expect(calls).toBe(1);\n  expect(argCount).toBe(0);\n});\n\ntest(\"не кеширует исключение: следующий вызов пробует снова\", () => {\n  let calls = 0;\n  const wrapped = once((x) => {\n    calls++;\n    if (calls === 1) throw new Error(\"temporary\");\n    return x + 1;\n  });\n  expect(() => wrapped(1)).toThrow(\"temporary\");\n  expect(wrapped(5)).toBe(6);\n  expect(wrapped(9)).toBe(6);\n  expect(calls).toBe(2);\n});\n\ntest(\"кеширует undefined и промис\", async () => {\n  let undefinedCalls = 0;\n  const returnsUndefined = once(() => {\n    undefinedCalls++;\n  });\n  expect(returnsUndefined()).toBeUndefined();\n  expect(returnsUndefined()).toBeUndefined();\n  expect(undefinedCalls).toBe(1);\n\n  let promiseCalls = 0;\n  const returnsPromise = once(async () => {\n    promiseCalls++;\n    return \"value\";\n  });\n  const p1 = returnsPromise();\n  const p2 = returnsPromise();\n  expect(p1).toBe(p2);\n  expect(await p1).toBe(\"value\");\n  expect(promiseCalls).toBe(1);\n});",
+    "solution": "function once(fn) {\n  let called = false;\n  let result;\n\n  return function (...args) {\n    if (!called) {\n      result = fn.apply(this, args);\n      called = true;\n    }\n    return result;\n  };\n}",
+    "explanation": "Замыкание хранит два состояния: флаг `called` и `result`. Обёртка обязательно должна быть обычной `function`, а не стрелкой, чтобы `this` первого вызова дошёл до `fn` через `fn.apply(this, args)`; `...args` сохраняет и количество аргументов. Флаг выставляется только после успешного возврата `fn`, поэтому исключение не «съедает» единственный вызов — следующий вызов попробует снова. Проверять `result !== undefined` нельзя: функция может легально вернуть `undefined`, поэтому нужен отдельный булев флаг. Промис — обычное значение, поэтому `once` естественно кеширует и его: все вызывающие получат один и тот же промис, что удобно для ленивой инициализации соединения. Сложность O(1) по памяти и времени; на интервью можно обсудить мемоизацию отклонённого промиса или сброс состояния.",
+    "hints": [
+      "Заведите в замыкании флаг `called` и переменную для результата.",
+      "Возвращайте обычную функцию (не стрелку) и вызывайте `fn.apply(this, args)`.",
+      "Проверяйте именно флаг, а не `result !== undefined`: результат может быть `undefined`.",
+      "Ставьте `called = true` после успешного вызова, чтобы исключение не блокировало повтор."
+    ],
+    "estimatedMinutes": 10,
+    "tags": [
+      "once",
+      "closures",
+      "this",
+      "memoization"
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "slug": "js-compose",
+    "title": "Реализуйте compose",
+    "kind": "js",
+    "level": "middle",
+    "mustKnow": false,
+    "topics": [
+      "functions",
+      "composition",
+      "this"
+    ],
+    "summary": "Напишите compose(...fns), выполняющую функции справа налево, с поддержкой нескольких аргументов у первой функции, this и пустого списка.",
+    "statement": "Реализуйте `compose(...fns)`, которая объединяет функции в одну и выполняет их справа налево.\n\n**Контракт:**\n- `compose(f, g, h)(...args)` эквивалентна `f(g(h(...args)))`: самая правая функция получает все аргументы, каждая следующая — единственный результат предыдущей.\n- `this` вызова композиции передаётся всем функциям цепочки.\n- `compose()` без аргументов возвращает функцию-тождество: она возвращает свой первый аргумент (или `undefined`, если аргументов нет).\n- `compose(fn)` возвращает обёртку, ведущую себя как `fn` (с сохранением `this` и всех аргументов).\n- Если среди аргументов есть не функция, `compose` синхронно бросает `TypeError`.\n- Функции цепочки могут возвращать `undefined` и любые другие значения; наружу возвращается результат самой левой функции.\n\n```js\nconst toUpper = (s) => s.toUpperCase();\nconst exclaim = (s) => s + \"!\";\ncompose(exclaim, toUpper)(\"hello\"); // \"HELLO!\"\ncompose((a, b) => a + b)(2, 3); // 5\ncompose()(42); // 42\n```",
+    "starter": "function compose(...fns) {\n  // ваш код здесь\n  throw new Error(\"Not implemented\");\n}",
+    "tests": "test(\"выполняет функции справа налево\", () => {\n  const order = [];\n  const addOne = (x) => {\n    order.push(\"addOne\");\n    return x + 1;\n  };\n  const double = (x) => {\n    order.push(\"double\");\n    return x * 2;\n  };\n  const square = (x) => {\n    order.push(\"square\");\n    return x * x;\n  };\n  const fn = compose(addOne, double, square);\n  expect(fn(3)).toBe(19);\n  expect(order).toEqual([\"square\", \"double\", \"addOne\"]);\n});\n\ntest(\"передаёт несколько аргументов только самой правой функции\", () => {\n  const sum = (...args) => args.reduce((total, value) => total + value, 0);\n  const count = (...args) => args.length;\n  expect(compose((x) => x * 2, sum)(1, 2, 3)).toBe(12);\n  expect(compose(count, sum)(1, 2, 3)).toBe(1);\n});\n\ntest(\"compose() возвращает тождественную функцию\", () => {\n  const identity = compose();\n  expect(typeof identity).toBe(\"function\");\n  expect(identity(42)).toBe(42);\n  expect(identity(\"a\", \"b\")).toBe(\"a\");\n  const obj = { x: 1 };\n  expect(identity(obj)).toBe(obj);\n  expect(identity()).toBeUndefined();\n});\n\ntest(\"compose с одной функцией сохраняет this и аргументы\", () => {\n  const obj = {\n    base: 10,\n    add: compose(function (a, b) {\n      return this.base + a + b;\n    }),\n  };\n  expect(obj.add(1, 2)).toBe(13);\n  const other = { base: 100, add: obj.add };\n  expect(other.add(1, 2)).toBe(103);\n});\n\ntest(\"сохраняет this для всех функций цепочки\", () => {\n  const obj = {\n    prefix: \">>\",\n    format: compose(\n      function (text) {\n        return this.prefix + \" \" + text;\n      },\n      function (text) {\n        return text.trim();\n      },\n      function (text) {\n        return text.toUpperCase();\n      },\n    ),\n  };\n  expect(obj.format(\"  hi  \")).toBe(\">> HI\");\n  const other = { prefix: \"##\", format: obj.format };\n  expect(other.format(\"  yo  \")).toBe(\"## YO\");\n});\n\ntest(\"бросает TypeError для не-функций\", () => {\n  expect(() => compose((x) => x, null)).toThrow(TypeError);\n  expect(() => compose(42)).toThrow(TypeError);\n  expect(() => compose((x) => x, \"trim\")).toThrow(TypeError);\n});\n\ntest(\"корректно передаёт undefined по цепочке\", () => {\n  const seen = [];\n  const fn = compose(\n    (value) => {\n      seen.push(value);\n      return value === undefined ? \"default\" : value;\n    },\n    () => undefined,\n    (value) => value,\n  );\n  expect(fn(\"ignored\")).toBe(\"default\");\n  expect(seen).toEqual([undefined]);\n});",
+    "solution": "function compose(...fns) {\n  for (const fn of fns) {\n    if (typeof fn !== \"function\") {\n      throw new TypeError(\"compose expects only functions\");\n    }\n  }\n\n  return function (...args) {\n    if (fns.length === 0) {\n      return args[0];\n    }\n\n    let result = fns[fns.length - 1].apply(this, args);\n    for (let i = fns.length - 2; i >= 0; i--) {\n      result = fns[i].call(this, result);\n    }\n    return result;\n  };\n}",
+    "explanation": "Композиция — это свёртка справа налево: самая правая функция вызывается первой и получает все аргументы, а каждая следующая — один результат предыдущей. В реализации удобно сначала провалидировать все аргументы (`typeof fn !== \"function\"` → `TypeError`), затем вернуть обычную функцию, а не стрелку, чтобы сохранить `this`. Для `fns.length === 0` возвращаем первый аргумент — это тождество для одного значения и не ломает вызов без аргументов. Для одного и более элементов: `let result = fns[fns.length - 1].apply(this, args)`, затем цикл справа налево с `fns[i].call(this, result)`. Пустой массив не должен попадать в `fns[-1]` — это классическая ошибка. Сложность O(k) вызовов для k функций; композиция не мутирует `fns`. На интервью сравните с `pipe` (слева направо), обсудите типизацию в TypeScript через перегрузки и отличие от `compose` в Redux/ramda.",
+    "hints": [
+      "Сначала проверьте, что все аргументы — функции, иначе бросьте `TypeError`.",
+      "Возвращайте обычную функцию, чтобы сохранить `this`; самую правую функцию вызывайте через `.apply(this, args)`.",
+      "Для пустого списка возвращайте первый аргумент, а для остальных — идите циклом от предпоследней функции к первой.",
+      "Не забудьте, что после самой правой функции каждая следующая получает ровно один аргумент — результат предыдущей."
+    ],
+    "estimatedMinutes": 15,
+    "tags": [
+      "compose",
+      "pipe",
+      "function-composition",
+      "this"
+    ],
+    "verifiedAt": "2026-12"
+  }
+]
