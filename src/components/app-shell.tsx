@@ -143,7 +143,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   online ? "bg-good" : "bg-warn",
                 )}
               />
-              {online ? "Офлайн-режим готов" : "Нет сети — работаем офлайн"}
+              {online ? "Local-first · на устройстве" : "Нет сети — работаем офлайн"}
             </span>
             <ThemeToggle compact />
           </div>
