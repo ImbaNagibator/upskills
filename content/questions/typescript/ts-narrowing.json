@@ -1,0 +1,634 @@
+[
+  {
+    "id": "ts-narrowing-what-is",
+    "track": "typescript",
+    "topic": "Что такое сужение типов",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое сужение типов (narrowing) в TypeScript и зачем оно нужно?",
+    "shortAnswer": "Сужение — это анализ потока управления, при котором компилятор уточняет тип значения внутри ветки кода. Без него с union-типом нельзя безопасно пользоваться методами конкретного варианта.",
+    "answer": "### Идея\n\nПеременная может иметь тип-объединение, но конкретная проверка в `if` или `switch` доказывает, что в этой ветке вариант один:\n\n```ts\nfunction format(value: string | number): string {\n  if (typeof value === \"string\") {\n    return value.toUpperCase(); // value: string\n  }\n  return value.toFixed(2);      // value: number\n}\n```\n\nКомпилятор не запускает код, а строит граф потока управления и для каждого участка вычисляет самый точный допустимый тип. Это и есть narrowing — сужение типа.\n\n### Зачем\n\nУ `string | number` доступны только общие для обоих вариантов операции. Без проверки вызов `value.toUpperCase()` — ошибка компиляции. Сужение позволяет писать один код для разных вариантов, не прибегая к `as` и не отключая проверки типов.\n\n### Где работает\n\nПроверки `typeof`, `instanceof`, `in`, сравнение с литералом, `Array.isArray`, проверка на `null`/`undefined`, discriminated union. Важно: сужение действует в пределах ветки и не сохраняется там, где компилятор не может доказать его для всех путей выполнения — например, после переприсваивания переменной.",
+    "pitfalls": [
+      "Считать, что сужение меняет значение в рантайме: это только вывод типов на этапе компиляции.",
+      "Пытаться обойти ошибку через `as` вместо проверки: приведение отключает контроль и не делает работу с union безопасной."
+    ],
+    "followUps": [
+      {
+        "q": "Чем сужение отличается от приведения типа `as`?",
+        "a": "Сужение доказывает вариант проверкой в рантайме и сохраняет проверки типов; `as` лишь навязывает тип без проверки."
+      },
+      {
+        "q": "Почему внутри `if` сужение видно, а после него снова union?",
+        "a": "После ветки компилятор объединяет типы всех путей, которые могут в неё прийти."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "type-guards",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing-typeof-primitives",
+    "track": "typescript",
+    "topic": "typeof и примитивы",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код?",
+    "code": "function describeValue(value: string | number | boolean): string {\n  if (typeof value === \"number\") return `n:${value.toFixed(1)}`;\n  if (typeof value === \"string\") return `s:${value.toUpperCase()}`;\n  return value ? \"t\" : \"f\";\n}\n\nconsole.log(describeValue(3), describeValue(\"ok\"), describeValue(false));",
+    "shortAnswer": "Код выведет `n:3.0 s:OK f`: каждая проверка `typeof` сужает `value` до нужного примитива и выбирает свою ветку форматирования.",
+    "answer": "### Разбор по вызовам\n\n`typeof` для примитивов возвращает строки `\"string\"`, `\"number\"`, `\"boolean\"`, `\"undefined\"`, `\"bigint\"`, `\"symbol\"`. Для объектов, массивов и `null` он даёт `\"object\"`, для функций — `\"function\"`.\n\n1. `describeValue(3)`: `typeof value === \"number\"`, ветка вызывает `toFixed(1)` → `\"n:3.0\"`.\n2. `describeValue(\"ok\")`: срабатывает вторая проверка, `toUpperCase()` → `\"s:OK\"`.\n3. `describeValue(false)`: обе проверки ложны, `value` сузился до `boolean`, тернарник возвращает `\"f\"`.\n\n`console.log` печатает аргументы через пробел: `n:3.0 s:OK f`.\n\n### Почему это типизируется\n\nПосле первых двух `if` компилятор знает, что остался только `boolean`, поэтому `value ? ... : ...` и возврат `string` корректны. Внутри каждой ветки тип сужен, и методы `.toFixed()` / `.toUpperCase()` доступны только у подходящего варианта.\n\n### Частая ловушка\n\n`typeof` не различает массивы и `null` — для них нужны `Array.isArray` и явная проверка `!== null`. Для экземпляров классов проверка `typeof obj === \"object\"` тоже не подходит, там работает `instanceof`.",
+    "options": [
+      "`n:3 s:OK f`",
+      "`n:3.0 s:OK f`",
+      "`n:3.0 s:ok f`",
+      "`n:3.0 s:OK t`"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Ждать от `typeof` имён вроде `\"Number\"`: оператор возвращает строчные строки (`\"number\"`).",
+      "Забыть, что `typeof [] === \"object\"` и `typeof null === \"object\"`, и строить на этом проверку типа."
+    ],
+    "followUps": [
+      {
+        "q": "Почему после двух `if` тип стал `boolean`?",
+        "a": "Компилятор исключил `number` и `string` из union, остался последний вариант."
+      },
+      {
+        "q": "Что вернёт `typeof (() => {})`?",
+        "a": "`\"function\"` — функции определяются оператором отдельно от прочих объектов."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "typeof",
+      "primitives",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing — typeof type guards",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "MDN: typeof",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/typeof"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing-truthy-if",
+    "track": "typescript",
+    "topic": "Truthiness и if (x)",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Что выведет код и какой тип у `input` внутри `if`?",
+    "code": "function normalize(input: string | undefined): string {\n  if (input) {\n    return input.trim();\n  }\n  return \"empty\";\n}\n\nconsole.log(normalize(\"  hi \"), normalize(\"\"));",
+    "shortAnswer": "Код выведет `hi empty`: `\"  hi \"` истинно, а `\"\"` ложно. Внутри `if` переменная `input` сужена до `string`.",
+    "answer": "### Что происходит\n\n```ts\nif (input) { ... }\n```\n\nПроверка на truthiness отсекает значения, которые в JavaScript считаются ложными: `undefined`, `null`, `0`, `NaN`, `\"\"`, `false`. Для типа `string | undefined` компилятор убирает `undefined` и внутри блока оставляет `string`.\n\n- `\"  hi \"` — непустая строка, условие истинно, `trim()` даёт `\"hi\"`.\n- `\"\"` — ложное значение, выполняется `return \"empty\"`.\n\n### Тонкость\n\nДля общего `string` сужение до `string` не означает «непустая строка»: пустая строка тоже имеет тип `string`. Компилятор лишь исключает `undefined`/`null`. Если бы тип был `\"\" | \"a\" | undefined`, ветка `if` оставила бы `\"a\"`, а ветка `else` — `\"\" | undefined`.\n\n### Почему не `Boolean(input)`\n\nВызов `Boolean(input)` возвращает `boolean`, но TypeScript не связывает его результат с исходной переменной: `if (Boolean(input))` не сужает `input`. Сужение работает с проверкой потока управления напрямую: `if (input)`, `input ? ... : ...`, `input && ...`.",
+    "options": [
+      "`hi empty`; внутри `if` тип `input` — `string`",
+      "`hi empty`; внутри `if` тип `input` — `string | undefined`",
+      "`hi undefined`; внутри `if` тип `input` — `string`",
+      "`  hi   empty`; внутри `if` тип `input` — `string`"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Думать, что `if (x)` для `string` гарантирует непустую строку: тип остаётся `string`, пустая строка тоже входит.",
+      "Использовать truthiness для `number | null`, теряя `0`, или для `string | undefined`, путая пустую строку с отсутствием."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `if (Boolean(input))` не сужает `input`?",
+        "a": "`Boolean()` возвращает отдельный `boolean`, и компилятор не связывает его со значением `input`."
+      },
+      {
+        "q": "Какие значения отсекает проверка `if (x)`?",
+        "a": "Все ложные значения JS: `false`, `0`, `-0`, `0n`, `\"\"`, `null`, `undefined`, `NaN`."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "truthiness",
+      "strictNullChecks",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing — Truthiness narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "MDN: Truthy",
+        "url": "https://developer.mozilla.org/en-US/docs/Glossary/Truthy"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing-null-check",
+    "track": "typescript",
+    "topic": "Проверка null и undefined",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Зачем проверять `null` и `undefined` при `strictNullChecks` и почему `typeof x === \"object\"` не спасает от `null`?",
+    "shortAnswer": "`strictNullChecks` делает `null` и `undefined` отдельными типами, поэтому без проверки обращение к ним — ошибка компиляции. `typeof null` возвращает `\"object\"`, так что после `typeof x === \"object\"` `null` всё ещё в типе.",
+    "answer": "### Зачем проверка\n\nПри `strictNullChecks` (входит в `strict`) `null` и `undefined` — отдельные типы, а не значения любого типа:\n\n```ts\nfunction len(value: string | null): number {\n  if (value === null) return 0;\n  return value.length; // value: string\n}\n```\n\nБез проверки `value.length` — ошибка: свойства может не быть у `null`. Проверка отсекает вариант и сужает тип до `string`.\n\n### `typeof null` — ловушка\n\n```ts\nfunction keys(value: object | null) {\n  if (typeof value === \"object\") {\n    // value всё ещё object | null: null тоже \"object\"\n    return value !== null ? Object.keys(value) : [];\n  }\n  return [];\n}\n```\n\nИсторическая особенность JavaScript: `typeof null === \"object\"`. Поэтому проверка `typeof x === \"object\"` не исключает `null`. Надёжнее `x !== null && typeof x === \"object\"` или `x != null`.\n\n### `== null` и `??`\n\n`x != null` (нестрогое сравнение) истинно для `null` и `undefined` одновременно и сужает оба варианта; `x == null`, наоборот, оставляет в ветке только `null | undefined`. Опциональная цепочка `obj?.prop` и `??` аккуратно обрабатывают nullish-значения, но не заменяют проверку там, где нужен точный тип. Помните: `false`, `0` и `\"\"` не равны `null`, но `if (x)` их отбросит.",
+    "pitfalls": [
+      "Писать `if (typeof x === \"object\")` и сразу обращаться к полям: `null` проходит такую проверку.",
+      "Использовать `if (x)` для `number | null`, теряя `0`: truthiness считает `0` ложным.",
+      "Проверять только `undefined`, хотя тип включает ещё и `null`."
+    ],
+    "followUps": [
+      {
+        "q": "В чём разница `x == null` и `x === null`?",
+        "a": "Нестрогое `x == null` истинно и для `null`, и для `undefined`, поэтому сужает оба варианта; строгое — только для `null`."
+      },
+      {
+        "q": "Что включает `strictNullChecks`?",
+        "a": "Запрещает неявно присваивать `null` и `undefined` другим типам и делает их отдельными вариантами union."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "null",
+      "undefined",
+      "strictNullChecks"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "MDN: typeof — null",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/typeof"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing-union-method-error",
+    "track": "typescript",
+    "topic": "Union и доступные методы",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Почему у значения типа `string | number` нельзя вызвать `toUpperCase()`, хотя у `string` можно?",
+    "shortAnswer": "У union-типа доступны только свойства и методы, которые есть у каждого варианта. `toUpperCase` есть только у `string`, поэтому до проверки или сужения компилятор запрещает вызов.",
+    "answer": "### Union — это «или»\n\n`string | number` означает, что значение может быть либо строкой, либо числом. Компилятор обязан допускать оба варианта, поэтому разрешает только безопасное для обоих:\n\n```ts\nfunction upper(value: string | number): string {\n  // value.toUpperCase();\n  // Property 'toUpperCase' does not exist on type 'string | number'.\n  if (typeof value === \"string\") {\n    return value.toUpperCase(); // value: string\n  }\n  return value.toFixed(2);      // value: number\n}\n```\n\n### Почему так\n\nЕсли бы вызов `toUpperCase()` разрешили, в функцию могли бы передать число, и код упал бы в рантайме с `TypeError`. Сужение через `typeof` доказывает компилятору, что в ветке только строка, и метод становится доступен.\n\n### Как исправлять\n\n- Проверить вариант: `typeof`, `instanceof`, сравнение с литералом, `in`, `Array.isArray`.\n- Вынести общую операцию: у `string | number` работает `String(value)`.\n- Не использовать `as string`: это подавит ошибку компиляции, но не добавит проверку в рантайме.\n\nТакое же правило действует для union объектов: доступны только общие поля, а специфичные появляются после сужения.",
+    "pitfalls": [
+      "Считать union пересечением: свойства должны быть у всех вариантов, а не у одного.",
+      "Лечить ошибку через `as string` — компилятор поверит, но рантайм-проверки не появится."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `value.toString()` на `string | number` разрешён?",
+        "a": "`toString` есть и у строк, и у чисел, поэтому входит в общий набор членов union."
+      },
+      {
+        "q": "Что ещё может сузить `string | number` без `typeof`?",
+        "a": "Например, сравнение с литералом `value === \"x\"` или пользовательский type predicate."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "union-types",
+      "type-safety"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "MDN: typeof",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/typeof"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing-literal-equality",
+    "track": "typescript",
+    "topic": "Сравнение с литералом и switch",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как сравнение с литералом сужает union и чем `switch` по дискриминанту удобнее цепочки `if`?",
+    "shortAnswer": "Если переменная имеет union литералов, `===` с одним из них сужает её до этого литерала в соответствующей ветке. `switch` делает то же для нескольких веток и помогает компилятору проверить полноту обработки.",
+    "answer": "### Сравнение с литералом\n\n```ts\ntype Status = \"idle\" | \"loading\" | \"done\" | \"error\";\n\nfunction label(status: Status): string {\n  if (status === \"done\") return \"готово\";   // status: \"done\"\n  if (status === \"error\") return \"ошибка\"; // status: \"error\"\n  return status === \"idle\" ? \"ожидание\" : \"загрузка\";\n}\n```\n\nСравнение работает как сужение, только если тип — union именно литералов (`\"done\"`), а не `string`. Для `status: string` проверка `=== \"done\"` не поменяет тип в ветке: остальные строки тоже возможны.\n\n### `switch` по дискриминанту\n\n```ts\ntype Shape =\n  | { kind: \"circle\"; radius: number }\n  | { kind: \"square\"; side: number };\n\nfunction area(shape: Shape): number {\n  switch (shape.kind) {\n    case \"circle\": return Math.PI * shape.radius ** 2;\n    case \"square\": return shape.side ** 2;\n  }\n}\n```\n\nВ каждой `case` тип сужен до варианта с этим значением `kind`. Если добавить `default` с `assertNever`, то после всех `case` там останется `never`, и необработанный новый вариант даст ошибку компиляции.\n\n### Итог\n\n`===` и `switch` используют один механизм контроля потока. `switch` читается лучше при трёх и более вариантах и естественно стыкуется с проверкой полноты через `never`.",
+    "pitfalls": [
+      "Ждать сужения от `===` для переменной типа `string`: сравнение с литералом сужает только literal union.",
+      "Оставить поле `kind: string` вместо литералов — `switch` перестанет сужать варианты."
+    ],
+    "followUps": [
+      {
+        "q": "Почему сравнение `status === \"done\"` не сужает `string`?",
+        "a": "В `string` слишком много значений; проверка одного литерала не исключает остальные строки из типа."
+      },
+      {
+        "q": "Что произойдёт при добавлении нового варианта в `Status` без ветки?",
+        "a": "Если есть проверка полноты через `never`, компилятор укажет на необработанный вариант."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "literal-types",
+      "switch"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing — Equality narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "MDN: switch",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/switch"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing-discriminated-union",
+    "track": "typescript",
+    "topic": "Discriminated union",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как устроен discriminated union и почему необязательное поле-дискриминант ломает сужение?",
+    "shortAnswer": "Discriminated union — объединение объектных типов с общим полем-литералом. Проверка этого поля сужает union до одного варианта. Если дискриминант сделать необязательным, вариант можно определить без него, и отрицательная проверка перестаёт исключать другие варианты.",
+    "answer": "### Устройство\n\nДискриминированный union — несколько объектных типов с общим полем, значение которого — уникальный литерал:\n\n```ts\ntype Shape =\n  | { kind: \"circle\"; radius: number }\n  | { kind: \"square\"; side: number }\n  | { kind: \"rect\"; width: number; height: number };\n\nfunction area(shape: Shape): number {\n  switch (shape.kind) {\n    case \"circle\": return Math.PI * shape.radius ** 2;\n    case \"square\": return shape.side ** 2;\n    case \"rect\": return shape.width * shape.height;\n  }\n}\n```\n\nПроверка `shape.kind` — обычное сужение по литералу. После неё компилятор знает точный вариант и разрешает его поля.\n\n### Почему дискриминант обязателен\n\n```ts\ntype Bad = { kind?: \"a\"; a: string } | { kind?: \"b\"; b: number };\n\nfunction read(value: Bad) {\n  if (value.kind === \"a\") return value.a;\n  return value.b;\n  // Property 'b' does not exist on type '{ kind?: \"a\" | undefined; a: string }'.\n}\n```\n\nВ `Bad` оба варианта могут не иметь `kind`, поэтому после `if` остаётся не только `b`, но и вариант `a` с `kind: undefined`. Сужение неполное.\n\n### Как проектировать\n\nДелайте дискриминант обязательным (`kind: \"circle\"`), используйте один литерал на вариант, не дублируйте значения между вариантами и не расширяйте его до `string`.",
+    "pitfalls": [
+      "Объявить дискриминант как `kind: string` — варианты перестанут различаться.",
+      "Сделать дискриминант опциональным: объект может не иметь его, и `if`/`switch` не даёт полного сужения.",
+      "Использовать одно значение дискриминанта в двух разных вариантах."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли использовать в качестве дискриминанта `boolean`?",
+        "a": "Да, `ok: true` / `ok: false` — литеральные типы; проверка `if (result.ok)` сузит union."
+      },
+      {
+        "q": "Чем discriminated union лучше `in` для различения вариантов?",
+        "a": "Он даёт явную метку и проверяемую полноту через `never`, меньше зависит от набора полей."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "discriminated-union",
+      "type-design"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing — Discriminated unions",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "TypeScript 2.0 Release Notes: Discriminated Unions",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-0.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing-in-instanceof",
+    "track": "typescript",
+    "topic": "in и instanceof",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код?",
+    "code": "class ApiError extends Error {\n  constructor(public status: number) { super(\"api\"); }\n}\n\ntype Result = { data: string } | { error: string } | ApiError;\n\nfunction describe(res: Result): string {\n  if (res instanceof ApiError) return `status:${res.status}`;\n  if (\"error\" in res) return `error:${res.error}`;\n  return `data:${res.data}`;\n}\n\nconsole.log(describe(new ApiError(404)), describe({ error: \"no\" }), describe({ data: \"ok\" }));",
+    "shortAnswer": "Код выведет `status:404 error:no data:ok`: `instanceof` сужает до `ApiError` по прототипу, затем `in` отличает объект с полем `error` от объекта с `data`.",
+    "answer": "### Что происходит\n\n1. `new ApiError(404)` — экземпляр `Error`: `instanceof ApiError` истинно, `res.status` доступен → `status:404`.\n2. `{ error: \"no\" }` — не `ApiError`; `\"error\" in res` истинно, вариант сужен до `{ error: string }` → `error:no`.\n3. `{ data: \"ok\" }` — остальные проверки ложны, остаётся `{ data: string }` → `data:ok`.\n\n`console.log` разделяет аргументы пробелом: `status:404 error:no data:ok`.\n\n### Как работают проверки\n\n- `instanceof C` смотрит на прототипную цепочку значения и подходит для классов (`Error`, `Date`, `ApiError`). Для примитивов и объектов из другого realm он не сработает.\n- `in` проверяет наличие свойства у объекта, включая унаследованные и свойства прототипа; в TypeScript `\"error\" in res` сужает union до вариантов, где поле есть.\n\n### Ловушка с optional\n\nЕсли поле объявлено как `error?: string`, после `\"error\" in res` компилятор сузит до варианта, но тип значения останется `string | undefined`: `in` гарантирует наличие ключа, но не его тип и не отсутствие `undefined`. Кроме того, `in` видит свойства прототипа, поэтому для «чистых» данных надёжнее дискриминант.",
+    "options": [
+      "`status:404 error:no data:ok`",
+      "`status:404 error:no data:undefined`",
+      "`ApiError:404 error:no data:ok`",
+      "`status:404 error:undefined data:ok`"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать, что `instanceof` работает для примитивов: `\"x\" instanceof String` — `false`.",
+      "Думать, что `\"error\" in res` гарантирует определённое значение: проверяется только наличие ключа.",
+      "Забыть, что `in` проверяет и прототип: унаследованное свойство тоже даст `true`."
+    ],
+    "followUps": [
+      {
+        "q": "Когда `instanceof` ненадёжен?",
+        "a": "Для примитивов и объектов из другого realm (iframe): там подойдут `typeof`, `Array.isArray` или структурные проверки."
+      },
+      {
+        "q": "Почему после `\"error\" in res` поле может быть `undefined`?",
+        "a": "Если в типе варианта оно опционально, `in` лишь подтверждает ключ; тип остаётся `string | undefined`."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "in-operator",
+      "instanceof",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing — The in operator",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "MDN: in",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/in"
+      },
+      {
+        "title": "MDN: instanceof",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing-type-predicates",
+    "track": "typescript",
+    "topic": "Пользовательские type predicates",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как написать собственный type predicate (`x is T`) и зачем он нужен, если есть `typeof` и `in`?",
+    "shortAnswer": "Type predicate — функция с возвращаемым типом `значение is T`; если она вернула `true`, TypeScript сужает аргумент до `T`. Она нужна для составных проверок вроде массива строк или функции, которые встроенные операторы не выражают.",
+    "answer": "### Синтаксис\n\n```ts\nfunction isStringArray(value: unknown): value is string[] {\n  return Array.isArray(value) && value.every((item) => typeof item === \"string\");\n}\n\nfunction isDefined<T>(value: T | null | undefined): value is T {\n  return value !== null && value !== undefined;\n}\n\nfunction isFunction(value: unknown): value is (...args: any[]) => unknown {\n  return typeof value === \"function\";\n}\n```\n\nВозвращаемый тип `value is string[]` — это `boolean` для рантайма и обещание компилятору. В ветке `if (isStringArray(data))` переменная `data` получает тип `string[]`:\n\n```ts\nconst data: unknown = [\"a\", \"b\"];\nif (isStringArray(data)) {\n  data.join(\"+\"); // ok, data: string[]\n}\n```\n\n### Зачем свои предикаты\n\n`typeof value === \"string\"` выражает один примитив, `\"error\" in res` — наличие поля. Составное условие (массив строк, объект с обязательными полями, функция) в `if` напрямую не сузит исходный union. Своя функция даёт проверке имя и переиспользуется.\n\n### Ограничения\n\nКомпилятор не проверяет тело предиката: `function isNumber(x: unknown): x is number { return true; }` скомпилируется. Ошибка в проверке — ложь в типах, поэтому предикаты держат простыми и тестируемыми.",
+    "pitfalls": [
+      "Вернуть `boolean` вместо `x is T` — сужения у вызывающего кода не будет.",
+      "Считать, что компилятор проверит реализацию предиката: он верит аннотации на слово.",
+      "Строить предикат на `typeof value === \"object\"` без проверки на `null`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему предикат лучше инлайн-условия из нескольких проверок?",
+        "a": "Инлайн-условие `Array.isArray(x) && typeof x[0] === \"string\"` не даёт типу `string[]`; предикат даёт проверке имя и сужает до `string[]`."
+      },
+      {
+        "q": "Можно ли объявить предикат для generic-типа?",
+        "a": "Да: `function isDefined<T>(value: T | null | undefined): value is T` сохраняет `T` и отсекает только nullish."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "type-predicates",
+      "type-guards"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing — Type predicates",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "MDN: typeof",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/typeof"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing-array-isarray",
+    "track": "typescript",
+    "topic": "Array.isArray",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Что выведет код и какой тип у `value` внутри ветки `if`?",
+    "code": "function join(value: string | string[]): string {\n  if (Array.isArray(value)) {\n    return value.join(\"+\");\n  }\n  return value.toUpperCase();\n}\n\nconsole.log(join([\"a\", \"b\"]), join(\"ab\"));",
+    "shortAnswer": "Код выведет `a+b AB`: `Array.isArray` сужает `value` до `string[]` внутри `if`, а после ветки тип становится `string`.",
+    "answer": "### Что делает `Array.isArray`\n\nОн проверяет, что значение — настоящий массив, и в TypeScript имеет сигнатуру `arg is any[]`. В union `string | string[]` ветка `if` сужает `value` до `string[]`, а ветка после `if` — до `string`:\n\n```ts\nfunction join(value: string | string[]): string {\n  if (Array.isArray(value)) {\n    const parts: string[] = value; // ok\n    return value.join(\"+\");\n  }\n  const text: string = value;      // ok\n  return value.toUpperCase();\n}\n```\n\n- `join([\"a\", \"b\"])` → `\"a+b\"`.\n- `join(\"ab\")` → `\"AB\"`.\n\n### Почему не `typeof`\n\n`typeof [] === \"object\"`, поэтому в union `string | string[]` проверка `typeof value === \"object\"` тоже сузит до массива, но для `unknown` или `object | string[]` она бесполезна. `Array.isArray` работает и для массивов из другого realm (iframe), в отличие от `instanceof Array`, и отсекает `null`.\n\n### Нюанс с readonly\n\nСигнатура `arg is any[]` рассчитана на изменяемый массив. Для `readonly string[]` в union сужение может не сработать: в `else` тип останется `string | readonly string[]`. Тогда помогает собственный предикат `value is readonly string[]`.",
+    "options": [
+      "`a+b AB`; внутри `if` тип `value` — `string[]`",
+      "`a+b AB`; внутри `if` тип `value` — `string | string[]`",
+      "`ab AB`; внутри `if` тип `value` — `string[]`",
+      "`a+b ab`; внутри `if` тип `value` — `string[]`"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Проверять массив через `typeof value === \"object\"`: под это подходят `null` и любые объекты.",
+      "Использовать `value instanceof Array` для данных из другого realm: там надёжнее `Array.isArray`.",
+      "Ждать, что `Array.isArray` сузит `readonly string[]` в union: сигнатура `arg is any[]` рассчитана на изменяемый массив."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `Array.isArray` лучше `instanceof Array`?",
+        "a": "`Array.isArray` корректно распознаёт массивы, созданные в другом realm (iframe, vm), где прототип `Array` другой."
+      },
+      {
+        "q": "Что делать с `readonly string[]` в union?",
+        "a": "Написать свой предикат `value is readonly string[]`: сигнатура `Array.isArray` возвращает `arg is any[]` и для readonly-ветки в union не даёт ожидаемого сужения."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "array-isarray",
+      "type-guards",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "MDN: Array.isArray()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/isArray"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing-assertion-functions",
+    "track": "typescript",
+    "topic": "Assertion functions",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как работают assertion functions (`asserts x is T`) и какие ограничения не дают применять их так же свободно, как type predicates?",
+    "shortAnswer": "Assertion function объявляет `asserts x is T` и бросает исключение, если проверка не прошла, поэтому после вызова аргумент сужается до конца блока. Ей нужна явная аннотация возврата, а вызов должен идти напрямую по имени с этой аннотацией — иначе сужение теряется.",
+    "answer": "### Синтаксис и эффект\n\n```ts\nfunction assertIsString(value: unknown): asserts value is string {\n  if (typeof value !== \"string\") {\n    throw new TypeError(\"string expected\");\n  }\n}\n\nfunction upper(value: unknown): string {\n  assertIsString(value);\n  return value.toUpperCase(); // value: string до конца блока\n}\n```\n\nВ отличие от предиката `x is T`, функция не возвращает `boolean` и не используется в `if`. Контракт: при несоответствии бросить исключение, при соответствии вернуться. Компилятор верит аннотации и не проверяет, что внутри есть `throw`.\n\n### Разновидности\n\n- `asserts value is string` — проверяет тип.\n- `asserts value` — утверждает, что значение истинно (не `null`, `undefined`, `false`, `0`, `\"\"`), и сужает union соответствующим образом.\n\n### Ограничения\n\n- Нужна явная аннотация: `const assertIsString = (v: unknown): asserts v is string => { ... }`. Если тип вывелся как `(v: unknown) => void`, сужение не сработает.\n- Алиас без аннотации ломает вызов: `const check = assertIsString; check(x)` даст TS2775 — assertions require every name in the call target to have an explicit type annotation.\n- Assertion нельзя использовать в выражении `if`, в `&&` или как фильтр массива (`filter(isDefined)`). Для фильтрации нужен предикат.",
+    "pitfalls": [
+      "Объявить `function assertString(x: unknown) { ... }` без `: asserts x is string` — вызывающий код не сузится.",
+      "Забыть `throw` при несоответствии: компилятор поверит, а рантайм продолжит работу с неверным значением.",
+      "Пытаться использовать assertion в `array.filter(assertIsString)` — фильтр ожидает предикат, возвращающий `boolean`."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `asserts x is T` отличается от `asserts x`?",
+        "a": "Первый проверяет соответствие типу `T`; второй только отсекает ложные значения и подходит для `assert(value)`."
+      },
+      {
+        "q": "Почему assertion function не возвращает `boolean`?",
+        "a": "Её смысл — прервать выполнение при ошибке; после нормального возврата условие уже гарантировано."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "assertion-functions",
+      "type-guards"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript 3.7 Release Notes: Assertion Functions",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-3-7.html"
+      },
+      {
+        "title": "TypeScript Handbook: Narrowing — Assertion functions",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing-closures-callbacks",
+    "track": "typescript",
+    "topic": "Сужение в замыканиях и колбэках",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Почему сужение переменной может потеряться внутри замыкания или колбэка и как сохранить его надёжно?",
+    "shortAnswer": "Сужение зависит от того, что переменная не изменится к моменту вызова колбэка. Если `let` или параметр переприсваивается после создания замыкания, TypeScript откатывает сужение к широкому типу. Надёжно: `const`-снимок после проверки или повторная проверка внутри колбэка.",
+    "answer": "### Почему теряется\n\nTypeScript анализирует поток управления только в пределах функции. Для замыкания он смотрит, можно ли переменную изменить к моменту вызова:\n\n```ts\ndeclare function schedule(fn: () => void): void;\n\nfunction send(value: string | undefined, clear: boolean) {\n  if (value === undefined) return;\n  let text = value; // let\n  schedule(() => text.toUpperCase());\n  // error: 'text' is possibly 'undefined'\n  if (clear) text = undefined;\n}\n```\n\n`text` переприсваивается после создания колбэка, поэтому компилятор не гарантирует сужение внутри `schedule`. С `var` в цикле или изменяемой внешней переменной — та же проблема.\n\n### Что помогает\n\n```ts\nfunction send(value: string | undefined, clear: boolean) {\n  if (value === undefined) return;\n  const snapshot = value; // const после сужения\n  schedule(() => snapshot.toUpperCase()); // ok\n  if (clear) value = undefined;\n}\n```\n\nДля `const` сужение сохраняется в замыкании. С TypeScript 5.4 сужение также сохраняется для `let` и параметров, которые не переприсваиваются после создания замыкания. Если колбэк получает свой union-аргумент, проверять нужно внутри него: `items.forEach((item) => { if (item) item.trim(); })`.\n\n### Вывод\n\nНе рассчитывайте на внешнее сужение для изменяемых переменных. Делайте `const`-снимок или проверяйте условие повторно.",
+    "pitfalls": [
+      "Думать, что проверка `if (value)` действует внутри любого колбэка, даже если переменная переприсваивается.",
+      "Делать снимок через `let`: он снова может быть изменён; для сохранения сужения нужен `const`.",
+      "Забыть, что параметр колбэка `(item) => ...` имеет собственный union-тип, не связанный с внешней проверкой."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `setTimeout` не мешает сужению `const`-переменной?",
+        "a": "`const` нельзя переприсвоить, поэтому сужение остаётся верным в любой момент вызова замыкания."
+      },
+      {
+        "q": "Что изменилось в TypeScript 5.4 для замыканий?",
+        "a": "Сужение `let` и параметров сохраняется в замыкании, если после его создания переменная больше не присваивается."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "closures",
+      "callbacks",
+      "control-flow"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript 5.4 Release Notes: Preserved Narrowing in Closures",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-4.html"
+      },
+      {
+        "title": "TypeScript Handbook: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-narrowing-exhaustive-never",
+    "track": "typescript",
+    "topic": "Exhaustiveness и never",
+    "section": "ts-narrowing",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как гарантировать исчерпывающую обработку discriminated union через `never` и что сломается при добавлении варианта?",
+    "shortAnswer": "В `default` или финальном `else` остаток union должен сузиться до `never`; его передают в `assertNever(value: never)`, который бросает ошибку. Если добавить вариант и не обработать, остаток перестанет быть `never`, и компилятор укажет на ошибку.",
+    "answer": "### Приём\n\n```ts\ntype Shape =\n  | { kind: \"circle\"; radius: number }\n  | { kind: \"square\"; side: number };\n\nfunction assertNever(value: never): never {\n  throw new Error(`Unhandled: ${JSON.stringify(value)}`);\n}\n\nfunction area(shape: Shape): number {\n  switch (shape.kind) {\n    case \"circle\": return Math.PI * shape.radius ** 2;\n    case \"square\": return shape.side ** 2;\n    default: return assertNever(shape);\n  }\n}\n```\n\n### Почему работает\n\n`never` — тип без значений, нижний тип в системе. В `default` из union исключены `circle` и `square`, поэтому `shape` сузился до `never` и подходит под параметр. Если добавить `{ kind: \"rect\"; w: number; h: number }` и не добавить `case`, в `default` тип станет этим вариантом — передать его в `never` нельзя, компиляция упадёт.\n\n### Практика\n\n- `assertNever` нужен и для рантайм-страховки: если JS-код или `as` протащили неизвестный вариант, он бросит исключение, а не вернёт `undefined`.\n- То же в `else` после цепочки `if`, возвращающих значение.\n- Без `default` компилятор тоже проверяет полноту по возвращаемому типу, но `assertNever` явно фиксирует намерение.\n- Не заменяйте проверку на `default: return 0`: новый вариант тихо обработается неверно.",
+    "pitfalls": [
+      "Заменять `assertNever` на `default: return 0` или `console.warn` — новый вариант не даст ошибки компиляции.",
+      "Типизировать параметр `assertNever` как `unknown`: тогда проверка перестанет ловить необработанные варианты.",
+      "Оставлять дискриминант `string` — остаток в `default` не сузится до `never`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему в `never` нельзя передать обычное значение?",
+        "a": "`never` — пустой тип; ни один вариант union в него не входит, поэтому присваивание запрещено."
+      },
+      {
+        "q": "Где ещё используется `never` при сужении?",
+        "a": "Для недостижимого кода после исчерпывающих проверок и в conditional types для отсечения неподходящих веток."
+      }
+    ],
+    "tags": [
+      "narrowing",
+      "never",
+      "exhaustiveness",
+      "discriminated-union"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing — Exhaustiveness checking",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "TypeScript 2.0 Release Notes: Discriminated Unions",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-0.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

@@ -1,0 +1,260 @@
+[
+  {
+    "id": "next-config-next-build",
+    "track": "nextjs",
+    "topic": "Что делает next build",
+    "section": "next-config-deploy",
+    "topics": ["nextjs"],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что происходит при next build и чем этот этап отличается от next dev и next start?",
+    "shortAnswer": "next build собирает оптимизированную production-версию: компилирует клиентский и серверный код (в Next.js 16 по умолчанию Turbopack), проверяет типы, пререндерит статические страницы и пишет результат в .next. next dev запускает дев-сервер с быстрой пересборкой, а next start лишь обслуживает уже готовую сборку.",
+    "answer": "### Что делает next build\n\n`next build` создаёт production-сборку: компилирует клиентские и серверные бандлы (в Next.js 16 по умолчанию Turbopack), проверяет типы, пререндерит статические страницы и — при Cache Components — статический shell, а результат складывает в `.next`.\n\n```bash\nnext build\n# Route (app)\n# ○ /            (Static)\n# ƒ /cart         (Dynamic)\n```\n\nСимвол `○` означает пререндер, `ƒ` — рендер на каждый запрос. Ошибка типа или пререндера останавливает сборку, поэтому проблемы видны до деплоя.\n\n### Чем отличаются команды\n\n- `next dev` — разработка с горячей перезагрузкой; в Next.js 16 пишет в `.next/dev` и не показывает production-поведение кеша и префетча.\n- `next build` — однократная сборка.\n- `next start` — поднимает Node.js-сервер на готовой сборке; без `next build` не запустится. При `output: 'export'` сервер не нужен: статика окажется в `out/`, а при `output: 'standalone'` — минимальный сервер в `.next/standalone`.\n\nПеред деплоем полезно прогнать `next build` и `next start` локально.",
+    "pitfalls": [
+      "Запускает next start без next build и удивляется, что нет сборки",
+      "Считает, что next dev проверяет production-поведение кеша и префетча",
+      "Игнорирует ошибки пререндера на сборке и узнаёт о них в продакшене"
+    ],
+    "followUps": [
+      {
+        "q": "Куда попадает результат сборки?",
+        "a": "В `.next` (или `distDir`); для `output: 'export'` — статические файлы в `out`, для `standalone` — минимальный сервер в `.next/standalone`."
+      },
+      {
+        "q": "Почему статическая страница может упасть на сборке?",
+        "a": "Если компонент без кеша читает случайные значения, время или runtime-данные вне `<Suspense>`, Next.js валидирует это и прерывает сборку с подсказкой."
+      }
+    ],
+    "tags": ["next-build", "production", "cli", "deployment"],
+    "sources": [
+      { "title": "Next.js: next CLI", "url": "https://nextjs.org/docs/app/api-reference/cli/next" },
+      { "title": "Next.js: Deploying", "url": "https://nextjs.org/docs/app/getting-started/deploying" },
+      { "title": "Next.js: Production Checklist", "url": "https://nextjs.org/docs/app/guides/production-checklist" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-config-env-public",
+    "track": "nextjs",
+    "topic": "Переменные окружения и NEXT_PUBLIC_",
+    "section": "next-config-deploy",
+    "topics": ["nextjs"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие переменные окружения попадают в браузерный бандл и почему NEXT_PUBLIC_API_URL нельзя менять после сборки?",
+    "shortAnswer": "В браузер попадают только переменные с префиксом NEXT_PUBLIC_: их значения подставляются в клиентский JS на этапе next build и больше не читаются из окружения при старте. Остальные переменные доступны только на сервере; для одного Docker-образа в разных средах runtime-значения читают на сервере после connection().",
+    "answer": "### Что попадает в браузер\n\nNext.js подставляет только переменные с префиксом `NEXT_PUBLIC_`. Их значения инлайнятся в клиентский JS на этапе `next build`, поэтому после сборки изменение окружения на сервере не поменяет то, что видит браузер.\n\n```tsx\n// клиент: значение зафиксировано при сборке\nconst api = process.env.NEXT_PUBLIC_API_URL\n\n// сервер: читаем runtime-значение на каждый запрос\nimport { connection } from 'next/server'\nexport default async function Page() {\n  await connection()\n  const key = process.env.STRIPE_SECRET_KEY\n  return <p>{key ? 'Оплата доступна' : 'Нет ключа'}</p>\n}\n```\n\n- Переменные без префикса доступны только на сервере и не должны попадать в клиентский бандл.\n- `NEXT_PUBLIC_` видит любой пользователь, поэтому секреты так называть нельзя.\n- Динамический доступ `process.env[name]` не инлайнится; в браузере такое выражение вернёт `undefined`.\n- Файлы `.env`, `.env.production`, `.env.local` лежат в корне проекта, а `.env*.local` добавляют в `.gitignore`. Значения из `next.config` `env` тоже вшиваются в бандл.\n\nОдин Docker-образ можно возить по средам, если runtime-настройки читать на сервере после `connection()` и передавать в клиент пропсами.",
+    "pitfalls": [
+      "Помечает секрет префиксом NEXT_PUBLIC_",
+      "Собирает один образ с NEXT_PUBLIC_ и ждёт, что смена env при старте изменит клиент",
+      "Читает process.env.MY_VAR динамически в браузере и получает undefined"
+    ],
+    "followUps": [
+      {
+        "q": "Как проверить, что секрет не попал в бандл?",
+        "a": "Поискать значение по содержимому `.next/static` и не импортировать серверные модули в клиентские файлы; помогает пакет `server-only`."
+      },
+      {
+        "q": "Где хранить .env-файлы?",
+        "a": "В корне проекта (не в `src/`), `.env*.local` — в `.gitignore`; в CI и на хостинге переменные задают в настройках окружения."
+      }
+    ],
+    "tags": ["env", "next-public", "security", "runtime"],
+    "sources": [
+      { "title": "Next.js: Environment Variables", "url": "https://nextjs.org/docs/app/guides/environment-variables" },
+      { "title": "Next.js: connection", "url": "https://nextjs.org/docs/app/api-reference/functions/connection" },
+      { "title": "Next.js: Data Security", "url": "https://nextjs.org/docs/app/guides/data-security" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-config-image-remote-patterns",
+    "track": "nextjs",
+    "topic": "next/image и remotePatterns",
+    "section": "next-config-deploy",
+    "topics": ["nextjs"],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Изображения лежат на https://cdn.example.com/products/*.png. Какая конфигурация корректно и минимально разрешит их в next/image?",
+    "shortAnswer": "Нужно добавить cdn.example.com в images.remotePatterns с protocol: 'https' и pathname: '/products/**'. Без записи в remotePatterns оптимизатор Next.js вернёт ошибку для внешнего URL; localPatterns относится только к локальным путям, а unoptimized просто отключает оптимизацию.",
+    "options": [
+      "images: { remotePatterns: [{ protocol: 'https', hostname: 'cdn.example.com', pathname: '/products/**' }] }",
+      "images: { localPatterns: [{ pathname: '/products/**' }] }",
+      "images: { unoptimized: true }",
+      "images: { remotePatterns: [{ pathname: '/products/**' }] }"
+    ],
+    "correctOption": 0,
+    "answer": "Правильный ответ: **`remotePatterns` с `protocol: 'https'`, `hostname: 'cdn.example.com'` и `pathname: '/products/**'`**.\n\n```ts\n// next.config.ts\nimport type { NextConfig } from 'next'\n\nconst nextConfig: NextConfig = {\n  images: {\n    remotePatterns: [\n      { protocol: 'https', hostname: 'cdn.example.com', pathname: '/products/**' },\n    ],\n  },\n}\nexport default nextConfig\n```\n\n`next/image` пропускает внешние URL только через `remotePatterns`. Ограничение по `protocol`, `hostname` и `pathname` защищает оптимизатор от чужих доменов и лишних путей.\n\n- `localPatterns` разрешает только локальные пути вида `/assets/**` и к внешнему CDN не относится.\n- `unoptimized: true` отключает оптимизацию, но не добавляет домен в белый список.\n- Если `hostname`, `protocol` или `pathname` опущены, подразумевается `**`: запись `{ pathname: '/products/**' }` разрешит любой хост — так делать не стоит.\n\nДля картинки укажите `width`/`height` или `fill` и `sizes`, а для LCP-изображения — `preload`: проп `priority` в Next.js 16 устарел. При `output: 'export'` дефолтный оптимизатор недоступен — нужен свой loader или `unoptimized`.",
+    "pitfalls": [
+      "Думает, что next/image оптимизирует любой внешний URL без настройки",
+      "Разрешает весь интернет, опуская hostname/protocol в remotePatterns",
+      "Использует устаревший domains вместо remotePatterns"
+    ],
+    "followUps": [
+      {
+        "q": "Почему domains — не лучший выбор?",
+        "a": "Он устарел с Next.js 14 и не позволяет ограничить pathname, protocol и порт; используйте `remotePatterns`."
+      },
+      {
+        "q": "Что ещё нужно для внешней картинки?",
+        "a": "Указать `width`/`height` или `fill` и `sizes`, а для LCP-изображения — `preload`; `priority` в Next.js 16 устарел."
+      }
+    ],
+    "tags": ["next-image", "remotePatterns", "next-config", "images"],
+    "sources": [
+      { "title": "Next.js: Image Component", "url": "https://nextjs.org/docs/app/api-reference/components/image" },
+      { "title": "Next.js: images config", "url": "https://nextjs.org/docs/app/api-reference/config/next-config-js/images" },
+      { "title": "Next.js: Static Exports", "url": "https://nextjs.org/docs/app/guides/static-exports" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-config-metadata-file-conventions",
+    "track": "nextjs",
+    "topic": "Файловые конвенции метаданных",
+    "section": "next-config-deploy",
+    "topics": ["nextjs"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как в App Router добавить sitemap.xml, robots.txt и динамическую Open Graph картинку для статьи?",
+    "shortAnswer": "В app/ создают sitemap.ts и robots.ts, экспортирующие функции с результатом MetadataRoute.Sitemap и MetadataRoute.Robots. Для OG-картинки кладут opengraph-image.tsx рядом с сегментом и возвращают ImageResponse из next/og; Next.js сам добавит og:image в метаданные.",
+    "answer": "### Sitemap и robots\n\nВ `app/` кладут файлы-маршруты, которые возвращают структуры `MetadataRoute`:\n\n```ts\n// app/sitemap.ts\nimport type { MetadataRoute } from 'next'\n\nexport default function sitemap(): MetadataRoute.Sitemap {\n  return [{ url: 'https://acme.com/', lastModified: new Date() }]\n}\n```\n\n`app/robots.ts` аналогично возвращает `MetadataRoute.Robots` с `rules` и ссылкой на sitemap. `app/manifest.ts` описывает PWA-манифест. Для абсолютных URL в метаданных задают `metadataBase` в корневом layout.\n\n### Open Graph картинка\n\nДля сегмента `/blog/[slug]` создают `app/blog/[slug]/opengraph-image.tsx`:\n\n```tsx\nimport { ImageResponse } from 'next/og'\nexport const size = { width: 1200, height: 630 }\nexport const alt = 'Статья блога'\nexport default async function Image({ params }: { params: Promise<{ slug: string }> }) {\n  const { slug } = await params\n  return new ImageResponse(\n    <div style={{ fontSize: 64 }}>{slug}</div>,\n    { ...size },\n  )\n}\n```\n\nNext.js сам добавит `og:image`. По умолчанию картинка статична; чтение runtime-данных делает её динамической. Явный `openGraph.images` в `metadata` или `generateMetadata` перекрывает файл.",
+    "pitfalls": [
+      "Возвращает из sitemap.ts HTML-строку вместо массива или объекта MetadataRoute",
+      "Забывает metadataBase и получает относительные og:image",
+      "Думает, что opengraph-image.tsx всегда статичен, даже если внутри читаются params или runtime-данные"
+    ],
+    "followUps": [
+      {
+        "q": "Чем sitemap.ts лучше статического public/sitemap.xml?",
+        "a": "Он генерируется кодом из данных (например, списка статей) и следует тем же правилам кеширования, что и маршруты."
+      },
+      {
+        "q": "Как переопределить OG-картинку для одной статьи?",
+        "a": "Указать `openGraph.images` в `generateMetadata` страницы: явное значение имеет приоритет над файлом `opengraph-image`."
+      }
+    ],
+    "tags": ["metadata", "sitemap", "robots", "opengraph-image"],
+    "sources": [
+      { "title": "Next.js: sitemap.xml", "url": "https://nextjs.org/docs/app/api-reference/file-conventions/metadata/sitemap" },
+      { "title": "Next.js: robots.txt", "url": "https://nextjs.org/docs/app/api-reference/file-conventions/metadata/robots" },
+      { "title": "Next.js: opengraph-image", "url": "https://nextjs.org/docs/app/api-reference/file-conventions/metadata/opengraph-image" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-config-server-external-packages",
+    "track": "nextjs",
+    "topic": "serverExternalPackages",
+    "section": "next-config-deploy",
+    "topics": ["nextjs"],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Серверный пакет с нативным .node-модулем ломается при сборке Server Component с ошибкой бандлера. Что добавить в next.config.ts?",
+    "shortAnswer": "Нужно вынести пакет из серверного бандлинга через serverExternalPackages: ['better-sqlite3'] на верхнем уровне next.config.ts: тогда Next.js будет подключать его штатным Node.js require во время выполнения. Это лечит пакеты с нативными бинарниками, динамическим require или чтением файлов относительно себя.",
+    "options": [
+      "serverExternalPackages: ['better-sqlite3']",
+      "transpilePackages: ['better-sqlite3']",
+      "experimental: { serverComponentsExternalPackages: ['better-sqlite3'] }",
+      "output: 'standalone'"
+    ],
+    "correctOption": 0,
+    "answer": "Правильный ответ: **`serverExternalPackages: ['better-sqlite3']`**.\n\n```ts\n// next.config.ts\nimport type { NextConfig } from 'next'\n\nconst nextConfig: NextConfig = {\n  serverExternalPackages: ['better-sqlite3'],\n}\nexport default nextConfig\n```\n\nПо умолчанию Next.js бандлит зависимости, используемые в Server Components и Route Handlers. Пакеты с нативными `.node`-бинарниками, динамическим `require` или файлами, которые читаются относительно пакета, надёжнее подключать штатным Node.js `require`.\n\n- Опция стабильна с Next.js 15 и находится на верхнем уровне; старый ключ `experimental.serverComponentsExternalPackages` не используйте.\n- `transpilePackages` решает обратную задачу: компилирует и включает в бандл пакеты из монорепозитория, поставляемые исходниками.\n- `output: 'standalone'` отвечает за состав серверного артефакта, но не меняет способ подключения модуля.\n- Опция действует только на серверный бандл; импортировать такой пакет в Client Component по-прежнему нельзя.\n\nNext.js уже автоматически исключает популярные пакеты вроде `prisma`, `pg`, `sharp` и `better-sqlite3`, поэтому для них опция часто не нужна, но явное указание фиксирует намерение.",
+    "pitfalls": [
+      "Пишет старый ключ experimental.serverComponentsExternalPackages",
+      "Добавляет пакет в transpilePackages и пытается собрать нативный модуль из исходников",
+      "Ждёт, что опция исправит импорт этого пакета в Client Component"
+    ],
+    "followUps": [
+      {
+        "q": "Когда нужен transpilePackages?",
+        "a": "Когда пакет из монорепозитория поставляется как TypeScript или ESM-исходники и его нужно скомпилировать и включить в бандл приложения."
+      },
+      {
+        "q": "Почему многие пакеты работают без настройки?",
+        "a": "Next.js уже ведёт список популярных пакетов с нативными или Node-зависимостями (Prisma, pg, sharp, better-sqlite3 и другие) и исключает их автоматически."
+      }
+    ],
+    "tags": ["next-config", "server-external-packages", "bundling", "server-components"],
+    "sources": [
+      { "title": "Next.js: serverExternalPackages", "url": "https://nextjs.org/docs/app/api-reference/config/next-config-js/serverExternalPackages" },
+      { "title": "Next.js: Package Bundling", "url": "https://nextjs.org/docs/app/guides/package-bundling" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-config-security-headers-sri",
+    "track": "nextjs",
+    "topic": "Security headers, CSP и SRI",
+    "section": "next-config-deploy",
+    "topics": ["nextjs"],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие security-заголовки стоит настроить в next.config.ts и как включить Subresource Integrity для статических страниц?",
+    "shortAnswer": "Через headers() задают CSP, HSTS, X-Content-Type-Options: nosniff, Referrer-Policy, Permissions-Policy и frame-ancestors, а poweredByHeader: false убирает X-Powered-By. Для статики без nonce включают экспериментальный experimental.sri (sha256/sha384/sha512) — Next.js добавит integrity к скриптам; nonce-CSP требует proxy и динамического рендера.",
+    "answer": "### Заголовки в next.config\n\nЧерез `headers()` задают CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` и `frame-ancestors`; `poweredByHeader: false` убирает `X-Powered-By`.\n\n```ts\n// next.config.ts\nconst csp = `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`\n\nconst nextConfig = {\n  poweredByHeader: false,\n  experimental: { sri: { algorithm: 'sha256' } }, // Next.js 16.2+\n  async headers() {\n    return [{ source: '/(.*)', headers: [\n      { key: 'Content-Security-Policy', value: csp },\n      { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },\n      { key: 'X-Content-Type-Options', value: 'nosniff' },\n      { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },\n    ] }]\n  },\n}\nexport default nextConfig\n```\n\n### Nonce или SRI\n\nСтрогий CSP без inline-скриптов обычно требует nonce: его генерируют в `proxy.ts`, но это делает рендер динамическим. Для статики есть экспериментальный `experimental.sri`: на сборке считается хеш JS и добавляется `integrity`. Он не покрывает динамические скрипты и работает только в App Router.\n\nПри `output: 'export'` заголовки из `next.config` не работают — их задают на CDN. Цепочку поставки закрывают lockfile, аудит зависимостей и `server-only` для серверных модулей.",
+    "pitfalls": [
+      "Ждёт, что headers() из next.config сработают при output: 'export'",
+      "Ставит nonce-CSP и одновременно ждёт статический пререндер и CDN-кеш",
+      "Забывает, что experimental.sri пока экспериментальный и не покрывает динамические скрипты"
+    ],
+    "followUps": [
+      {
+        "q": "Почему nonce-CSP ломает статику?",
+        "a": "Nonce уникален для каждого запроса, поэтому страницу нужно рендерить динамически в proxy; статический shell и CDN-кеш с nonce несовместимы. SRI даёт хеши на этапе сборки и сохраняет статику."
+      },
+      {
+        "q": "Действуют ли headers() при output: 'export'?",
+        "a": "Нет, статический экспорт не запускает сервер Next.js; заголовки нужно настроить на хостинге или CDN."
+      }
+    ],
+    "tags": ["security-headers", "csp", "sri", "next-config"],
+    "sources": [
+      { "title": "Next.js: headers config", "url": "https://nextjs.org/docs/app/api-reference/config/next-config-js/headers" },
+      { "title": "Next.js: Content Security Policy", "url": "https://nextjs.org/docs/app/guides/content-security-policy" },
+      { "title": "Next.js: Production Checklist", "url": "https://nextjs.org/docs/app/guides/production-checklist" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-config-static-export-pages-pwa",
+    "track": "nextjs",
+    "topic": "Static export, GitHub Pages и PWA",
+    "section": "next-config-deploy",
+    "topics": ["nextjs"],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как задеплоить статический экспорт Next.js на GitHub Pages под путём /repo и добавить service worker, не сломав кеширование?",
+    "shortAnswer": "Включают output: 'export', basePath: '/repo' и images: { unoptimized: true } (или свой loader), добавляют .nojekyll, а public/sw.js регистрируют с учётом basePath. Service worker отдают с Cache-Control: no-cache, хешированные /_next/static/* — с immutable на год; на GitHub Pages свои заголовки не задать, поэтому для них нужен CDN-прокси или хостинг с настройкой headers.",
+    "answer": "### Конфигурация экспорта и подпути\n\n```ts\n// next.config.ts\nconst nextConfig = {\n  output: 'export',\n  basePath: '/repo', // project site GitHub Pages\n  images: { unoptimized: true }, // или свой loader\n  trailingSlash: true,\n}\nexport default nextConfig\n```\n\nВ `out/` получится статика; добавьте пустой `public/.nojekyll`, иначе GitHub Pages не отдаст папку `_next` (Jekyll игнорирует `_`). Серверных возможностей нет: недоступны Server Actions, `cookies()`, Route Handlers с `Request`, Proxy, ISR и `headers()`; Cache Components и Partial Prefetching с экспортом тоже несовместимы.\n\n### Service worker\n\n`public/sw.js` копируется в `out/` как есть и регистрируется с учётом подпути:\n\n```tsx\n'use client'\nimport { useEffect } from 'react'\n\nexport function PwaRegister() {\n  useEffect(() => {\n    if ('serviceWorker' in navigator) {\n      navigator.serviceWorker.register('/repo/sw.js', { scope: '/repo/' })\n    }\n  }, [])\n  return null\n}\n```\n\nService worker кеширует оболочку и статику, но сам `sw.js` должен обновляться: отдавайте его с `Cache-Control: no-cache`, а хешированные `/_next/static/*` — с `public, max-age=31536000, immutable`. GitHub Pages не позволяет задать свои заголовки, поэтому для этого ставят CDN-прокси или другой хостинг.",
+    "pitfalls": [
+      "Забывает .nojekyll и получает 404 на /_next/static",
+      "Регистрирует /sw.js без учёта basePath",
+      "Кеширует сам sw.js на год и застревает на старой версии"
+    ],
+    "followUps": [
+      {
+        "q": "Почему output: 'export' несовместим с Server Actions?",
+        "a": "Статический экспорт — это только HTML, CSS и JS без сервера Next.js; мутации нужно вынести во внешний API и вызывать из клиента."
+      },
+      {
+        "q": "Что попадёт в офлайн-кеш PWA?",
+        "a": "Заранее сгенерированные HTML-страницы и статика из `out/`; service worker может закешировать их и отдавать офлайн, а динамику — через runtime-кеш."
+      }
+    ],
+    "tags": ["static-export", "github-pages", "basePath", "pwa", "service-worker"],
+    "sources": [
+      { "title": "Next.js: Static Exports", "url": "https://nextjs.org/docs/app/guides/static-exports" },
+      { "title": "Next.js: Progressive Web Apps", "url": "https://nextjs.org/docs/app/guides/progressive-web-apps" },
+      { "title": "Next.js: basePath", "url": "https://nextjs.org/docs/app/api-reference/config/next-config-js/basePath" }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

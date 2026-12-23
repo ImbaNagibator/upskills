@@ -1,0 +1,372 @@
+[
+  {
+    "id": "react-patterns-extract-component",
+    "track": "react",
+    "topic": "Декомпозиция: компонент или хук",
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Компонент разросся. Когда вынести часть разметки в отдельный компонент, а когда — логику в кастомный хук?",
+    "shortAnswer": "Компонент выносят, когда у части UI есть своя ответственность, разметка или локальное состояние; это упрощает чтение, переиспользование и тестирование. Кастомный хук выносят, когда переиспользуется логика без собственной разметки — состояние, подписка, запрос; сам хук не делит состояние между компонентами.",
+    "answer": "### Компонент про разметку и границы\n\nЕсли кусок JSX разрастается, у него появляется своё состояние или он повторяется — вынесите его в компонент: станет проще читать, тестировать и мемоизировать.\n\n```tsx\nfunction OrderPage({ order }: { order: Order }) {\n  return (\n    <>\n      <OrderSummary order={order} />\n      <OrderActions orderId={order.id} />\n    </>\n  );\n}\n```\n\n### Хук про логику\n\nЕсли разметка разная, а поведение повторяется (таймер, подписка, запрос, localStorage), вынесите его в функцию с префиксом `use`. Хук возвращает данные и функции, а JSX рисует компонент.\n\n```tsx\nfunction useOnline() {\n  const [online, setOnline] = useState(navigator.onLine);\n  useEffect(() => {\n    const update = () => setOnline(navigator.onLine);\n    window.addEventListener(\"online\", update);\n    window.addEventListener(\"offline\", update);\n    return () => {\n      window.removeEventListener(\"online\", update);\n      window.removeEventListener(\"offline\", update);\n    };\n  }, []);\n  return online;\n}\n```\n\nДва компонента с `useOnline()` получат независимые состояния: хук переиспользует код, а не делит данные. Если состояние нужно нескольким компонентам, его поднимают или кладут в контекст/стор. И не дробите на компоненты каждый `<div>` — ориентируйтесь на ответственность и реальную боль чтения.",
+    "pitfalls": [
+      "Делит компонент на мелкие части по каждой строке JSX без причины.",
+      "Ждёт, что кастомный хук разделит состояние между компонентами.",
+      "Оставляет в одном компоненте и загрузку данных, и модалки, и форму, и таблицу."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли из кастомного хука возвращать JSX?",
+        "a": "Технически можно, но тогда это уже компонент; хук нужен для логики, а разметку лучше оставить компоненту."
+      },
+      {
+        "q": "Почему компонент с большой ответственностью трудно тестировать?",
+        "a": "Приходится мокать всё сразу; после разделения логика и UI проверяются независимо и с меньшим числом деталей."
+      }
+    ],
+    "tags": [
+      "decomposition",
+      "custom-hooks",
+      "components",
+      "readability"
+    ],
+    "sources": [
+      {
+        "title": "React: Reusing Logic with Custom Hooks",
+        "url": "https://react.dev/learn/reusing-logic-with-custom-hooks"
+      },
+      {
+        "title": "React: Managing State",
+        "url": "https://react.dev/learn/managing-state"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-patterns-quality",
+    "topics": [
+      "react-hooks-state"
+    ]
+  },
+  {
+    "id": "react-patterns-aria-label",
+    "track": "react",
+    "topic": "aria-label и доступное имя",
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "У кнопки только иконка-крестик без видимого текста. Какой вариант даст ей понятное доступное имя для скринридера?",
+    "shortAnswer": "aria-label задаёт доступное имя элементу, у которого нет видимого текста: скринридер прочитает «Закрыть, кнопка». Декоративную иконку при этом скрывают от вспомогательных технологий через aria-hidden=\"true\".",
+    "answer": "### Доступное имя\n\nСкринридер объявляет элемент по роли и доступному имени. Если у `<button>` внутри только SVG, имени нет — пользователь услышит просто «кнопка». `aria-label` задаёт имя программно:\n\n```tsx\n<button type=\"button\" aria-label=\"Закрыть\" onClick={onClose}>\n  <svg aria-hidden=\"true\" viewBox=\"0 0 24 24\">\n    <path d=\"M6 6l12 12M18 6L6 18\" />\n  </svg>\n</button>\n```\n\n### Что важно\n\n- `aria-hidden=\"true\"` на иконке убирает её из дерева доступности, чтобы не дублировать озвучку.\n- Если на кнопке есть видимый текст, `aria-label` не нужен: он переопределит текст и может рассинхронизироваться с ним.\n- Для поля формы лучше связать `<label htmlFor>` с `id`; для диалога — `role=\"dialog\"`, `aria-modal=\"true\"` и `aria-labelledby` на заголовок.\n- `alt` уместен у `<img>`, а не у `<button>`; `role=\"button\"` не даёт имени. Проверяйте результат в DevTools → Accessibility и клавиатурой.",
+    "pitfalls": [
+      "Ставит aria-label кнопке с видимым текстом и ломает совпадение подписи с озвучкой.",
+      "Пытается использовать alt или role=button вместо доступного имени.",
+      "Оставляет декоративную SVG озвучиваемой и получает дублирование."
+    ],
+    "followUps": [
+      {
+        "q": "Чем aria-label отличается от aria-labelledby?",
+        "a": "aria-label задаёт строку имени напрямую, а aria-labelledby ссылается на id видимого элемента, чей текст становится именем."
+      },
+      {
+        "q": "Как подписать поле формы?",
+        "a": "Связать label с input через htmlFor/id или обернуть input в label; placeholder не заменяет label."
+      },
+      {
+        "q": "Что нужно модальному окну для доступности?",
+        "a": "role=dialog, aria-modal=true, имя через aria-labelledby на заголовок, фокус внутрь при открытии, закрытие по Escape и возврат фокуса на триггер."
+      }
+    ],
+    "tags": [
+      "a11y",
+      "aria-label",
+      "accessible-name",
+      "buttons",
+      "forms"
+    ],
+    "sources": [
+      {
+        "title": "React DOM: Common components (ARIA)",
+        "url": "https://react.dev/reference/react-dom/components/common"
+      },
+      {
+        "title": "web.dev: Learn Accessibility — Forms",
+        "url": "https://web.dev/learn/accessibility/forms"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-patterns-quality",
+    "topics": [
+      "react-hooks-state"
+    ],
+    "code": "<button onClick={onClose}>\n  <svg aria-hidden=\"true\" viewBox=\"0 0 24 24\">\n    <path d=\"M6 6l12 12M18 6L6 18\" />\n  </svg>\n</button>",
+    "options": [
+      "Добавить кнопке aria-label=\"Закрыть\", а иконке — aria-hidden=\"true\"",
+      "Добавить alt=\"Закрыть\" атрибуту <button>",
+      "Обернуть <svg> в <div> с tabIndex={0}",
+      "Указать role=\"button\" на <svg> и оставить кнопку без имени"
+    ],
+    "correctOption": 0
+  },
+  {
+    "id": "react-patterns-compound-components",
+    "track": "react",
+    "topic": "Compound components",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как устроены compound components и как Tab узнаёт, что он активен? Что будет, если использовать его вне Tabs?",
+    "shortAnswer": "Compound components — группа связанных компонентов, которые делят состояние через контекст: Tabs хранит активное значение и передаёт его вниз, а Tab и TabPanel читают контекст. Потребитель собирает разметку сам, а если часть использовать вне родителя, контекст будет null — нужна понятная ошибка.",
+    "answer": "### Идея\n\nВместо десятка пропсов `<Tabs items={...} renderTab={...}>` компонент отдаёт набор частей, а состояние прячет в контексте.\n\n```tsx\n'use client';\nimport { createContext, use, useMemo, useState } from 'react';\n\ntype TabsCtx = { active: string; select: (id: string) => void };\nconst Ctx = createContext<TabsCtx | null>(null);\n\nexport function Tabs({ initial, children }: { initial: string; children: React.ReactNode }) {\n  const [active, setActive] = useState(initial);\n  const value = useMemo(() => ({ active, select: setActive }), [active]);\n  return <Ctx value={value}>{children}</Ctx>;\n}\n\nexport function Tab({ id, children }: { id: string; children: React.ReactNode }) {\n  const ctx = use(Ctx);\n  if (!ctx) throw new Error(\"Tab должен быть внутри Tabs\");\n  return (\n    <button role=\"tab\" aria-selected={ctx.active === id} onClick={() => ctx.select(id)}>\n      {children}\n    </button>\n  );\n}\n```\n\n### Когда применять\n\nТак удобно для Tabs, Accordion, Menu, Select: разметка гибкая, а клавиатура и ARIA-состояния централизованы. Для управления снаружи добавляют контролируемый режим (`value` и `onValueChange`), а не дублируют состояние. Render props решают похожую задачу, но передают состояние функцией-ребёнком; хуки переиспользуют логику без привязки к разметке. Минус compound-подхода — неявная связь частей и лишний ререндер потребителей контекста, если значение меняется часто.",
+    "pitfalls": [
+      "Забывает проверить null-контекст и получает непонятную ошибку у потребителя.",
+      "Создаёт новый объект контекста на каждом рендере провайдера без мемоизации.",
+      "Дублирует активное состояние и в родителе, и в каждом Tab."
+    ],
+    "followUps": [
+      {
+        "q": "Почему Tab не может работать без Tabs?",
+        "a": "Он читает общий контекст; вне провайдера контекст равен null, поэтому компонент должен явно об этом сообщить."
+      },
+      {
+        "q": "Чем compound components отличаются от render props?",
+        "a": "Compound даёт готовые части с неявной связью через контекст, а render prop передаёт состояние в функцию, которая сама решает, что отрисовать."
+      }
+    ],
+    "tags": [
+      "compound-components",
+      "context",
+      "patterns",
+      "tabs",
+      "a11y"
+    ],
+    "sources": [
+      {
+        "title": "React: Passing Data Deeply with Context",
+        "url": "https://react.dev/learn/passing-data-deeply-with-context"
+      },
+      {
+        "title": "React: use",
+        "url": "https://react.dev/reference/react/use"
+      },
+      {
+        "title": "React: Reusing Logic with Custom Hooks",
+        "url": "https://react.dev/learn/reusing-logic-with-custom-hooks"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-patterns-quality",
+    "topics": [
+      "react-hooks-state"
+    ]
+  },
+  {
+    "id": "react-patterns-controlled-provider",
+    "track": "react",
+    "topic": "Controlled provider",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как сделать переиспользуемый компонент, которым можно управлять снаружи и без этого? Объясните паттерн controlled provider на примере Accordion.",
+    "shortAnswer": "Компонент поддерживает два режима: uncontrolled хранит состояние сам (defaultValue), controlled получает value и вызывает onChange, не меняя значение сам. Внутри оба режима сводят к одному источнику значения, а для вложенных частей его передают через контекст.",
+    "answer": "### Два режима\n\nКомпонент не должен заставлять всегда держать состояние, но должен позволять управлять им, когда нужно (URL, сброс, аналитика).\n\n```tsx\nfunction useControllable<T>(value: T | undefined, defaultValue: T, onChange?: (v: T) => void) {\n  const [inner, setInner] = useState(defaultValue);\n  const isControlled = value !== undefined;\n  const current = isControlled ? value : inner;\n\n  const setValue = (next: T) => {\n    if (!isControlled) setInner(next);\n    onChange?.(next);\n  };\n  return [current, setValue] as const;\n}\n```\n\n```tsx\nexport function Accordion({ value, defaultValue = null, onValueChange, children }) {\n  const [open, setOpen] = useControllable(value, defaultValue, onValueChange);\n  return <AccordionCtx value={{ open, setOpen }}>{children}</AccordionCtx>;\n}\n```\n\n### Правила\n\n- В controlled-режиме компонент не мутирует `value`: он только сообщает о намерении через `onValueChange`, а родитель решает, менять ли значение.\n- Если передали `value` без обработчика, компонент фактически только для чтения — это стоит задокументировать или предупредить.\n- Не переключайтесь между режимами на лету без нужды: если `value` стал `undefined`, компонент может неожиданно вернуться к внутреннему состоянию.\n- Контекст с `{ open, setOpen }` делает API compound-компонентом; мемоизируйте значение, чтобы не ререндерить всех потребителей на каждый рендер провайдера.",
+    "pitfalls": [
+      "Мутирует value внутри controlled-компонента вместо вызова onChange.",
+      "Переключает компонент между controlled и uncontrolled на лету.",
+      "Передаёт в контекст новый объект на каждом рендере без мемоизации."
+    ],
+    "followUps": [
+      {
+        "q": "Как потребитель поймёт, что компонент controlled?",
+        "a": "По наличию value: если value !== undefined, компонент управляется снаружи, а onChange лишь уведомляет о намерении изменить значение."
+      },
+      {
+        "q": "Зачем поддерживать и value, и defaultValue?",
+        "a": "Так компонент удобен по умолчанию, но остаётся управляемым там, где состояние нужно синхронизировать с URL, формой или другим компонентом."
+      }
+    ],
+    "tags": [
+      "controlled",
+      "provider",
+      "context",
+      "patterns",
+      "accordion"
+    ],
+    "sources": [
+      {
+        "title": "React: Sharing State Between Components",
+        "url": "https://react.dev/learn/sharing-state-between-components"
+      },
+      {
+        "title": "React: Managing State",
+        "url": "https://react.dev/learn/managing-state"
+      },
+      {
+        "title": "React: useState",
+        "url": "https://react.dev/reference/react/useState"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-patterns-quality",
+    "topics": [
+      "react-hooks-state"
+    ]
+  },
+  {
+    "id": "react-patterns-usereducer-form",
+    "track": "react",
+    "topic": "useReducer для сложного состояния",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда useReducer для состояния формы или мастера лучше нескольких useState? Как организовать переходы и побочные эффекты?",
+    "shortAnswer": "useReducer выигрывает, когда несколько полей меняются согласованно, есть инварианты и много переходов: например, мастер оформления заказа. Reducer — чистая функция «текущее состояние + событие → новое состояние», поэтому переходы легко перечислить и протестировать, а сеть и навигацию запускают в обработчиках или эффектах.",
+    "answer": "### Когда нескольких useState мало\n\nКогда `step`, `items` и `error` меняются вместе, `useState` начинает допускать невозможные состояния. Reducer собирает состояние в один объект и описывает переходы.\n\n```tsx\ntype State = { step: \"cart\" | \"payment\" | \"done\"; items: Item[]; error?: string; orderId?: string };\ntype Action =\n  | { type: \"add\"; item: Item }\n  | { type: \"toPayment\" }\n  | { type: \"fail\"; message: string }\n  | { type: \"paid\"; orderId: string };\n\nfunction reducer(state: State, action: Action): State {\n  switch (action.type) {\n    case \"add\":\n      return { ...state, items: [...state.items, action.item] };\n    case \"toPayment\":\n      return state.step === \"cart\" ? { ...state, step: \"payment\" } : state;\n    case \"fail\":\n      return state.step === \"payment\" ? { ...state, error: action.message } : state;\n    case \"paid\":\n      return state.step === \"payment\"\n        ? { ...state, step: \"done\", orderId: action.orderId }\n        : state;\n    default:\n      return state;\n  }\n}\n```\n\n### Как применять\n\n- Reducer должен быть чистым: никаких `fetch`, `localStorage`, `navigate` и мутаций. Побочные действия — в обработчике события или `useEffect` по изменению состояния.\n- `dispatch` стабилен, его удобно передавать в контекст или детям.\n- Машину легко тестировать: вызывайте `reducer(state, action)` без рендера.\n- Для одного флага `useState` проще — не тащите reducer ради моды.",
+    "pitfalls": [
+      "Выполняет fetch или навигацию прямо внутри reducer.",
+      "Хранит несколько независимых флагов, которые могут противоречить друг другу.",
+      "Выбирает useReducer для одного простого значения, где достаточно useState."
+    ],
+    "followUps": [
+      {
+        "q": "Почему dispatch можно не указывать в зависимостях useEffect?",
+        "a": "React гарантирует стабильную ссылку dispatch на протяжении жизни компонента."
+      },
+      {
+        "q": "Где хранить ошибку payment?",
+        "a": "В состоянии payment как поле error; переход fail обновляет только его, не создавая несогласованных комбинаций."
+      },
+      {
+        "q": "Чем это лучше useState с точки зрения тестов?",
+        "a": "Переходы проверяются как чистая функция без рендера и моков, а компонент остаётся тонким."
+      }
+    ],
+    "tags": [
+      "usereducer",
+      "state-machine",
+      "forms",
+      "complex-state"
+    ],
+    "sources": [
+      {
+        "title": "React: Managing State",
+        "url": "https://react.dev/learn/managing-state"
+      },
+      {
+        "title": "React: useReducer",
+        "url": "https://react.dev/reference/react/useReducer"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-patterns-quality",
+    "topics": [
+      "react-hooks-state"
+    ]
+  },
+  {
+    "id": "react-patterns-rtl-behavior",
+    "track": "react",
+    "topic": "RTL: роль и поведение",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как писать тесты React-компонентов на RTL так, чтобы они проверяли поведение, а не реализацию? Почему запрос по роли важнее data-testid?",
+    "shortAnswer": "RTL ищет элементы так, как их видит пользователь: по роли, доступному имени и тексту, а действия выполняет через userEvent. Тест взаимодействует с формой или диалогом и проверяет видимый результат — ошибку, появление пункта, фокус, а не внутреннее состояние и классы.",
+    "answer": "### Почему роль\n\n`getByRole(\"button\", { name: /сохранить/i })` проверяет одновременно доступность и поведение: если кнопка не имеет роли или имени, тест упадёт — как упал бы пользователь скринридера. `getByTestId` проходит всегда, пока не переименуют атрибут, и ничего не говорит о пользовательском опыте.\n\n```tsx\nimport { render, screen } from \"@testing-library/react\";\nimport userEvent from \"@testing-library/user-event\";\n\ntest(\"форма показывает ошибку при пустом email\", async () => {\n  const user = userEvent.setup();\n  render(<SubscribeForm />);\n\n  await user.click(screen.getByRole(\"button\", { name: /подписаться/i }));\n\n  expect(screen.getByRole(\"alert\")).toHaveTextContent(/введите email/i);\n});\n```\n\n### Практика\n\n- Используйте `getByRole`, `getByLabelText`, `getByText`; `getByTestId` — для элементов без доступной семантики (canvas, сторонний виджет).\n- Действия делайте через `userEvent`, а не `fireEvent`, чтобы проверять последовательность клика, фокуса и клавиатуры.\n- Для асинхронных ответов берите `findBy*`; не добавляйте `waitFor` без необходимости.\n- Проверяйте доступность модалки и формы: фокус внутри диалога, закрытие Escape, `aria-invalid` и `aria-describedby` у поля.",
+    "pitfalls": [
+      "Ищет элементы по классам и data-testid, хотя у них есть роль и доступное имя.",
+      "Проверяет внутренние хуки и детали реализации вместо видимого результата.",
+      "Использует fireEvent и waitFor там, где достаточно userEvent и findBy."
+    ],
+    "followUps": [
+      {
+        "q": "Когда data-testid всё же уместен?",
+        "a": "Для контейнеров без доступной роли, canvas, виртуализированных списков или сторонних виджетов, где невозможно найти элемент по смыслу."
+      },
+      {
+        "q": "Почему тест по роли устойчивее к рефакторингу?",
+        "a": "Он опирается на контракт доступности и поведения, а не на имена классов, структуру DOM или внутренние переменные."
+      }
+    ],
+    "tags": [
+      "testing",
+      "rtl",
+      "userevent",
+      "a11y",
+      "behavior"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: Testing",
+        "url": "https://nextjs.org/docs/app/guides/testing"
+      },
+      {
+        "title": "Next.js: Testing with Vitest",
+        "url": "https://nextjs.org/docs/app/guides/testing/vitest"
+      },
+      {
+        "title": "web.dev: Learn Accessibility — Forms",
+        "url": "https://web.dev/learn/accessibility/forms"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-patterns-quality",
+    "topics": [
+      "react-hooks-state"
+    ]
+  },
+  {
+    "id": "react-patterns-effect-anti-patterns",
+    "track": "react",
+    "topic": "Антипаттерны useEffect и синхронизации",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие антипаттерны useEffect встречаются чаще всего: производное состояние, синхронизация props → state, события? Как переписать такие места и при чём тут React Compiler?",
+    "shortAnswer": "Не храните производное значение в state и не синхронизируйте props → state через useEffect: вычисляйте в рендере, сбрасывайте через key или переносите событие в обработчик. React Compiler сам мемоизирует безопасные вычисления, а ручной memo, useMemo и useCallback остаются точечной оптимизацией там, где компилятор бессилен.",
+    "answer": "### Главное правило\n\n`useEffect` нужен для синхронизации с **внешними** системами: сеть, подписка, таймер, DOM API. Если значение вычисляется из props/state или изменение вызвано событием, эффект чаще всего лишний.\n\n```tsx\n// ❌ лишний рендер, устаревание на кадр, два источника истины\nconst [fullName, setFullName] = useState(first + \" \" + last);\nuseEffect(() => setFullName(first + \" \" + last), [first, last]);\n\n// ✅ вычисляем в рендере\nconst fullName = first + \" \" + last;\n\n// ❌ сброс формы при смене пользователя эффектом\nuseEffect(() => setComment(\"\"), [userId]);\n<ProfileForm />;\n\n// ✅ сброс через key\n<ProfileForm key={userId} />;\n```\n\n### Ещё ловушки\n\n- **Props → state:** копируйте prop только для независимого черновика; иначе используйте prop напрямую или вычисляйте производное.\n- **События в эффектах:** отправка запроса по клику должна жить в обработчике, а не в `useEffect`, который следит за флагом.\n- **URL и размещение состояния:** если фильтр шарится ссылкой и переживает reload — это состояние URL (`searchParams`), а не `useEffect` с синхронизацией; локальное состояние держите ближе к месту использования.\n- **Мемоизация:** React Compiler 1.0 сам мемоизирует вычисления и функции в коде, следующем правилам React. Ручные `useMemo`, `useCallback` и `memo` нужны при bailout компилятора, в неохваченных файлах и интеграциях и для явной стабильной ссылки — но только после замера.",
+    "pitfalls": [
+      "Синхронизирует props в state через useEffect и получает устаревший кадр.",
+      "Оборачивает всё в useMemo и useCallback, не измерив узкое место.",
+      "Держит событийную логику в эффекте, реагирующем на флаг состояния."
+    ],
+    "followUps": [
+      {
+        "q": "Почему синхронизация props → state через useEffect опасна?",
+        "a": "Между рендером и эффектом значение устаревает, компонент рендерится дважды, а состояние становится вторым источником истины."
+      },
+      {
+        "q": "Когда ручной memo всё ещё оправдан после включения React Compiler?",
+        "a": "Когда компилятор пропустил компонент или файл, при интеграции с внешним кодом, требующим стабильной ссылки, и для точечного контроля после профилирования."
+      },
+      {
+        "q": "Как сбросить состояние при смене сущности без эффекта?",
+        "a": "Поменять key у компонента: React размонтирует старый экземпляр и создаст новый с чистым состоянием."
+      }
+    ],
+    "tags": [
+      "useeffect",
+      "anti-patterns",
+      "react-compiler",
+      "derived-state",
+      "memoization"
+    ],
+    "sources": [
+      {
+        "title": "React: You Might Not Need an Effect",
+        "url": "https://react.dev/learn/you-might-not-need-an-effect"
+      },
+      {
+        "title": "React: React Compiler",
+        "url": "https://react.dev/learn/react-compiler"
+      },
+      {
+        "title": "React: Managing State",
+        "url": "https://react.dev/learn/managing-state"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-patterns-quality",
+    "topics": [
+      "react-hooks-state"
+    ]
+  }
+]

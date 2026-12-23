@@ -1,0 +1,507 @@
+[
+  {
+    "id": "next-security-why-server-checks",
+    "track": "nextjs",
+    "topic": "Защита маршрутов на сервере",
+    "section": "next-security-proxy",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Почему проверку доступа к странице или действию нельзя делать только в интерфейсе?",
+    "shortAnswer": "Проверка в UI нужна только для удобства: пользователь может открыть URL напрямую, отправить запрос вручную или изменить код в DevTools. Настоящая проверка должна выполняться на сервере рядом с данными — в Server Component, Route Handler, Server Action или общем Data Access Layer.",
+    "answer": "### Интерфейс — не граница безопасности\n\nКлиентский код и всё, что он знает, полностью подконтрольны пользователю: можно открыть скрытую ссылку, вызвать `fetch` из консоли или отправить POST в обход формы. Кнопка «Удалить», спрятанная для обычного пользователя, не мешает вызвать удаление напрямую.\n\nПоэтому на сервере проверяют два разных вопроса:\n\n- **Аутентификация** — кто ты (валидная сессия).\n- **Авторизация** — можно ли тебе именно это (роль, владелец ресурса).\n\n```ts\n// app/orders/[id]/page.tsx — проверка рядом с данными\nexport default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {\n  const { id } = await params\n  const user = await getCurrentUser()\n  if (!user) redirect('/login')\n  const order = await getOrderForUser(id, user.id) // WHERE user_id = ?\n  if (!order) notFound()\n  return <OrderDetails order={order} />\n}\n```\n\nПроверка в UI остаётся полезной: спрятать пункт меню, показать заглушку. Но она дублирует серверную, а не заменяет её. Особенно важно проверять владение конкретным ресурсом, а не только факт входа.",
+    "pitfalls": [
+      "Полагается на скрытые кнопки и клиентские проверки роли.",
+      "Проверяет только аутентификацию и не проверяет, принадлежит ли ресурс пользователю.",
+      "Считает, что внутренний API-маршрут недоступен снаружи."
+    ],
+    "followUps": [
+      {
+        "q": "Чем аутентификация отличается от авторизации?",
+        "a": "Аутентификация подтверждает личность (кто ты), авторизация проверяет права на конкретное действие или ресурс (что тебе можно)."
+      },
+      {
+        "q": "Где проверять права в App Router?",
+        "a": "В Server Component, Server Action и Route Handler — лучше в одном Data Access Layer рядом с запросами к данным."
+      }
+    ],
+    "tags": [
+      "security",
+      "auth",
+      "authz",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: Authentication",
+        "url": "https://nextjs.org/docs/app/guides/authentication"
+      },
+      {
+        "title": "Next.js Docs: Data Security",
+        "url": "https://nextjs.org/docs/app/guides/data-security"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-security-proxy-what-is",
+    "track": "nextjs",
+    "topic": "proxy.ts: основы",
+    "section": "next-security-proxy",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Что из перечисленного верно описывает `proxy.ts` в Next.js 16?",
+    "shortAnswer": "`proxy.ts` — это серверный файл в корне проекта (или в `src/`, на одном уровне с `app/`), код которого выполняется до обработки запроса. Он может сделать redirect, rewrite или изменить заголовки и cookie; это переименованный `middleware.ts`.",
+    "answer": "`proxy.ts` (в Next.js 16 переименованный `middleware.ts`) — это серверный код, который выполняется **до** обработки запроса страницей или Route Handler.\n\n```ts\n// proxy.ts — в корне проекта или в src/\nimport { NextResponse } from 'next/server'\nimport type { NextRequest } from 'next/server'\n\nexport function proxy(request: NextRequest) {\n  if (!request.cookies.has('session') && request.nextUrl.pathname.startsWith('/dashboard')) {\n    return NextResponse.redirect(new URL('/login', request.url))\n  }\n  return NextResponse.next()\n}\n```\n\nЧто важно помнить:\n\n- расположение — на одном уровне с `app/`, один файл на проект;\n- запускается до рендера и может перенаправить, переписать путь или добавить заголовки;\n- без `matcher` срабатывает на все запросы, включая статику;\n- проверку cookie здесь держат оптимистичной: это фильтр для редиректа, а не полноценная авторизация.\n\nВ Next.js 16 `middleware.ts` и экспорт `middleware` устарели, а proxy всегда работает в Node.js runtime.",
+    "options": [
+      "Клиентский перехватчик fetch, который выполняется в браузере перед каждым запросом.",
+      "Серверный файл в корне проекта (или src/, на одном уровне с app/), который выполняется до рендера и может сделать redirect, rewrite или изменить заголовки.",
+      "Файл внутри app/, который задаёт общий layout для всех страниц.",
+      "Конфиг редиректов в next.config.ts, который не получает объект запроса."
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Думает, что proxy.ts выполняется в браузере вместе с клиентскими компонентами.",
+      "Путает redirect (меняет URL) и rewrite (отдаёт другой путь под тем же URL).",
+      "Кладёт proxy.ts внутрь app/ или рядом со страницей, а не в корень проекта."
+    ],
+    "followUps": [
+      {
+        "q": "Как ограничить маршруты, на которых работает proxy?",
+        "a": "Экспортировать config с полем matcher, например matcher: ['/dashboard/:path*']."
+      },
+      {
+        "q": "Можно ли в proxy.ts использовать edge runtime в Next.js 16?",
+        "a": "Нет, proxy работает в Node.js runtime, а опция runtime в нём запрещена; edge остаётся только у устаревшего middleware."
+      }
+    ],
+    "tags": [
+      "proxy",
+      "security",
+      "routing",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: proxy.js file convention",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/proxy"
+      },
+      {
+        "title": "Next.js Docs: Proxy",
+        "url": "https://nextjs.org/docs/app/getting-started/proxy"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-security-secrets-client-bundle",
+    "track": "nextjs",
+    "topic": "Секреты и NEXT_PUBLIC_*",
+    "section": "next-security-proxy",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему API-ключ платёжного сервиса нельзя хранить в клиентском компоненте или переменной `NEXT_PUBLIC_*`?",
+    "shortAnswer": "Всё, что попадает в клиентский бандл, доступно любому пользователю через DevTools. Переменные `NEXT_PUBLIC_*` вшиваются в JavaScript на этапе сборки, поэтому секреты хранят только на сервере и используют из Route Handler или Server Action.",
+    "answer": "### Клиентский бандл — публичная информация\n\nКод Client Component и все его импорты скачиваются в браузер. Любой может открыть вкладку Sources, найти ключ или строку подключения и вызвать платный API от вашего имени.\n\nПеременные с префиксом `NEXT_PUBLIC_` Next.js намеренно встраивает в клиентский JavaScript при `next build`. Это место для публичных значений вроде ID счётчика аналитики, но не для секретов. Более того, такие значения замораживаются на сборке и не меняются без пересборки.\n\n```ts\n// ❌ секрет попадёт в браузерный бандл\nconst secret = process.env.NEXT_PUBLIC_PAYMENTS_SECRET\n\n// ✅ только сервер: app/api/pay/route.ts\nimport 'server-only'\nexport async function POST() {\n  const secret = process.env.PAYMENTS_SECRET // без NEXT_PUBLIC_\n  // запрос к платёжному API\n}\n```\n\nКлиент не должен знать платёжный секрет: он отправляет форму на свой Route Handler или Server Action, а тот уже обращается к внешнему сервису с серверным ключом.\n\nПубличный ключ (например, publishable key платёжного виджета) может быть в браузере, но только если провайдер явно считает его публичным и не даёт с ним опасных операций. Модули с серверными секретами помечают `import 'server-only'`, чтобы случайный импорт из клиента ломал сборку.",
+    "pitfalls": [
+      "Кладёт DATABASE_URL или платёжный секрет в переменную NEXT_PUBLIC_*.",
+      "Думает, что раз компонент рендерится на сервере при SSR, его код и переменные не видны в браузере.",
+      "Использует публичный ключ для операций, которые провайдер не разрешает без серверного секрета."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли поменять NEXT_PUBLIC_* без пересборки?",
+        "a": "Нет: значение вшивается в бандл во время next build. Для runtime-настроек используют серверные переменные или отдельный API."
+      },
+      {
+        "q": "Что даёт import 'server-only'?",
+        "a": "Ошибку сборки, если модуль с секретами или доступом к БД случайно импортируют в Client Component."
+      }
+    ],
+    "tags": [
+      "security",
+      "secrets",
+      "env",
+      "next-public"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: Environment Variables",
+        "url": "https://nextjs.org/docs/app/guides/environment-variables"
+      },
+      {
+        "title": "Next.js Docs: Data Security",
+        "url": "https://nextjs.org/docs/app/guides/data-security"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-security-proxy-matcher-rewrite",
+    "track": "nextjs",
+    "topic": "matcher, redirect и rewrite",
+    "section": "next-security-proxy",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "`proxy.ts` в Next.js 16: как работает `matcher` и чем `NextResponse.redirect` отличается от `NextResponse.rewrite`?",
+    "shortAnswer": "`matcher` задаёт статические шаблоны путей, на которых вызывается proxy; без него он выполняется на все запросы, включая статику. `redirect` отправляет браузер на новый URL, и адресная строка меняется, а `rewrite` отдаёт содержимое другого маршрута под исходным URL.",
+    "answer": "`proxy.ts` лежит в корне проекта или в `src/` на одном уровне с `app/`; функция `proxy` получает `NextRequest`.\n\n### matcher\n\n`matcher` — статические шаблоны путей в `config`; переменные в них не анализаруются. Без `matcher` proxy запускается на **каждый** запрос, включая `_next/static`, `_next/image` и `public/`, поэтому статику обычно исключают:\n\n```ts\n// proxy.ts\nimport { NextResponse } from 'next/server'\nimport type { NextRequest } from 'next/server'\n\nexport function proxy(request: NextRequest) {\n  const { pathname } = request.nextUrl\n\n  if (pathname.startsWith('/dashboard') && !request.cookies.has('session')) {\n    return NextResponse.redirect(new URL('/login', request.url)) // URL меняется\n  }\n  if (pathname.startsWith('/docs')) {\n    return NextResponse.rewrite(new URL('/help', request.url)) // URL остаётся\n  }\n  return NextResponse.next()\n}\n\nexport const config = {\n  matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)'],\n}\n```\n\n### redirect vs rewrite\n\n- **redirect** — ответ 307 с `Location`; браузер делает новый запрос, адрес меняется.\n- **rewrite** — проксирует запрос на другой маршрут; пользователь видит прежний URL, а рендерится другой сегмент.\n\nВ Next.js 16 proxy всегда в Node.js runtime: `runtime` настраивать нельзя, edge не поддерживается, а `'use cache'` и кеширование `fetch` там не действуют.",
+    "pitfalls": [
+      "Оставляет matcher пустым и ловит запросы к статике или ломает загрузку ассетов.",
+      "Пытается вычислить matcher из переменной — такой шаблон игнорируется.",
+      "Путает rewrite с redirect и ждёт смены URL в адресной строке."
+    ],
+    "followUps": [
+      {
+        "q": "Что вернуть из proxy, чтобы просто продолжить обработку запроса?",
+        "a": "NextResponse.next(); при необходимости с изменёнными request headers через { request: { headers } }."
+      },
+      {
+        "q": "Где поставить export const runtime = 'nodejs' в proxy.ts?",
+        "a": "Нигде: в Next.js 16 runtime у proxy всегда Node.js, а настройка runtime в файле вызывает ошибку сборки."
+      }
+    ],
+    "tags": [
+      "proxy",
+      "matcher",
+      "redirect",
+      "rewrite"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: proxy.js file convention",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/proxy"
+      },
+      {
+        "title": "Next.js Docs: Proxy",
+        "url": "https://nextjs.org/docs/app/getting-started/proxy"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-security-session-recheck",
+    "track": "nextjs",
+    "topic": "Проверка сессии в proxy и в приложении",
+    "section": "next-security-proxy",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Если proxy уже проверил cookie сессии, зачем странице и Route Handler проверять сессию ещё раз?",
+    "shortAnswer": "Проверка в proxy оптимистична: она видит только наличие или подпись cookie, но не гарантирует валидную сессию и права. Страница, Server Action и Route Handler должны сами проверять сессию и доступ к данным, потому что до них можно дойти в обход страницы.",
+    "answer": "### Proxy — быстрый фильтр, а не доказательство прав\n\nВ proxy обычно проверяют только наличие cookie или её подпись, без похода в БД:\n\n```ts\n// proxy.ts — оптимистичный редирект\nif (!request.cookies.has('session')) {\n  return NextResponse.redirect(new URL('/login', request.url))\n}\n```\n\nЭтого недостаточно:\n\n- cookie можно подделать, а сессия может быть просроченной или отозванной;\n- запрос может прийти в Route Handler или Server Action напрямую, минуя страницу и её редирект;\n- `matcher` может не покрыть новый маршрут, а layout не перерендеривается при клиентской навигации и не защищает вложенные сегменты.\n\n### Повторная проверка рядом с данными\n\n```tsx\n// app/dashboard/page.tsx\nimport { redirect } from 'next/navigation'\nimport { getCurrentUser } from '@/lib/dal'\n\nexport default async function DashboardPage() {\n  const user = await getCurrentUser() // проверяет подпись, срок, при необходимости БД\n  if (!user) redirect('/login')\n  return <Dashboard user={user} />\n}\n```\n\n`getCurrentUser` держат в модуле с `import 'server-only'` и оборачивают в `React.cache`, чтобы не повторять проверку в одном рендере. Для API в Route Handler вместо редиректа возвращают `401`, а при нехватке прав — `403`. Права на конкретный ресурс проверяют в запросе (`WHERE user_id = ?`), а не только факт входа.",
+    "pitfalls": [
+      "Считает, что редирект из proxy защищает Route Handler и Server Action от прямого вызова.",
+      "Проверяет только наличие cookie и не валидирует сессию и владение ресурсом.",
+      "Полагается на проверку в layout, который не перерендеривается при навигации."
+    ],
+    "followUps": [
+      {
+        "q": "Почему проверку сессии в proxy делают без запроса в БД?",
+        "a": "Proxy выполняется на каждый запрос, включая prefetch и статику; поход в БД на каждый из них дорог и замедляет навигацию."
+      },
+      {
+        "q": "Что вернуть из Route Handler неавторизованному клиенту?",
+        "a": "401 Unauthorized; если пользователь известен, но прав на ресурс нет — 403 Forbidden."
+      }
+    ],
+    "tags": [
+      "security",
+      "auth",
+      "sessions",
+      "proxy"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: Authentication",
+        "url": "https://nextjs.org/docs/app/guides/authentication"
+      },
+      {
+        "title": "Next.js Docs: Data Security",
+        "url": "https://nextjs.org/docs/app/guides/data-security"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-security-cookies-async",
+    "track": "nextjs",
+    "topic": "cookies() и headers() как async API",
+    "section": "next-security-proxy",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что произойдёт при рендере этого Server Component в Next.js 16?",
+    "code": "// app/dashboard/page.tsx\nimport { cookies } from 'next/headers'\n\nexport default function Dashboard() {\n  const session = cookies().get('session')?.value\n  if (!session) return <p>Нет доступа</p>\n  return <h1>Дашборд</h1>\n}",
+    "shortAnswer": "Компонент упадёт с ошибкой: в Next.js 16 `cookies()` асинхронная, а временная синхронная совместимость удалена. Нужно сделать компонент `async` и вызвать `await cookies()`; затем всё равно проверить сессию, а не только наличие строки в cookie.",
+    "answer": "Правильный ответ: **ошибка из-за синхронного вызова `cookies()`**.\n\nВ Next.js 15 API запроса (`cookies()`, `headers()`, `draftMode()`, `params`, `searchParams`) стали асинхронными, но временно работал синхронный доступ. В **Next.js 16** эту совместимость удалили: `cookies()` возвращает `Promise` и требует `await`. Кроме того, компонент должен быть `async`:\n\n```tsx\n// app/dashboard/page.tsx\nimport { cookies } from 'next/headers'\n\nexport default async function Dashboard() {\n  const session = (await cookies()).get('session')?.value\n  if (!session) return <p>Нет доступа</p>\n  return <h1>Дашборд</h1>\n}\n```\n\nЭто не проблема прав доступа: даже после исправления нужно проверять подпись/срок сессии, а не только наличие cookie. В Client Components `cookies()` из `next/headers` недоступен: там серверные данные передают пропсами или получают через Route Handler. Для миграции есть codemod Next.js для асинхронных request API.",
+    "options": [
+      "Компонент отрендерится как обычно: cookies() синхронно прочитает cookie из запроса.",
+      "Будет ошибка: в Next.js 16 cookies() асинхронная, поэтому нужен async-компонент и await cookies().",
+      "Компонент отрендерится, но session всегда будет undefined — cookie доступны только в Client Component.",
+      "Будет ошибка только в dev-режиме; в production синхронный вызов поддерживается для обратной совместимости."
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Оставляет cookies().get(...) без await и получает ошибку времени выполнения.",
+      "Забывает сделать компонент async.",
+      "Пытается вызвать cookies() из файла с директивой 'use client'."
+    ],
+    "followUps": [
+      {
+        "q": "Кто может вызывать cookies().set()?",
+        "a": "Только Server Function (Server Action) или Route Handler; в Server Component доступно лишь чтение."
+      },
+      {
+        "q": "Как прочитать заголовки запроса в Server Component?",
+        "a": "Через const h = await headers() из next/headers — headers() тоже асинхронная."
+      },
+      {
+        "q": "Что ещё стало строго асинхронным в Next.js 16?",
+        "a": "params и searchParams в page/layout/route, а также draftMode(); синхронный доступ удалён."
+      }
+    ],
+    "tags": [
+      "cookies",
+      "headers",
+      "async",
+      "nextjs-16"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: cookies",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/cookies"
+      },
+      {
+        "title": "Next.js Docs: Upgrading to Version 16",
+        "url": "https://nextjs.org/docs/app/guides/upgrading/version-16"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-security-handlers-actions-auth",
+    "track": "nextjs",
+    "topic": "Защита Route Handlers и Server Actions",
+    "section": "next-security-proxy",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как защитить Route Handler и Server Action от вызова без нужных прав?",
+    "shortAnswer": "Относиться к ним как к публичным HTTP-эндпоинтам: в каждом обработчике и каждом действии самостоятельно проверять сессию, права на ресурс и валидировать входные данные. Проверок в proxy или в UI недостаточно.",
+    "answer": "`app/api/.../route.ts` и функции с `'use server'` — это сетевые точки входа. Любой может отправить туда запрос с любым телом, поэтому «форма показана только админу» ничего не защищает.\n\n### Route Handler\n\n```ts\n// app/api/orders/[id]/route.ts\nexport async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {\n  const user = await getCurrentUser()\n  if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })\n\n  const { id } = await params\n  const deleted = await db.order.deleteMany({\n    where: { id, userId: user.id }, // владение проверяет сам запрос\n  })\n  if (deleted.count === 0) return Response.json({ error: 'Forbidden' }, { status: 403 })\n  return new Response(null, { status: 204 })\n}\n```\n\n- возвращайте `401` без сессии и `403` без прав;\n- не доверяйте `userId` из тела или query — берите из сессии;\n- валидируйте `params` и JSON схемой.\n\n### Server Action\n\n```ts\n'use server'\nexport async function renameProject(formData: FormData) {\n  const user = await getCurrentUser()\n  if (!user) return { ok: false, error: 'Unauthorized' }\n  const name = schema.parse(formData.get('name')) // валидация входа\n  await db.project.updateMany({\n    where: { id: String(formData.get('id')), ownerId: user.id },\n    data: { name },\n  })\n  return { ok: true }\n}\n```\n\nОба примера проверяют сессию и владение сами; proxy остаётся для быстрых редиректов.",
+    "pitfalls": [
+      "Проверяет права только при рендере формы, но не внутри Server Action.",
+      "Принимает userId или ownerId из тела запроса и обновляет запись по нему.",
+      "Полагается на proxy и не проверяет авторизацию в самом Route Handler."
+    ],
+    "followUps": [
+      {
+        "q": "Почему нельзя доверять id пользователя из формы?",
+        "a": "Клиент может подставить чужой идентификатор; личность и владение ресурсом определяют по сессии и проверке в БД."
+      },
+      {
+        "q": "Чем HTTP-статус 401 отличается от 403?",
+        "a": "401 означает, что пользователь не аутентифицирован, а 403 — что он известен, но прав на действие или ресурс нет."
+      }
+    ],
+    "tags": [
+      "security",
+      "route-handlers",
+      "server-actions",
+      "authz"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: Route Handlers",
+        "url": "https://nextjs.org/docs/app/getting-started/route-handlers"
+      },
+      {
+        "title": "Next.js Docs: Server Actions",
+        "url": "https://nextjs.org/docs/app/guides/server-actions"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-security-proxy-headers-spoofing",
+    "track": "nextjs",
+    "topic": "Заголовки и cookie из proxy",
+    "section": "next-security-proxy",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как передать из proxy данные в приложение через заголовки и почему нельзя доверять входящему `x-user-id`?",
+    "shortAnswer": "Входящие заголовки приходят от клиента и могут быть подделаны, поэтому внутренний заголовок proxy должен удалить и перезаписать, а приложение — не считать его доказательством личности. Аутентификацию строят на подписанной сессии, которую проверяют на сервере.",
+    "answer": "Заголовки запроса приходят от клиента. Если приложение читает `x-user-id` и верит ему, злоумышленник просто отправит этот заголовок вручную.\n\n### Как передать данные из proxy\n\n```ts\n// proxy.ts\nimport { NextResponse } from 'next/server'\nimport type { NextRequest } from 'next/server'\n\nexport function proxy(request: NextRequest) {\n  const headers = new Headers(request.headers)\n  headers.delete('x-request-id')\n  headers.set('x-request-id', crypto.randomUUID()) // перезаписываем, а не доверяем\n\n  // request headers доступны в Server Components и Route Handlers через headers()\n  const response = NextResponse.next({ request: { headers } })\n  response.cookies.set('theme', 'dark', { sameSite: 'lax', path: '/' })\n  return response\n}\n\nexport const config = {\n  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],\n}\n```\n\n- `NextResponse.next({ request: { headers } })` передаёт заголовки **приложению**; `{ headers }` без `request` отдаёт их клиенту.\n- `response.cookies.set` ставит cookie в ответ, `request.cookies` читает входящие.\n- Если `matcher` не покрывает маршрут, proxy не выполнится и подделанный заголовок дойдёт до приложения; заголовок не должен быть единственной проверкой личности — нужна подписанная сессия в `httpOnly` cookie и проверка в DAL.\n\nВ Server Components и Route Handlers переданные заголовки читают асинхронно: `const h = await headers()`.",
+    "pitfalls": [
+      "Верит заголовку x-user-id, пришедшему от клиента, без проверки сессии.",
+      "Использует NextResponse.next({ headers }) и удивляется, что приложение не видит заголовок.",
+      "Считает, что proxy выполнится на всех маршрутах, хотя matcher его ограничивает."
+    ],
+    "followUps": [
+      {
+        "q": "Где в приложении прочитать заголовок, добавленный proxy?",
+        "a": "В Server Component, Route Handler или Server Action через const h = await headers() из next/headers."
+      },
+      {
+        "q": "Можно ли передать через заголовок роль пользователя?",
+        "a": "Только как оптимизацию для UI, а решение о доступе принимать по проверенной сессии и данным из DAL."
+      }
+    ],
+    "tags": [
+      "security",
+      "proxy",
+      "headers",
+      "cookies"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: proxy.js file convention",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/proxy"
+      },
+      {
+        "title": "Next.js Docs: headers",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/headers"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-security-proxy-not-auth-boundary",
+    "track": "nextjs",
+    "topic": "Границы применимости proxy",
+    "section": "next-security-proxy",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему `proxy.ts` не заменяет авторизацию? Какие обходы `matcher` и ограничения runtime нужно учитывать?",
+    "shortAnswer": "Proxy — оптимистичный фильтр до рендера, а не граница безопасности: `matcher` может не покрыть маршрут, а Server Actions и Route Handlers вызываются напрямую в обход страниц. В Next.js 16 proxy работает в Node.js runtime, но поход в БД на каждый запрос и prefetch недопустимо дорог; настоящая проверка должна быть в DAL рядом с данными.",
+    "answer": "### Где proxy перестаёт быть защитой\n\n- **Неполный `matcher`**. Новый раздел или API легко не добавить в matcher, и он выполнится без проверки. Даже при matcher на `/dashboard/:path*` Server Action вызывается отдельным POST в обход страницы.\n- **Он не знает прав**. Cookie `session` можно подделать или переслать; её наличие не значит, что сессия валидна и что пользователю можно читать конкретный заказ.\n- **Prefetch и статика**. Proxy запускается и на префетчах, и на ассетах; тяжёлая проверка замедляет навигацию. Статические страницы с общими данными рендерятся на сборке, поэтому закрытые данные проверяют в DAL.\n- **Runtime**. В Next.js 16 proxy всегда в Node.js runtime: `edge` не поддерживается, `export const runtime` запрещён. Но запрос в БД в proxy не рекомендован: `'use cache'` и кеширование `fetch` там не работают, а вызывается он на prefetch и ассеты.\n\n```ts\n// lib/dal.ts — граница рядом с данными\nimport 'server-only'\n\nexport async function requireProject(projectId: string) {\n  const user = await getCurrentUser() // подпись, срок, отзыв\n  if (!user) throw new UnauthorizedError()\n  const project = await db.project.findFirst({ where: { id: projectId, ownerId: user.id } })\n  if (!project) throw new ForbiddenError()\n  return project\n}\n```\n\nProxy оставляют для быстрых редиректов, а `requireProject` и `getCurrentUser` вызывают в каждой странице, Server Action и Route Handler.",
+    "pitfalls": [
+      "Считает редирект по наличию cookie в proxy полноценной авторизацией.",
+      "Пытается включить edge runtime или export const runtime в proxy.ts.",
+      "Делает запрос в БД на каждый запрос и prefetch в proxy, получая медленную навигацию."
+    ],
+    "followUps": [
+      {
+        "q": "Как Server Actions защищены от CSRF?",
+        "a": "Next.js допускает только POST и сверяет Origin с Host или X-Forwarded-Host; при несовпадении запрос отклоняется. За reverse proxy добавляют доверенные хосты в experimental.serverActions.allowedOrigins, а сессионные cookie держат с sameSite lax или strict."
+      },
+      {
+        "q": "Можно ли в proxy.ts технически подключиться к БД?",
+        "a": "Да, Node.js runtime это позволяет, но делать так не стоит: proxy вызывается на prefetch и ассеты, не кеширует данные и должен оставаться быстрым."
+      },
+      {
+        "q": "Почему cookie с sameSite=lax не спасает от всех CSRF?",
+        "a": "Lax отправляет cookie при переходах по ссылке верхнего уровня и не покрывает все сценарии; нужны проверка Origin, явные HTTP-методы и токены там, где фреймворк их не даёт."
+      }
+    ],
+    "tags": [
+      "security",
+      "proxy",
+      "authz",
+      "runtime"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: Proxy",
+        "url": "https://nextjs.org/docs/app/getting-started/proxy"
+      },
+      {
+        "title": "Next.js Docs: Data Security",
+        "url": "https://nextjs.org/docs/app/guides/data-security"
+      },
+      {
+        "title": "OWASP: CSRF Prevention Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-security-xss-redirect-csp",
+    "track": "nextjs",
+    "topic": "XSS, open redirect и CSP",
+    "section": "next-security-proxy",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как в Next.js снизить риски XSS через `dangerouslySetInnerHTML`, open redirect в `redirect()` и настроить CSP?",
+    "shortAnswer": "Пользовательский HTML нельзя вставлять через `dangerouslySetInnerHTML` без серверного санитайзера, а URL из параметров перед `redirect()` нужно проверять allowlist'ом. CSP удобно выдавать с одноразовым nonce из proxy, помня, что nonce требует динамического рендеринга.",
+    "answer": "### XSS и `dangerouslySetInnerHTML`\n\nReact экранирует значения в JSX, но `dangerouslySetInnerHTML` вставляет строку как HTML. Для пользовательского ввода нужен серверный санитайзер с allowlist тегов и атрибутов, а лучше не использовать проп для пользовательского контента.\n\n```tsx\nconst clean = sanitizeHtml(post.bodyHtml) // только сервер\nreturn <article dangerouslySetInnerHTML={{ __html: clean }} />\n```\n\n### Open redirect\n\n`redirect()` из `next/navigation` принимает и абсолютные URL. Нельзя передавать туда `searchParams.get('next')` без проверки:\n\n```ts\nfunction safeNext(value: string | null) {\n  return value && value.startsWith('/') && !value.startsWith('//') ? value : '/dashboard'\n}\n// после входа:\nredirect(safeNext(formData.get('next') as string | null))\n```\n\n### CSP\n\nПолитику удобно выдавать из `proxy.ts`: сгенерировать nonce, положить его в заголовок запроса `x-nonce` и в `Content-Security-Policy` ответа, а в layout прочитать через `await headers()`. Nonce одноразовый на каждый запрос, поэтому затронутые страницы рендерятся динамически. Ещё выставляют `X-Content-Type-Options: nosniff`, `Referrer-Policy` и `frame-ancestors 'none'`.\n\n```ts\nconst nonce = Buffer.from(crypto.randomUUID()).toString('base64')\nconst csp = `default-src 'self'; script-src 'self' 'nonce-${nonce}' 'strict-dynamic'; object-src 'none'; frame-ancestors 'none'`\n```",
+    "pitfalls": [
+      "Вставляет пользовательский HTML в dangerouslySetInnerHTML без санитайзера или с санитайзером на клиенте.",
+      "Передаёт произвольный абсолютный URL из query-параметра в redirect().",
+      "Добавляет nonce из статического заголовка и удивляется, почему CSP не работает или страница не пререндерится."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем next/image ограничивать через remotePatterns?",
+        "a": "Оптимизатор изображений выступает прокси: без allowlist по protocol, hostname и pathname им можно злоупотреблять для запросов к произвольным хостам. В Next.js 16 images.domains устарел; dangerouslyAllowSVG включают только при необходимости и с безопасными contentDispositionType и CSP."
+      },
+      {
+        "q": "Как снижать риск уязвимостей в зависимостях?",
+        "a": "Фиксировать версии lockfile, регулярно обновлять next/react до патч-версий, следить за security-анонсами и запускать npm audit в CI."
+      },
+      {
+        "q": "Почему CSP с nonce требует динамического рендеринга?",
+        "a": "Nonce должен быть уникальным для каждого запроса, поэтому HTML с ним нельзя отдавать из статического кеша."
+      }
+    ],
+    "tags": [
+      "security",
+      "xss",
+      "csp",
+      "open-redirect"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: Content Security Policy",
+        "url": "https://nextjs.org/docs/app/guides/content-security-policy"
+      },
+      {
+        "title": "Next.js Docs: redirect",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/redirect"
+      },
+      {
+        "title": "OWASP: Content Security Policy Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

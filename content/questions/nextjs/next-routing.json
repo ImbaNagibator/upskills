@@ -1,0 +1,420 @@
+[
+  {
+    "id": "next-routing-file-based-page-layout",
+    "track": "nextjs",
+    "topic": "Файловый роутинг, page и layout",
+    "section": "next-routing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое файловый роутинг в App Router и зачем нужны файлы page.tsx и layout.tsx?",
+    "shortAnswer": "В App Router маршрут — это папка внутри app/: её имя становится сегментом URL. page.tsx делает сегмент доступной страницей, а layout.tsx задаёт общую обёртку, которая сохраняет состояние при переходах между вложенными страницами.",
+    "answer": "### Как папка становится URL\n\nВ App Router маршрут строится по дереву папок внутри `app/`. Имя папки — сегмент URL, а файл `page.tsx` делает этот сегмент доступной страницей.\n\n```\napp/\n  layout.tsx        // корневой layout для всех страниц\n  page.tsx          // /\n  about/\n    page.tsx        // /about\n```\n\n```tsx\n// app/layout.tsx\nexport default function RootLayout({ children }: { children: React.ReactNode }) {\n  return (\n    <html lang='ru'>\n      <body>{children}</body>\n    </html>\n  )\n}\n```\n\n- **`page.tsx`** — то, что реально отдаётся по URL. Папка без него нужна только для хранения компонентов, тестов и стилей.\n- **`layout.tsx`** — обёртка над `children`. Вложенный layout (например, `app/about/layout.tsx`) применяется к своему сегменту и всем вложенным путям, а корневой обязан содержать `<html>` и `<body>`.\n- **`layout.tsx`** не получает `searchParams` и не перемонтируется при переходе между своими дочерними страницами, поэтому его клиентское состояние сохраняется.\n\nВывод: страницы задают `page.tsx`, общий каркас — `layout.tsx`, а вложенные папки добавляют сегменты URL.",
+    "pitfalls": [
+      "Думает, что маршрут создаёт любая папка в app/, даже без page.tsx.",
+      "Помещает <html> и <body> в обычный вложенный layout вместо корневого.",
+      "Путает layout с page и ждёт, что layout сам станет отдельным URL."
+    ],
+    "followUps": [
+      {
+        "q": "Что будет, если в папке app/about нет page.tsx, но есть компонент About.tsx?",
+        "a": "Маршрут /about не появится: папка без page.tsx нужна только для хранения и колокации файлов."
+      },
+      {
+        "q": "Сохранится ли состояние клиентского компонента в layout при переходе /about → /contacts?",
+        "a": "Да, если общий layout не меняется: Next.js переиспользует его и заменяет только вложенную страницу."
+      }
+    ],
+    "tags": [
+      "app-router",
+      "file-based-routing",
+      "page",
+      "layout"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: Project structure and organization",
+        "url": "https://nextjs.org/docs/app/getting-started/project-structure"
+      },
+      {
+        "title": "Next.js: layout.js",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/layout"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-routing-link-dynamic-segment",
+    "track": "nextjs",
+    "topic": "Link и динамический маршрут [id]",
+    "section": "next-routing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как сделать ссылку через <Link> и как работает динамический маршрут [id]?",
+    "shortAnswer": "<Link href='/posts/42'> делает клиентский переход без перезагрузки страницы: Next.js подгружает новый маршрут и обновляет только изменившуюся часть. Динамический сегмент [id] — это папка в квадратных скобках; её значение из URL приходит в проп params.",
+    "answer": "### `<Link>` вместо `<a>`\n\n`<Link>` из `next/link` рендерит ссылку и перехватывает клик: браузер не перезагружает документ, Next.js запрашивает RSC Payload нового маршрута и обновляет только изменившиеся сегменты. Обычный `<a href>` даёт полную перезагрузку и теряет состояние клиентских компонентов; в продакшене `<Link>` во viewport ещё и префетчится.\n\n```tsx\n// app/posts/[id]/page.tsx\nimport Link from 'next/link'\n\nexport default async function PostPage({\n  params,\n}: {\n  params: Promise<{ id: string }>\n}) {\n  const { id } = await params\n  return (\n    <article>\n      <h1>Пост {id}</h1>\n      <Link href='/posts'>← Все посты</Link>\n    </article>\n  )\n}\n```\n\n### Динамический сегмент `[id]`\n\nПапка с именем в квадратных скобках ловит значение из URL и передаёт его в проп `params`. Для `/posts/42` в `app/posts/[id]/page.tsx` придёт `{ id: '42' }`. В Next.js 16 `params` — это `Promise`, поэтому его нужно дождаться через `await` (в клиентском компоненте — `use(params)` или `useParams()`).\n\nДругие формы: `[...slug]` — catch-all на один и более сегментов (значение-массив), `[[...slug]]` — необязательный catch-all.",
+    "pitfalls": [
+      "Ставит обычный <a href> и удивляется полной перезагрузке и потере состояния.",
+      "Читает params.id синхронно в Next.js 16 без await params.",
+      "Ждёт, что [id] сработает для /posts/42/comments: это отдельный сегмент, нужен [...slug] или вложенная папка."
+    ],
+    "followUps": [
+      {
+        "q": "Чем [id] отличается от [...slug]?",
+        "a": "`[id]` ловит ровно один сегмент, а `[...slug]` — один и более сегментов и приходит массивом (для /a/b/c это ['a', 'b', 'c'])."
+      },
+      {
+        "q": "Как прочитать параметр в клиентском компоненте?",
+        "a": "Через `React.use(params)`, если params переданы пропсом, или через хук `useParams()` из next/navigation."
+      }
+    ],
+    "tags": [
+      "link",
+      "dynamic-routes",
+      "params",
+      "app-router"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: Linking and Navigating",
+        "url": "https://nextjs.org/docs/app/getting-started/linking-and-navigating"
+      },
+      {
+        "title": "Next.js: Dynamic Route Segments",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/dynamic-routes"
+      },
+      {
+        "title": "Next.js: Link Component",
+        "url": "https://nextjs.org/docs/app/api-reference/components/link"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-routing-route-groups-nested-layouts",
+    "track": "nextjs",
+    "topic": "Route groups, вложенные layouts и template",
+    "section": "next-routing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как в App Router организовать несколько корневых layout'ов через route groups и чем вложенный layout отличается от template.tsx?",
+    "shortAnswer": "Папка в скобках (group) — route group: она организует файлы и layout'ы, но не попадает в URL. Несколько групп могут иметь собственные корневые layout'ы с <html>/<body>, тогда переход между ними запускает полную перезагрузку; вложенный layout сохраняет состояние, а template перемонтируется на каждом изменении сегмента.",
+    "answer": "### Route groups `(group)`\n\nПапка в круглых скобках организует файлы, но не становится сегментом URL.\n\n```\napp/\n  (marketing)/layout.tsx      // свой <html>/<body>\n  (marketing)/about/page.tsx  // /about\n  (shop)/layout.tsx           // другой корневой layout\n  (shop)/cart/page.tsx        // /cart\n```\n\n- `(marketing)` и `(shop)` не появляются в пути: `about` доступен как `/about`.\n- Два маршрута в разных группах не могут давать одинаковый URL.\n- Если у групп разные корневые layout'ы, переход между ними вызывает полную загрузку страницы; внутри одной группы — клиентский переход.\n\n### Вложенный layout vs `template.tsx`\n\n`layout.tsx` сегмента оборачивает `children` и остаётся смонтированным при переходах между вложенными страницами: состояние сайдбара, открытого меню или формы сохраняется. Он не получает `searchParams`.\n\n`template.tsx` рендерится между layout и `children` и получает новый `key` при смене своего сегмента (включая динамический параметр). Поэтому дочерние клиентские компоненты перемонтируются: состояние сбрасывается, `useEffect` запускается заново. Изменение только `searchParams` шаблон не перемонтирует.\n\n```tsx\n// app/shop/layout.tsx — сохраняет состояние\n// app/shop/template.tsx — сбрасывает состояние детей на каждом входе в /shop\n```\n\n`template` уместен для сброса формы или анимации появления; `layout` — для навигации, сайдбаров и провайдеров.",
+    "pitfalls": [
+      "Ждёт, что (marketing) появится в URL как /marketing/about.",
+      "Считает, что переход между корневыми layout'ами из разных групп будет мягким, без полной перезагрузки.",
+      "Использует template там, где нужно сохранять состояние сайдбара или формы между переходами."
+    ],
+    "followUps": [
+      {
+        "q": "Почему route groups нельзя использовать для двух страниц с одинаковым URL?",
+        "a": "Группа не добавляет сегмент в URL: (marketing)/about и (shop)/about оба претендуют на /about, и маршрутизация завершится ошибкой."
+      },
+      {
+        "q": "Что будет с состоянием input внутри template при переходе на дочерний маршрут?",
+        "a": "Оно сбросится: template получает новый key на смене своего сегмента, и дочерние клиентские компоненты перемонтируются."
+      }
+    ],
+    "tags": [
+      "route-groups",
+      "layouts",
+      "template",
+      "nested-layouts"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: Route Groups",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/route-groups"
+      },
+      {
+        "title": "Next.js: template.js",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/template"
+      },
+      {
+        "title": "Next.js: layout.js",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/layout"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-routing-generate-static-params",
+    "track": "nextjs",
+    "topic": "generateStaticParams и dynamicParams",
+    "section": "next-routing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "В app/posts/[slug]/page.tsx есть generateStaticParams, который возвращает только два slug'а, и export const dynamicParams = false. Что вернёт сервер на /posts/third в production (cacheComponents выключен)?",
+    "shortAnswer": "404: при dynamicParams = false Next.js обслуживает только пути, перечисленные в generateStaticParams, а остальные значения динамического сегмента считает несуществующими. /posts/third не попал в список, поэтому отдаётся 404 без запуска page.",
+    "answer": "Правильный ответ: **404**.\n\n`generateStaticParams` выполняется на сборке и возвращает список параметров, для которых нужно заранее отрендерить страницы. При `dynamicParams = false` Next.js обслуживает только эти пути, а любой другой slug считает несуществующим и отвечает 404, не запуская `page.tsx`.\n\n```tsx\n// app/posts/[slug]/page.tsx\nexport const dynamicParams = false\n\nexport async function generateStaticParams() {\n  const posts = await getPosts()\n  return posts.map((p) => ({ slug: p.slug }))\n}\n\nexport default async function Page({\n  params,\n}: {\n  params: Promise<{ slug: string }>\n}) {\n  const { slug } = await params\n  const post = await getPost(slug)\n  return <h1>{post.title}</h1>\n}\n```\n\nЕсли вернуть `dynamicParams = true` (значение по умолчанию), `/posts/third` отрендерится при первом запросе. Вариант с 404 экономит запросы и не пускает мусорные URL, но новый пост не станет доступен до пересборки или ISR.\n\nВажно: при `cacheComponents: true` опция `dynamicParams` недоступна — неизвестные пути обрабатываются на запросе, и страница сама вызывает `notFound()`, если записи нет.",
+    "options": [
+      "Страницу /posts/third, отрендеренную на лету при первом запросе и затем закешированную",
+      "404: при dynamicParams = false обслуживаются только пути из generateStaticParams",
+      "Ошибку сборки, потому что для каждого возможного slug нужен отдельный файл в app/posts/",
+      "Редирект на /posts с кодом 307"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Думает, что dynamicParams=false включает фоллбэк и неизвестный slug просто рендерится динамически.",
+      "Забывает await params в Next.js 16 и получает undefined.",
+      "Не учитывает, что с cacheComponents:true опция dynamicParams недоступна и 404 решается через notFound()."
+    ],
+    "followUps": [
+      {
+        "q": "Что изменится при dynamicParams = true (значение по умолчанию)?",
+        "a": "Неизвестный slug не даст 404 автоматически: страница отрендерится при первом запросе, а данные определят, показывать контент или вызывать notFound()."
+      },
+      {
+        "q": "Как обновить страницу после публикации нового поста без полной пересборки?",
+        "a": "Использовать revalidatePath/revalidateTag или ISR, либо в модели Cache Components не полагаться на dynamicParams, а вызывать notFound() в page при отсутствии записи."
+      }
+    ],
+    "tags": [
+      "generate-static-params",
+      "dynamic-params",
+      "static-generation",
+      "not-found"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: generateStaticParams",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/generate-static-params"
+      },
+      {
+        "title": "Next.js: dynamicParams",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/route-segment-config/dynamicParams"
+      },
+      {
+        "title": "Next.js: Dynamic Route Segments",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/dynamic-routes"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-routing-searchparams-navigation",
+    "track": "nextjs",
+    "topic": "searchParams, useRouter и usePathname",
+    "section": "next-routing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему изменение searchParams через useRouter или <Link> перерисовывает серверную страницу и как в клиентском компоненте узнать текущий путь?",
+    "shortAnswer": "searchParams — это проп страницы, который приходит с сервера. Новый URL меняет этот проп, поэтому Next.js запрашивает новый RSC Payload и заново рендерит page, а layout остаётся смонтированным. В клиентском компоненте путь и параметры читают хуками usePathname и useSearchParams из next/navigation.",
+    "answer": "`searchParams` — проп **страницы**, а не layout'а. Когда пользователь меняет query-строку через `<Link>` или `router.push('/search?q=shoes')`, начинается клиентская навигация: Next.js запрашивает новый RSC Payload, заново рендерит `page` с новыми `searchParams`, а общий layout остаётся смонтированным и сохраняет состояние.\n\n```tsx\n// app/search/page.tsx — Server Component\nexport default async function Page({\n  searchParams,\n}: {\n  searchParams: Promise<{ q?: string }>\n}) {\n  const { q = '' } = await searchParams\n  return <p>Результаты по запросу: {q || '—'}</p>\n}\n```\n\n```tsx\n// app/search/search-box.tsx\n'use client'\nimport { usePathname, useRouter, useSearchParams } from 'next/navigation'\n\nexport function SearchBox() {\n  const router = useRouter()\n  const pathname = usePathname()\n  const params = useSearchParams()\n  const go = () => {\n    const next = new URLSearchParams(params)\n    next.set('q', 'shoes')\n    router.push(`${pathname}?${next.toString()}`)\n  }\n  return <button onClick={go}>Найти кроссовки</button>\n}\n```\n\n`usePathname` возвращает путь без query, `useSearchParams` — read-only query, `useRouter` даёт `push`, `replace`, `refresh`. Все три хука работают только в Client Components. Если страница статически пререндерится, `useSearchParams` вызывает клиентский рендер до ближайшего `<Suspense>`, поэтому такой компонент оборачивают в Suspense.",
+    "pitfalls": [
+      "Ждёт, что layout тоже перерисуется и получит searchParams — layout его не получает.",
+      "Импортирует useRouter из next/router (Pages Router) внутри клиентского компонента App Router.",
+      "Использует useSearchParams в статически пререндеренной странице без <Suspense> и получает ошибку сборки."
+    ],
+    "followUps": [
+      {
+        "q": "Чем usePathname отличается от useSearchParams?",
+        "a": "`usePathname` возвращает только путь без query (например, /search), а `useSearchParams` — read-only объект query-параметров; оба работают только в Client Components."
+      },
+      {
+        "q": "Почему после router.push('/search?q=shoes') не сбрасывается состояние поля поиска в layout?",
+        "a": "Общий layout не меняется и не перемонтируется; обновляется только сегмент page с новым searchParams."
+      }
+    ],
+    "tags": [
+      "search-params",
+      "use-router",
+      "use-pathname",
+      "navigation"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: Linking and Navigating",
+        "url": "https://nextjs.org/docs/app/getting-started/linking-and-navigating"
+      },
+      {
+        "title": "Next.js: useRouter",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/use-router"
+      },
+      {
+        "title": "Next.js: useSearchParams",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/use-search-params"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-routing-redirect-notfound-try-catch",
+    "track": "nextjs",
+    "topic": "redirect, notFound и try/catch",
+    "section": "next-routing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Server Component делает так: try { if (!user) redirect('/login'); return <Profile user={user} /> } catch { return <p>Что-то пошло не так</p> }. Пользователь не авторизован. Что увидит пользователь?",
+    "shortAnswer": "Он увидит «Что-то пошло не так» и останется на прежнем URL: redirect() и notFound() работают через выброс служебного исключения, а блок catch его перехватывает. Вызывать их нужно вне try/catch либо пробрасывать перехваченное исключение дальше.",
+    "answer": "Правильный ответ: **пользователь увидит «Что-то пошло не так» и останется на текущем URL**.\n\n`redirect('/login')` из `next/navigation` не возвращает значение, а выбрасывает служебное исключение `NEXT_REDIRECT`. Next.js перехватывает его выше по дереву и превращает в редирект. Ваш `catch` стоит на пути раньше фреймворка, поэтому гасит исключение, и редирект не срабатывает. То же с `notFound()`: он выбрасывает `NEXT_HTTP_ERROR_FALLBACK;404`, и `catch` подавляет показ `not-found.tsx`.\n\nПравильно вызывать их вне `try/catch`:\n\n```tsx\n// app/profile/page.tsx\nexport default async function Page() {\n  let user = null\n  try {\n    user = await getUser()\n  } catch {\n    // только ошибка загрузки данных\n  }\n  if (!user) notFound()\n  return <Profile user={user} />\n}\n```\n\nВ Server Action `redirect()` тоже вызывают вне `try/catch`. Для ошибок, которые должны показать `error.tsx`, бросают обычное исключение; `notFound()` ищет ближайший `not-found.tsx`.",
+    "options": [
+      "Редирект на /login: Next.js обрабатывает redirect() раньше пользовательского catch",
+      "«Что-то пошло не так» на прежнем URL: catch перехватил служебное исключение redirect()",
+      "Ошибку 500, потому что исключение из try/catch нельзя обработать в Server Component",
+      "Страницу not-found.tsx, так как redirect() внутри try превращается в notFound()"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Оборачивает redirect()/notFound() в try/catch и гасит управляющее исключение.",
+      "Ждёт, что notFound() отрисует error.tsx, а не ближайший not-found.tsx.",
+      "Вызывает notFound() после отправки стрима и ждёт HTTP-статус 404 — статус останется 200."
+    ],
+    "followUps": [
+      {
+        "q": "Чем notFound() отличается от throw new Error() в page.tsx?",
+        "a": "`throw new Error()` ищет ближайший `error.tsx` и даёт 500, а `notFound()` ищет `not-found.tsx` и до старта стриминга возвращает 404."
+      },
+      {
+        "q": "Почему notFound() стоит вызывать после try/catch, а не внутри него?",
+        "a": "`try/catch` перехватит служебное исключение; безопаснее получить данные в try, а `notFound()` вызвать уже после блока catch."
+      }
+    ],
+    "tags": [
+      "redirect",
+      "not-found",
+      "server-components",
+      "error-handling"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: redirect",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/redirect"
+      },
+      {
+        "title": "Next.js: notFound",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/not-found"
+      },
+      {
+        "title": "Next.js: Error Handling",
+        "url": "https://nextjs.org/docs/app/getting-started/error-handling"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-routing-parallel-intercepting-modal",
+    "track": "nextjs",
+    "topic": "Параллельные и перехватывающие маршруты",
+    "section": "next-routing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как параллельные и перехватывающие маршруты работают вместе в паттерне модалки и зачем нужен default.tsx?",
+    "shortAnswer": "Слот @modal в layout рендерит отдельную ветку параллельно children, не добавляя сегмент в URL. Перехват (.) или (..) показывает этот маршрут поверх текущей страницы только при мягкой навигации, а при прямом заходе отдаётся полноценная страница; default.tsx — fallback для несматченного слота при полной загрузке.",
+    "answer": "### Параллельные маршруты\n\nСлот — папка с префиксом `@`: `@modal`, `@sidebar`. Слот не сегмент URL; его содержимое приходит в layout отдельным пропсом и рендерится параллельно с `children`.\n\n```tsx\n// app/feed/layout.tsx\nexport default function FeedLayout({ children, modal }: { children: React.ReactNode; modal: React.ReactNode }) {\n  return <>{children}{modal}</>\n}\n```\n\n```\napp/\n  feed/layout.tsx\n  feed/page.tsx\n  @modal/default.tsx\n  @modal/(.)photo/[id]/page.tsx\n  photo/[id]/page.tsx\n```\n\n### Перехват\n\nГруппа `(.)` перехватывает сегмент того же уровня, `(..)` — уровнем выше, `(...)` — из корня `app`. Клик по фото из ленты делает мягкий переход: перехватывающий маршрут рендерится в слоте `@modal` поверх ленты, а URL меняется на `/photo/123`. При прямом заходе или обновлении по этому URL перехват не срабатывает и рендерится обычная страница `photo/[id]`.\n\n### `default.tsx`\n\nПри полной загрузке Next.js не может восстановить активное состояние слота. Тогда рендерится `default.tsx`; без него именованный слот ломает сборку, а `children` отдаёт 404. Вернуть «ничего» можно через `return null`, а 404 — через `notFound()`. Активный слот в клиенте читают хуком `useSelectedLayoutSegment('modal')`.",
+    "pitfalls": [
+      "Ждёт, что перехват (.) сработает при прямом заходе по URL или после refresh.",
+      "Забывает default.tsx для именованного слота и получает ошибку сборки при полной загрузке.",
+      "Считает, что папка @modal добавляет /@modal в URL или что слоты можно рендерить статически и динамически одновременно."
+    ],
+    "followUps": [
+      {
+        "q": "Чем (.)photo отличается от (..)photo и (...)photo?",
+        "a": "`(.)` перехватывает сегмент на том же уровне, `(..)` — на уровень выше, `(..)(..)` — на два, а `(...)` — из корня app; отсчёт идёт по route segments, а не по папкам слота @modal."
+      },
+      {
+        "q": "Как в клиентском компоненте узнать, открыта ли модалка?",
+        "a": "Через `useSelectedLayoutSegment('modal')`: он вернёт сегмент активной ветки слота, например 'photo' или 'login', либо null."
+      }
+    ],
+    "tags": [
+      "parallel-routes",
+      "intercepting-routes",
+      "default",
+      "modal"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: Parallel Routes",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/parallel-routes"
+      },
+      {
+        "title": "Next.js: Intercepting Routes",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/intercepting-routes"
+      },
+      {
+        "title": "Next.js: default.js",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/default"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-routing-metadata-streaming-404-cache",
+    "track": "nextjs",
+    "topic": "generateMetadata, 404 и Router Cache",
+    "section": "next-routing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Динамическая страница /posts/[id] строит метаданные через generateMetadata, а пост может быть удалён. Что нужно учесть со стримингом метаданных, notFound() и Router Cache?",
+    "shortAnswer": "generateMetadata не обязан блокировать ответ: UI уходит раньше, а теги дописываются, когда промис разрешится (кроме HTML-limited ботов). Если поста нет, page вызывает notFound() до старта стриминга, чтобы получить 404. Router Cache хранит RSC Payload на клиенте и сбрасывается router.refresh() или немедленной инвалидацией из Server Action.",
+    "answer": "### `generateMetadata` и стриминг\n\n`generateMetadata` — асинхронная функция сегмента; в Next.js 16 она получает `params` как `Promise`. Next.js может отправить UI раньше, чем готовы метаданные, и дописать теги позже (для ботов с JS). Исключение — HTML-limited боты: для них ответ ждёт метаданные, чтобы теги попали в `<head>`. Одинаковые данные оборачивают в `React.cache`, чтобы не запрашивать их дважды.\n\n```tsx\nexport async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {\n  const { id } = await params\n  const post = await getPost(id) // getPost обёрнут в React.cache\n  return post ? { title: post.title } : {}\n}\n```\n\n### 404 в динамическом сегменте\n\nЕсли записи нет, `page.tsx` вызывает `notFound()`: рендерится ближайший `not-found.tsx`. До старта стриминга ответ получает статус 404 и `noindex`; если заголовки уже ушли, статус остаётся 200, а `noindex` и UI подставляются. Поэтому проверку существования лучше делать до тяжёлого стриминга.\n\n### Router Cache\n\nКлиентский кеш хранит RSC Payload и сегменты в памяти: статика живёт по `staleTimes.static`, динамика по умолчанию не кешируется. `router.refresh()` очищает кеш текущего маршрута и перезапрашивает Server Components без потери состояния клиента. `updateTag`, `revalidatePath` и немедленный `revalidateTag` из Server Action дополнительно чистят префетчи и данные back/forward.",
+    "pitfalls": [
+      "Ждёт, что метаданные всегда блокируют первый байт ответа — для обычных браузеров Next.js стримит их.",
+      "Вызывает notFound() после уже отправленного стрима и ждёт статус 404 — заголовки уже ушли со статусом 200.",
+      "Считает, что router.refresh() сбрасывает серверный кеш данных: он очищает только клиентский кеш и перезапрашивает рендер."
+    ],
+    "followUps": [
+      {
+        "q": "Как сбросить Router Cache после удаления поста из Server Action?",
+        "a": "Вызвать updateTag для его тега, revalidatePath('/posts') или revalidateTag с немедленным истечением: такие инвалидации чистят префетчи и клиентский кеш."
+      },
+      {
+        "q": "Почему метаданные с cookies() требуют особого внимания при cacheComponents: true?",
+        "a": "Доступ к runtime-данным переводит generateMetadata на рендер по запросу; если остальная страница полностью пререндеривается, Next.js потребует явно закешировать данные или обозначить отложенный рендер."
+      }
+    ],
+    "tags": [
+      "generate-metadata",
+      "not-found",
+      "router-cache",
+      "streaming"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: generateMetadata",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/generate-metadata"
+      },
+      {
+        "title": "Next.js: notFound",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/not-found"
+      },
+      {
+        "title": "Next.js: useRouter",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/use-router"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]
