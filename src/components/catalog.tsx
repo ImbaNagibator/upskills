@@ -20,11 +20,13 @@ import {
   PageHeader,
   TypeBadge,
   TYPE_LABELS,
-  pluralRu,
 } from "@/components/bits";
 import { GradeFilter } from "@/components/grade-filter";
+import { useI18n, useT } from "@/components/i18n-provider";
+import { localizeMeta } from "@/lib/content-i18n";
 import { getDb } from "@/lib/db";
 import { ALL_GRADES, matchesGrades, parseGradesParam, sameGrades, type Grade } from "@/lib/grades";
+import { pluralize } from "@/lib/i18n";
 import { matchScore } from "@/lib/search";
 import { TRACK_SECTIONS, getSectionDef, getTopicDef } from "@/lib/taxonomy";
 import { TRACKS, getTrack, type TrackId } from "@/lib/tracks";
@@ -46,6 +48,7 @@ const TYPE_OPTIONS: Array<{ value: "all" | QuestionType; label: string }> = [
 ];
 
 export function Catalog({ questions }: CatalogProps) {
+  const { locale, t } = useI18n();
   const searchParams = useSearchParams();
   const initialTrack = searchParams.get("track");
   const initialType = searchParams.get("type");
@@ -135,19 +138,26 @@ export function Catalog({ questions }: CatalogProps) {
       if (status === "learning" && (!record || record.status === "mastered")) return;
 
       const info = getTrack(question.track);
+      const sectionTitle = getSectionDef(question.track, question.section)?.title ?? "";
+      const topicTitles = question.topics.map((id) => getTopicDef(id)?.title ?? "");
       const score = matchScore(
         [
           { text: question.question, weight: 5 },
+          { text: question.questionEn ?? "", weight: 5 },
           { text: question.topic, weight: 3 },
-          { text: question.topics.map((id) => getTopicDef(id)?.title ?? "").join(" "), weight: 2.5 },
-          { text: getSectionDef(question.track, question.section)?.title ?? "", weight: 2 },
+          { text: question.topicEn ?? "", weight: 3 },
+          { text: topicTitles.join(" "), weight: 2.5 },
+          { text: topicTitles.map((title) => t(title)).join(" "), weight: 2.5 },
+          { text: sectionTitle, weight: 2 },
+          { text: t(sectionTitle), weight: 2 },
           { text: question.tags.join(" "), weight: 2 },
           { text: `${info?.title ?? ""} ${info?.short ?? ""}`, weight: 1 },
+          { text: info ? `${t(info.title)} ${t(info.navTitle)}` : "", weight: 1 },
         ],
         deferredQuery,
       );
       if (score === 0) return;
-      rows.push({ question, score, index });
+      rows.push({ question: localizeMeta(question, locale), score, index });
     });
 
     const hasQuery = deferredQuery.trim().length > 0;
@@ -168,6 +178,8 @@ export function Catalog({ questions }: CatalogProps) {
     bookmarkSet,
     importantSet,
     now,
+    locale,
+    t,
   ]);
 
   const activeFilters =
@@ -195,14 +207,17 @@ export function Catalog({ questions }: CatalogProps) {
   };
 
   const shown = filtered.slice(0, visible);
-  const dueLabel = now ? "Пора повторить" : "Пора повторить";
+  const dueLabel = t("Пора повторить");
 
   return (
     <div>
       <PageHeader
-        kicker="База знаний"
-        title="База вопросов"
-        description={`${questions.length} ${pluralRu(questions.length, ["вопрос", "вопроса", "вопросов"])} для Senior Fullstack: JavaScript, React, Next.js, Node.js, базы данных, архитектура, system design, инженерия и English.`}
+        kicker={t("База знаний")}
+        title={t("База вопросов")}
+        description={`${questions.length} ${pluralize(locale, questions.length, {
+          ru: ["вопрос", "вопроса", "вопросов"],
+          en: ["question", "questions"],
+        })} ${t("для Senior Fullstack: JavaScript, React, Next.js, Node.js, базы данных, архитектура, system design, инженерия и English.")}`}
       />
 
       <div className="card-flat p-4 sm:p-5">
@@ -217,15 +232,15 @@ export function Catalog({ questions }: CatalogProps) {
             }}
             type="search"
             className="input !h-12 !rounded-xl !pl-11 !pr-11 text-[15px]"
-            placeholder="Поиск: замыкания, event loop, RSC, индексы, идемпотентность…"
-            aria-label="Поиск по базе вопросов"
+            placeholder={t("Поиск: замыкания, event loop, RSC, индексы, идемпотентность…")}
+            aria-label={t("Поиск по базе вопросов")}
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery("")}
               className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-faint transition-colors hover:bg-surface-2 hover:text-fg"
-              aria-label="Очистить поиск"
+              aria-label={t("Очистить поиск")}
             >
               <X size={16} />
             </button>
@@ -248,7 +263,7 @@ export function Catalog({ questions }: CatalogProps) {
                 : "border-line bg-surface text-muted hover:border-line-strong hover:text-fg",
             )}
           >
-            Все треки
+            {t("Все треки")}
             <span className={clsx("font-mono text-[10px]", track === "all" ? "opacity-70" : "text-faint")}>
               {questions.length}
             </span>
@@ -275,7 +290,7 @@ export function Catalog({ questions }: CatalogProps) {
                   className="h-1.5 w-1.5 rounded-full"
                   style={{ backgroundColor: active ? "currentColor" : item.color }}
                 />
-                {item.navTitle}
+                {t(item.navTitle)}
                 <span className={clsx("font-mono text-[10px]", active ? "opacity-70" : "text-faint")}>
                   {trackCounts.get(item.id) ?? 0}
                 </span>
@@ -288,7 +303,7 @@ export function Catalog({ questions }: CatalogProps) {
         {track !== "all" && sectionCounts.length > 1 && (
           <div className="no-scrollbar -mx-1 mt-2 flex items-center gap-1.5 overflow-x-auto px-1 pb-1">
             <span className="shrink-0 pr-1 text-[10.5px] font-bold uppercase tracking-[0.12em] text-faint">
-              Подтемы
+              {t("Подтемы")}
             </span>
             <button
               type="button"
@@ -304,13 +319,13 @@ export function Catalog({ questions }: CatalogProps) {
                   : "border-line bg-surface text-muted hover:border-line-strong hover:text-fg",
               )}
             >
-              Все подтемы
+              {t("Все подтемы")}
             </button>
             {sectionCounts.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                title={item.description}
+                title={t(item.description)}
                 onClick={() => {
                   setSection(item.id);
                   setVisible(36);
@@ -323,7 +338,7 @@ export function Catalog({ questions }: CatalogProps) {
                     : "border-line bg-surface text-muted hover:border-line-strong hover:text-fg",
                 )}
               >
-                {item.title}
+                {t(item.title)}
                 <span className={clsx("font-mono text-[10px]", section === item.id ? "opacity-70" : "text-faint")}>
                   {item.count}
                 </span>
@@ -341,7 +356,7 @@ export function Catalog({ questions }: CatalogProps) {
             aria-expanded={filtersOpen}
           >
             <SlidersHorizontal size={14} />
-            Фильтры
+            {t("Фильтры")}
             <ChevronDown size={14} className={clsx("transition-transform", filtersOpen && "rotate-180")} />
           </button>
 
@@ -358,11 +373,11 @@ export function Catalog({ questions }: CatalogProps) {
                 setVisible(36);
               }}
               className="input !h-9 !w-auto !py-1.5 !pr-8 !text-xs font-semibold"
-              aria-label="Тип вопроса"
+              aria-label={t("Тип вопроса")}
             >
               {TYPE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
-                  {option.label}
+                  {t(option.label)}
                 </option>
               ))}
             </select>
@@ -382,13 +397,13 @@ export function Catalog({ questions }: CatalogProps) {
                 setVisible(36);
               }}
               className="input !h-9 !w-auto !py-1.5 !pr-8 !text-xs font-semibold"
-              aria-label="Статус изучения"
+              aria-label={t("Статус изучения")}
             >
-              <option value="all">Любой статус</option>
-              <option value="new">Новые</option>
+              <option value="all">{t("Любой статус")}</option>
+              <option value="new">{t("Новые")}</option>
               <option value="due">{dueLabel}</option>
-              <option value="learning">В процессе</option>
-              <option value="mastered">Освоено</option>
+              <option value="learning">{t("В процессе")}</option>
+              <option value="mastered">{t("Освоено")}</option>
             </select>
             <button
               type="button"
@@ -415,7 +430,7 @@ export function Catalog({ questions }: CatalogProps) {
               )}
             >
               <Bookmark size={13} className={bookmarkedOnly ? "fill-accent text-accent" : ""} />
-              Избранное
+              {t("Избранное")}
             </button>
             <button
               type="button"
@@ -432,18 +447,23 @@ export function Catalog({ questions }: CatalogProps) {
               )}
             >
               <Star size={13} className={importantOnly ? "fill-warn text-warn" : ""} />
-              Важное
+              {t("Важное")}
             </button>
           </div>
 
           <div className="ml-auto flex items-center gap-2">
             <span className="text-xs text-muted" aria-live="polite">
-              {progress === undefined ? "…" : `${filtered.length} ${pluralRu(filtered.length, ["вопрос", "вопроса", "вопросов"])}`}
+              {progress === undefined
+                ? "…"
+                : `${filtered.length} ${pluralize(locale, filtered.length, {
+                    ru: ["вопрос", "вопроса", "вопросов"],
+                    en: ["question", "questions"],
+                  })}`}
             </span>
             {activeFilters && (
               <button type="button" onClick={resetFilters} className="btn btn-ghost btn-sm !px-2">
                 <FilterX size={14} />
-                <span className="hidden sm:inline">Сбросить</span>
+                <span className="hidden sm:inline">{t("Сбросить")}</span>
               </button>
             )}
           </div>
@@ -455,16 +475,18 @@ export function Catalog({ questions }: CatalogProps) {
         <div className="card-flat mt-4 flex flex-col items-center gap-3 px-6 py-14 text-center">
           <CircleSlash size={24} className="text-faint" />
           <h2 className="display text-xl font-bold">
-            {questions.length === 0 ? "База вопросов наполняется" : "Ничего не нашлось"}
+            {questions.length === 0 ? t("База вопросов наполняется") : t("Ничего не нашлось")}
           </h2>
           <p className="max-w-md text-sm text-muted">
             {questions.length === 0
-              ? "Контент ещё не добавлен в этой сборке."
-              : "Попробуйте изменить запрос или сбросить фильтры. Поиск идёт по формулировке, теме и тегам."}
+              ? t("Контент ещё не добавлен в этой сборке.")
+              : t(
+                  "Попробуйте изменить запрос или сбросить фильтры. Поиск идёт по формулировке, теме и тегам.",
+                )}
           </p>
           {activeFilters && questions.length > 0 && (
             <button type="button" onClick={resetFilters} className="btn btn-secondary btn-sm">
-              Сбросить фильтры
+              {t("Сбросить фильтры")}
             </button>
           )}
         </div>
@@ -494,15 +516,15 @@ export function Catalog({ questions }: CatalogProps) {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
                         <span className="font-semibold text-fg">
-                          {getTrack(question.track)?.navTitle}
+                          {t(getTrack(question.track)?.navTitle ?? question.track)}
                         </span>
                         <span className="text-faint">·</span>
                         <span>{question.topic}</span>
                         {isImportant && (
-                          <Star size={12} className="fill-warn text-warn" aria-label="Важное" />
+                          <Star size={12} className="fill-warn text-warn" aria-label={t("Важное")} />
                         )}
                         {isBookmarked && (
-                          <Bookmark size={12} className="fill-accent text-accent" aria-label="В избранном" />
+                          <Bookmark size={12} className="fill-accent text-accent" aria-label={t("В избранном")} />
                         )}
                       </div>
                       <p className="mt-1 text-[15.5px] font-semibold leading-snug text-fg transition-colors group-hover:text-accent sm:text-base">
@@ -537,7 +559,7 @@ export function Catalog({ questions }: CatalogProps) {
           {visible < filtered.length && (
             <div className="mt-5 flex justify-center">
               <button type="button" onClick={() => setVisible((value) => value + 36)} className="btn btn-secondary">
-                Показать ещё · осталось {filtered.length - visible}
+                {t("Показать ещё · осталось {count}", { count: filtered.length - visible })}
               </button>
             </div>
           )}
@@ -560,22 +582,27 @@ function StatusPill({
     | undefined;
   isDue: boolean;
 }) {
+  const t = useT();
   if (!record) {
-    return <span className="chip !py-0.5 !text-[10.5px]">Новый</span>;
+    return <span className="chip !py-0.5 !text-[10.5px]">{t("Новый")}</span>;
   }
   if (isDue) {
     return (
       <span className="chip !border-accent/30 !bg-accent-soft !py-0.5 !text-[10.5px] !font-semibold !text-fg">
-        Пора повторить
+        {t("Пора повторить")}
       </span>
     );
   }
   if (record.status === "mastered") {
     return (
       <span className="chip !border-good/30 !bg-good-soft !py-0.5 !text-[10.5px] !font-semibold !text-good">
-        Освоено
+        {t("Освоено")}
       </span>
     );
   }
-  return <span className="chip !border-info/25 !bg-info-soft !py-0.5 !text-[10.5px] !font-semibold !text-info">В процессе</span>;
+  return (
+    <span className="chip !border-info/25 !bg-info-soft !py-0.5 !text-[10.5px] !font-semibold !text-info">
+      {t("В процессе")}
+    </span>
+  );
 }

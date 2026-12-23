@@ -18,7 +18,8 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { LevelBadge, PageHeader, ProgressBar, TrackBadge, TypeBadge, pluralRu } from "@/components/bits";
+import { LevelBadge, PageHeader, ProgressBar, TrackBadge, TypeBadge } from "@/components/bits";
+import { useI18n } from "@/components/i18n-provider";
 import { GradeFilter } from "@/components/grade-filter";
 import { Markdown } from "@/components/markdown";
 import { ImportantButton } from "@/components/important-button";
@@ -27,6 +28,8 @@ import type { Question } from "@/lib/content-schema";
 import { DEFAULT_SETTINGS, getDb, reviewQuestion } from "@/lib/db";
 import { withBase } from "@/lib/base-path";
 import { matchesGrades, parseGradesParam, type Grade } from "@/lib/grades";
+import { localizeQuestion } from "@/lib/content-i18n";
+import { pluralize } from "@/lib/i18n";
 import { CURATED_TOPICS, TRACK_SECTIONS, getTopicDef, isValidTopic } from "@/lib/taxonomy";
 import { TRACKS, type TrackId } from "@/lib/tracks";
 import type { AnswerResult } from "@/lib/types";
@@ -49,6 +52,7 @@ function hasChoiceOptions(question: Question | undefined): boolean {
 const GRADE_META: Array<{
   result: AnswerResult;
   label: string;
+  short: string;
   hint: string;
   key: string;
   icon: typeof X;
@@ -57,6 +61,7 @@ const GRADE_META: Array<{
   {
     result: "dont",
     label: "Не знаю",
+    short: "Не",
     hint: "Вернём через 10 минут",
     key: "1",
     icon: X,
@@ -65,6 +70,7 @@ const GRADE_META: Array<{
   {
     result: "again",
     label: "Повторить",
+    short: "Повторить",
     hint: "Сократим интервал",
     key: "2",
     icon: RefreshCw,
@@ -73,6 +79,7 @@ const GRADE_META: Array<{
   {
     result: "know",
     label: "Знаю",
+    short: "Знаю",
     hint: "Увеличим интервал",
     key: "3",
     icon: Check,
@@ -104,6 +111,7 @@ function interleaveByTrack(questions: Question[]): Question[] {
 }
 
 export function ReviewSession() {
+  const { locale, t } = useI18n();
   const searchParams = useSearchParams();
   const modeParam = searchParams.get("mode");
   const trackParam = searchParams.get("track");
@@ -383,10 +391,10 @@ export function ReviewSession() {
     return (
       <div className="card-flat mx-auto max-w-xl p-8 text-center">
         <CircleAlert className="mx-auto mb-3 text-bad" />
-        <h1 className="display text-xl font-bold">Не удалось загрузить вопросы</h1>
-        <p className="mt-2 text-sm text-muted">{loadError}</p>
+        <h1 className="display text-xl font-bold">{t("Не удалось загрузить вопросы")}</h1>
+        <p className="mt-2 text-sm text-muted">{t(loadError)}</p>
         <button type="button" className="btn btn-secondary mt-4" onClick={() => window.location.reload()}>
-          Попробовать снова
+          {t("Попробовать снова")}
         </button>
       </div>
     );
@@ -395,7 +403,7 @@ export function ReviewSession() {
   if (!questions || !now || progress === undefined || settings === undefined) {
     return (
       <div>
-        <PageHeader kicker="Повторение" title="Готовим карточки…" />
+        <PageHeader kicker={t("Повторение")} title={t("Готовим карточки…")} />
         <div className="h-[320px] animate-pulse-soft rounded-2xl bg-surface-2" />
       </div>
     );
@@ -405,28 +413,28 @@ export function ReviewSession() {
     return (
       <div className="mx-auto max-w-4xl">
         <PageHeader
-          kicker="Интервальное повторение"
-          title="Повторение"
-          description="Активное припоминание: сначала ответьте вслух, затем сверьтесь с эталоном и честно оцените себя. Алгоритм покажет вопрос снова ровно тогда, когда вы начнёте его забывать."
+          kicker={t("Интервальное повторение")}
+          title={t("Повторение")}
+          description={t("Активное припоминание: сначала ответьте вслух, затем сверьтесь с эталоном и честно оцените себя. Алгоритм покажет вопрос снова ровно тогда, когда вы начнёте его забывать.")}
         />
 
         {notice && (
           <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-warn/25 bg-warn-soft/70 px-4 py-3.5 text-sm leading-relaxed text-fg">
             <CircleAlert size={17} className="mt-0.5 shrink-0 text-warn" />
-            <span>{notice}</span>
+            <span>{t(notice)}</span>
           </div>
         )}
 
         <div className="card p-5 sm:p-6">
           <div>
-            <p className="kicker mb-1">Что повторяем</p>
-            <h2 className="display text-2xl font-bold">Выберите фокус сессии</h2>
+            <p className="kicker mb-1">{t("Что повторяем")}</p>
+            <h2 className="display text-2xl font-bold">{t("Выберите фокус сессии")}</h2>
           </div>
 
           <div className="mt-4 space-y-3 rounded-xl border border-line bg-surface-2/40 p-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-muted">
-                Трек
+                {t("Трек")}
                 <select
                   value={track}
                   onChange={(event) => {
@@ -435,42 +443,42 @@ export function ReviewSession() {
                   }}
                   className="input !h-9 w-full !py-1.5 !pr-8 !text-xs font-semibold"
                 >
-                  <option value="all">Все треки</option>
+                  <option value="all">{t("Все треки")}</option>
                   {TRACKS.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.navTitle}
+                      {t(item.navTitle)}
                     </option>
                   ))}
                 </select>
               </label>
               <label className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-muted">
-                Подтема
+                {t("Подтема")}
                 <select
                   value={section}
                   disabled={track === "all"}
                   onChange={(event) => setSection(event.target.value)}
                   className="input !h-9 w-full !py-1.5 !pr-8 !text-xs font-semibold disabled:opacity-55"
                 >
-                  <option value="all">{track === "all" ? "Сначала выберите трек" : "Все подтемы"}</option>
+                  <option value="all">{track === "all" ? t("Сначала выберите трек") : t("Все подтемы")}</option>
                   {track !== "all" &&
                     TRACK_SECTIONS[track].map((item) => (
                       <option key={item.id} value={item.id}>
-                        {item.title}
+                        {t(item.title)}
                       </option>
                     ))}
                 </select>
               </label>
               <label className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-muted">
-                Сквозная тема
+                {t("Сквозная тема")}
                 <select
                   value={topic}
                   onChange={(event) => setTopic(event.target.value)}
                   className="input !h-9 w-full !py-1.5 !pr-8 !text-xs font-semibold"
                 >
-                  <option value="all">Все темы</option>
+                  <option value="all">{t("Все темы")}</option>
                   {CURATED_TOPICS.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.title}
+                      {t(item.title)}
                     </option>
                   ))}
                 </select>
@@ -481,12 +489,16 @@ export function ReviewSession() {
 
             <p className="text-xs leading-relaxed text-muted">
               {topic !== "all"
-                ? `Тема: ${getTopicDef(topic)?.title ?? topic}. `
+                ? t("Тема: {topic}. ", { topic: t(getTopicDef(topic)?.title ?? topic) })
                 : ""}
-              Можно комбинировать трек, подтему, сквозную тему и любые грейды. Сейчас в выборке{" "}
+              {t("Можно комбинировать трек, подтему, сквозную тему и любые грейды. Сейчас в выборке")}{" "}
               <b className="text-fg">{available.due.length + available.fresh.length}</b>{" "}
-              {pluralRu(available.due.length + available.fresh.length, ["вопрос", "вопроса", "вопросов"])}: к
-              повторению <b className="text-fg">{available.due.length}</b>, новых{" "}
+              {pluralize(locale, available.due.length + available.fresh.length, {
+                ru: ["вопрос", "вопроса", "вопросов"],
+                en: ["question", "questions"],
+              })}
+              {t(": к повторению")} <b className="text-fg">{available.due.length}</b>
+              {t(", новых")}{" "}
               <b className="text-fg">{available.fresh.length}</b>.
             </p>
           </div>
@@ -507,14 +519,17 @@ export function ReviewSession() {
                 </span>
                 <span className="display text-4xl font-bold">{plannedDue}</span>
               </div>
-              <h3 className="display mt-4 text-xl font-bold">Пора повторить</h3>
+              <h3 className="display mt-4 text-xl font-bold">{t("Пора повторить")}</h3>
               <p className="mt-1 text-sm leading-relaxed text-muted">
                 {available.due.length === 0
-                  ? "Сейчас ничего не ждёт повторения — приходите позже или возьмите новые темы."
-                  : `В очереди ${available.due.length}. За сессию возьмём до ${dailyGoal} — дневная цель повторений.`}
+                  ? t("Сейчас ничего не ждёт повторения — приходите позже или возьмите новые темы.")
+                  : t("В очереди {count}. За сессию возьмём до {goal} — дневная цель повторений.", {
+                      count: available.due.length,
+                      goal: dailyGoal,
+                    })}
               </p>
               <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-accent">
-                Начать повторение <ArrowRight size={15} />
+                {t("Начать повторение")} <ArrowRight size={15} />
               </span>
             </button>
 
@@ -533,14 +548,17 @@ export function ReviewSession() {
                 </span>
                 <span className="display text-4xl font-bold">{plannedNew}</span>
               </div>
-              <h3 className="display mt-4 text-xl font-bold">Новые вопросы</h3>
+              <h3 className="display mt-4 text-xl font-bold">{t("Новые вопросы")}</h3>
               <p className="mt-1 text-sm leading-relaxed text-muted">
                 {available.fresh.length === 0
-                  ? "В этом треке не осталось новых вопросов — все уже начаты."
-                  : `Доступно ${available.fresh.length}. Возьмём до ${newGoal} новых тем, чтобы не перегружаться.`}
+                  ? t("В этом треке не осталось новых вопросов — все уже начаты.")
+                  : t("Доступно {count}. Возьмём до {goal} новых тем, чтобы не перегружаться.", {
+                      count: available.fresh.length,
+                      goal: newGoal,
+                    })}
               </p>
               <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-accent">
-                Учить новое <ArrowRight size={15} />
+                {t("Учить новое")} <ArrowRight size={15} />
               </span>
             </button>
           </div>
@@ -548,14 +566,14 @@ export function ReviewSession() {
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface-2/50 px-5 py-4 text-sm text-muted">
           <span>
-            Хотите повторить уже пройденное вне расписания? Откройте базу и выберите трек.
+            {t("Хотите повторить уже пройденное вне расписания? Откройте базу и выберите трек.")}
           </span>
           <div className="flex gap-2">
             <Link href="/catalog/" className="btn btn-secondary btn-sm">
-              База вопросов
+              {t("База вопросов")}
             </Link>
             <Link href="/settings/" className="btn btn-ghost btn-sm">
-              Настроить цель
+              {t("Настроить цель")}
             </Link>
           </div>
         </div>
@@ -580,23 +598,32 @@ export function ReviewSession() {
             style={{ background: "radial-gradient(circle, var(--accent), transparent 68%)" }}
           />
           <div className="relative">
-            <p className="kicker mb-2">Сессия завершена</p>
+            <p className="kicker mb-2">{t("Сессия завершена")}</p>
             <h1 className="display text-3xl font-bold leading-tight sm:text-4xl">
-              {pct >= 80 ? "Уверенная работа." : pct >= 50 ? "Хороший темп, есть что подтянуть." : "Есть куда расти — это нормально."}
+              {pct >= 80
+                ? t("Уверенная работа.")
+                : pct >= 50
+                  ? t("Хороший темп, есть что подтянуть.")
+                  : t("Есть куда расти — это нормально.")}
             </h1>
             <p className="mt-2 text-sm text-muted">
-              {total} {total === 1 ? "вопрос" : total < 5 ? "вопроса" : "вопросов"} · около {durationMinutes} мин
+              {total}{" "}
+              {pluralize(locale, total, {
+                ru: ["вопрос", "вопроса", "вопросов"],
+                en: ["question", "questions"],
+              })}{" "}
+              {t("· около {minutes} мин", { minutes: durationMinutes })}
             </p>
 
             <div className="mt-6 grid grid-cols-3 gap-3">
-              <SummaryStat label="Знаю" value={know} tone="good" />
-              <SummaryStat label="Повторить" value={again} tone="warn" />
-              <SummaryStat label="Не знаю" value={dont} tone="bad" />
+              <SummaryStat label={t("Знаю")} value={know} tone="good" />
+              <SummaryStat label={t("Повторить")} value={again} tone="warn" />
+              <SummaryStat label={t("Не знаю")} value={dont} tone="bad" />
             </div>
 
             <div className="mt-6">
               <div className="mb-2 flex items-center justify-between text-xs text-muted">
-                <span>Уверенных ответов</span>
+                <span>{t("Уверенных ответов")}</span>
                 <span className="font-mono">{pct}%</span>
               </div>
               <ProgressBar value={pct} />
@@ -604,7 +631,7 @@ export function ReviewSession() {
 
             {weak.length > 0 && (
               <div className="mt-6">
-                <h2 className="kicker mb-2.5">Стоит вернуться</h2>
+                <h2 className="kicker mb-2.5">{t("Стоит вернуться")}</h2>
                 <ul className="space-y-2">
                   {weak.map((item) => (
                     <li key={item.question.id}>
@@ -619,7 +646,7 @@ export function ReviewSession() {
                           )}
                         />
                         <span className="line-clamp-1 flex-1 text-sm font-medium group-hover:text-accent">
-                          {item.question.question}
+                          {localizeQuestion(item.question, locale).question}
                         </span>
                         <ArrowRight size={14} className="shrink-0 text-faint" />
                       </Link>
@@ -631,10 +658,10 @@ export function ReviewSession() {
 
             <div className="mt-7 flex flex-wrap gap-2.5">
               <button type="button" className="btn btn-primary btn-lg" onClick={resetToSetup}>
-                <RotateCcw size={16} /> Ещё сессия
+                <RotateCcw size={16} /> {t("Ещё сессия")}
               </button>
               <Link href="/" className="btn btn-secondary btn-lg">
-                На главную
+                {t("На главную")}
               </Link>
             </div>
           </div>
@@ -645,6 +672,7 @@ export function ReviewSession() {
 
   if (!current) return null;
 
+  const view = localizeQuestion(current, locale);
   const showQuiz = hasChoiceOptions(current);
   const progressPct = queue.length > 0 ? ((currentIndex + (revealed ? 0.5 : 0)) / queue.length) * 100 : 0;
 
@@ -653,7 +681,7 @@ export function ReviewSession() {
       {/* Session header */}
       <div className="mb-4 flex items-center justify-between gap-3">
         <button type="button" onClick={resetToSetup} className="btn btn-ghost btn-sm !px-2">
-          <ArrowLeft size={15} /> Выйти
+          <ArrowLeft size={15} /> {t("Выйти")}
         </button>
         <div className="flex flex-1 items-center gap-3 sm:max-w-md">
           <ProgressBar value={progressPct} className="flex-1" />
@@ -662,7 +690,7 @@ export function ReviewSession() {
           </span>
         </div>
         <span className="hidden text-xs text-muted sm:inline">
-          {revealed ? "1 / 2 / 3 — оценка" : "Space — ответ"}
+          {revealed ? t("1 / 2 / 3 — оценка") : t("Space — ответ")}
         </span>
       </div>
 
@@ -677,12 +705,12 @@ export function ReviewSession() {
                 must know
               </span>
             )}
-            <span className="ml-auto text-[11px] text-faint">{current.topic}</span>
+            <span className="ml-auto text-[11px] text-faint">{view.topic}</span>
             <ImportantButton itemKey={current.id} compact />
           </div>
 
           <h1 className="display mt-4 text-[24px] font-bold leading-[1.2] sm:text-[32px]">
-            {current.question}
+            {view.question}
           </h1>
 
           {current.code && (
@@ -708,14 +736,14 @@ export function ReviewSession() {
               <p className="text-sm leading-relaxed text-muted">
                 {showQuiz
                   ? selectedOption === null
-                    ? "Выберите вариант и нажмите «Проверить ответ» — или нажмите «Не знаю», чтобы увидеть правильный ответ."
-                    : "Ответ выбран. Нажмите «Проверить ответ» — только тогда появится результат."
-                  : "Сформулируйте ответ вслух: суть, как работает, trade-offs. Потом открывайте эталон."}
+                    ? t("Выберите вариант и нажмите «Проверить ответ» — или нажмите «Не знаю», чтобы увидеть правильный ответ.")
+                    : t("Ответ выбран. Нажмите «Проверить ответ» — только тогда появится результат.")
+                  : t("Сформулируйте ответ вслух: суть, как работает, trade-offs. Потом открывайте эталон.")}
               </p>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 {showQuiz && (
                   <button type="button" onClick={revealUnknown} className="btn btn-secondary btn-lg">
-                    <CircleHelp size={17} /> Не знаю
+                    <CircleHelp size={17} /> {t("Не знаю")}
                   </button>
                 )}
                 <button
@@ -724,7 +752,7 @@ export function ReviewSession() {
                   disabled={showQuiz && selectedOption === null}
                   className="btn btn-primary btn-lg shrink-0"
                 >
-                  <Eye size={17} /> {showQuiz ? "Проверить ответ" : "Показать ответ"}
+                  <Eye size={17} /> {showQuiz ? t("Проверить ответ") : t("Показать ответ")}
                 </button>
               </div>
             </div>
@@ -737,26 +765,26 @@ export function ReviewSession() {
               <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-line bg-surface px-4 py-3 text-sm leading-relaxed text-muted" role="status">
                 <CircleHelp size={16} className="mt-0.5 shrink-0" />
                 <span>
-                  Вы отметили <b className="font-semibold text-fg">«Не знаю»</b>. Правильный вариант подсвечен выше —
-                  разберите ответ и честно оцените себя.
+                  {t("Вы отметили")} <b className="font-semibold text-fg">{t("«Не знаю»")}</b>
+                  {t(". Правильный вариант подсвечен выше — разберите ответ и честно оцените себя.")}
                 </span>
               </div>
             )}
             <section>
-              <h2 className="kicker mb-2">Коротко</h2>
+              <h2 className="kicker mb-2">{t("Коротко")}</h2>
               <p className="rounded-xl border border-accent/20 bg-accent-soft/60 px-4 py-3.5 text-[15px] font-medium leading-relaxed">
-                {current.shortAnswer}
+                {view.shortAnswer}
               </p>
             </section>
 
             <section className="mt-5">
-              <h2 className="kicker mb-3">Разбор</h2>
-              <Markdown>{current.answer}</Markdown>
+              <h2 className="kicker mb-3">{t("Разбор")}</h2>
+              <Markdown>{view.answer}</Markdown>
             </section>
 
             {current.rubric && current.rubric.length > 0 && (
               <section className="mt-5">
-                <h2 className="kicker mb-2.5">Чек-лист сильного ответа</h2>
+                <h2 className="kicker mb-2.5">{t("Чек-лист сильного ответа")}</h2>
                 <ul className="space-y-2">
                   {current.rubric.map((item) => (
                     <li key={item} className="flex items-start gap-2.5 text-sm leading-relaxed">
@@ -769,9 +797,9 @@ export function ReviewSession() {
             )}
 
             <section className="mt-5">
-              <h2 className="kicker mb-2.5">Частые ошибки</h2>
+              <h2 className="kicker mb-2.5">{t("Частые ошибки")}</h2>
               <ul className="space-y-2">
-                {current.pitfalls.map((item) => (
+                {view.pitfalls.map((item) => (
                   <li
                     key={item}
                     className="flex items-start gap-2.5 rounded-xl border border-bad/15 bg-bad-soft/40 px-3.5 py-2.5 text-sm leading-relaxed"
@@ -785,9 +813,9 @@ export function ReviewSession() {
 
             {current.followUps.length > 0 && (
               <section className="mt-5">
-                <h2 className="kicker mb-2.5">Follow-up</h2>
+                <h2 className="kicker mb-2.5">{t("Follow-up")}</h2>
                 <div className="space-y-2">
-                  {current.followUps.map((item) => (
+                  {view.followUps.map((item) => (
                     <div key={item.q} className="rounded-xl border border-line bg-surface px-4 py-3">
                       <p className="text-sm font-semibold">{item.q}</p>
                       <p className="mt-1.5 text-sm leading-relaxed text-muted">{item.a}</p>
@@ -803,8 +831,8 @@ export function ReviewSession() {
       {revealed && (
         <div className="sticky bottom-[74px] z-30 mt-4 rounded-2xl border border-line bg-surface/95 p-3 shadow-[var(--shadow-card)] backdrop-blur-md lg:bottom-4">
           <div className="mb-2 flex items-center justify-between px-1">
-            <p className="text-xs font-semibold text-muted">Насколько вы были близки к эталону?</p>
-            <span className="hidden text-[11px] text-faint sm:inline">клавиши 1 · 2 · 3</span>
+            <p className="text-xs font-semibold text-muted">{t("Насколько вы были близки к эталону?")}</p>
+            <span className="hidden text-[11px] text-faint sm:inline">{t("клавиши 1 · 2 · 3")}</span>
           </div>
           <div className="grid grid-cols-3 gap-2">
             {GRADE_META.map((option) => {
@@ -822,8 +850,8 @@ export function ReviewSession() {
                 >
                   <Icon size={16} strokeWidth={2.4} className="shrink-0" />
                   <span>
-                    <span className="hidden sm:inline">{option.label}</span>
-                    <span className="sm:hidden">{option.label.split(" ")[0]}</span>
+                    <span className="hidden sm:inline">{t(option.label)}</span>
+                    <span className="sm:hidden">{t(option.short)}</span>
                   </span>
                 </button>
               );

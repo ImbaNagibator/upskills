@@ -21,6 +21,8 @@ export const questionTranslationSchema = z.object({
   topic: z.string().min(2).optional(),
   pitfalls: z.array(z.string().min(10)).min(1),
   followUps: z.array(followUpSchema).min(1),
+  options: z.array(z.string().min(1)).min(2).max(6).optional(),
+  rubric: z.array(z.string().min(5)).optional(),
   tags: z.array(z.string().min(1)).min(2).optional(),
 });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { withBase } from "./base-path";
+import { translate, type Locale } from "./i18n";
 
 export type TestResult = {
   name: string;
@@ -49,7 +50,7 @@ async function getEsbuild(): Promise<EsbuildModule> {
   return esbuildPromise;
 }
 
-function formatEsbuildError(error: unknown): string {
+function formatEsbuildError(error: unknown, locale: Locale): string {
   const candidate = error as {
     errors?: Array<{ text?: string; location?: { line?: number; column?: number } | null }>;
     message?: string;
@@ -57,14 +58,17 @@ function formatEsbuildError(error: unknown): string {
   const first = candidate?.errors?.[0];
   if (first?.text) {
     const location = first.location
-      ? ` (строка ${first.location.line ?? "?"}, колонка ${(first.location.column ?? 0) + 1})`
+      ? ` ${translate(locale, "(строка {line}, колонка {column})", {
+          line: first.location.line ?? "?",
+          column: (first.location.column ?? 0) + 1,
+        })}`
       : "";
     return `${first.text}${location}`;
   }
-  return candidate?.message ?? "Не удалось скомпилировать код";
+  return candidate?.message ?? translate(locale, "Не удалось скомпилировать код");
 }
 
-async function transformCode(code: string, loader: Loader): Promise<string> {
+async function transformCode(code: string, loader: Loader, locale: Locale = "ru"): Promise<string> {
   const esbuild = await getEsbuild();
   try {
     const result = await esbuild.transform(code, {
@@ -78,23 +82,30 @@ async function transformCode(code: string, loader: Loader): Promise<string> {
     });
     return result.code;
   } catch (error) {
-    throw new Error(formatEsbuildError(error));
+    throw new Error(formatEsbuildError(error, locale));
   }
 }
 
 // ——— JS / TS: Web Worker ————————————————————————————————————————
 
-export async function runJsTask(userCode: string, tests: string, mainTimeoutMs = 8000): Promise<RunResult> {
+export async function runJsTask(
+  userCode: string,
+  tests: string,
+  mainTimeoutMs = 8000,
+  locale: Locale = "ru",
+): Promise<RunResult> {
   const startedAt = performance.now();
   let compiled: string;
   try {
-    compiled = await transformCode(userCode, "ts");
+    compiled = await transformCode(userCode, "ts", locale);
   } catch (error) {
     return {
       ok: false,
       passed: false,
       tests: [],
-      error: `Ошибка компиляции: ${error instanceof Error ? error.message : String(error)}`,
+      error: translate(locale, "Ошибка компиляции: {message}", {
+        message: error instanceof Error ? error.message : String(error),
+      }),
       durationMs: Math.round(performance.now() - startedAt),
     };
   }
@@ -115,7 +126,11 @@ export async function runJsTask(userCode: string, tests: string, mainTimeoutMs =
         ok: false,
         passed: false,
         tests: [],
-        error: `Превышено время выполнения (${(mainTimeoutMs / 1000).toFixed(0)} с). Проверьте бесконечные циклы и незавершённые промисы.`,
+        error: translate(
+          locale,
+          "Превышено время выполнения ({seconds} с). Проверьте бесконечные циклы и незавершённые промисы.",
+          { seconds: (mainTimeoutMs / 1000).toFixed(0) },
+        ),
         durationMs: Math.round(performance.now() - startedAt),
       });
     }, mainTimeoutMs);
@@ -144,7 +159,9 @@ export async function runJsTask(userCode: string, tests: string, mainTimeoutMs =
         ok: false,
         passed: false,
         tests: [],
-        error: `Ошибка worker: ${event.message || "неизвестная ошибка"}`,
+        error: translate(locale, "Ошибка worker: {message}", {
+          message: event.message || translate(locale, "неизвестная ошибка"),
+        }),
         durationMs: Math.round(performance.now() - startedAt),
       });
     };
@@ -163,7 +180,7 @@ function makeRunId(): string {
   return `run-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function jsonForScript(value: string): string {
+function jsonForScript(value: unknown): string {
   return JSON.stringify(value).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 }
 
@@ -193,13 +210,13 @@ function previewBaseStyle(): string {
   return `<style>${PREVIEW_CSS}</style>`;
 }
 
-function errorOverlayScript(): string {
+function errorOverlayScript(locale: Locale = "ru"): string {
   return `
 window.__upskillsShowError = function (error) {
   var message = error && (error.stack || error.message) ? String(error.stack || error.message) : String(error);
   var box = document.createElement("pre");
   box.className = "preview-error";
-  box.textContent = "Ошибка выполнения:\\n" + message;
+  box.textContent = ${jsonForScript(`${translate(locale, "Ошибка выполнения:")}\n`)} + message;
   document.body.innerHTML = "";
   document.body.appendChild(box);
 };
@@ -210,37 +227,42 @@ export type PreviewInput = {
   kind: "react" | "browser" | "html";
   userCode: string;
   fixture?: string;
+  locale?: Locale;
 };
 
 /** Собирает srcdoc для живого превью (без тестов). */
 export async function buildPreviewDoc(input: PreviewInput): Promise<{ html: string; error?: string }> {
   const { kind, userCode, fixture } = input;
+  const locale = input.locale ?? "ru";
 
   if (kind === "html") {
     return {
-      html: `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="${TAILWIND_URL()}"></script>${previewBaseStyle()}</head><body>${userCode}</body></html>`,
+      html: `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="${TAILWIND_URL()}"></script>${previewBaseStyle()}</head><body>${userCode}</body></html>`,
     };
   }
 
   let compiled: string;
   try {
-    compiled = await transformCode(userCode, kind === "react" ? "jsx" : "ts");
+    compiled = await transformCode(userCode, kind === "react" ? "jsx" : "ts", locale);
   } catch (error) {
     return {
       html: "",
-      error: `Ошибка компиляции: ${error instanceof Error ? error.message : String(error)}`,
+      error: translate(locale, "Ошибка компиляции: {message}", {
+        message: error instanceof Error ? error.message : String(error),
+      }),
     };
   }
 
   if (kind === "browser") {
     const body = fixture ?? "";
     return {
-      html: `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${previewBaseStyle()}</head><body>${body}${errorOverlayScript()}<script>(function(){try{var run=new Function(${jsonForScript(compiled)});run();}catch(error){window.__upskillsShowError(error);}})();</script></body></html>`,
+      html: `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${previewBaseStyle()}</head><body>${body}${errorOverlayScript(locale)}<script>(function(){try{var run=new Function(${jsonForScript(compiled)});run();}catch(error){window.__upskillsShowError(error);}})();</script></body></html>`,
     };
   }
 
+  const reactPlaceholder = `<div style="padding:18px;border:1px dashed #d5d0c3;border-radius:12px;color:#777;font-size:13px">${translate(locale, "Определите компонент <code>App</code> — здесь появится живое превью.")}</div>`;
   const boot = `
-${errorOverlayScript()}
+${errorOverlayScript(locale)}
 (function () {
   window.IS_REACT_ACT_ENVIRONMENT = true;
   try {
@@ -249,7 +271,7 @@ ${errorOverlayScript()}
     var element = run(React);
     var rootNode = document.getElementById("root");
     if (!element) {
-      rootNode.innerHTML = '<div style="padding:18px;border:1px dashed #d5d0c3;border-radius:12px;color:#777;font-size:13px">Определите компонент <code>App</code> — здесь появится живое превью.</div>';
+      rootNode.innerHTML = ${jsonForScript(reactPlaceholder)};
       return;
     }
     var root = window.ReactDOMClient.createRoot(rootNode);
@@ -260,7 +282,7 @@ ${errorOverlayScript()}
 })();
 `;
   return {
-    html: `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${previewBaseStyle()}</head><body><div id="root"></div><script src="${REACT_VENDOR_URL()}"></script><script>${escapeInlineScript(boot)}</script></body></html>`,
+    html: `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${previewBaseStyle()}</head><body><div id="root"></div><script src="${REACT_VENDOR_URL()}"></script><script>${escapeInlineScript(boot)}</script></body></html>`,
   };
 }
 
@@ -270,8 +292,39 @@ function testHarnessScript(params: {
   testsCode: string;
   runId: string;
   perTestTimeoutMs: number;
+  locale: Locale;
 }): string {
-  const { react, userCode, testsCode, runId, perTestTimeoutMs } = params;
+  const { react, userCode, testsCode, runId, perTestTimeoutMs, locale } = params;
+  const messages = {
+    not: translate(locale, "НЕ "),
+    toBe: translate(locale, "ожидалось {expected}, получено {actual}"),
+    toEqual: translate(locale, "ожидалось глубокое равенство с {expected}, получено {actual}"),
+    toBeTruthy: translate(locale, "ожидалось truthy-значение, получено {actual}"),
+    toBeFalsy: translate(locale, "ожидалось falsy-значение, получено {actual}"),
+    toBeNull: translate(locale, "ожидалось null, получено {actual}"),
+    toBeUndefined: translate(locale, "ожидалось undefined, получено {actual}"),
+    toBeDefined: translate(locale, "ожидалось определённое значение, получено undefined"),
+    toHaveLength: translate(locale, "ожидалась длина {length}, получено {actual}"),
+    toContain: translate(locale, "ожидалось, что {actual} содержит {expected}"),
+    toMatch: translate(locale, "ожидалось совпадение {actual} с {expected}"),
+    toThrowNeedsFunction: translate(locale, "expect(fn).toThrow() требует функцию"),
+    toThrowThrew: translate(locale, "ожидалось, что функция выбросит ошибку"),
+    toThrowMessageString: translate(locale, "ожидалось сообщение с {expected}, получено {actual}"),
+    toThrowMessageRegExp: translate(locale, "ожидалось сообщение по {expected}, получено {actual}"),
+    toBeGreaterThan: translate(locale, "ожидалось значение больше {expected}, получено {actual}"),
+    toBeLessThan: translate(locale, "ожидалось значение меньше {expected}, получено {actual}"),
+    toBeCloseTo: translate(locale, "ожидалось {expected} ± {delta}, получено {actual}"),
+    clickNotFound: translate(locale, "click: элемент не найден"),
+    typeNotFound: translate(locale, "type: поле ввода не найдено"),
+    fireEventNotFound: translate(locale, "fireEvent: элемент не найден"),
+    mountOnlyReact: translate(locale, "mount доступен только в React-задачах"),
+    testNeedsFunction: translate(locale, 'test("{name}") требует функцию'),
+    loadingSolution: translate(locale, "Загрузка решения"),
+    checkingTests: translate(locale, "Проверка тестов"),
+    noTestsRegistered: translate(locale, "В задаче не зарегистрировано ни одного теста"),
+    testTimeout: translate(locale, "Тест не завершился за {timeout} мс"),
+    runningTests: translate(locale, "Выполнение тестов"),
+  };
   return `
 (function () {
   var IS_REACT = ${react ? "true" : "false"};
@@ -281,6 +334,19 @@ function testHarnessScript(params: {
   var runId = ${jsonForScript(runId)};
   var perTestTimeoutMs = ${perTestTimeoutMs};
   var results = [];
+  var L = ${jsonForScript(messages)};
+
+  function msg(key, vars) {
+    var text = L[key];
+    if (vars) {
+      for (var name in vars) {
+        if (Object.prototype.hasOwnProperty.call(vars, name)) {
+          text = text.split("{" + name + "}").join(String(vars[name]));
+        }
+      }
+    }
+    return text;
+  }
 
   function formatValue(value) {
     try {
@@ -323,49 +389,50 @@ function testHarnessScript(params: {
 
   function makeMatchers(actual, negated) {
     function verify(pass, message) {
-      if (negated ? pass : !pass) throw new Error((negated ? "НЕ " : "") + message);
+      if (negated ? pass : !pass) throw new Error((negated ? L.not : "") + message);
     }
     var matchers = {
-      toBe: function (expected) { verify(Object.is(actual, expected), "ожидалось " + formatValue(expected) + ", получено " + formatValue(actual)); },
-      toEqual: function (expected) { verify(deepEqual(actual, expected), "ожидалось глубокое равенство с " + formatValue(expected) + ", получено " + formatValue(actual)); },
-      toBeTruthy: function () { verify(Boolean(actual), "ожидалось truthy-значение, получено " + formatValue(actual)); },
-      toBeFalsy: function () { verify(!actual, "ожидалось falsy-значение, получено " + formatValue(actual)); },
-      toBeNull: function () { verify(actual === null, "ожидалось null, получено " + formatValue(actual)); },
-      toBeUndefined: function () { verify(actual === undefined, "ожидалось undefined, получено " + formatValue(actual)); },
-      toBeDefined: function () { verify(actual !== undefined, "ожидалось определённое значение, получено undefined"); },
+      toBe: function (expected) { verify(Object.is(actual, expected), msg("toBe", { expected: formatValue(expected), actual: formatValue(actual) })); },
+      toEqual: function (expected) { verify(deepEqual(actual, expected), msg("toEqual", { expected: formatValue(expected), actual: formatValue(actual) })); },
+      toBeTruthy: function () { verify(Boolean(actual), msg("toBeTruthy", { actual: formatValue(actual) })); },
+      toBeFalsy: function () { verify(!actual, msg("toBeFalsy", { actual: formatValue(actual) })); },
+      toBeNull: function () { verify(actual === null, msg("toBeNull", { actual: formatValue(actual) })); },
+      toBeUndefined: function () { verify(actual === undefined, msg("toBeUndefined", { actual: formatValue(actual) })); },
+      toBeDefined: function () { verify(actual !== undefined, L.toBeDefined); },
       toHaveLength: function (length) {
         var actualLength = actual == null ? undefined : actual.length;
-        verify(actualLength === length, "ожидалась длина " + length + ", получено " + formatValue(actualLength));
+        verify(actualLength === length, msg("toHaveLength", { length: length, actual: formatValue(actualLength) }));
       },
       toContain: function (expected) {
         var pass = false;
         if (typeof actual === "string") pass = actual.indexOf(String(expected)) !== -1;
         else if (actual && typeof actual[Symbol.iterator] === "function") { for (var item of actual) { if (deepEqual(item, expected) || Object.is(item, expected)) { pass = true; break; } } }
-        verify(pass, "ожидалось, что " + formatValue(actual) + " содержит " + formatValue(expected));
+        verify(pass, msg("toContain", { actual: formatValue(actual), expected: formatValue(expected) }));
       },
       toMatch: function (pattern) {
         var text = String(actual);
         var pass = pattern instanceof RegExp ? pattern.test(text) : text.indexOf(String(pattern)) !== -1;
-        verify(pass, "ожидалось совпадение " + formatValue(actual) + " с " + formatValue(pattern));
+        verify(pass, msg("toMatch", { actual: formatValue(actual), expected: formatValue(pattern) }));
       },
       toThrow: function (expected) {
-        if (typeof actual !== "function") throw new Error("expect(fn).toThrow() требует функцию");
+        if (typeof actual !== "function") throw new Error(L.toThrowNeedsFunction);
         var threw = false, thrown;
         try { actual(); } catch (error) { threw = true; thrown = error; }
         var pass = threw;
-        var message = "ожидалось, что функция выбросит ошибку";
+        var message = L.toThrowThrew;
         if (threw && expected !== undefined) {
           var text = thrown instanceof Error ? thrown.message : String(thrown);
-          if (typeof expected === "string") { pass = text.indexOf(expected) !== -1; message = "ожидалось сообщение с " + formatValue(expected) + ", получено " + formatValue(text); }
-          else if (expected instanceof RegExp) { pass = expected.test(text); message = "ожидалось сообщение по " + String(expected) + ", получено " + formatValue(text); }
+          if (typeof expected === "string") { pass = text.indexOf(expected) !== -1; message = msg("toThrowMessageString", { expected: formatValue(expected), actual: formatValue(text) }); }
+          else if (expected instanceof RegExp) { pass = expected.test(text); message = msg("toThrowMessageRegExp", { expected: String(expected), actual: formatValue(text) }); }
         }
         verify(pass, message);
       },
-      toBeGreaterThan: function (expected) { verify(actual > expected, "ожидалось значение больше " + formatValue(expected) + ", получено " + formatValue(actual)); },
-      toBeLessThan: function (expected) { verify(actual < expected, "ожидалось значение меньше " + formatValue(expected) + ", получено " + formatValue(actual)); },
+      toBeGreaterThan: function (expected) { verify(actual > expected, msg("toBeGreaterThan", { expected: formatValue(expected), actual: formatValue(actual) })); },
+      toBeLessThan: function (expected) { verify(actual < expected, msg("toBeLessThan", { expected: formatValue(expected), actual: formatValue(actual) })); },
       toBeCloseTo: function (expected, digits) {
         if (digits === undefined) digits = 2;
-        verify(Math.abs(actual - expected) < Math.pow(10, -digits) / 2, "ожидалось " + formatValue(expected) + " ± " + (Math.pow(10, -digits) / 2) + ", получено " + formatValue(actual));
+        var delta = Math.pow(10, -digits) / 2;
+        verify(Math.abs(actual - expected) < delta, msg("toBeCloseTo", { expected: formatValue(expected), delta: delta, actual: formatValue(actual) }));
       }
     };
     Object.defineProperty(matchers, "not", { get: function () { return makeMatchers(actual, !negated); } });
@@ -380,13 +447,13 @@ function testHarnessScript(params: {
   }
 
   function click(el) {
-    if (!el) throw new Error("click: элемент не найден");
+    if (!el) throw new Error(L.clickNotFound);
     var run = function () { el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); };
     if (act) act(run); else run();
   }
 
   function type(el, value) {
-    if (!el) throw new Error("type: поле ввода не найдено");
+    if (!el) throw new Error(L.typeNotFound);
     var run = function () {
       setNativeValue(el, value);
       el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -396,7 +463,7 @@ function testHarnessScript(params: {
   }
 
   function fireEvent(el, eventType, init) {
-    if (!el) throw new Error("fireEvent: элемент не найден");
+    if (!el) throw new Error(L.fireEventNotFound);
     init = init || {};
     var run = function () {
       var event;
@@ -418,7 +485,7 @@ function testHarnessScript(params: {
   }
 
   function mount(element) {
-    if (!IS_REACT) throw new Error("mount доступен только в React-задачах");
+    if (!IS_REACT) throw new Error(L.mountOnlyReact);
     var container = document.createElement("div");
     container.setAttribute("data-test-root", "true");
     document.body.appendChild(container);
@@ -439,7 +506,7 @@ function testHarnessScript(params: {
     var started = performance.now();
     var tests = [];
     function test(name, fn) {
-      if (typeof fn !== "function") throw new Error('test("' + name + '") требует функцию');
+      if (typeof fn !== "function") throw new Error(msg("testNeedsFunction", { name: name }));
       tests.push({ name: String(name), fn: fn });
     }
 
@@ -457,13 +524,13 @@ function testHarnessScript(params: {
       run.apply(null, helperValues);
     } catch (error) {
       var message = error instanceof Error ? (error.name + ": " + error.message) : String(error);
-      results.push({ name: "Загрузка решения", passed: false, error: message, durationMs: 0 });
+      results.push({ name: L.loadingSolution, passed: false, error: message, durationMs: 0 });
       post(results, started);
       return;
     }
 
     if (tests.length === 0) {
-      results.push({ name: "Проверка тестов", passed: false, error: "В задаче не зарегистрировано ни одного теста", durationMs: 0 });
+      results.push({ name: L.checkingTests, passed: false, error: L.noTestsRegistered, durationMs: 0 });
       post(results, started);
       return;
     }
@@ -473,7 +540,7 @@ function testHarnessScript(params: {
       var testStarted = performance.now();
       try {
         await new Promise(function (resolve, reject) {
-          var timer = setTimeout(function () { reject(new Error("Тест не завершился за " + perTestTimeoutMs + " мс")); }, perTestTimeoutMs);
+          var timer = setTimeout(function () { reject(new Error(msg("testTimeout", { timeout: perTestTimeoutMs }))); }, perTestTimeoutMs);
           Promise.resolve().then(function () { return item.fn(); }).then(function () { clearTimeout(timer); resolve(); }, function (error) { clearTimeout(timer); reject(error); });
         });
         results.push({ name: item.name, passed: true, durationMs: Math.round(performance.now() - testStarted) });
@@ -485,7 +552,7 @@ function testHarnessScript(params: {
   }
 
   main().catch(function (error) {
-    results.push({ name: "Выполнение тестов", passed: false, error: String(error && error.message || error), durationMs: 0 });
+    results.push({ name: L.runningTests, passed: false, error: String(error && error.message || error), durationMs: 0 });
     post(results, started);
   });
 })();
@@ -499,35 +566,41 @@ export type BrowserRunInput = {
   fixture?: string;
   perTestTimeoutMs?: number;
   overallTimeoutMs?: number;
+  locale?: Locale;
 };
 
 /** Запускает тесты DOM/React в скрытом sandbox-iframe и возвращает результат. */
 export async function runBrowserTask(input: BrowserRunInput): Promise<RunResult> {
   const startedAt = performance.now();
   const { kind, userCode, tests, fixture } = input;
+  const locale = input.locale ?? "ru";
   const react = kind === "react";
 
   let compiledUser: string;
   let compiledTests: string;
   try {
-    compiledUser = await transformCode(userCode, react ? "jsx" : "ts");
+    compiledUser = await transformCode(userCode, react ? "jsx" : "ts", locale);
   } catch (error) {
     return {
       ok: false,
       passed: false,
       tests: [],
-      error: `Ошибка компиляции решения: ${error instanceof Error ? error.message : String(error)}`,
+      error: translate(locale, "Ошибка компиляции решения: {message}", {
+        message: error instanceof Error ? error.message : String(error),
+      }),
       durationMs: Math.round(performance.now() - startedAt),
     };
   }
   try {
-    compiledTests = react ? await transformCode(tests, "jsx") : tests;
+    compiledTests = react ? await transformCode(tests, "jsx", locale) : tests;
   } catch (error) {
     return {
       ok: false,
       passed: false,
       tests: [],
-      error: `Ошибка в тестах: ${error instanceof Error ? error.message : String(error)}`,
+      error: translate(locale, "Ошибка в тестах: {message}", {
+        message: error instanceof Error ? error.message : String(error),
+      }),
       durationMs: Math.round(performance.now() - startedAt),
     };
   }
@@ -539,10 +612,11 @@ export async function runBrowserTask(input: BrowserRunInput): Promise<RunResult>
     testsCode: compiledTests,
     runId,
     perTestTimeoutMs: input.perTestTimeoutMs ?? 2500,
+    locale,
   });
   const vendorScript = react ? `<script src="${REACT_VENDOR_URL()}"></script>` : "";
-  const body = `${fixture ?? ""}${vendorScript}${errorOverlayScript()}<script>${escapeInlineScript(harness)}</script>`;
-  const srcdoc = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${previewBaseStyle()}</head><body>${body}</body></html>`;
+  const body = `${fixture ?? ""}${vendorScript}${errorOverlayScript(locale)}<script>${escapeInlineScript(harness)}</script>`;
+  const srcdoc = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${previewBaseStyle()}</head><body>${body}</body></html>`;
 
   return new Promise<RunResult>((resolve) => {
     const iframe = document.createElement("iframe");
@@ -587,7 +661,11 @@ export async function runBrowserTask(input: BrowserRunInput): Promise<RunResult>
         ok: false,
         passed: false,
         tests: [],
-        error: `Превышено время выполнения (${((input.overallTimeoutMs ?? 12000) / 1000).toFixed(0)} с). Возможно, в коде бесконечный цикл или незавершённый промис.`,
+        error: translate(
+          locale,
+          "Превышено время выполнения ({seconds} с). Возможно, в коде бесконечный цикл или незавершённый промис.",
+          { seconds: ((input.overallTimeoutMs ?? 12000) / 1000).toFixed(0) },
+        ),
         durationMs: Math.round(performance.now() - startedAt),
       });
     }, input.overallTimeoutMs ?? 12000);
@@ -626,10 +704,10 @@ function resetSqlWorker(reason: string) {
   }
 }
 
-function getSqlWorker(): Worker {
+function getSqlWorker(locale: Locale = "ru"): Worker {
   if (sqlWorker) return sqlWorker;
   if (typeof Worker === "undefined") {
-    throw new Error("Web Worker недоступен в этом браузере");
+    throw new Error(translate(locale, "Web Worker недоступен в этом браузере"));
   }
   const worker = new Worker(withBase("/runner/sql-worker.js"), { type: "module" });
   worker.onmessage = (event: MessageEvent) => {
@@ -654,7 +732,11 @@ function getSqlWorker(): Worker {
     });
   };
   worker.onerror = (event) => {
-    resetSqlWorker(`Ошибка SQL-движка: ${event.message || "не удалось загрузить PostgreSQL WASM"}`);
+    resetSqlWorker(
+      translate(locale, "Ошибка SQL-движка: {message}", {
+        message: event.message || translate(locale, "не удалось загрузить PostgreSQL WASM"),
+      }),
+    );
   };
   sqlWorker = worker;
   return worker;
@@ -666,11 +748,13 @@ export function runSqlTask(input: {
   solutionSql: string;
   ordered?: boolean;
   timeoutMs?: number;
+  locale?: Locale;
 }): Promise<SqlRunResult> {
   const startedAt = performance.now();
+  const locale = input.locale ?? "ru";
   let worker: Worker;
   try {
-    worker = getSqlWorker();
+    worker = getSqlWorker(locale);
   } catch (error) {
     return Promise.resolve({
       ok: false,
@@ -683,11 +767,15 @@ export function runSqlTask(input: {
   return new Promise<SqlRunResult>((resolve) => {
     const timer = window.setTimeout(() => {
       pendingSql.delete(runId);
-      resetSqlWorker("Запрос выполнялся слишком долго и был остановлен. Проверьте рекурсию и декартовы произведения.");
+      const timeoutMessage = translate(
+        locale,
+        "Запрос выполнялся слишком долго и был остановлен. Проверьте рекурсию и декартовы произведения.",
+      );
+      resetSqlWorker(timeoutMessage);
       resolve({
         ok: false,
         passed: false,
-        error: "Запрос выполнялся слишком долго и был остановлен. Проверьте рекурсию и декартовы произведения.",
+        error: timeoutMessage,
         durationMs: Math.round(performance.now() - startedAt),
       });
     }, input.timeoutMs ?? 30_000);
@@ -703,6 +791,6 @@ export function runSqlTask(input: {
   });
 }
 
-export function disposeSqlWorker(): void {
-  resetSqlWorker("SQL-движок остановлен");
+export function disposeSqlWorker(locale: Locale = "ru"): void {
+  resetSqlWorker(translate(locale, "SQL-движок остановлен"));
 }

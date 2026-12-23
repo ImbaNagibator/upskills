@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useMemo } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
 import {
@@ -21,9 +22,9 @@ import {
   ProgressBar,
   TrackDot,
   TypeBadge,
-  formatLongDateRu,
-  pluralRu,
+  formatLongDate,
 } from "@/components/bits";
+import { useI18n, useT } from "@/components/i18n-provider";
 import {
   DEFAULT_SETTINGS,
   getDb,
@@ -38,7 +39,9 @@ import {
   normalizeGrades,
   type Grade,
 } from "@/lib/grades";
-import { DAY_MS, calculateStreak, formatDueLabel, startOfDay } from "@/lib/srs";
+import { localizeMeta } from "@/lib/content-i18n";
+import { pluralize, type TFunction } from "@/lib/i18n";
+import { DAY_MS, MINUTE_MS, calculateStreak, startOfDay } from "@/lib/srs";
 import { TRACKS, getTrack } from "@/lib/tracks";
 import type { QuestionMeta } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
@@ -54,7 +57,12 @@ type DashboardProps = {
 };
 
 export function Dashboard({ questions, contentStats }: DashboardProps) {
+  const { locale, t } = useI18n();
   const now = useNow();
+  const localizedQuestions = useMemo(
+    () => questions.map((item) => localizeMeta(item, locale)),
+    [questions, locale],
+  );
   const progress = useLiveQuery(() => getDb().progress.toArray(), [], undefined);
   const activity = useLiveQuery(
     () => getDb().activity.where("at").aboveOrEqual(Date.now() - 400 * DAY_MS).toArray(),
@@ -101,7 +109,7 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
   const studyGrades = normalizeGrades(settings?.studyGrades ?? ALL_GRADES);
   const activeGrades: Grade[] = studyGrades.length > 0 ? studyGrades : [...ALL_GRADES];
   const levelsParam = gradesToParam(activeGrades);
-  const scopedQuestions = questions.filter((item) => matchesGrades(item.level, activeGrades));
+  const scopedQuestions = localizedQuestions.filter((item) => matchesGrades(item.level, activeGrades));
   const scopedIds = new Set(scopedQuestions.map((item) => item.id));
   const progressMap = new Map((progress ?? []).map((item) => [item.id, item]));
   const due = now
@@ -152,28 +160,30 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
         : "/catalog/";
   const primaryLabel =
     dueCount > 0
-      ? `Повторить${reviewLimit ? ` · ${reviewLimit}` : ""}`
+      ? `${t("Повторить")}${reviewLimit ? ` · ${reviewLimit}` : ""}`
       : unseen.length > 0
-        ? `Учить новое${newLimit ? ` · ${newLimit}` : ""}`
-        : "Открыть базу";
+        ? `${t("Учить новое")}${newLimit ? ` · ${newLimit}` : ""}`
+        : t("Открыть базу");
 
   const heroTitle =
     doneToday >= dailyGoal
-      ? "План на сегодня закрыт."
+      ? t("План на сегодня закрыт.")
       : dueCount > 0
-        ? "Начнём с того, что уже пора повторить."
-        : "Свободный день. Возьмите одну новую тему.";
+        ? t("Начнём с того, что уже пора повторить.")
+        : t("Свободный день. Возьмите одну новую тему.");
 
   return (
     <div>
       <PageHeader
-        kicker={now ? formatLongDateRu(now) : "Сегодня"}
-        title="Сегодня"
-        description="Короткая сессия каждый день важнее марафона раз в неделю. Повторите то, что уже учили, и добавьте пару новых тем."
+        kicker={now ? formatLongDate(now, locale) : t("Сегодня")}
+        title={t("Сегодня")}
+        description={t(
+          "Короткая сессия каждый день важнее марафона раз в неделю. Повторите то, что уже учили, и добавьте пару новых тем.",
+        )}
         action={
           <Link href="/assessment/" className="btn btn-secondary btn-sm">
             <Gauge size={15} />
-            Диагностика
+            {t("Диагностика")}
           </Link>
         }
       />
@@ -196,35 +206,36 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
             <div className="flex flex-wrap items-center gap-2">
               <span className="chip !border-accent/30 !bg-accent-soft !text-fg">
                 <Sparkles size={13} className="text-accent" />
-                Дневной план
+                {t("Дневной план")}
               </span>
               {dueCount > 0 && (
                 <span className="chip">
                   <CircleAlert size={13} className="text-warn" />
-                  Пора повторить: {dueCount}
+                  {t("Пора повторить: {count}", { count: dueCount })}
                 </span>
               )}
               <Link
                 href="/settings/#study"
                 className="chip transition-colors hover:border-line-strong hover:text-fg"
-                title="Изменить грейды в настройках"
+                title={t("Изменить грейды в настройках")}
               >
-                Грейды:{" "}
+                {t("Грейды:")}{" "}
                 {activeGrades.length === ALL_GRADES.length
-                  ? "все"
+                  ? t("все")
                   : activeGrades.map((grade) => GRADE_LABELS[grade]).join(" + ")}
               </Link>
             </div>
 
             <h2 className="display mt-5 max-w-xl text-[28px] font-bold leading-[1.12] sm:text-[36px]">
-              {loading ? "Собираем ваш день…" : heroTitle}
+              {loading ? t("Собираем ваш день…") : heroTitle}
             </h2>
 
             <div className="mt-6 max-w-lg">
               <div className="mb-2 flex items-baseline justify-between gap-3 text-sm">
                 <span className="font-medium text-muted">
-                  Повторений сегодня:{" "}
-                  <span className="font-bold text-fg">{loading ? "—" : doneToday}</span> из {dailyGoal}
+                  {t("Повторений сегодня:")}{" "}
+                  <span className="font-bold text-fg">{loading ? "—" : doneToday}</span>{" "}
+                  {t("из {total}", { total: dailyGoal })}
                 </span>
                 <span className="font-mono text-xs text-faint">{goalPct}%</span>
               </div>
@@ -242,27 +253,31 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
                   className="btn btn-secondary btn-lg"
                 >
                   <BookOpen size={16} />
-                  Учить новое{newLimit ? ` · ${newLimit}` : ""}
+                  {t("Учить новое")}
+                  {newLimit ? ` · ${newLimit}` : ""}
                 </Link>
               )}
               {dueCount === 0 && unseen.length > 0 && lastAssessment && (
                 <Link href="/catalog/" className="btn btn-secondary btn-lg">
-                  База вопросов
+                  {t("База вопросов")}
                 </Link>
               )}
             </div>
 
             <div className="mt-6 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-muted">
               <span>
-                К повторению: <b className="text-fg">{loading ? "—" : dueCount}</b>
+                {t("К повторению:")} <b className="text-fg">{loading ? "—" : dueCount}</b>
               </span>
               <span>
-                Новых в базе: <b className="text-fg">{loading ? "—" : unseen.length}</b>
+                {t("Новых в базе:")} <b className="text-fg">{loading ? "—" : unseen.length}</b>
               </span>
               <span>
-                Цель: <b className="text-fg">{dailyGoal}</b> повторений и{" "}
+                {t("Цель:")} <b className="text-fg">{dailyGoal}</b> {t("повторений и")}{" "}
                 <b className="text-fg">{newGoal}</b>{" "}
-                {pluralRu(newGoal, ["новый вопрос", "новых вопроса", "новых вопросов"])}
+                {pluralize(locale, newGoal, {
+                  ru: ["новый вопрос", "новых вопроса", "новых вопросов"],
+                  en: ["new question", "new questions"],
+                })}
               </span>
             </div>
           </div>
@@ -276,33 +291,53 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
           />
           <div className="relative">
             <div className="flex items-center justify-between">
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-ink-muted">Ваш ритм</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-ink-muted">
+                {t("Ваш ритм")}
+              </p>
               <Flame size={18} className="text-accent" />
             </div>
             <div className="mt-4 flex items-end gap-3">
               <span className="display text-[64px] font-bold leading-none">{loading ? "—" : streak}</span>
               <span className="pb-1.5 text-sm text-ink-muted">
-                {pluralRu(streak, ["день", "дня", "дней"])} подряд
+                {pluralize(locale, streak, {
+                  ru: ["день", "дня", "дней"],
+                  en: ["day", "days"],
+                })}{" "}
+                {t("подряд")}
               </span>
             </div>
             <p className="mt-3 max-w-xs text-sm leading-relaxed text-ink-muted">
               {streak > 0
-                ? "Серия растёт, пока есть хотя бы одно повторение, задача или mock в день."
-                : "Одно действие сегодня — и серия начнётся."}
+                ? t("Серия растёт, пока есть хотя бы одно повторение, задача или mock в день.")
+                : t("Одно действие сегодня — и серия начнётся.")}
             </p>
 
             <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-5">
-              <PulseStat label="Сегодня" value={loading ? "—" : doneToday} suffix="повторений" />
-              <PulseStat label="Освоено" value={loading ? "—" : mastered} suffix="вопросов" />
               <PulseStat
-                label="Практика"
+                label={t("Сегодня")}
+                value={loading ? "—" : doneToday}
+                suffix={pluralize(locale, doneToday, {
+                  ru: ["повторений", "повторений", "повторений"],
+                  en: ["review", "reviews"],
+                })}
+              />
+              <PulseStat
+                label={t("Освоено")}
+                value={loading ? "—" : mastered}
+                suffix={pluralize(locale, mastered, {
+                  ru: ["вопросов", "вопросов", "вопросов"],
+                  en: ["question", "questions"],
+                })}
+              />
+              <PulseStat
+                label={t("Практика")}
                 value={loading ? "—" : `${solvedTasks}/${contentStats.tasks}`}
-                suffix="задач решено"
+                suffix={t("задач решено")}
               />
               <PulseStat
                 label="English"
                 value={loading ? "—" : englishSeen}
-                suffix="карточек начато"
+                suffix={t("карточек начато")}
               />
             </div>
           </div>
@@ -323,11 +358,11 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
         <section className="card-flat p-5 sm:p-6">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
-              <p className="kicker mb-1">Фокус</p>
-              <h2 className="display text-2xl font-bold">Что дальше</h2>
+              <p className="kicker mb-1">{t("Фокус")}</p>
+              <h2 className="display text-2xl font-bold">{t("Что дальше")}</h2>
             </div>
             <Link href="/review/" className="btn btn-ghost btn-sm">
-              Вся очередь <ArrowUpRight size={14} />
+              {t("Вся очередь")} <ArrowUpRight size={14} />
             </Link>
           </div>
 
@@ -340,16 +375,18 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
           ) : queueEntries.length === 0 ? (
             <div className="flex flex-col items-start gap-2 rounded-xl border border-dashed border-line-strong px-5 py-8">
               <CheckCircle2 size={22} className="text-good" />
-              <p className="font-semibold">Очередь пуста — всё повторено.</p>
+              <p className="font-semibold">{t("Очередь пуста — всё повторено.")}</p>
               <p className="text-sm text-muted">
-                Можно открыть базу и выбрать тему, которая давно интересует, или пройти mock-интервью.
+                {t(
+                  "Можно открыть базу и выбрать тему, которая давно интересует, или пройти mock-интервью.",
+                )}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <Link href="/catalog/" className="btn btn-secondary btn-sm">
-                  <BookOpen size={14} /> База вопросов
+                  <BookOpen size={14} /> {t("База вопросов")}
                 </Link>
                 <Link href="/mock/" className="btn btn-secondary btn-sm">
-                  <ListChecks size={14} /> Mock-интервью
+                  <ListChecks size={14} /> {t("Mock-интервью")}
                 </Link>
               </div>
             </div>
@@ -372,7 +409,7 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
                       <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-muted">
                         <TrackDot track={entry.meta.track} />
                         <span className="font-semibold text-fg">
-                          {getTrack(entry.meta.track)?.navTitle}
+                          {t(getTrack(entry.meta.track)?.navTitle ?? entry.meta.track)}
                         </span>
                         <span className="text-faint">·</span>
                         <span className="truncate">{entry.meta.topic}</span>
@@ -386,10 +423,10 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
                           <TypeBadge type={entry.meta.type} />
                         )}
                         {entry.kind === "new" ? (
-                          <span className="text-[11px] font-medium text-info">новый вопрос</span>
+                          <span className="text-[11px] font-medium text-info">{t("новый вопрос")}</span>
                         ) : (
                           <span className="text-[11px] font-medium text-accent">
-                            {now ? formatDueLabel(entry.dueAt ?? now, now) : "пора повторить"}
+                            {now ? formatDue(entry.dueAt ?? now, now, t) : t("пора повторить")}
                           </span>
                         )}
                       </div>
@@ -415,40 +452,44 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
           <div className="relative flex-1">
             <div className="flex items-center justify-between">
               <span className="chip !border-transparent" style={{ backgroundColor: "color-mix(in srgb, #a98cf0 14%, transparent)", color: "#8a6de0" }}>
-                <Languages size={13} /> English for IT
+                <Languages size={13} /> {t("English for IT")}
               </span>
               <span className="text-xs font-semibold text-muted">
-                {englishDue > 0 ? `К повторению: ${englishDue}` : "Всё повторено"}
+                {englishDue > 0
+                  ? t("К повторению: {count}", { count: englishDue })
+                  : t("Всё повторено")}
               </span>
             </div>
             <h2 className="display mt-4 text-2xl font-bold leading-tight">
-              Tech English для собеседования и работы
+              {t("Tech English для собеседования и работы")}
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-muted">
-              {contentStats.vocab} IT-слов, {contentStats.phrases} фраз для интервью, дейликов и code review.
-              Карточки с озвучкой и интервальным повторением.
+              {t(
+                "{vocab} IT-слов, {phrases} фраз для интервью, дейликов и code review. Карточки с озвучкой и интервальным повторением.",
+                { vocab: contentStats.vocab, phrases: contentStats.phrases },
+              )}
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <Link href="/english/train/" className="btn btn-primary btn-sm">
-                <Sparkles size={14} /> Тренировать слова
+                <Sparkles size={14} /> {t("Тренировать слова")}
               </Link>
               <Link href="/english/" className="btn btn-secondary btn-sm">
-                Открыть раздел
+                {t("Открыть раздел")}
               </Link>
             </div>
           </div>
           <div className="relative mt-5 grid grid-cols-3 gap-2 border-t border-line pt-4 text-center">
             <div>
               <p className="display text-xl font-bold">{contentStats.vocab}</p>
-              <p className="text-[11px] text-muted">слов</p>
+              <p className="text-[11px] text-muted">{t("слов")}</p>
             </div>
             <div>
               <p className="display text-xl font-bold">{contentStats.phrases}</p>
-              <p className="text-[11px] text-muted">фраз</p>
+              <p className="text-[11px] text-muted">{t("фраз")}</p>
             </div>
             <div>
               <p className="display text-xl font-bold">24</p>
-              <p className="text-[11px] text-muted">правила</p>
+              <p className="text-[11px] text-muted">{t("правила")}</p>
             </div>
           </div>
         </section>
@@ -458,16 +499,16 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
       <section className="mt-8">
         <div className="mb-4 flex items-end justify-between gap-3">
           <div>
-            <p className="kicker mb-1">Программа</p>
-            <h2 className="display text-2xl font-bold">Треки подготовки</h2>
+            <p className="kicker mb-1">{t("Программа")}</p>
+            <h2 className="display text-2xl font-bold">{t("Треки подготовки")}</h2>
           </div>
           <Link href="/catalog/" className="btn btn-ghost btn-sm">
-            Вся база <ArrowUpRight size={14} />
+            {t("Вся база")} <ArrowUpRight size={14} />
           </Link>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {TRACKS.map((track) => {
-            const total = questions.filter((question) => question.track === track.id).length;
+            const total = localizedQuestions.filter((question) => question.track === track.id).length;
             const seen = (progress ?? []).filter((item) => item.track === track.id).length;
             const masteredInTrack = (progress ?? []).filter(
               (item) => item.track === track.id && item.status === "mastered",
@@ -492,10 +533,15 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
                     </span>
                     <div>
                       <p className="font-semibold leading-tight text-fg group-hover:text-accent">
-                        {track.title}
+                        {t(track.title)}
                       </p>
                       <p className="mt-0.5 text-[11px] text-muted">
-                        {total} {pluralRu(total, ["вопрос", "вопроса", "вопросов"])} · освоено {masteredInTrack}
+                        {total}{" "}
+                        {pluralize(locale, total, {
+                          ru: ["вопрос", "вопроса", "вопросов"],
+                          en: ["question", "questions"],
+                        })}{" "}
+                        · {t("освоено {count}", { count: masteredInTrack })}
                       </p>
                     </div>
                   </div>
@@ -503,7 +549,7 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
                 </div>
                 <div className="mt-4">
                   <div className="mb-1.5 flex justify-between text-[11px] text-muted">
-                    <span>{loading ? "—" : `${seen} пройдено`}</span>
+                    <span>{loading ? "—" : t("{count} пройдено", { count: seen })}</span>
                     <span className="font-mono">{pct}%</span>
                   </div>
                   <ProgressBar value={loading ? 0 : pct} color={track.color} />
@@ -527,6 +573,19 @@ function PulseStat({ label, value, suffix }: { label: string; value: string | nu
   );
 }
 
+function formatDue(dueAt: number, now: number, t: TFunction): string {
+  const diff = dueAt - now;
+  if (diff <= 0) return t("пора повторить");
+  const days = diff / DAY_MS;
+  if (days < 1) {
+    const minutes = Math.max(1, Math.round(diff / MINUTE_MS));
+    if (minutes < 60) return t("через {count} мин", { count: minutes });
+    return t("через {count} ч", { count: Math.round(minutes / 60) });
+  }
+  if (days < 30) return t("через {count} дн.", { count: Math.round(days) });
+  return t("через {count} мес.", { count: Math.round(days / 30) });
+}
+
 function movedToday(
   activity: Parameters<typeof reviewedToday>[0],
   now: number,
@@ -547,6 +606,7 @@ function DiagnosticBanner({
   loading: boolean;
   diagnosticCount: number;
 }) {
+  const t = useT();
   if (loading || assessment === undefined) {
     return <div className="h-[92px] animate-pulse-soft rounded-2xl bg-surface-2" />;
   }
@@ -559,15 +619,17 @@ function DiagnosticBanner({
             <Gauge size={19} />
           </span>
           <div>
-            <h2 className="display text-xl font-bold">Не знаете, с чего начать?</h2>
+            <h2 className="display text-xl font-bold">{t("Не знаете, с чего начать?")}</h2>
             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted">
-              Стартовая диагностика: {diagnosticCount} вопросов по всем трекам и English за 10–15 минут.
-              Покажет сильные стороны и пробелы — без оценки «сдал / не сдал».
+              {t(
+                "Стартовая диагностика: {count} вопросов по всем трекам и English за 10–15 минут. Покажет сильные стороны и пробелы — без оценки «сдал / не сдал».",
+                { count: diagnosticCount },
+              )}
             </p>
           </div>
         </div>
         <Link href="/assessment/" className="btn btn-primary shrink-0">
-          Пройти диагностику <ArrowRight size={16} />
+          {t("Пройти диагностику")} <ArrowRight size={16} />
         </Link>
       </div>
     );
@@ -591,31 +653,35 @@ function DiagnosticBanner({
         </span>
         <div>
           <h2 className="display text-xl font-bold">
-            Диагностика: {assessment.score} из {assessment.total} · {pct}%
+            {t("Диагностика: {score} из {total} · {pct}%", {
+              score: assessment.score,
+              total: assessment.total,
+              pct,
+            })}
           </h2>
           <p className="mt-1 text-sm text-muted">
             {weak.length > 0 ? (
               <>
-                Слабые зоны:{" "}
+                {t("Слабые зоны:")}{" "}
                 {weak.map((item, index) => (
                   <span key={item.track} className="font-medium text-fg">
-                    {getTrack(item.track)?.navTitle ?? item.track} ({item.correct}/{item.total})
+                    {t(getTrack(item.track)?.navTitle ?? item.track)} ({item.correct}/{item.total})
                     {index < weak.length - 1 ? ", " : ""}
                   </span>
                 ))}
               </>
             ) : (
-              "База ровная: всё не ниже 80%. Можно углубляться в Senior-темы и system design."
+              t("База ровная: всё не ниже 80%. Можно углубляться в Senior-темы и system design.")
             )}
           </p>
         </div>
       </div>
       <div className="flex shrink-0 flex-wrap gap-2">
         <Link href="/progress/#diagnostics" className="btn btn-secondary btn-sm">
-          Смотреть пробелы
+          {t("Смотреть пробелы")}
         </Link>
         <Link href="/assessment/" className="btn btn-primary btn-sm">
-          Пройти заново
+          {t("Пройти заново")}
         </Link>
       </div>
     </div>

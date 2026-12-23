@@ -5,8 +5,10 @@ import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
 import { ArrowLeft, ArrowRight, BookOpen, Play, Star } from "lucide-react";
-import { PageHeader, TrackDot, TypeBadge, pluralRu } from "@/components/bits";
+import { PageHeader, TrackDot, TypeBadge } from "@/components/bits";
 import { GradeFilter } from "@/components/grade-filter";
+import { useI18n } from "@/components/i18n-provider";
+import { localizeMeta } from "@/lib/content-i18n";
 import { getDb } from "@/lib/db";
 import {
   ALL_GRADES,
@@ -16,6 +18,7 @@ import {
   normalizeGrades,
   type Grade,
 } from "@/lib/grades";
+import { pluralize } from "@/lib/i18n";
 import { getTrack, type TrackId } from "@/lib/tracks";
 import type { QuestionMeta } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
@@ -36,6 +39,7 @@ type TopicDetailProps = {
 type StatusFilter = "all" | "new" | "due" | "learning" | "mastered";
 
 export function TopicDetail({ topic, questions }: TopicDetailProps) {
+  const { locale, t } = useI18n();
   const [grades, setGrades] = useState<Grade[]>([...ALL_GRADES]);
   const [status, setStatus] = useState<StatusFilter>("all");
   const [visible, setVisible] = useState(40);
@@ -46,13 +50,18 @@ export function TopicDetail({ topic, questions }: TopicDetailProps) {
     [progress],
   );
 
+  const localizedQuestions = useMemo(
+    () => questions.map((item) => localizeMeta(item, locale)),
+    [questions, locale],
+  );
+
   const effectiveGrades = normalizeGrades(grades);
   const levelsParam = gradesToParam(effectiveGrades);
   const reviewHref = `/review/?topic=${encodeURIComponent(topic.id)}&levels=${encodeURIComponent(levelsParam)}`;
   const newHref = `${reviewHref}&mode=new`;
 
   const filtered = useMemo(() => {
-    return questions.filter((question) => {
+    return localizedQuestions.filter((question) => {
       if (!matchesGrades(question.level, effectiveGrades)) return false;
       const record = progressMap.get(question.id);
       if (status === "new" && record) return false;
@@ -61,15 +70,15 @@ export function TopicDetail({ topic, questions }: TopicDetailProps) {
       if (status === "learning" && (!record || record.status === "mastered")) return false;
       return true;
     });
-  }, [questions, effectiveGrades, status, progressMap, now]);
+  }, [localizedQuestions, effectiveGrades, status, progressMap, now]);
 
-  const selectedCount = questions.filter((question) => matchesGrades(question.level, effectiveGrades)).length;
-  const masteredCount = questions.filter(
+  const selectedCount = localizedQuestions.filter((question) => matchesGrades(question.level, effectiveGrades)).length;
+  const masteredCount = localizedQuestions.filter(
     (question) =>
       matchesGrades(question.level, effectiveGrades) && progressMap.get(question.id)?.status === "mastered",
   ).length;
   const dueCount = now
-    ? questions.filter((question) => {
+    ? localizedQuestions.filter((question) => {
         if (!matchesGrades(question.level, effectiveGrades)) return false;
         const record = progressMap.get(question.id);
         return Boolean(record && record.dueAt <= now);
@@ -79,25 +88,25 @@ export function TopicDetail({ topic, questions }: TopicDetailProps) {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <nav className="mb-4 flex items-center gap-2 text-xs text-muted" aria-label="Хлебные крошки">
+      <nav className="mb-4 flex items-center gap-2 text-xs text-muted" aria-label={t("Хлебные крошки")}>
         <Link href="/topics/" className="inline-flex items-center gap-1 transition-colors hover:text-fg">
-          <ArrowLeft size={13} /> Темы
+          <ArrowLeft size={13} /> {t("Темы")}
         </Link>
         <span className="text-faint">/</span>
-        <span className="text-fg">{topic.title}</span>
+        <span className="text-fg">{t(topic.title)}</span>
       </nav>
 
       <PageHeader
-        kicker="Сквозная тема"
-        title={topic.title}
-        description={topic.description}
+        kicker={t("Сквозная тема")}
+        title={t(topic.title)}
+        description={t(topic.description)}
         action={
           <div className="flex flex-wrap gap-2">
             <Link href={reviewHref} className="btn btn-primary">
-              <Play size={15} /> Тренировать тему
+              <Play size={15} /> {t("Тренировать тему")}
             </Link>
             <Link href={newHref} className="btn btn-secondary">
-              <BookOpen size={15} /> Учить новые
+              <BookOpen size={15} /> {t("Учить новые")}
             </Link>
           </div>
         }
@@ -117,7 +126,7 @@ export function TopicDetail({ topic, questions }: TopicDetailProps) {
             />
           </div>
           <label className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-muted lg:w-56">
-            Статус
+            {t("Статус")}
             <select
               value={status}
               onChange={(event) => {
@@ -126,31 +135,34 @@ export function TopicDetail({ topic, questions }: TopicDetailProps) {
               }}
               className="input !h-9 w-full !py-1.5 !pr-8 !text-xs font-semibold"
             >
-              <option value="all">Все вопросы</option>
-              <option value="new">Новые</option>
-              <option value="due">Пора повторить</option>
-              <option value="learning">В процессе</option>
-              <option value="mastered">Освоено</option>
+              <option value="all">{t("Все вопросы")}</option>
+              <option value="new">{t("Новые")}</option>
+              <option value="due">{t("Пора повторить")}</option>
+              <option value="learning">{t("В процессе")}</option>
+              <option value="mastered">{t("Освоено")}</option>
             </select>
           </label>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
           <span>
-            По выбранным грейдам: <b className="text-fg">{selectedCount}</b>{" "}
-            {pluralRu(selectedCount, ["вопрос", "вопроса", "вопросов"])}
+            {t("По выбранным грейдам:")} <b className="text-fg">{selectedCount}</b>{" "}
+            {pluralize(locale, selectedCount, {
+              ru: ["вопрос", "вопроса", "вопросов"],
+              en: ["question", "questions"],
+            })}
           </span>
           <span>
-            Освоено: <b className="text-fg">{masteredCount}</b>
+            {t("Освоено:")} <b className="text-fg">{masteredCount}</b>
           </span>
           <span>
-            Пора повторить: <b className="text-fg">{dueCount}</b>
+            {t("Пора повторить:")} <b className="text-fg">{dueCount}</b>
           </span>
           <span className="inline-flex flex-wrap items-center gap-1.5">
             {topic.trackIds.map((trackId) => (
               <span key={trackId} className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2 py-0.5 text-[10.5px]">
                 <TrackDot track={trackId} />
-                {getTrack(trackId)?.navTitle ?? trackId}
+                {t(getTrack(trackId)?.navTitle ?? trackId)}
               </span>
             ))}
           </span>
@@ -159,16 +171,24 @@ export function TopicDetail({ topic, questions }: TopicDetailProps) {
 
       <div className="mb-2 mt-5 flex items-center justify-between gap-3 text-xs text-muted">
         <span>
-          Показано {filtered.length} {pluralRu(filtered.length, ["вопрос", "вопроса", "вопросов"])}
+          {t("Показано {count}", { count: filtered.length })}{" "}
+          {pluralize(locale, filtered.length, {
+            ru: ["вопрос", "вопроса", "вопросов"],
+            en: ["question", "questions"],
+          })}
         </span>
-        <span className="hidden sm:inline">Нажмите на вопрос, чтобы открыть подробный разбор</span>
+        <span className="hidden sm:inline">
+          {t("Нажмите на вопрос, чтобы открыть подробный разбор")}
+        </span>
       </div>
 
       {shown.length === 0 ? (
         <div className="card-flat px-6 py-10 text-center">
-          <p className="font-semibold">В этой выборке нет вопросов</p>
+          <p className="font-semibold">{t("В этой выборке нет вопросов")}</p>
           <p className="mt-1 text-sm text-muted">
-            Сбросьте фильтр статуса или выберите больше грейдов — вопросы этой темы появятся здесь.
+            {t(
+              "Сбросьте фильтр статуса или выберите больше грейдов — вопросы этой темы появятся здесь.",
+            )}
           </p>
           <button
             type="button"
@@ -178,7 +198,7 @@ export function TopicDetail({ topic, questions }: TopicDetailProps) {
               setGrades([...ALL_GRADES]);
             }}
           >
-            Сбросить фильтры
+            {t("Сбросить фильтры")}
           </button>
         </div>
       ) : (
@@ -188,12 +208,12 @@ export function TopicDetail({ topic, questions }: TopicDetailProps) {
               const record = progressMap.get(question.id);
               const isDue = Boolean(record && now && record.dueAt <= now);
               const statusText = !record
-                ? "Новый"
+                ? t("Новый")
                 : isDue
-                  ? "Пора повторить"
+                  ? t("Пора повторить")
                   : record.status === "mastered"
-                    ? "Освоено"
-                    : "В процессе";
+                    ? t("Освоено")
+                    : t("В процессе");
               return (
                 <li key={question.id}>
                   <Link
@@ -213,7 +233,7 @@ export function TopicDetail({ topic, questions }: TopicDetailProps) {
                       <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
                         <span className="inline-flex items-center gap-1.5 font-semibold text-fg">
                           <TrackDot track={question.track} />
-                          {getTrack(question.track)?.navTitle}
+                          {t(getTrack(question.track)?.navTitle ?? question.track)}
                         </span>
                         <span className="text-faint">·</span>
                         <span>{question.topic}</span>
@@ -235,7 +255,7 @@ export function TopicDetail({ topic, questions }: TopicDetailProps) {
                         <TypeBadge type={question.type} />
                         {question.mustKnow && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-semibold text-fg">
-                            <Star size={10} className="fill-accent text-accent" /> must know
+                            <Star size={10} className="fill-accent text-accent" /> {t("must know")}
                           </span>
                         )}
                         {question.tags.slice(0, 3).map((tag) => (
@@ -256,13 +276,13 @@ export function TopicDetail({ topic, questions }: TopicDetailProps) {
           {visible < filtered.length && (
             <div className="mt-5 flex justify-center">
               <button type="button" className="btn btn-secondary" onClick={() => setVisible((value) => value + 40)}>
-                Показать ещё · осталось {filtered.length - visible}
+                {t("Показать ещё · осталось {count}", { count: filtered.length - visible })}
               </button>
             </div>
           )}
           <div className="mt-5 flex justify-center">
             <Link href={reviewHref} className="btn btn-primary">
-              Тренировать тему <ArrowRight size={16} />
+              {t("Тренировать тему")} <ArrowRight size={16} />
             </Link>
           </div>
         </>

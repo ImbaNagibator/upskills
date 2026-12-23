@@ -1,3 +1,4 @@
+import { translate, type Locale } from "./i18n";
 import type { AnswerResult, SrsState } from "./types";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -80,25 +81,25 @@ export function isDue(progress: Pick<SrsState, "dueAt"> | undefined, now = Date.
   return Boolean(progress && progress.dueAt <= now);
 }
 
-export function formatInterval(days: number): string {
-  if (days <= 0) return "10 минут";
-  if (days < 1) return `${Math.round(days * 24)} ч`;
-  if (days === 1) return "1 день";
-  if (days < 5) return `${days} дня`;
-  return `${Math.round(days)} дней`;
+export function formatInterval(days: number, locale: Locale = "ru"): string {
+  if (days <= 0) return translate(locale, "10 минут");
+  if (days < 1) return translate(locale, "{n} ч", { n: Math.round(days * 24) });
+  if (days === 1) return translate(locale, "1 день");
+  if (days < 5) return translate(locale, "{n} дня", { n: days });
+  return translate(locale, "{n} дней", { n: Math.round(days) });
 }
 
-export function formatDueLabel(dueAt: number, now = Date.now()): string {
+export function formatDueLabel(dueAt: number, now = Date.now(), locale: Locale = "ru"): string {
   const diff = dueAt - now;
-  if (diff <= 0) return "пора повторить";
+  if (diff <= 0) return translate(locale, "пора повторить");
   const days = diff / DAY_MS;
   if (days < 1) {
     const minutes = Math.max(1, Math.round(diff / MINUTE_MS));
-    if (minutes < 60) return `через ${minutes} мин`;
-    return `через ${Math.round(minutes / 60)} ч`;
+    if (minutes < 60) return translate(locale, "через {n} мин", { n: minutes });
+    return translate(locale, "через {n} ч", { n: Math.round(minutes / 60) });
   }
-  if (days < 30) return `через ${Math.round(days)} дн.`;
-  return `через ${Math.round(days / 30)} мес.`;
+  if (days < 30) return translate(locale, "через {n} дн.", { n: Math.round(days) });
+  return translate(locale, "через {n} мес.", { n: Math.round(days / 30) });
 }
 
 export function startOfDay(timestamp: number): number {

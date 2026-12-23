@@ -20,6 +20,8 @@ export function localizeQuestion(question: Question, locale: Locale): Question {
     answer: en.answer,
     pitfalls: en.pitfalls,
     followUps: en.followUps,
+    options: en.options ?? question.options,
+    rubric: en.rubric ?? question.rubric,
     topic: en.topic ?? question.topic,
     tags: en.tags ?? question.tags,
   };

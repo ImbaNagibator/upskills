@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import { Check, X } from "lucide-react";
+import { useI18n } from "@/components/i18n-provider";
 
 type QuizOptionsProps = {
   options: string[];
@@ -27,6 +28,7 @@ export function QuizOptions({
   lockAfterReveal = true,
   className,
 }: QuizOptionsProps) {
+  const { t } = useI18n();
   const locked = Boolean(reveal && lockAfterReveal);
 
   return (
@@ -98,8 +100,10 @@ export function QuizOptions({
         >
           <span>
             {value === correctOption
-              ? "Верно. Теперь проверьте, совпадает ли ваше объяснение с эталоном."
-              : `Неверно. Правильный вариант — ${LETTERS[correctOption] ?? correctOption + 1}.`}
+              ? t("Верно. Теперь проверьте, совпадает ли ваше объяснение с эталоном.")
+              : t("Неверно. Правильный вариант — {letter}.", {
+                  letter: LETTERS[correctOption] ?? correctOption + 1,
+                })}
           </span>
         </div>
       )}

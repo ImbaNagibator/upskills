@@ -21,11 +21,14 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { PageHeader, ProgressBar, pluralRu } from "@/components/bits";
+import { PageHeader, ProgressBar } from "@/components/bits";
+import { useI18n } from "@/components/i18n-provider";
 import { ImportantButton } from "@/components/important-button";
 import { withBase } from "@/lib/base-path";
+import { localizePhrase, localizeVocab } from "@/lib/content-i18n";
 import type { PhraseEntry, VocabEntry } from "@/lib/content-schema";
 import { getDb, reviewEnglish } from "@/lib/db";
+import { pluralize, translate, type Locale } from "@/lib/i18n";
 import { shuffle } from "@/lib/shuffle";
 import type { AnswerResult } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
@@ -53,65 +56,64 @@ type Phase = "setup" | "session" | "done";
 
 const GRADE_META: Array<{
   result: AnswerResult;
-  label: string;
   shortLabel: string;
-  hint: string;
   icon: typeof X;
   className: string;
 }> = [
   {
     result: "dont",
-    label: "Не знаю",
     shortLabel: "Не знаю",
-    hint: "Вернём через 10 минут",
     icon: X,
     className: "border-bad/25 bg-bad-soft/70 text-bad hover:bg-bad-soft",
   },
   {
     result: "again",
-    label: "Повторить",
     shortLabel: "Повторить",
-    hint: "Сократим интервал",
     icon: RotateCcw,
     className: "border-warn/25 bg-warn-soft/70 text-warn hover:bg-warn-soft",
   },
   {
     result: "know",
-    label: "Знаю",
     shortLabel: "Знаю",
-    hint: "Увеличим интервал",
     icon: Check,
     className: "border-good/30 bg-good-soft text-good hover:bg-good-soft/80",
   },
 ];
 
-function toItems(data: EnglishData): EnglishItem[] {
+function toItems(data: EnglishData, locale: Locale): EnglishItem[] {
   return [
-    ...data.vocabulary.map((word) => ({
-      progressId: `vocab:${word.id}`,
-      id: word.id,
-      kind: "vocab" as const,
-      english: word.term,
-      translation: word.translation,
-      example: word.example,
-      exampleTranslation: word.exampleTranslation,
-      category: word.category,
-      level: word.level,
-      partOfSpeech: word.partOfSpeech,
-      definition: word.definition,
-    })),
-    ...data.phrases.map((phrase) => ({
-      progressId: `phrase:${phrase.id}`,
-      id: phrase.id,
-      kind: "phrase" as const,
-      english: phrase.phrase,
-      translation: phrase.translation,
-      example: phrase.example,
-      exampleTranslation: phrase.exampleTranslation,
-      category: phrase.category,
-      level: phrase.level,
-      context: phrase.context,
-    })),
+    ...data.vocabulary.map((word) => {
+      const entry = localizeVocab(word, locale);
+      return {
+        progressId: `vocab:${entry.id}`,
+        id: entry.id,
+        kind: "vocab" as const,
+        english: entry.term,
+        translation: entry.translation,
+        example: entry.example,
+        exampleTranslation: entry.exampleTranslation,
+        category: entry.category,
+        level: entry.level,
+        partOfSpeech: entry.partOfSpeech,
+        definition: entry.definition,
+      };
+    }),
+    ...data.phrases.map((raw) => {
+      const phrase = localizePhrase(raw, locale);
+      return {
+        progressId: `phrase:${phrase.id}`,
+        id: phrase.id,
+        kind: "phrase" as const,
+        english: phrase.phrase,
+        // В английском режиме Russian-переводы фраз скрываются: тренажёр остаётся monolingual.
+        translation: locale === "ru" ? phrase.translation : "",
+        example: phrase.example,
+        exampleTranslation: locale === "ru" ? phrase.exampleTranslation : "",
+        category: phrase.category,
+        level: phrase.level,
+        context: phrase.context,
+      };
+    }),
   ];
 }
 
@@ -136,12 +138,15 @@ function getSpeechServerSnapshot(): boolean {
   return false;
 }
 
-function categoryLabel(item: EnglishItem): string {
-  if (item.kind === "phrase") return PHRASE_CATEGORY_LABELS[item.category] ?? item.category;
+function categoryLabel(item: EnglishItem, locale: Locale): string {
+  if (item.kind === "phrase") {
+    return translate(locale, PHRASE_CATEGORY_LABELS[item.category] ?? item.category);
+  }
   return item.category;
 }
 
 export function EnglishTrainer() {
+  const { locale, t } = useI18n();
   const searchParams = useSearchParams();
   const deckParam = searchParams.get("deck");
   const initialDeck: DeckFilter = deckParam === "phrase" || deckParam === "all" ? deckParam : "vocab";
@@ -195,7 +200,7 @@ export function EnglishTrainer() {
     };
   }, []);
 
-  const allItems = useMemo(() => (data ? toItems(data) : []), [data]);
+  const allItems = useMemo(() => (data ? toItems(data, locale) : []), [data, locale]);
   const progressMap = useMemo(
     () => new Map((progress ?? []).map((item) => [item.id, item])),
     [progress],
@@ -212,12 +217,12 @@ export function EnglishTrainer() {
   const categories = useMemo(() => {
     const seen = new Map<string, string>();
     for (const item of deckItems) {
-      const value = item.kind === "phrase" ? item.category : item.category;
-      const label = categoryLabel(item);
+      const value = item.category;
+      const label = categoryLabel(item, locale);
       if (!seen.has(value)) seen.set(value, label);
     }
     return [...seen.entries()].map(([value, label]) => ({ value, label }));
-  }, [deckItems]);
+  }, [deckItems, locale]);
   const effectiveCategory = categories.some((item) => item.value === category) ? category : "all";
 
   const filtered = useMemo(
@@ -348,10 +353,10 @@ export function EnglishTrainer() {
     return (
       <div className="card-flat mx-auto max-w-xl p-8 text-center">
         <CircleAlert className="mx-auto mb-3 text-bad" />
-        <h1 className="display text-xl font-bold">Не удалось загрузить материалы</h1>
-        <p className="mt-2 text-sm text-muted">{loadError}</p>
+        <h1 className="display text-xl font-bold">{t("Не удалось загрузить материалы")}</h1>
+        <p className="mt-2 text-sm text-muted">{t(loadError)}</p>
         <button type="button" className="btn btn-secondary mt-4" onClick={() => window.location.reload()}>
-          Попробовать снова
+          {t("Попробовать снова")}
         </button>
       </div>
     );
@@ -360,7 +365,7 @@ export function EnglishTrainer() {
   if (loading) {
     return (
       <div className="mx-auto max-w-4xl">
-        <PageHeader kicker="English for IT" title="Тренировка английского" />
+        <PageHeader kicker="English for IT" title={t("Тренировка английского")} />
         <div className="h-[300px] animate-pulse-soft rounded-2xl bg-surface-2" />
       </div>
     );
@@ -371,20 +376,22 @@ export function EnglishTrainer() {
       <div className="mx-auto max-w-4xl">
         <PageHeader
           kicker="English for IT"
-          title="Тренировка английского"
-          description="Карточки для активного припоминания: сначала вспомните перевод или английскую фразу, затем проверьте себя. Озвучка помогает сразу ставить произношение и запоминать фразы на слух."
+          title={t("Тренировка английского")}
+          description={t(
+            "Карточки для активного припоминания: сначала вспомните перевод или английскую фразу, затем проверьте себя. Озвучка помогает сразу ставить произношение и запоминать фразы на слух.",
+          )}
         />
 
         <div className="card p-5 sm:p-6">
           <div className="grid gap-5 md:grid-cols-3">
             <div>
-              <p className="kicker mb-2">Колода</p>
-              <div className="inline-flex w-full rounded-xl border border-line bg-surface-2 p-1" role="group" aria-label="Колода">
+              <p className="kicker mb-2">{t("Колода")}</p>
+              <div className="inline-flex w-full rounded-xl border border-line bg-surface-2 p-1" role="group" aria-label={t("Колода")}>
                 {(
                   [
-                    ["vocab", "Слова"],
-                    ["phrase", "Фразы"],
-                    ["all", "Всё"],
+                    ["vocab", t("Слова")],
+                    ["phrase", t("Фразы")],
+                    ["all", t("Всё")],
                   ] as const
                 ).map(([value, label]) => (
                   <button
@@ -408,7 +415,7 @@ export function EnglishTrainer() {
 
             <div>
               <label htmlFor="english-category" className="kicker mb-2 block">
-                Категория
+                {t("Категория")}
               </label>
               <select
                 id="english-category"
@@ -416,7 +423,7 @@ export function EnglishTrainer() {
                 onChange={(event) => setCategory(event.target.value)}
                 className="input !h-[42px] !py-2 !text-sm font-semibold"
               >
-                <option value="all">Все категории</option>
+                <option value="all">{t("Все категории")}</option>
                 {categories.map((item) => (
                   <option key={item.value} value={item.value}>
                     {item.label}
@@ -426,8 +433,8 @@ export function EnglishTrainer() {
             </div>
 
             <div>
-              <p className="kicker mb-2">Направление</p>
-              <div className="inline-flex w-full rounded-xl border border-line bg-surface-2 p-1" role="group" aria-label="Направление перевода">
+              <p className="kicker mb-2">{t("Направление")}</p>
+              <div className="inline-flex w-full rounded-xl border border-line bg-surface-2 p-1" role="group" aria-label={t("Направление перевода")}>
                 {(
                   [
                     ["en-ru", "EN → RU"],
@@ -464,14 +471,14 @@ export function EnglishTrainer() {
                 </span>
                 <span className="display text-4xl font-bold">{plannedDue}</span>
               </div>
-              <h2 className="display mt-4 text-xl font-bold">Повторить</h2>
+              <h2 className="display mt-4 text-xl font-bold">{t("Повторить")}</h2>
               <p className="mt-1 text-sm leading-relaxed text-muted">
                 {dueItems.length === 0
-                  ? "Сейчас нет карточек к повторению. Можно взять новые или пройти колоду заново."
-                  : `Карточек к повторению: ${dueItems.length}. Возьмём до 20.`}
+                  ? t("Сейчас нет карточек к повторению. Можно взять новые или пройти колоду заново.")
+                  : t("Карточек к повторению: {count}. Возьмём до 20.", { count: dueItems.length })}
               </p>
               <span className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-accent">
-                Начать повторение <ArrowRight size={15} />
+                {t("Начать повторение")} <ArrowRight size={15} />
               </span>
             </button>
 
@@ -487,25 +494,37 @@ export function EnglishTrainer() {
                 </span>
                 <span className="display text-4xl font-bold">{plannedNew}</span>
               </div>
-              <h2 className="display mt-4 text-xl font-bold">Новые карточки</h2>
+              <h2 className="display mt-4 text-xl font-bold">{t("Новые карточки")}</h2>
               <p className="mt-1 text-sm leading-relaxed text-muted">
                 {unseenItems.length === 0
-                  ? "В этой выборке всё уже начато — отличная работа."
-                  : `Ещё не начато: ${unseenItems.length}. Возьмём до 10 случайных, чтобы не перегружаться.`}
+                  ? t("В этой выборке всё уже начато — отличная работа.")
+                  : t("Ещё не начато: {count}. Возьмём до 10 случайных, чтобы не перегружаться.", {
+                      count: unseenItems.length,
+                    })}
               </p>
               <span className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-accent">
-                Учить новое <ArrowRight size={15} />
+                {t("Учить новое")} <ArrowRight size={15} />
               </span>
             </button>
           </div>
 
           <div className="mt-4 flex flex-col gap-3 rounded-xl border border-line bg-surface-2/50 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-xs leading-relaxed text-muted">
-              В выборке: <b className="text-fg">{filtered.length}</b>{" "}
-              {pluralRu(filtered.length, ["карточка", "карточки", "карточек"])} · к повтору{" "}
-              <b className="text-fg">{dueItems.length}</b> · новых <b className="text-fg">{unseenItems.length}</b>
+              {t("В выборке:")} <b className="text-fg">{filtered.length}</b>{" "}
+              {pluralize(locale, filtered.length, {
+                ru: ["карточка", "карточки", "карточек"],
+                en: ["card", "cards"],
+              })}{" "}
+              · {t("к повтору")} <b className="text-fg">{dueItems.length}</b> · {t("новых")}{" "}
+              <b className="text-fg">{unseenItems.length}</b>
               {" · "}
-              {direction === "en-ru" ? "перевод на русский" : "перевод на английский"}
+              {locale === "en"
+                ? direction === "en-ru"
+                  ? t("значение по-английски")
+                  : t("термин по-английски")
+                : direction === "en-ru"
+                  ? t("перевод на русский")
+                  : t("перевод на английский")}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -516,10 +535,10 @@ export function EnglishTrainer() {
                   "btn btn-sm shrink-0",
                   importantOnly ? "!border-warn/45 !bg-warn-soft !text-fg" : "btn-secondary",
                 )}
-                title="Оставить только карточки, отмеченные как важные"
+                title={t("Оставить только карточки, отмеченные как важные")}
               >
                 <Star size={14} className={importantOnly ? "fill-warn text-warn" : ""} />
-                Только важное
+                {t("Только важное")}
               </button>
               <button
                 type="button"
@@ -527,16 +546,19 @@ export function EnglishTrainer() {
                 onClick={() => startQueue(shuffle(filtered).slice(0, 20))}
                 className="btn btn-secondary btn-sm shrink-0"
               >
-                <Shuffle size={14} /> Случайные {randomCount}
+                <Shuffle size={14} /> {t("Случайные {count}", { count: randomCount })}
               </button>
             </div>
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-muted">
             <span className="inline-flex items-center gap-1.5">
-              <Volume2 size={13} className="text-accent" /> {speechAvailable ? "Озвучка доступна в тренировке" : "Озвучка недоступна в этом браузере"}
+              <Volume2 size={13} className="text-accent" />{" "}
+              {speechAvailable
+                ? t("Озвучка доступна в тренировке")
+                : t("Озвучка недоступна в этом браузере")}
             </span>
-            <span>Space — показать ответ · 1 / 2 / 3 — оценка</span>
+            <span>{t("Space — показать ответ · 1 / 2 / 3 — оценка")}</span>
             <Link href="/english/" className="ml-auto font-semibold text-accent hover:underline">
               ← English for IT
             </Link>
@@ -563,18 +585,27 @@ export function EnglishTrainer() {
             style={{ background: "radial-gradient(circle, #a98cf0, transparent 68%)" }}
           />
           <div className="relative">
-            <p className="kicker mb-2">Тренировка завершена</p>
+            <p className="kicker mb-2">{t("Тренировка завершена")}</p>
             <h1 className="display text-3xl font-bold leading-tight sm:text-4xl">
-              {pct >= 80 ? "Отличный словарный запас." : pct >= 50 ? "Хороший темп." : "Повторение — мать учения."}
+              {pct >= 80
+                ? t("Отличный словарный запас.")
+                : pct >= 50
+                  ? t("Хороший темп.")
+                  : t("Повторение — мать учения.")}
             </h1>
             <p className="mt-2 text-sm text-muted">
-              {total} {pluralRu(total, ["карточка", "карточки", "карточек"])} · уверенно {pct}%
+              {total}{" "}
+              {pluralize(locale, total, {
+                ru: ["карточка", "карточки", "карточек"],
+                en: ["card", "cards"],
+              })}{" "}
+              · {t("уверенно {pct}%", { pct })}
             </p>
 
             <div className="mt-6 grid grid-cols-3 gap-3">
-              <SummaryStat label="Знаю" value={know} tone="good" />
-              <SummaryStat label="Повторить" value={again} tone="warn" />
-              <SummaryStat label="Не знаю" value={dont} tone="bad" />
+              <SummaryStat label={t("Знаю")} value={know} tone="good" />
+              <SummaryStat label={t("Повторить")} value={again} tone="warn" />
+              <SummaryStat label={t("Не знаю")} value={dont} tone="bad" />
             </div>
 
             <div className="mt-5">
@@ -583,7 +614,7 @@ export function EnglishTrainer() {
 
             {weak.length > 0 && (
               <div className="mt-6">
-                <h2 className="kicker mb-2.5">Стоит повторить</h2>
+                <h2 className="kicker mb-2.5">{t("Стоит повторить")}</h2>
                 <ul className="space-y-2">
                   {weak.map(({ item, result }) => (
                     <li key={item.progressId} className="flex items-start gap-3 rounded-xl border border-line bg-surface px-3.5 py-3">
@@ -595,14 +626,16 @@ export function EnglishTrainer() {
                       />
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-semibold">{item.english}</p>
-                        <p className="text-xs text-muted">{item.translation}</p>
+                        {item.translation && (
+                          <p className="text-xs text-muted">{item.translation}</p>
+                        )}
                       </div>
                       {speechAvailable && (
                         <button
                           type="button"
                           onClick={() => speak(item.english)}
                           className="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-accent"
-                          aria-label={`Произнести: ${item.english}`}
+                          aria-label={t("Произнести: {term}", { term: item.english })}
                         >
                           <Volume2 size={15} />
                         </button>
@@ -615,13 +648,13 @@ export function EnglishTrainer() {
 
             <div className="mt-7 flex flex-wrap gap-2.5">
               <button type="button" className="btn btn-primary btn-lg" onClick={resetToSetup}>
-                <RotateCcw size={16} /> Ещё тренировка
+                <RotateCcw size={16} /> {t("Ещё тренировка")}
               </button>
               <Link href="/english/" className="btn btn-secondary btn-lg">
                 <Languages size={16} /> English for IT
               </Link>
               <Link href="/" className="btn btn-ghost btn-lg">
-                На главную
+                {t("На главную")}
               </Link>
             </div>
           </div>
@@ -632,16 +665,21 @@ export function EnglishTrainer() {
 
   if (!current) return null;
 
-  const promptEnglish = direction === "en-ru";
+  const promptEnglish =
+    direction === "en-ru" || (locale === "en" && current.kind === "phrase");
   const promptText = promptEnglish ? current.english : current.translation;
   const answerText = promptEnglish ? current.translation : current.english;
   const progressPct = queue.length > 0 ? ((currentIndex + (revealed ? 0.5 : 0)) / queue.length) * 100 : 0;
+  const exampleTranslation =
+    current.exampleTranslation && current.exampleTranslation !== current.example
+      ? current.exampleTranslation
+      : null;
 
   return (
     <div className="mx-auto max-w-3xl">
       <div className="mb-4 flex items-center justify-between gap-3">
         <button type="button" onClick={resetToSetup} className="btn btn-ghost btn-sm !px-2">
-          <ArrowLeft size={15} /> Выйти
+          <ArrowLeft size={15} /> {t("Выйти")}
         </button>
         <div className="flex flex-1 items-center gap-3 sm:max-w-sm">
           <ProgressBar value={progressPct} className="flex-1" />
@@ -650,7 +688,7 @@ export function EnglishTrainer() {
           </span>
         </div>
         <span className="hidden text-xs text-muted sm:inline">
-          {revealed ? "1 / 2 / 3 — оценка" : "Space — показать ответ"}
+          {revealed ? t("1 / 2 / 3 — оценка") : t("Space — показать ответ")}
         </span>
       </div>
 
@@ -665,18 +703,20 @@ export function EnglishTrainer() {
               }}
             >
               {current.kind === "vocab" ? <BookOpen size={13} /> : <Headphones size={13} />}
-              {current.kind === "vocab" ? "Слово" : "Фраза"}
+              {current.kind === "vocab" ? t("Слово") : t("Фраза")}
             </span>
-            <span className="chip">{categoryLabel(current)}</span>
+            <span className="chip">{categoryLabel(current, locale)}</span>
             <span className="chip">{current.level}</span>
             <span className="ml-auto text-[11px] text-faint">
-              {promptEnglish ? "Переведите на русский" : "Скажите по-английски"}
+              {promptEnglish ? t("Переведите на русский") : t("Скажите по-английски")}
             </span>
             <ImportantButton itemKey={current.progressId} compact />
           </div>
 
           <div className="mt-6 text-center">
-            <p className="kicker mb-3">{promptEnglish ? "English" : "Русский"}</p>
+            <p className="kicker mb-3">
+              {promptEnglish || locale === "en" ? t("English") : t("Русский")}
+            </p>
             <h1
               className={clsx(
                 "display font-bold leading-[1.15] text-fg",
@@ -694,7 +734,7 @@ export function EnglishTrainer() {
                 onClick={() => speak(current.english)}
                 className="btn btn-secondary btn-sm mt-5"
               >
-                <Volume2 size={15} /> Произнести
+                <Volume2 size={15} /> {t("Произнести")}
               </button>
             )}
           </div>
@@ -702,12 +742,14 @@ export function EnglishTrainer() {
           {!revealed && (
             <div className="mt-7 flex flex-col items-center gap-3 border-t border-line pt-5">
               <p className="max-w-md text-center text-sm leading-relaxed text-muted">
-                {promptEnglish
-                  ? "Вспомните перевод и пример употребления. Затем проверьте себя."
-                  : "Вспомните, как это звучит по-английски. Не бойтесь ошибиться в артикле — главное вспомнить фразу."}
+                {t(
+                  promptEnglish
+                    ? "Вспомните перевод и пример употребления. Затем проверьте себя."
+                    : "Вспомните, как это звучит по-английски. Не бойтесь ошибиться в артикле — главное вспомнить фразу.",
+                )}
               </p>
               <button type="button" onClick={reveal} className="btn btn-primary btn-lg">
-                <Eye size={17} /> Показать ответ
+                <Eye size={17} /> {t("Показать ответ")}
               </button>
             </div>
           )}
@@ -715,49 +757,63 @@ export function EnglishTrainer() {
 
         {revealed && (
           <div ref={answerRef} className="scroll-mt-20 border-t border-line bg-surface-2/35 p-5 sm:p-7">
-            <div className="rounded-2xl border border-accent/20 bg-accent-soft/60 px-4 py-4">
-              <p className="kicker mb-1.5">{promptEnglish ? "Перевод" : "English"}</p>
-              <div className="flex flex-wrap items-center gap-3">
-                <p className="display flex-1 text-[22px] font-bold leading-snug text-fg sm:text-[26px]">
-                  {answerText}
-                </p>
-                {speechAvailable && (
-                  <button
-                    type="button"
-                    onClick={() => speak(current.english)}
-                    className="btn btn-secondary btn-sm !h-9 !w-9 !p-0"
-                    title="Произнести"
-                    aria-label={`Произнести: ${current.english}`}
-                  >
-                    <Volume2 size={16} />
-                  </button>
+            {locale === "en" && current.kind === "phrase" ? (
+              current.context ? (
+                <div className="rounded-2xl border border-accent/20 bg-accent-soft/60 px-4 py-4">
+                  <p className="kicker mb-1.5">{t("Контекст")}</p>
+                  <p className="text-sm leading-relaxed text-fg">{current.context}</p>
+                </div>
+              ) : null
+            ) : (
+              <div className="rounded-2xl border border-accent/20 bg-accent-soft/60 px-4 py-4">
+                <p className="kicker mb-1.5">{promptEnglish ? t("Перевод") : t("English")}</p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <p className="display flex-1 text-[22px] font-bold leading-snug text-fg sm:text-[26px]">
+                    {answerText}
+                  </p>
+                  {speechAvailable && (
+                    <button
+                      type="button"
+                      onClick={() => speak(current.english)}
+                      className="btn btn-secondary btn-sm !h-9 !w-9 !p-0"
+                      title={t("Произнести")}
+                      aria-label={t("Произнести: {term}", { term: current.english })}
+                    >
+                      <Volume2 size={16} />
+                    </button>
+                  )}
+                </div>
+                {current.kind === "vocab" &&
+                  current.definition &&
+                  current.definition !== current.translation && (
+                    <p className="mt-2.5 text-sm leading-relaxed text-muted">
+                      <span className="font-semibold text-fg">{current.partOfSpeech}:</span>{" "}
+                      {current.definition}
+                    </p>
+                  )}
+                {current.kind === "phrase" && current.context && (
+                  <p className="mt-2.5 text-sm leading-relaxed text-muted">{current.context}</p>
                 )}
               </div>
-              {current.kind === "vocab" && current.definition && (
-                <p className="mt-2.5 text-sm leading-relaxed text-muted">
-                  <span className="font-semibold text-fg">{current.partOfSpeech}:</span> {current.definition}
-                </p>
-              )}
-              {current.kind === "phrase" && current.context && (
-                <p className="mt-2.5 text-sm leading-relaxed text-muted">{current.context}</p>
-              )}
-            </div>
+            )}
 
             <div className="mt-4 rounded-2xl border border-line bg-surface p-4">
               <div className="mb-2 flex items-center justify-between gap-2">
-                <p className="kicker">Пример</p>
+                <p className="kicker">{t("Пример")}</p>
                 {speechAvailable && (
                   <button
                     type="button"
                     onClick={() => speak(current.example, 0.9)}
                     className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-accent"
                   >
-                    <Volume2 size={13} /> Прослушать пример
+                    <Volume2 size={13} /> {t("Прослушать пример")}
                   </button>
                 )}
               </div>
               <p className="text-[15px] font-medium leading-relaxed text-fg">{current.example}</p>
-              <p className="mt-1.5 text-sm leading-relaxed text-muted">{current.exampleTranslation}</p>
+              {exampleTranslation && (
+                <p className="mt-1.5 text-sm leading-relaxed text-muted">{exampleTranslation}</p>
+              )}
             </div>
           </div>
         )}
@@ -766,8 +822,8 @@ export function EnglishTrainer() {
       {revealed && (
         <div className="sticky bottom-[74px] z-30 mt-4 rounded-2xl border border-line bg-surface/95 p-3 shadow-[var(--shadow-card)] backdrop-blur-md lg:bottom-4">
           <div className="mb-2 flex items-center justify-between px-1">
-            <p className="text-xs font-semibold text-muted">Насколько легко вы вспомнили?</p>
-            <span className="hidden text-[11px] text-faint sm:inline">клавиши 1 · 2 · 3</span>
+            <p className="text-xs font-semibold text-muted">{t("Насколько легко вы вспомнили?")}</p>
+            <span className="hidden text-[11px] text-faint sm:inline">{t("клавиши 1 · 2 · 3")}</span>
           </div>
           <div className="grid grid-cols-3 gap-2">
             {GRADE_META.map((option) => {
@@ -784,7 +840,7 @@ export function EnglishTrainer() {
                   )}
                 >
                   <Icon size={16} strokeWidth={2.4} className="shrink-0" />
-                  {option.shortLabel}
+                  {t(option.shortLabel)}
                 </button>
               );
             })}

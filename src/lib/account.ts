@@ -1,3 +1,5 @@
+import { translate, type Locale } from "./i18n";
+
 export type AuthProvider = "github" | "email" | "other";
 
 export type AuthUserLike = {
@@ -79,7 +81,10 @@ function makeInitials(args: {
  * Никакие поля не считаются гарантированно присутствующими: GitHub может скрывать email,
  * а вход по magic link не имеет user_name/avatar.
  */
-export function getAccountIdentity(user: AuthUserLike | null | undefined): AccountIdentity | null {
+export function getAccountIdentity(
+  user: AuthUserLike | null | undefined,
+  locale: Locale = "ru",
+): AccountIdentity | null {
   if (!user || typeof user.id !== "string") return null;
 
   const metadata = user.user_metadata ?? {};
@@ -91,7 +96,8 @@ export function getAccountIdentity(user: AuthUserLike | null | undefined): Accou
     readString(appMetadata, ["provider"]) ?? (identityProvider ? identityProvider.trim() : null),
   );
 
-  const providerLabel = provider === "github" ? "GitHub" : provider === "email" ? "Email" : "Аккаунт";
+  const accountLabel = translate(locale, "Аккаунт");
+  const providerLabel = provider === "github" ? "GitHub" : provider === "email" ? "Email" : accountLabel;
 
   const userName = readString(metadata, ["user_name", "preferred_username", "login"]);
   const fullName = readString(metadata, ["full_name", "name"]);
@@ -103,7 +109,7 @@ export function getAccountIdentity(user: AuthUserLike | null | undefined): Accou
       ? userName
         ? `@${userName}`
         : fullName ?? email ?? "GitHub"
-      : email ?? fullName ?? (userName ? `@${userName}` : null) ?? "Аккаунт";
+      : email ?? fullName ?? (userName ? `@${userName}` : null) ?? accountLabel;
 
   return {
     id: user.id,
