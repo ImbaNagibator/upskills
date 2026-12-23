@@ -1,0 +1,531 @@
+[
+  {
+    "id": "qa-git-merge-vs-rebase",
+    "track": "engineering",
+    "topic": "Merge и rebase",
+    "section": "qa-git-collaboration",
+    "topics": [
+      "testing-quality"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем git merge отличается от git rebase и когда какой использовать? Почему нельзя делать rebase ветки, которую уже используют другие?",
+    "shortAnswer": "merge создаёт коммит слияния и сохраняет реальную историю ветвления, а rebase переносит коммиты ветки на новую базу, переписывая их хеши и выпрямляя историю. Rebase хорош для своей локальной ветки до PR, но переписывать общую ветку нельзя — у коллег разойдутся истории.",
+    "answer": "### Что происходит\n`git merge feature` создаёт коммит слияния с двумя родителями и сохраняет реальную историю: видно, где ветка ответвилась и как жила. `git rebase main` работает иначе: он по очереди переигрывает коммиты ветки поверх актуального `main`, создавая **новые коммиты с новыми хешами**, а история становится линейной.\n\n```bash\ngit switch feature\ngit fetch origin\ngit rebase origin/main   # перенести свои коммиты на свежий main\ngit push --force-with-lease\n```\n\n### Когда что\n- **Rebase** — для своей локальной ветки: подтянуть изменения main, вычистить историю до PR, получить линейность.\n- **Merge** — для общей ветки (main, release, develop): он не переписывает существующие коммиты и безопасен для всех, у кого эта ветка уже есть. Если main не ушёл вперёд, merge просто перематывает указатель (fast-forward).\n\n### Золотое правило\nНе делайте rebase ветки, которую уже используют другие: хеши меняются, и после обычного `git pull` у коллег появятся дубли коммитов и конфликты. Если переписали свою ветку — пушьте с `--force-with-lease`: он, в отличие от `--force`, откажется затирать чужие изменения на сервере.",
+    "pitfalls": [
+      "Делать rebase main или другой общей ветки и пушить с --force.",
+      "Считать, что merge и rebase дают одинаковую историю: rebase меняет хеши коммитов.",
+      "Использовать --force вместо --force-with-lease и затирать чужие пуши."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое fast-forward merge?",
+        "a": "Если в main нет новых коммитов после ответвления ветки, merge просто перематывает указатель main на последний коммит ветки без отдельного коммита слияния."
+      },
+      {
+        "q": "Как сравнить две версии ветки после переписывания истории?",
+        "a": "git range-diff показывает соответствие коммитов двух рядов, например old-base..old-feature и new-base..new-feature, — удобно проверять, что изменилось после rebase."
+      }
+    ],
+    "tags": [
+      "git",
+      "merge",
+      "rebase",
+      "history"
+    ],
+    "sources": [
+      {
+        "title": "git-scm: git-merge",
+        "url": "https://git-scm.com/docs/git-merge"
+      },
+      {
+        "title": "git-scm: git-rebase",
+        "url": "https://git-scm.com/docs/git-rebase"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-git-conflict-quiz",
+    "track": "engineering",
+    "topic": "Разрешение конфликтов",
+    "section": "qa-git-collaboration",
+    "topics": [
+      "testing-quality"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "При rebase возник конфликт: разработчик исправил файл и выполнил git add. Какая команда корректно зафиксирует разрешение и продолжит перенос коммитов?",
+    "shortAnswer": "После разрешения конфликта и git add нужно выполнить git rebase --continue: rebase продолжит переносить оставшиеся коммиты и при необходимости снова остановится на конфликте. git rebase --abort полностью отменяет rebase, а --skip выбрасывает конфликтующий коммит целиком.",
+    "answer": "### Почему rebase остановился\nRebase переносит коммиты по одному. На коммите `3f2a1b7` возник конфликт, и Git остановился, оставив в файле маркеры:\n```text\n<<<<<<< HEAD\nconst rate = 0.10;\n=======\nconst rate = 0.15;\n>>>>>>> 3f2a1b7 (feat: add discount tiers)\n```\nПосле ручной правки и `git add` разрешение фиксирует `git rebase --continue`. Git либо попросит отредактировать сообщение коммита, либо сразу продолжит и может остановиться на следующем конфликте. Полезно прогнать тесты пострадавших модулей до продолжения.\n\n### Полезные команды\n```bash\ngit rebase --continue   # продолжить после git add\ngit rebase --skip       # выбросить конфликтующий коммит целиком\ngit rebase --abort      # вернуть ветку и файлы в состояние до rebase\n```\n`--skip` не «пропускает конфликт», а полностью исключает коммит из истории, поэтому нужен редко. А `git commit` вместо continue создаст отдельный коммит, и rebase останется незавершённым.\n\n### Нюанс сторон\nВо время rebase `--ours` указывает на ветку, на которую переносят (`main`), а `--theirs` — на ваш переносимый коммит. Это непривычно после merge, где стороны противоположны, поэтому делайте правку осознанно.",
+    "code": "$ git rebase main\nAuto-merging src/pricing.ts\nCONFLICT (content): Merge conflict in src/pricing.ts\nerror: could not apply 3f2a1b7... feat: add discount tiers\n\n# конфликт исправлен вручную:\n$ git add src/pricing.ts",
+    "options": [
+      "git rebase --continue — зафиксировать разрешение и продолжить перенос оставшихся коммитов",
+      "git commit — создать коммит разрешения конфликта и завершить rebase",
+      "git merge --continue — завершить слияние и обновить main",
+      "git rebase --skip — пропустить конфликтный коммит и продолжить"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Ввести git commit вместо git rebase --continue — появится лишний коммит, а rebase останется в процессе.",
+      "Путать стороны при rebase: --ours — это main, а --theirs — ваш коммит.",
+      "Использовать --skip, чтобы «просто убрать конфликт», и потерять нужный коммит."
+    ],
+    "followUps": [
+      {
+        "q": "Как безопасно прервать rebase и вернуть всё как было?",
+        "a": "git rebase --abort вернёт ветку и рабочую копию к состоянию до запуска rebase; если rebase уже завершён, прежнюю вершину находят через git reflog."
+      },
+      {
+        "q": "Что такое git rerere?",
+        "a": "Он запоминает, как вы разрешили конфликт, и автоматически применяет то же разрешение, когда тот же конфликт встречается снова, например при повторном rebase."
+      }
+    ],
+    "tags": [
+      "git",
+      "rebase",
+      "conflicts",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "git-scm: git-rebase",
+        "url": "https://git-scm.com/docs/git-rebase"
+      },
+      {
+        "title": "Git Book: Basic Branching and Merging",
+        "url": "https://git-scm.com/book/en/v2/Git-Branching-Basic-Branching-and-Merging"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-git-conventional-commits",
+    "track": "engineering",
+    "topic": "Conventional commits",
+    "section": "qa-git-collaboration",
+    "topics": [
+      "testing-quality"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое Conventional Commits и зачем команде следовать этому формату? Приведи примеры сообщений для исправления, новой функции и ломающего изменения.",
+    "shortAnswer": "Conventional Commits — соглашение о заголовке коммита вида type(scope): описание, где type — feat, fix, chore и другие. Оно делает историю читаемой и машиночитаемой: из неё строят changelog, определяют версию по SemVer и проверяют сообщения в CI.",
+    "answer": "### Формат\nЗаголовок состоит из типа, необязательного scope и описания:\n```text\nfeat(cart): add promo code input\nfix(auth): expire refresh token after logout\ndocs(readme): describe local setup\n\nfeat(api)!: remove /v1/orders endpoint\n\nBREAKING CHANGE: клиенты должны перейти на /v2/orders\n```\nОсновные типы: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`. Ломающее изменение помечается `!` после типа или scope либо футером `BREAKING CHANGE:`.\n\n### Зачем это команде\n- **История читается:** `git log --oneline` сразу показывает, где функция, а где исправление.\n- **Автоматизация:** по `feat`, `fix` и breaking-маркерам инструменты определяют версию по SemVer, собирают changelog и релиз (semantic-release, changesets, release-please).\n- **Проверка:** `commitlint` запускают в pre-commit и CI; при squash-мерже проверяют заголовок PR, потому что он становится сообщением итогового коммита.\n\n### Хорошие привычки\nПишите в повелительном наклонении, без точки в конце, а причину изменения объясняйте в теле коммита. `chore` не меняет работу приложения, а `refactor` — это не `feat`, иначе версия и changelog начинают врать.",
+    "pitfalls": [
+      "Писать feat для любого изменения, включая рефакторинг без изменения поведения.",
+      "Не помечать ломающее изменение — автоматика не увидит его и выпустит minor вместо major.",
+      "Проверять формат только хуком: его обходят через --no-verify, нужна проверка в CI."
+    ],
+    "followUps": [
+      {
+        "q": "Что проверять при squash-мерже: коммиты ветки или заголовок PR?",
+        "a": "Итоговым коммитом станет заголовок PR, поэтому в CI проверяют именно его; коммиты внутри ветки можно причесать через autosquash."
+      },
+      {
+        "q": "Обязательно ли следовать Conventional Commits?",
+        "a": "Это соглашение, а не часть Git; польза появляется, когда формат соблюдает вся команда и на нём держатся автоматические релизы и changelog."
+      }
+    ],
+    "tags": [
+      "git",
+      "commits",
+      "conventions",
+      "changelog"
+    ],
+    "sources": [
+      {
+        "title": "Conventional Commits 1.0.0",
+        "url": "https://www.conventionalcommits.org/en/v1.0.0/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-git-code-review-basics",
+    "track": "engineering",
+    "topic": "Code review",
+    "section": "qa-git-collaboration",
+    "topics": [
+      "testing-quality"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как проводить code review, чтобы оно приносило пользу: что должно быть в PR до ревью, на что смотреть в первую очередь и как писать замечания?",
+    "shortAnswer": "Автор делает небольшой PR с описанием «что, зачем и как проверено»; ревьюер сначала проверяет корректность и риски — доступы, данные, миграции, тесты, — а стиль отдаёт линтеру. Замечания делят на блокирующие и необязательные, объясняют причину и обсуждают код, а не человека.",
+    "answer": "### До ревью — автор\n- **Маленький PR:** одна логическая цель, без попутного рефакторинга; чем меньше diff, тем качественнее ревью.\n- **Описание:** что и зачем меняется, как проверено, риски и особенности деплоя, ссылка на задачу; для UI — скриншоты.\n- Зелёный CI и собственный просмотр diff до запроса ревью: ревьюер не должен ловить опечатки и падающие тесты.\n\n### Что смотрит ревьюер\n1. **Корректность:** решает ли изменение задачу, граничные случаи, ошибки, состояние гонок.\n2. **Риски:** права доступа, валидация входа, секреты, миграции БД, обратная совместимость API.\n3. **Тесты:** проверяют ли они поведение и важные случаи, не хрупкие ли они.\n4. **Читаемость и дизайн:** имена, границы модулей, дублирование. Стиль оставляйте линтеру.\n\n### Как писать замечания\n- Различайте **блокирующие** замечания и **nit:** необязательные улучшения.\n- Задавайте вопросы и объясняйте причину: «что произойдёт, если...», а не «переделай».\n- Отмечайте хорошие решения. Автор отвечает на каждый комментарий: исправил, объяснил или завёл задачу. Approve с открытыми блокирующими замечаниями не ставят.",
+    "pitfalls": [
+      "Оставлять в PR сотни строк попутного рефакторинга — суть изменения тонет в диффе.",
+      "Писать «переделай» без объяснения или оценивать только стиль, пропуская доступы, миграции и тесты.",
+      "Ставить approve с открытыми блокирующими замечаниями «чтобы не задерживать»."
+    ],
+    "followUps": [
+      {
+        "q": "Сколько строк в PR считается нормой?",
+        "a": "Единой цифры нет; практика — один логический кусок, который реально прочитать за 15–30 минут. Большое изменение дробят на стек PR или прячут за фича-флагом."
+      },
+      {
+        "q": "Что делать, если автор не согласен с замечанием?",
+        "a": "Обсуждать по сути: критерий — код и требования, а не статус. Если консенсуса нет, привлекают третьего инженера или техлида и фиксируют решение в PR."
+      }
+    ],
+    "tags": [
+      "git",
+      "code-review",
+      "pull-requests",
+      "collaboration"
+    ],
+    "sources": [
+      {
+        "title": "Google Engineering Practices: Code Review",
+        "url": "https://google.github.io/eng-practices/review/"
+      },
+      {
+        "title": "GitHub Docs: About pull requests",
+        "url": "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-pull-requests"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-git-merge-strategies",
+    "track": "engineering",
+    "topic": "Стратегии слияния PR",
+    "section": "qa-git-collaboration",
+    "topics": [
+      "testing-quality"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем стратегии слияния PR — merge commit, squash и rebase — отличаются для истории и отката? Какую выбрать команде, которая требует линейную историю main и хочет сохранить отдельные коммиты?",
+    "shortAnswer": "Merge commit сохраняет ветку и все коммиты, добавляя точку слияния; squash сжимает PR в один коммит; rebase переносит коммиты по одному без коммита слияния. Для линейной истории с сохранением шагов подходит rebase merge, но каждый промежуточный коммит должен быть рабочим и проходить тесты.",
+    "answer": "### Сравнение\n| Стратегия | История | Коммиты в main | Откат |\n|---|---|---|---|\n| Merge commit | нелинейная, видна ветка | все + коммит слияния | `git revert -m 1 <merge>` |\n| Squash | линейная | один коммит на PR | revert одного коммита |\n| Rebase | линейная | все коммиты, но с новыми хешами | revert нужного коммита |\n\n**Merge commit** сохраняет ветвление и контекст, но при revert нужно указывать mainline `-m 1`; повторный мерж той же ветки не вернёт изменения без revert отката.\n\n**Squash** превращает PR в один коммит: удобно, когда внутри ветки много «fix review», а сообщение берётся из заголовка PR. Минус — теряется гранулярность: `git blame` и `git bisect` видят один большой коммит на весь PR.\n\n**Rebase merge** переносит коммиты по одному без коммита слияния. Это выбор для линейной истории с сохранением шагов, но каждый промежуточный коммит должен собираться и проходить тесты, иначе bisect на main начнёт врать; конфликты решаются на каждом переносимом коммите.\n\n### Линейная история\nОпция защиты ветки «Require linear history» запрещает merge-коммиты, поэтому остаются squash или rebase merge, а свои ветки обновляют через rebase. Перезапуски CI после каждого чужого мержа сглаживает merge queue.",
+    "pitfalls": [
+      "Включить rebase merge там, где коммиты в PR не проходят тесты по отдельности: bisect на main начнёт врать.",
+      "Считать, что revert merge-коммита делается обычным git revert: без -m 1 он не сработает.",
+      "Squash-мержить большие PR и терять гранулярность, нужную для bisect и частичного revert."
+    ],
+    "followUps": [
+      {
+        "q": "Почему «Require linear history» ломает привычные merge-коммиты?",
+        "a": "Он запрещает merge-коммиты в целевой ветке, поэтому PR приходят через squash или rebase, а ветки обновляют rebase, а не merge."
+      },
+      {
+        "q": "Что даёт merge queue при squash-мерже?",
+        "a": "Она проверяет PR в очереди на актуальной main и мержит, только если проверки прошли, — не заставляя всех перезапускать CI после каждого чужого мержа."
+      }
+    ],
+    "tags": [
+      "git",
+      "merge-strategies",
+      "squash",
+      "history"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: About merge methods on GitHub",
+        "url": "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/about-merge-methods-on-github"
+      },
+      {
+        "title": "git-scm: git-merge",
+        "url": "https://git-scm.com/docs/git-merge"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-git-hooks-precommit",
+    "track": "engineering",
+    "topic": "Git hooks и pre-commit",
+    "section": "qa-git-collaboration",
+    "topics": [
+      "testing-quality"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как работают git hooks и зачем в проекте нужны pre-commit и commit-msg хуки? Почему нельзя полагаться только на них и как настроить хуки для команды и монорепо?",
+    "shortAnswer": "Git hooks — скрипты, которые Git запускает на события: pre-commit перед коммитом, commit-msg для проверки сообщения. Каталог .git/hooks не версионируется, поэтому хуки подключают через husky или lefthook и lint-staged для быстрых проверок staged-файлов; хук обходится через --no-verify, поэтому те же проверки дублируют в CI.",
+    "answer": "### Как работают хуки\nGit запускает скрипты из `.git/hooks` (или из каталога, заданного `core.hooksPath`) на события: `pre-commit` перед созданием коммита, `commit-msg` для проверки сообщения, `pre-push` перед отправкой. Ненулевой код выхода отменяет действие. Каталог `.git/hooks` не версионируется, поэтому его подключают менеджером: husky, lefthook или simple-git-hooks.\n\n### Типовая настройка\n```yaml\n# lefthook.yml\npre-commit:\n  parallel: true\n  commands:\n    lint:\n      glob: \"*.{ts,tsx}\"\n      run: npx eslint --fix {staged_files}\n      stage_fixed: true\n    types:\n      run: npx tsc --noEmit\ncommit-msg:\n  commands:\n    commitlint:\n      run: npx commitlint --edit {1}\n```\n`lint-staged` решает ту же задачу для Husky: гоняет линтер и форматтер только по staged-файлам, чтобы хук отрабатывал за секунды.\n\n### Почему хуки — не гарантия\nИх обходят через `git commit --no-verify`, они не установлены у нового разработчика или в GUI-клиенте. Поэтому те же проверки дублируются в CI на PR. В монорепо хуки запускают только по затронутым пакетам, а тяжёлые тесты выносят в `pre-push` или CI.",
+    "pitfalls": [
+      "Хранить хуки в .git/hooks и ждать, что они появятся у коллег после клона.",
+      "Гонять полный typecheck и тесты монорепо на каждый коммит — хуки начинают обходить.",
+      "Проверять только локально и не дублировать проверки в CI, где --no-verify всё обходит."
+    ],
+    "followUps": [
+      {
+        "q": "Чем pre-commit отличается от pre-push?",
+        "a": "pre-commit запускается на каждом коммите и должен быть быстрым: форматирование и lint изменённых файлов; pre-push срабатывает реже, туда выносят unit-тесты затронутых пакетов."
+      },
+      {
+        "q": "Что такое core.hooksPath?",
+        "a": "Настройка Git, задающая каталог хуков вместо .git/hooks; так хуки можно хранить в репозитории, например в .githooks, и подключать без husky."
+      }
+    ],
+    "tags": [
+      "git",
+      "hooks",
+      "pre-commit",
+      "tooling"
+    ],
+    "sources": [
+      {
+        "title": "git-scm: Git Hooks",
+        "url": "https://git-scm.com/docs/githooks"
+      },
+      {
+        "title": "Git Book: Customizing Git — Git Hooks",
+        "url": "https://git-scm.com/book/en/v2/Customizing-Git-Git-Hooks"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-git-branch-protection",
+    "track": "engineering",
+    "topic": "Защита веток и merge queue",
+    "section": "qa-git-collaboration",
+    "topics": [
+      "testing-quality"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что включить в защиту main, чтобы туда нельзя было влить непроверенный или неотревьюенный код? Как работают CODEOWNERS, required status checks, «Require branches to be up to date» и merge queue?",
+    "shortAnswer": "Защита main включает запрет прямых пушей и force-push, обязательные ревью (в том числе от CODEOWNERS) и зелёные проверки CI, отмену устаревших approve и запрет мержа с конфликтом. Актуальность ветки гарантирует проверки на свежей main, но нагружает CI; merge queue проверяет PR в очереди и снимает это трение.",
+    "answer": "### Что включить в защиту main\n- Запрет прямых пушей, force-push и удаления ветки; правила действуют и на админов, если не настроен bypass.\n- Обязательный PR и **1–2 approve**; отзыв устаревших approve при новых коммитах; требование закрыть обсуждения.\n- **Required status checks** — lint, typecheck, тесты, сборка; при желании — подписанные коммиты и линейная история.\n- Для правил на несколько ветвей и тегов удобнее **rulesets**, а не классическая защита ветки.\n\n### CODEOWNERS\nФайл `.github/CODEOWNERS` назначает владельцев по путям, и их ревью запрашивается автоматически:\n```text\n*                  @acme/core\n/packages/billing/ @acme/billing\n```\nС опцией «Require review from Code Owners» без одобрения владельца billing мерж не пройдёт. Команда-владелец должна иметь write-доступ к репозиторию.\n\n### Актуальность и merge queue\n«Require branches to be up to date» гарантирует, что проверки гонялись на текущей main, но заставляет перезапускать CI после каждого чужого мержа. **Merge queue** берёт PR в очередь, временно объединяет с идущими впереди, гоняет обязательные проверки на общем результате и мержит, только если всё зелёное. Workflow должен слушать событие `merge_group`:\n```yaml\non: [pull_request, merge_group]\n```",
+    "pitfalls": [
+      "Сделать обязательной проверку, которая запускается только по paths-фильтру: на PR без этих файлов она не появится, и мерж зависнет.",
+      "Не включить отзыв устаревших approve: после существенных правок одобрение старой версии остаётся в силе.",
+      "Включить «Require branches to be up to date» без merge queue на активной main — разработчики бесконечно перезапускают CI."
+    ],
+    "followUps": [
+      {
+        "q": "Чем rulesets отличаются от классической защиты веток?",
+        "a": "Rulesets применяются к нескольким ветвям и тегам сразу, поддерживают слои правил и bypass-списки; GitHub развивает их как замену branch protection."
+      },
+      {
+        "q": "Кто может обойти защиту?",
+        "a": "Роли и приложения из явно настроенного bypass-списка: администраторы, конкретные команды или GitHub Apps; без bypass правила действуют и на владельцев репозитория."
+      }
+    ],
+    "tags": [
+      "git",
+      "branch-protection",
+      "codeowners",
+      "ci"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: About protected branches",
+        "url": "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches"
+      },
+      {
+        "title": "GitHub Docs: Managing a merge queue",
+        "url": "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-git-commit-signing",
+    "track": "engineering",
+    "topic": "Подпись коммитов",
+    "section": "qa-git-collaboration",
+    "topics": [
+      "testing-quality"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Зачем подписывать коммиты, если автора и так можно указать через user.name и user.email? Сравните GPG и SSH-подпись, покажите настройку и проверку на GitHub.",
+    "shortAnswer": "Поля автора в коммите — просто текст, который можно подделать, а криптографическая подпись доказывает владение ключом, и GitHub показывает Verified только для коммитов с привязанным к аккаунту ключом. Git подписывает коммиты и теги GPG или SSH-ключом; включается через commit.gpgsign и user.signingkey, проверяется git verify-commit и настройкой защиты ветки.",
+    "answer": "### Зачем подписывать\n`user.name` и `user.email` — просто текст в объекте коммита, его может выставить кто угодно. Криптографическая подпись доказывает, что коммит создан владельцем приватного ключа, а GitHub показывает **Verified**, если публичный ключ привязан к аккаунту.\n\n### GPG и SSH\n- **GPG** — классический вариант: ключ, `user.signingkey <key-id>`, подпись коммитов `git commit -S` и тегов `git tag -s`.\n- **SSH-подпись** (Git 2.34+) — без GPG-инфраструктуры, тем же ключом, что и для доступа:\n```bash\ngit config gpg.format ssh\ngit config user.signingkey ~/.ssh/id_ed25519.pub\ngit config commit.gpgsign true\ngit config tag.gpgSign true\n\ngit commit -m \"fix: handle empty cart\"\ngit tag -s v1.4.0 -m \"release 1.4.0\"\ngit verify-commit HEAD\n```\n\n### Проверка\nЛокально — `git verify-commit`, `git log --show-signature` и `git verify-tag`; для SSH нужен `gpg.ssh.allowedSignersFile` со списком доверенных ключей. На GitHub добавьте ключ как **Signing key** в настройках аккаунта и включите «Require signed commits» в защите ветки — иначе подпись остаётся рекомендацией, а `--no-gpg-sign` её обходит.",
+    "pitfalls": [
+      "Считать, что поле author в коммите подтверждает личность: без подписи его подделывает кто угодно.",
+      "Добавить SSH-ключ на GitHub только как ключ доступа и ждать Verified: для подписи его добавляют как Signing key.",
+      "Включить commit.gpgsign, но не настроить ключ или агент — коммиты начинают падать с ошибкой подписи."
+    ],
+    "followUps": [
+      {
+        "q": "Что именно покрывает подпись коммита?",
+        "a": "Содержимое объекта коммита: дерево, автора, сообщение и родителя; изменение любого поля делает подпись невалидной."
+      },
+      {
+        "q": "Можно ли подписывать теги отдельно от коммитов?",
+        "a": "Да, аннотированный тег подписывается флагом -s, а tag.gpgSign включает это по умолчанию; проверяется такой тег через git verify-tag."
+      }
+    ],
+    "tags": [
+      "git",
+      "signing",
+      "ssh",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: About commit signature verification",
+        "url": "https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification"
+      },
+      {
+        "title": "Git Book: Signing Your Work",
+        "url": "https://git-scm.com/book/en/v2/Git-Tools-Signing-Your-Work"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-git-stacked-prs",
+    "track": "engineering",
+    "topic": "Stacked PRs",
+    "section": "qa-git-collaboration",
+    "topics": [
+      "testing-quality"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое stacked PRs и когда стек из зависимых PR лучше одного большого? Как обновлять стек после ревью и мержа нижнего PR, какие команды Git и инструменты используют и какие у подхода издержки?",
+    "shortAnswer": "Стек — цепочка небольших PR, где каждый следующий ветвится от предыдущего и содержит один слой изменений. Ревью идёт порциями, а после мержа нижнего слоя остальные перебазируют на main через git rebase --onto; ценой становятся больше прогонов CI и дисциплина при пересборке стека.",
+    "answer": "### Когда стек уместен\nБольшую фичу (миграция схемы → API → UI) режут на **зависимые небольшие PR**: `part-2` ветвится от `part-1`, `part-3` — от `part-2`. Ревьюер видит diff только своего слоя, ревью идёт параллельно, а main не ждёт готовности всей фичи. В отличие от долгой ветки, каждый слой маленький и близок к main.\n\n### Как устроен\nБаза каждого PR — предыдущая ветка. После ревью нижний PR мержат первым, а остальные перебазируют:\n```bash\n# part-1 уже в main (squash), переносим только коммиты part-2\ngit rebase --onto main part-1 part-2\ngit push --force-with-lease\n```\nДальше PR `part-2` переводят базой на main и повторяют по цепочке. Вручную это ошибкоопасно, поэтому используют Graphite, git-town или Sapling: они переписывают стек и обновляют базы PR одной командой.\n\n### Издержки\n- **Мерж снизу вверх:** squash нижнего слоя меняет хеши, и верхние приходится перебазировать; правки в нижнем PR могут потребовать пересборки всего стека.\n- **CI дороже:** каждый слой — отдельный прогон; имеет смысл запускать только затронутые пакеты и проверять стек целиком перед мержем верхнего.\n- **Глубина:** 2–4 слоя управляемы; длинный стек становится заложником первого PR. Альтернатива — независимые PR в main за feature flag.",
+    "pitfalls": [
+      "Строить стек из 8 PR и рассчитывать влить его одним днём — перебазировка и конфликты съедят выгоду.",
+      "Забыть перебазировать верхние ветки после squash-мержа нижней и получить в PR чужие коммиты.",
+      "Запускать полный e2e на каждый слой без affected-логики и кеша — минуты CI умножаются на глубину."
+    ],
+    "followUps": [
+      {
+        "q": "Чем стек отличается от нескольких независимых PR к main?",
+        "a": "В стеке PR зависят друг от друга: верхний содержит изменения нижнего, поэтому его ревью и мерж идут поверх нижнего; независимые PR к main такого порядка не требуют."
+      },
+      {
+        "q": "Как сделать стек без специального инструмента?",
+        "a": "Ветвить каждую следующую ветку от предыдущей, ставить base PR на предыдущую ветку, а после мержа нижней — git rebase --onto, --force-with-lease и смена базы PR вручную."
+      }
+    ],
+    "tags": [
+      "git",
+      "stacked-prs",
+      "rebase",
+      "code-review"
+    ],
+    "sources": [
+      {
+        "title": "git-scm: git-rebase",
+        "url": "https://git-scm.com/docs/git-rebase"
+      },
+      {
+        "title": "Git Book: Rebasing",
+        "url": "https://git-scm.com/book/en/v2/Git-Branching-Rebasing"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-git-monorepo",
+    "track": "engineering",
+    "topic": "Монорепозиторий: владение и масштаб",
+    "section": "qa-git-collaboration",
+    "topics": [
+      "testing-quality"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как в монорепозитории удержать порядок в командной работе: границы пакетов и владение, атомарные сквозные изменения, версионирование и масштаб Git? В каких случаях монорепо проигрывает polyrepo?",
+    "shortAnswer": "Монорепо даёт атомарные изменения контрактов и единые стандарты, но требует явных границ: CODEOWNERS и правила импортов между пакетами, отдельное версионирование публикуемых библиотек и ускорение Git через partial clone. Обязательная база — affected-сборки и удалённый кеш; без них большой репозиторий тормозит. Polyrepo выигрывает при независимых релизах и изоляции доступа.",
+    "answer": "### Владение и границы\n- **CODEOWNERS** на каждый пакет: ревью автоматически запрашивается у владельцев.\n- **Границы модулей:** линтер или теги (Nx, dependency-cruiser) не дают импортировать внутренности чужого пакета в обход публичного API.\n- **Единые стандарты:** общие конфиги линтера, TS и CI; новая библиотека создаётся по шаблону, а не копипастой.\n- Владение не означает «чужое трогать нельзя»: сквозные изменения обсуждаются, а владельцы ревьюят контракт.\n\n### Атомарность и версии\nСмысл монорепо — менять библиотеку и всех её потребителей в одном PR, без синхронизации версий между репозиториями. Внутренние пакеты версионируют вместе с приложением, а публикуемые — отдельно через `changesets`: описание изменения лежит в PR, релизный PR поднимает версии и changelog.\n```bash\ngit clone --filter=blob:none <url>   # partial clone для большого репо\n```\nДля масштаба Git помогают partial clone и sparse checkout, а скорость CI держится на affected-задачах и удалённом кеше.\n\n### Когда polyrepo лучше\nРазные циклы релизов, разные стеки, изоляция доступа подрядчиков или требования compliance, репозиторий не помещается в инструменты команды. Цена polyrepo — координация версий и сквозные изменения через несколько репозиториев.",
+    "pitfalls": [
+      "Дать всем право менять любой пакет без владельцев и границ импортов — растёт связность и случайные поломки.",
+      "Публиковать внутренние библиотеки как независимые пакеты — команда возвращает себе координацию версий из polyrepo.",
+      "Считать монорепо безусловно лучше: при независимых релизах и изоляции доступа polyrepo может быть дешевле."
+    ],
+    "followUps": [
+      {
+        "q": "Почему атомарные изменения — главный аргумент за монорепо?",
+        "a": "Контракт библиотеки и все её потребители меняются в одном PR и одном CI-прогоне; не нужно согласовывать релизы и версии между репозиториями."
+      },
+      {
+        "q": "Как не превратить монорепо в свалку?",
+        "a": "Владельцы и границы импортов, шаблоны пакетов, регулярная чистка неиспользуемых зависимостей и метрики размера репозитория и времени CI."
+      }
+    ],
+    "tags": [
+      "git",
+      "monorepo",
+      "ownership",
+      "versioning"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: About code owners",
+        "url": "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"
+      },
+      {
+        "title": "Changesets: Repository and documentation",
+        "url": "https://github.com/changesets/changesets"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-git-force-with-lease-quiz",
+    "track": "engineering",
+    "topic": "Безопасное переписывание истории",
+    "section": "qa-git-collaboration",
+    "topics": [
+      "testing-quality"
+    ],
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Разработчик перебазировал ветку feature и получил отказ git push --force-with-lease (stale info). Что это значит и как правильно действовать?",
+    "shortAnswer": "Stale info значит, что удалённая ветка не совпадает с ожидаемым состоянием: кто-то запушил в неё после последнего fetch. Нужно сделать git fetch, посмотреть новые коммиты, перебазировать свои поверх них и только потом пушить с --force-with-lease; слепой --force перезапишет чужую работу.",
+    "answer": "### Что произошло\n`--force-with-lease` без параметров ожидает, что ветка на сервере совпадает с вашим `refs/remotes/origin/feature`. Если после последнего fetch туда что-то запушили, ожидание не сходится, и Git отклоняет push. Обычный `--force` в этой ситуации молча перезаписал бы чужие коммиты.\n\n### Что делать\n```bash\ngit fetch origin\ngit log --oneline HEAD..origin/feature   # что появилось на сервере\ngit rebase origin/feature                # перенести свои коммиты поверх\ngit push --force-with-lease\n```\nЕсли перезапись ветки всё же согласована (например, вы единственный автор), можно взять актуальный SHA через `git ls-remote origin feature` и пушнуть с явным ожиданием: `git push --force-with-lease=feature:<sha>`. Это безопаснее слепого `--force`, но всё равно требует предупредить коллег.\n\n### Где lease не защищает\nОтказ не означает поломку: так работает защита. Force-push в общие ветки (main, release) лучше запрещать на сервере, а потерянные после переписывания коммиты ищут через `git reflog` провинившегося или восстановление ветки на сервере.",
+    "code": "$ git push --force-with-lease origin feature\nTo github.com:acme/app.git\n ! [rejected]        feature -> feature (stale info)\nerror: failed to push some refs to 'github.com:acme/app.git'",
+    "options": [
+      "--force-with-lease сравнил удалённую ветку с последним известным состоянием origin/feature: кто-то запушил туда коммиты. Нужно сделать git fetch, посмотреть новые коммиты и перебазировать свои поверх них, прежде чем пушить снова.",
+      "Ветка на сервере защищена от force-push; нужно попросить администратора снять защиту.",
+      "Локальный origin/feature устарел, поэтому достаточно повторить push с --force — lease всё равно проверит сервер.",
+      "Ошибка означает, что коммиты после rebase совпадают с удалёнными, и push не нужен."
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Ответить на stale info слепым --force: это перезапишет коммиты коллеги, которые не успели попасть к вам.",
+      "Считать, что --force-with-lease не требует fetch: lease сравнивает с локальным представлением origin/feature, которое без fetch устарело.",
+      "Делать force-push в общую ветку даже с lease — защищать её нужно на сервере."
+    ],
+    "followUps": [
+      {
+        "q": "Чем --force-with-lease=feature:<sha> отличается от обычного?",
+        "a": "Он явно задаёт ожидаемое старое значение: push пройдёт, только если на сервере всё ещё ровно этот SHA, даже если локальный remote-tracking ref устарел."
+      },
+      {
+        "q": "Что делать, если force-push уже перезаписал чужой коммит?",
+        "a": "Найти потерянный SHA в reflog того, кто пушил, или в событиях репозитория и вернуть его новым коммитом; превентивно — запретить force-push в защите ветки."
+      }
+    ],
+    "tags": [
+      "git",
+      "force-with-lease",
+      "rebase",
+      "rewriting-history"
+    ],
+    "sources": [
+      {
+        "title": "git-scm: git-push",
+        "url": "https://git-scm.com/docs/git-push"
+      },
+      {
+        "title": "git-scm: git-reflog",
+        "url": "https://git-scm.com/docs/git-reflog"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

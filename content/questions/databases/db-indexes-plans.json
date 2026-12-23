@@ -1,0 +1,346 @@
+[
+  {
+    "id": "db-index-purpose-basics",
+    "track": "databases",
+    "topic": "Индексы: назначение",
+    "section": "db-indexes-plans",
+    "topics": [
+      "sql-databases",
+      "observability-performance"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое индекс в базе данных, зачем его создают и почему нельзя проиндексировать все столбцы?",
+    "shortAnswer": "Индекс — вспомогательная структура вроде алфавитного указателя, которая позволяет СУБД быстро находить строки по значению столбца без чтения всей таблицы. Он ускоряет поиск, соединения и сортировку, но занимает место и замедляет запись, поэтому его создают под конкретные запросы.",
+    "answer": "### Суть\nИндекс — отдельная структура (чаще всего B-tree), где значения столбцов упорядочены и снабжены ссылками на строки таблицы. Без индекса поиск по условию требует Seq Scan — последовательного чтения всей таблицы.\n\n```sql\nCREATE INDEX idx_orders_customer_id ON orders (customer_id);\n\nSELECT * FROM orders WHERE customer_id = 42;\n```\n\nС индексом PostgreSQL спускается по дереву к нужным ключам и читает только подходящие строки. На таблицах в миллионы строк выигрыш огромен, а на маленьких планировщик может осознанно выбрать Seq Scan — это нормально.\n\n### Цена индекса\n| Что даёт | Что стоит |\n|---|---|\n| Быстрый поиск по `=` и диапазонам | Место на диске |\n| Ускорение JOIN и `ORDER BY` | Замедление INSERT/UPDATE/DELETE |\n| Поддержка `UNIQUE` | Обслуживание при каждой записи |\n\nКаждая запись в таблицу обновляет все её индексы, а UPDATE индексированной колонки создаёт новую запись в индексе. Поэтому индексы делают под реальные запросы: на колонки, по которым фильтруют, сортируют или соединяют таблицы, а не «на всякий случай» на все столбцы.",
+    "pitfalls": [
+      "Считать, что индекс ускоряет любой запрос: при чтении большой доли таблицы или на маленькой таблице Seq Scan может быть дешевле.",
+      "Создавать индекс на каждый столбец — это лишний расход диска и замедление каждой записи.",
+      "Ожидать, что индекс по колонке поможет запросу с выражением от неё в WHERE, например lower(email) без такого же индекса."
+    ],
+    "followUps": [
+      {
+        "q": "Почему индекс может не использоваться на маленькой таблице?",
+        "a": "Seq Scan читает несколько страниц подряд и часто дешевле, чем спускаться по дереву и ходить в таблицу за строками."
+      },
+      {
+        "q": "Ускоряет ли индекс SELECT * FROM orders без WHERE?",
+        "a": "Нет: для чтения всей таблицы он не нужен. Для сортировки по индексированной колонке он может помочь избежать отдельного Sort."
+      }
+    ],
+    "tags": [
+      "indexes",
+      "postgresql",
+      "query-optimization",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Introduction to Indexes",
+        "url": "https://www.postgresql.org/docs/current/indexes-intro.html"
+      },
+      {
+        "title": "PostgreSQL: Indexes",
+        "url": "https://www.postgresql.org/docs/current/indexes.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-index-explain-basics",
+    "track": "databases",
+    "topic": "EXPLAIN: основы",
+    "section": "db-indexes-plans",
+    "topics": [
+      "sql-databases",
+      "observability-performance"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что показывает команда EXPLAIN и чем EXPLAIN ANALYZE отличается от неё? Как понять, использует ли запрос индекс?",
+    "shortAnswer": "EXPLAIN показывает план выполнения запроса и оценку стоимости (cost) без его выполнения. EXPLAIN ANALYZE реально выполняет запрос и добавляет фактические время, число строк и циклов; если в плане есть Index Scan или Index Only Scan, индекс задействован.",
+    "answer": "### Что показывает EXPLAIN\n`EXPLAIN` строит дерево плана: как СУБД читает таблицы, соединяет их и сортирует. Значения `cost=0.00..12.50` — абстрактные единицы стоимости, а не миллисекунды.\n\n```sql\nEXPLAIN\nSELECT * FROM orders WHERE customer_id = 42;\n-- Index Scan using idx_orders_customer_id on orders\n--   Index Cond: (customer_id = 42)\n```\n\n`EXPLAIN ANALYZE` выполняет запрос и добавляет реальные метрики:\n\n```sql\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT * FROM orders WHERE customer_id = 42;\n```\n\n### Как читать базовый план\n- **Seq Scan** — последовательное чтение всей таблицы. Нормально для маленьких таблиц или выборки большой доли строк.\n- **Index Scan** — поиск по индексу и чтение найденных строк из таблицы.\n- **Index Only Scan** — ответ целиком получен из индекса, без чтения таблицы.\n- **Filter** — условие, проверяемое уже после чтения строк; большой `Rows Removed by Filter` — повод разобраться.\n\n`EXPLAIN` не выполняет запрос и безопасен для UPDATE/DELETE. `ANALYZE` для них запускают в транзакции с `ROLLBACK` или на копии данных. Ориентируйтесь на реальные планы и `actual rows` на репрезентативных данных.",
+    "pitfalls": [
+      "Принимать cost за миллисекунды: это условные единицы оценки планировщика.",
+      "Запускать EXPLAIN ANALYZE для UPDATE/DELETE без транзакции с ROLLBACK и менять реальные данные.",
+      "Считать любой Seq Scan ошибкой: на маленькой таблице или при большой доле выборки это оптимальный план."
+    ],
+    "followUps": [
+      {
+        "q": "Чем actual rows отличается от rows в EXPLAIN ANALYZE?",
+        "a": "rows — прогноз на один вызов узла, а actual rows — фактическое среднее число строк за один цикл (loops)."
+      },
+      {
+        "q": "Что означают Buffers: shared hit и read?",
+        "a": "hit — страницы, взятые из разделяемого кеша, read — прочитанные с диска или из кеша ОС."
+      }
+    ],
+    "tags": [
+      "explain",
+      "postgresql",
+      "query-plan",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Using EXPLAIN",
+        "url": "https://www.postgresql.org/docs/current/using-explain.html"
+      },
+      {
+        "title": "PostgreSQL: Introduction to Indexes",
+        "url": "https://www.postgresql.org/docs/current/indexes-intro.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-index-selectivity-cardinality",
+    "track": "databases",
+    "topic": "Селективность и кардинальность",
+    "section": "db-indexes-plans",
+    "topics": [
+      "sql-databases",
+      "observability-performance"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое кардинальность и селективность столбца и как они влияют на пользу индекса? Почему индекс по полу или статусу часто бесполезен?",
+    "shortAnswer": "Кардинальность — число уникальных значений в столбце, селективность — доля строк, которую отсекает условие. Индекс полезен, когда условие выбирает малую долю строк; если фильтр оставляет большую часть таблицы, планировщик предпочтёт Seq Scan.",
+    "answer": "### Определения\n- **Кардинальность** — количество различных значений в столбце: у `id` она равна числу строк, у `is_active` — двум.\n- **Селективность** — доля строк таблицы, которую выбирает условие. `WHERE id = 42` почти идеально селективно, а `WHERE is_active = true` при 95% активных строк — нет.\n\n```sql\n-- статистика планировщика по столбцу\nSELECT attname, n_distinct, most_common_vals\nFROM pg_stats\nWHERE tablename = 'users' AND attname = 'status';\n```\n\n### Почему низкая селективность мешает\nИндексный поиск — переходы по дереву и чтение разбросанных страниц. Когда нужно вернуть 90% строк, дешевле прочитать таблицу подряд одним Seq Scan, чем много раз прыгать между индексом и heap. Планировщик сравнивает оценки и часто игнорирует индекс.\n\n| Колонка | Кардинальность | Индекс |\n|---|---|---|\n| `email` | почти равна числу строк | очень полезен, часто `UNIQUE` |\n| `status` (3 значения) | низкая | обычно не нужен |\n| `created_at` | высокая | полезен для диапазонов и сортировки |\n\n### Что делать\n- Для редких срезов низкоселективной колонки нужен **частичный индекс**: `CREATE INDEX ... ON orders (created_at) WHERE status = 'pending'`.\n- В составном индексе низкоселективную колонку можно поставить первой, если она всегда используется вместе с селективной: `(tenant_id, created_at)`.\n- Селективность проверяйте по `EXPLAIN ANALYZE`.",
+    "pitfalls": [
+      "Оценивать пользу индекса только по кардинальности, не учитывая долю строк, которую реально выбирает запрос.",
+      "Ждать, что индекс по низкоселективной колонке ускорит запрос, возвращающий большую часть таблицы.",
+      "Забывать, что распределение данных меняется и статистика после массовых изменений требует ANALYZE."
+    ],
+    "followUps": [
+      {
+        "q": "Как частичный индекс решает проблему низкой селективности статуса?",
+        "a": "Он хранит только строки нужного статуса (например, pending), поэтому остаётся маленьким и высокоселективным относительно своей области."
+      },
+      {
+        "q": "Что означает n_distinct в pg_stats?",
+        "a": "Оценка числа уникальных значений: положительное значение — абсолютное число, отрицательное — доля строк таблицы."
+      }
+    ],
+    "tags": [
+      "selectivity",
+      "cardinality",
+      "indexes",
+      "query-planner"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Using EXPLAIN",
+        "url": "https://www.postgresql.org/docs/current/using-explain.html"
+      },
+      {
+        "title": "PostgreSQL: Partial Indexes",
+        "url": "https://www.postgresql.org/docs/current/indexes-partial.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-index-order-by-sorting",
+    "track": "databases",
+    "topic": "Индексы и сортировка",
+    "section": "db-indexes-plans",
+    "topics": [
+      "sql-databases",
+      "observability-performance"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как B-tree-индекс помогает выполнить ORDER BY без отдельной сортировки и почему сортировка по нескольким столбцам иногда всё равно требует Sort?",
+    "shortAnswer": "Листья B-tree уже упорядочены, поэтому чтение индекса в нужном направлении даёт ORDER BY без шага Sort. Для составного ORDER BY индекс должен соответствовать ведущим колонкам и направлениям сортировки: индекс по (a, b) не уберёт сортировку по (b, a) или по (a, c).",
+    "answer": "### Как индекс убирает Sort\nB-tree хранит ключи упорядоченно, поэтому планировщик может прочитать индекс в прямом или обратном порядке и сразу получить нужный порядок:\n\n```sql\nCREATE INDEX idx_orders_created ON orders (created_at DESC);\n\nSELECT id, total\nFROM orders\nORDER BY created_at DESC\nLIMIT 20;\n```\n\nВ плане будет Index Scan (или Index Only Scan) без узла Sort. Для `ORDER BY ... LIMIT` это особенно выгодно: можно прочитать только первые 20 строк.\n\n### Когда Sort остаётся\n- **Не совпадают направления**: для индекса `(a ASC, b DESC)` запрос `ORDER BY a DESC, b DESC` может потребовать Sort. Объявляйте индекс с явными направлениями и `NULLS FIRST/LAST` под запрос.\n- **Другой порядок колонок**: индекс `(created_at, user_id)` не даст порядок `ORDER BY user_id, created_at`; нужен индекс `(user_id, created_at)`.\n- **Сортировка по выражению**: для `ORDER BY lower(email)` нужен индекс по `lower(email)`.\n- **Много строк или мало `work_mem`**: при большой выборке появится Sort, вплоть до `Sort Method: external merge Disk`.\n\n```sql\n-- проверяем, что Sort не появился\nEXPLAIN SELECT id FROM orders ORDER BY created_at DESC LIMIT 20;\n```\n\nИндекс не отменяет соединения и фильтры, но предоставляет порядок для `ORDER BY`, `DISTINCT` и merge join.",
+    "pitfalls": [
+      "Думать, что индекс по (a, b) даёт сортировку по (b, a) или убирает Sort для ORDER BY b.",
+      "Забывать про направления колонок и NULLS FIRST/LAST: индекс с DESC не совпадёт с ASC-сортировкой по той же колонке.",
+      "Ожидать быстрого ORDER BY по индексу без LIMIT при чтении большой доли таблицы: Seq Scan + Sort может оказаться дешевле."
+    ],
+    "followUps": [
+      {
+        "q": "Помогает ли индекс по (a, b) при ORDER BY a, b, c?",
+        "a": "Для полного порядка по третьей колонке появится дополнительный шаг сортировки; индекс задаёт порядок только по b внутри равных a."
+      },
+      {
+        "q": "Работает ли индекс по created_at ASC для ORDER BY created_at DESC?",
+        "a": "Да, PostgreSQL умеет читать B-tree в обратном направлении (Backward Index Scan)."
+      }
+    ],
+    "tags": [
+      "order-by",
+      "indexes",
+      "sorting",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Indexes and ORDER BY",
+        "url": "https://www.postgresql.org/docs/current/indexes-ordering.html"
+      },
+      {
+        "title": "PostgreSQL: Multicolumn Indexes",
+        "url": "https://www.postgresql.org/docs/current/indexes-multicolumn.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-index-join-algorithms",
+    "track": "databases",
+    "topic": "Алгоритмы соединений",
+    "section": "db-indexes-plans",
+    "topics": [
+      "sql-databases",
+      "observability-performance"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие три основных алгоритма JOIN использует PostgreSQL и как наличие индекса влияет на выбор между Nested Loop, Hash Join и Merge Join?",
+    "shortAnswer": "Nested Loop для каждой строки внешнего входа ищет пары во внутреннем (хорош с индексом при малой выборке). Hash Join строит хеш-таблицу по одной стороне и подходит для больших соединений без полезного индекса. Merge Join сливает два отсортированных входа и опирается на индексы или Sort.",
+    "answer": "### Три алгоритма\n| Алгоритм | Как работает | Когда хорош |\n|---|---|---|\n| Nested Loop | для каждой строки внешнего входа ищет совпадения во внутреннем | небольшой внешний результат и индекс по ключу соединения |\n| Hash Join | строит хеш-таблицу по одному входу и прогоняет второй | большие выборки, равенство, индекса нет |\n| Merge Join | сливает два входа, отсортированных по ключу | оба входа уже упорядочены индексами или Sort |\n\n### Пример\n```sql\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT o.id, c.name\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nWHERE o.created_at >= now() - interval '1 day';\n```\n\nЕсли за день всего 200 заказов, а по `customers(id)` есть первичный ключ, вероятен Index Scan по заказам и Nested Loop с Index Scan по клиентам: 200 быстрых поисков. Если соединять миллионы строк без отбора, дешевле прочитать обе таблицы и построить Hash Join.\n\n### Что важно знать\n- Индекс по внешнему ключу (`orders.customer_id`) особенно полезен для Nested Loop, когда внешняя сторона — клиенты.\n- Hash Join требует памяти под `work_mem`; при нехватке план показывает `Batches > 1` и уходит на диск.\n- Merge Join любит индексы с тем же порядком ключей и не требует хеширования.\n- План зависит от статистики и параметров, поэтому проверяйте `EXPLAIN ANALYZE` на реальных данных.",
+    "pitfalls": [
+      "Считать Hash Join всегда лучше Nested Loop: на маленькой выборке с хорошим индексом Nested Loop значительно дешевле.",
+      "Забывать, что Hash Join чувствителен к work_mem и при нехватке памяти становится медленным.",
+      "Не учитывать, что Nested Loop выгоден, когда индекс есть на внутренней стороне соединения."
+    ],
+    "followUps": [
+      {
+        "q": "Почему Nested Loop бывает быстрым даже на миллионах строк?",
+        "a": "Если внешний вход после фильтра даёт десятки строк, индексный поиск по внутренней таблице выполняется десятки раз, а не миллионы."
+      },
+      {
+        "q": "О чём говорит Hash Join с Batches: 8?",
+        "a": "Хеш-таблица не поместилась в work_mem и была разбита на 8 партий с записью на диск."
+      }
+    ],
+    "tags": [
+      "joins",
+      "nested-loop",
+      "hash-join",
+      "query-planner"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Using EXPLAIN",
+        "url": "https://www.postgresql.org/docs/current/using-explain.html"
+      },
+      {
+        "title": "PostgreSQL: Performance Tips",
+        "url": "https://www.postgresql.org/docs/current/performance-tips.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-index-join-plan-quiz",
+    "track": "databases",
+    "topic": "Выбор плана соединения",
+    "section": "db-indexes-plans",
+    "topics": [
+      "sql-databases",
+      "observability-performance"
+    ],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Таблица orders содержит 5 млн строк, customers — 500 строк. Есть индексы orders(created_at DESC) и orders(customer_id), в customers — первичный ключ по id. Какой план соединения наиболее вероятен для запроса?",
+    "shortAnswer": "Скорее всего будет Nested Loop: индекс по created_at с ORDER BY и LIMIT даёт около 100 заказов, а для каждого заказа по первичному ключу customers находится ровно один клиент. Hash Join и Merge Join потребовали бы читать и обрабатывать миллионы строк.",
+    "answer": "### Разбор\n```sql\nSELECT o.id, c.name\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nWHERE o.created_at >= now() - interval '1 hour'\nORDER BY o.created_at DESC\nLIMIT 100;\n```\n\n`ORDER BY created_at DESC LIMIT 100` вместе с индексом `orders(created_at DESC)` позволяет прочитать только первые 100 подходящих строк, не трогая остальные миллионы заказов и не выполняя полную сортировку. Для каждой из 100 строк планировщик ищет клиента по первичному ключу `customers(id)` — это Nested Loop с Index Scan по внутренней таблице.\n\n### Почему не другие варианты\n- **Hash Join** строил бы хеш-таблицу по customers и читал бы orders целиком либо существенно больше строк, чем нужно после LIMIT.\n- **Merge Join** потребовал бы отсортированные по ключу соединения потоки и не даёт ранней остановки после 100 строк.\n- **Seq Scan orders** прочитал бы миллионы строк, хотя нужны 100 последних.\n\nПроверьте через `EXPLAIN (ANALYZE, BUFFERS)`: в плане не должно быть Seq Scan по orders и Sort по created_at. Если статистика устарела или данных за час очень мало, план может отличаться.",
+    "code": "SELECT o.id, c.name\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nWHERE o.created_at >= now() - interval '1 hour'\nORDER BY o.created_at DESC\nLIMIT 100;",
+    "options": [
+      "Hash Join: PostgreSQL по умолчанию хеширует маленькую таблицу customers и читает orders целиком",
+      "Merge Join: обе таблицы сортируются по id и сливаются одним проходом",
+      "Nested Loop: индекс по created_at и LIMIT дают около 100 заказов, для каждого ищется один клиент по PK customers",
+      "Seq Scan orders + Hash Join: наличие ORDER BY всегда отключает индекс по created_at"
+    ],
+    "correctOption": 2,
+    "pitfalls": [
+      "Выбирать Hash Join только потому, что одна таблица маленькая, не учитывая LIMIT и индекс по сортировке.",
+      "Забывать, что LIMIT позволяет Nested Loop остановиться после первых 100 строк.",
+      "Ожидать, что ORDER BY всегда требует Sort: индекс в нужном порядке может его убрать."
+    ],
+    "followUps": [
+      {
+        "q": "Что изменится, если убрать LIMIT 100?",
+        "a": "Планировщик может выбрать Hash Join или другой план в зависимости от селективности фильтра по времени и статистики."
+      },
+      {
+        "q": "Почему без индекса на customers(id) Nested Loop стал бы хуже?",
+        "a": "Поиск клиента для каждого заказа превратился бы в Seq Scan по customers; при 500 строках это терпимо, но Hash Join был бы естественнее."
+      }
+    ],
+    "tags": [
+      "joins",
+      "nested-loop",
+      "explain",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Using EXPLAIN",
+        "url": "https://www.postgresql.org/docs/current/using-explain.html"
+      },
+      {
+        "title": "PostgreSQL: Indexes and ORDER BY",
+        "url": "https://www.postgresql.org/docs/current/indexes-ordering.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-index-write-amplification",
+    "track": "databases",
+    "topic": "Стоимость индексов и HOT",
+    "section": "db-indexes-plans",
+    "topics": [
+      "sql-databases",
+      "observability-performance"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как индексы влияют на производительность записи в PostgreSQL? Что такое HOT-обновления, fillfactor и write amplification и когда индекс стоит убрать?",
+    "shortAnswer": "Каждый INSERT и UPDATE индексированных колонок обновляет все затронутые индексы: растут WAL, число записей и bloat. HOT-обновления позволяют изменить строку без правки индексов, если индексированные колонки не менялись и на странице хватает места; fillfactor резервирует место, а неиспользуемые и раздутые индексы находят по статистике и удаляют.",
+    "answer": "### Цена записи\nИндекс — не бесплатная копия: каждый INSERT или UPDATE индексированных колонок добавляет запись в затронутый индекс и в WAL. Чем больше индексов, тем медленнее запись и больше bloat.\n\n```sql\nCREATE INDEX idx_orders_status ON orders (status);\nCREATE INDEX idx_orders_created ON orders (created_at);\n-- UPDATE этих колонок обновляет соответствующий индекс\n```\n\n### HOT и fillfactor\n**HOT (Heap-Only Tuple)** позволяет UPDATE не трогать индексы при двух условиях:\n1. ни одна индексированная колонка не изменилась;\n2. на той же странице нашлось место для новой версии строки.\n\nМесто резервируют через `fillfactor`: `ALTER TABLE orders SET (fillfactor = 80);` для таблиц с частыми обновлениями; для монотонно растущих B-tree-индексов используют `fillfactor = 90`. Если HOT не сработал, старая версия остаётся в индексах до VACUUM.\n\n### Как находить лишние индексы\n```sql\nSELECT indexrelname, idx_scan,\n       pg_size_pretty(pg_relation_size(indexrelid)) AS size\nFROM pg_stat_user_indexes\nWHERE schemaname = 'public'\nORDER BY idx_scan ASC;\n```\n\nИндексы с `idx_scan = 0`, не поддерживающие `UNIQUE`, `PRIMARY KEY` или ограничения, — кандидаты на удаление через `DROP INDEX CONCURRENTLY`. Раздутые перестраивают `REINDEX CONCURRENTLY` или `pg_repack`. Баланс: индексы ускоряют чтение, но каждая запись платит WAL, I/O и местом на диске.",
+    "pitfalls": [
+      "Считать, что HOT срабатывает при любом UPDATE: изменение индексированной колонки всегда требует обновления индексов.",
+      "Ставить fillfactor = 100 или слишком низкий без понимания профиля обновлений: это либо убивает HOT, либо раздувает таблицу.",
+      "Удалять индексы по одному факту idx_scan = 0, не проверив, не поддерживают ли они UNIQUE, PRIMARY KEY или внешние ключи."
+    ],
+    "followUps": [
+      {
+        "q": "Почему fillfactor помогает HOT только на таблицах с частыми UPDATE?",
+        "a": "Он оставляет свободное место на странице, чтобы новая версия строки поместилась рядом; для append-only таблиц это лишь лишний объём."
+      },
+      {
+        "q": "Что происходит со старыми версиями строк после UPDATE без HOT?",
+        "a": "Они остаются в heap и индексах, пока VACUUM не сочтёт их мёртвыми для всех оставшихся снимков."
+      }
+    ],
+    "tags": [
+      "hot",
+      "fillfactor",
+      "write-amplification",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: HOT",
+        "url": "https://www.postgresql.org/docs/current/storage-hot.html"
+      },
+      {
+        "title": "PostgreSQL: Routine Vacuuming",
+        "url": "https://www.postgresql.org/docs/current/routine-vacuuming.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

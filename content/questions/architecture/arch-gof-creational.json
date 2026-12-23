@@ -1,0 +1,522 @@
+[
+  {
+    "id": "arch-creational-overview",
+    "track": "architecture",
+    "topic": "Порождающие паттерны: обзор",
+    "section": "arch-gof-creational",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое порождающие паттерны и какие пять паттернов входят в эту группу по GoF?",
+    "shortAnswer": "Порождающие паттерны абстрагируют создание объектов: клиентский код не привязывается к конкретным классам и сложным конструкторам. По GoF их пять: Factory Method, Abstract Factory, Builder, Prototype и Singleton.",
+    "answer": "### Зачем они нужны\nПрямой `new` в бизнес-логике привязывает код к классу, конструктору и порядку инициализации. Порождающие паттерны выносят решение «какой объект и как создать» в отдельное место, чтобы клиент работал с абстракцией.\n\n### Пять паттернов\n\n| Паттерн | Идея в одну строку | Когда вспомнить |\n|---|---|---|\n| Factory Method | метод/функция создаёт продукт | не хотим `new` в клиенте, выбираем реализацию |\n| Abstract Factory | фабрика создаёт семейство продуктов | тема UI, драйверы, наборы объектов |\n| Builder | пошаговая сборка сложного объекта | много опций, валидация |\n| Prototype | копирование готового экземпляра | дорогая инициализация, шаблоны |\n| Singleton | единственный экземпляр класса | редко; чаще это жизненный цикл в DI |\n\n### Пример\n```ts\ninterface Logger { log(message: string): void; }\nclass ConsoleLogger implements Logger { log(m: string) { console.log(m); } }\nfunction createLogger(kind: \"console\" | \"json\"): Logger {\n  return kind === \"console\" ? new ConsoleLogger() : new JsonLogger();\n}\n```\nЭто простая фабричная функция — уменьшенная версия Factory Method. В TypeScript фабричная функция или DI-контейнер часто проще канонической иерархии классов.\n\n### Важно\nПорождающие паттерны — про гибкость создания, а не про «правильно» и «неправильно». Если класс один и создание тривиально, `new` — нормальный выбор.",
+    "pitfalls": [
+      "Перечислить только три паттерна или путать с поведенческими.",
+      "Не объяснить, что паттерны абстрагируют создание и выбор класса.",
+      "Считать классовую иерархию обязательной в TypeScript."
+    ],
+    "followUps": [
+      {
+        "q": "Почему Singleton в списке идёт с оговоркой?",
+        "a": "Он решает узкую задачу — единственный экземпляр в процессе, но прячет зависимости и мешает тестам. Поэтому на практике его чаще заменяют управлением жизненным циклом через DI или модуль."
+      },
+      {
+        "q": "Обязательно ли реализовывать паттерны через классы?",
+        "a": "Нет. В TypeScript фабричная функция, объект опций или объект фабричных функций часто проще и типобезопаснее канонической диаграммы классов, сохраняя ту же идею."
+      }
+    ],
+    "tags": [
+      "gof",
+      "creational",
+      "design-patterns"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Creational patterns",
+        "url": "https://refactoring.guru/design-patterns/creational-patterns"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-creational-factory-method-basic",
+    "track": "architecture",
+    "topic": "Factory Method: основы",
+    "section": "arch-gof-creational",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое Factory Method и зачем клиенту фабричная функция вместо прямого `new`?",
+    "shortAnswer": "Factory Method отдаёт создание объекта отдельному методу или функции, чтобы клиент зависел от интерфейса продукта, а не от конкретного класса. Это полезно, когда выбор реализации зависит от конфигурации или входных данных, а создание сложнее одного вызова `new`.",
+    "answer": "### Проблема\nЕсли клиент сам выбирает `new S3Storage(process.env.S3_BUCKET!)` или `new LocalStorage(...)`, добавление нового хранилища заставляет править клиента, а детали конструктора расползаются по коду.\n\n### Решение\n```ts\ninterface Storage { put(key: string, data: Uint8Array): Promise<void>; }\nclass LocalStorage implements Storage {\n  constructor(private dir: string) {}\n  async put(key: string, data: Uint8Array) { /* ... */ }\n}\nclass S3Storage implements Storage {\n  constructor(private bucket: string) {}\n  async put(key: string, data: Uint8Array) { /* ... */ }\n}\n\ntype Target = \"local\" | \"s3\";\nfunction createStorage(target: Target): Storage {\n  switch (target) {\n    case \"local\": return new LocalStorage(process.env.UPLOAD_DIR!);\n    case \"s3\": return new S3Storage(process.env.S3_BUCKET!);\n  }\n}\n```\nКлиент вызывает `createStorage(target)` и работает только с `Storage`.\n\n### Что это даёт\n- Выбор реализации в одном месте, а не по всему коду.\n- Легко подменить продукт в тесте: фабрика или DI отдаёт fake.\n- Исчерпывающий `switch` по union-типу: добавили цель — компилятор напомнит ветку.\n\n### Ограничение\nФабрика не должна становиться «бог-фабрикой» со всеми зависимостями приложения; если продукт один, `new` — нормальный выбор.",
+    "pitfalls": [
+      "Не объяснить, какую зависимость от конкретного класса убирает фабрика.",
+      "Раздувать фабрику до «бог-фабрики» со всеми зависимостями приложения.",
+      "Заводить фабрику там, где продукт один и выбор не нужен."
+    ],
+    "followUps": [
+      {
+        "q": "Чем фабричная функция отличается от простого `new`?",
+        "a": "Она инкапсулирует решение о конкретном классе и его настройку в одном месте. Клиент зависит от интерфейса продукта и не знает, какая реализация и с какими параметрами создаётся."
+      },
+      {
+        "q": "Почему `switch` по union-типу здесь удобен?",
+        "a": "Он исчерпывающий: если добавить новый вариант в `Target` и забыть ветку, TypeScript сообщит об ошибке. Это дешёвая замена иерархии подклассов для небольшого числа вариантов."
+      }
+    ],
+    "tags": [
+      "gof",
+      "factory-method",
+      "typescript"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Factory Method",
+        "url": "https://refactoring.guru/design-patterns/factory-method"
+      },
+      {
+        "title": "Wikipedia: Factory method pattern",
+        "url": "https://en.wikipedia.org/wiki/Factory_method_pattern"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-creational-builder-fluent",
+    "track": "architecture",
+    "topic": "Builder и fluent interface",
+    "section": "arch-gof-creational",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как Builder с цепочкой методов (fluent interface) собирает объект и что должен возвращать каждый шаг?",
+    "shortAnswer": "Каждый метод-шаг записывает часть состояния и возвращает `this`, поэтому вызовы выстраиваются в цепочку. Терминальный `build()` создаёт итоговый объект (часто неизменяемый) и проверяет инварианты, чтобы наружу не ушла невалидная конфигурация.",
+    "answer": "### Идея\nBuilder убирает телескопические конструкторы и делает сборку читаемой слева направо:\n```ts\nclass SearchQueryBuilder {\n  private term = \"\";\n  private limit = 20;\n  private filters: string[] = [];\n\n  text(term: string): this { this.term = term; return this; }\n  take(limit: number): this { this.limit = limit; return this; }\n  where(filter: string): this { this.filters.push(filter); return this; }\n\n  build(): SearchQuery {\n    if (!this.term.trim()) throw new Error(\"text is required\");\n    if (this.limit < 1 || this.limit > 100) throw new Error(\"limit out of range\");\n    return Object.freeze({ term: this.term, limit: this.limit, filters: [...this.filters] });\n  }\n}\n\nconst query = new SearchQueryBuilder().text(\"typescript\").take(10).where(\"lang:ru\").build();\n```\n### Что важно\n- **`this` как возвращаемый тип** сохраняет цепочку даже в наследниках.\n- **Валидация в `build()`**: шаги могут быть неполными, но наружу уходит только проверенный объект.\n- **Копия состояния и заморозка**: `filters` копируется, чтобы builder можно было переиспользовать, не ломая результат.\n- **Builder ≠ обязательный GoF-класс**: если параметров немного, в TypeScript проще объект опций.\n\n### Типичная ошибка\nНе забывайте `return this` в каждом шаге и копируйте массив в `build()`, иначе следующие вызовы builder'а изменят уже собранный результат.",
+    "pitfalls": [
+      "Не вернуть `this` из шага и сломать цепочку вызовов.",
+      "Не валидировать обязательные поля в `build()`.",
+      "Отдавать внутренний массив по ссылке, позволяя менять готовый результат."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен `this` в типе возвращаемого значения?",
+        "a": "Он сохраняет конкретный тип наследника: если класс `SearchQueryBuilder` расширен, методы продолжат возвращать расширенный тип, и цепочка не потеряет свои методы."
+      },
+      {
+        "q": "Когда Builder — лишний слой?",
+        "a": "Когда параметров два-три и все обязательные: обычный конструктор или объект опций читается короче. Builder оправдан при длинной конфигурации, опциональных шагах или валидации перед сборкой."
+      }
+    ],
+    "tags": [
+      "gof",
+      "builder",
+      "fluent-interface"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Builder",
+        "url": "https://refactoring.guru/design-patterns/builder"
+      },
+      {
+        "title": "Wikipedia: Builder pattern",
+        "url": "https://en.wikipedia.org/wiki/Builder_pattern"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-creational-singleton-basic",
+    "track": "architecture",
+    "topic": "Singleton: классическая реализация",
+    "section": "arch-gof-creational",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое Singleton и как выглядит его классическая реализация на TypeScript?",
+    "shortAnswer": "Singleton гарантирует, что у класса есть ровно один экземпляр на процесс, и даёт глобальную точку доступа к нему. Классически это приватный конструктор, статическое поле и статический `getInstance()`, который лениво создаёт объект при первом обращении.",
+    "answer": "### Классическая реализация\n```ts\nclass AppConfig {\n  private static instance: AppConfig | undefined;\n\n  private constructor(private readonly values: Record<string, string>) {}\n\n  static getInstance(): AppConfig {\n    if (!AppConfig.instance) {\n      AppConfig.instance = new AppConfig({ region: process.env.REGION ?? \"eu\" });\n    }\n    return AppConfig.instance;\n  }\n\n  get(key: string): string | undefined {\n    return this.values[key];\n  }\n}\n\nconst a = AppConfig.getInstance();\nconst b = AppConfig.getInstance();\nconsole.log(a === b); // true\n```\nПриватный конструктор запрещает `new AppConfig()` снаружи, а статическое поле хранит единственный экземпляр.\n\n### Зачем так делают\n- Конфигурация, пул соединений или логгер, которые действительно должны быть одни на процесс.\n- Ленивая инициализация: объект создаётся при первом обращении, а не при старте.\n\n### Что помнить\nSingleton — не «глобальная переменная в красивом виде»: он усложняет тесты (состояние течёт между ними) и скрывает зависимости. В современном TypeScript его часто заменяют модулем или одним экземпляром, созданным в composition root и переданным через конструктор. Также «один на процесс» не значит «один на кластер»: у каждого воркера или пода будет свой экземпляр.",
+    "pitfalls": [
+      "Забыть сделать конструктор приватным и позволить создать второй экземпляр.",
+      "Считать, что Singleton гарантирует единственность в распределённой системе.",
+      "Не упомянуть проблемы с тестами и глобальным состоянием."
+    ],
+    "followUps": [
+      {
+        "q": "Как Singleton мешает тестам?",
+        "a": "Экземпляр живёт в статическом поле и сохраняет состояние между тестами: тесты начинают зависеть от порядка запуска. Подменить зависимость без патча модуля сложно, поэтому в тестах Singleton часто сбрасывают вручную."
+      },
+      {
+        "q": "Чем модульный экземпляр отличается от `getInstance()`?",
+        "a": "Модуль импортируется явно и тоже кешируется на время жизни загрузки, но не прячет зависимость за глобальным методом. Его проще подменить через DI или composition root, хотя границы процесса остаются теми же."
+      }
+    ],
+    "tags": [
+      "gof",
+      "singleton",
+      "typescript"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Singleton",
+        "url": "https://refactoring.guru/design-patterns/singleton"
+      },
+      {
+        "title": "Wikipedia: Singleton pattern",
+        "url": "https://en.wikipedia.org/wiki/Singleton_pattern"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-creational-pattern-match",
+    "track": "architecture",
+    "topic": "Выбор порождающего паттерна",
+    "section": "arch-gof-creational",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Сопоставьте задачи с порождающими паттернами: (1) пошагово собрать сложный HTTP-запрос с опциональными заголовками; (2) получить независимую копию готового шаблона документа; (3) выбирать реализацию `Notifier` по значению `channel`, не разбрасывая `new` по коду. Какой набор паттернов подходит лучше всего?",
+    "shortAnswer": "Для пошаговой сборки запроса с опциями нужен Builder, для копии готового шаблона — Prototype, для выбора реализации Notifier по channel — Factory Method (часто в виде простой фабричной функции).",
+    "answer": "### Разбор по задачам\n1. **HTTP-запрос с опциональными заголовками** — Builder: методы `header()`, `timeout()`, `build()` собирают конфигурацию по шагам и проверяют инварианты.\n2. **Копия шаблона документа** — Prototype: `clone()` или `structuredClone()` даёт новый объект, не повторяя дорогую загрузку шаблона. Важно копировать вложенные структуры, а не только верхний уровень.\n3. **Выбор `Notifier` по `channel`** — Factory Method / фабричная функция:\n```ts\ntype Channel = \"email\" | \"sms\";\nfunction createNotifier(channel: Channel): Notifier {\n  return channel === \"email\" ? new EmailNotifier() : new SmsNotifier();\n}\n```\nКлиент не знает конкретных классов и не создаёт их напрямую.\n\n### Почему не остальные\n- **Singleton** решает другую задачу — единственность экземпляра, а не выбор класса или пошаговая сборка.\n- **Abstract Factory** создаёт семейство связанных продуктов (например, кнопка и поле ввода для одной темы), а не одну реализацию по ключу.\n- **Prototype** здесь только для копирования, а не для выбора типа.\n\n### Вывод\nПаттерн подбирают под задачу, а не по названию. В TypeScript Builder, Prototype и Factory Method часто выражаются лаконичнее, чем в канонических GoF-диаграммах.",
+    "pitfalls": [
+      "Путать Factory Method с Abstract Factory.",
+      "Считать Singleton ответом на выбор реализации.",
+      "Не объяснить, почему Prototype уместен для копии шаблона."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Abstract Factory отличается от Factory Method в этой задаче?",
+        "a": "Factory Method выбирает одну реализацию продукта по параметру, а Abstract Factory создаёт целое согласованное семейство продуктов. Для выбора одного `Notifier` семейство не нужно."
+      },
+      {
+        "q": "Почему для копии шаблона не подходит обычное создание с нуля?",
+        "a": "Создание с нуля повторяет дорогую инициализацию и загрузку шаблона. Prototype копирует уже готовый объект, но требует аккуратной глубокой копии вложенных структур."
+      }
+    ],
+    "tags": [
+      "gof",
+      "creational",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Creational patterns",
+        "url": "https://refactoring.guru/design-patterns/creational-patterns"
+      },
+      {
+        "title": "Refactoring Guru: Factory Method",
+        "url": "https://refactoring.guru/design-patterns/factory-method"
+      }
+    ],
+    "options": [
+      "Builder, Prototype, Factory Method",
+      "Singleton, Builder, Abstract Factory",
+      "Prototype, Singleton, Factory Method",
+      "Abstract Factory, Builder, Prototype"
+    ],
+    "correctOption": 0,
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-creational-factory-variants",
+    "track": "architecture",
+    "topic": "Factory Method, статическая фабрика и фабричная функция",
+    "section": "arch-gof-creational",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Factory Method в GoF, статический фабричный метод и фабричная функция: чем они отличаются и что выбрать в TypeScript?",
+    "shortAnswer": "GoF Factory Method — виртуальный метод, который подкласс переопределяет под свой продукт; статический фабричный метод — именованный конструктор вроде `fromJson()`, не требующий подклассов; фабричная функция — свободная функция, выбирающая реализацию по параметру. В TypeScript чаще всего достаточно фабричной функции или статического метода.",
+    "answer": "### Три техники\n```ts\n// 1. Фабричная функция\nfunction createLogger(target: \"stdout\" | \"file\"): Logger {\n  return target === \"stdout\" ? new ConsoleLogger() : new FileLogger(\"/var/log/app.log\");\n}\n\n// 2. Статический фабричный метод\nclass Money {\n  private constructor(readonly cents: number) {}\n  static fromDecimal(amount: number): Money {\n    if (amount < 0) throw new RangeError(\"negative\");\n    return new Money(Math.round(amount * 100));\n  }\n}\n\n// 3. GoF Factory Method: наследование\nabstract class ReportGenerator {\n  protected abstract createRenderer(): Renderer;\n  generate(data: Row[]): string { return this.createRenderer().render(data); }\n}\nclass PdfReportGenerator extends ReportGenerator {\n  protected createRenderer(): Renderer { return new PdfRenderer(); }\n}\n```\n### В чём разница\n- **GoF Factory Method** нужен, когда алгоритм в базовом классе один, а продукт задают наследники. Цена — иерархия классов на каждый вариант.\n- **Статический метод** даёт говорящее имя (`fromJson`), может вернуть кеш или подкласс.\n- **Фабричная функция** проще всего: не требует `this`, легко тестируется и комбинируется с `switch` по union-типу.\n\n### Что выбрать\nНужен выбор в рантайме — фабричная функция с `switch`. Нужен контроль создания и валидация — статический метод. Наследование — только если базовый класс уже держит каркас алгоритма.",
+    "pitfalls": [
+      "Считать, что GoF Factory Method — это любой метод, возвращающий объект.",
+      "Не сказать, зачем статическому методу говорящее имя.",
+      "Лепить иерархию подклассов там, где достаточно функции."
+    ],
+    "followUps": [
+      {
+        "q": "Почему GoF Factory Method редко нужен в TypeScript?",
+        "a": "Он требует абстрактного класса и подкласса на каждый продукт. Фабричная функция или статический метод решают ту же задачу выбора и валидации без иерархии, а DI позволяет передать нужную реализацию снаружи."
+      },
+      {
+        "q": "Может ли статический фабричный метод вернуть подкласс?",
+        "a": "Да, сигнатура может возвращать базовый тип или интерфейс, а внутри выбираться конкретный подкласс. Это удобно для именованных конструкторов и кеширования, но не заменяет DI для зависимостей."
+      }
+    ],
+    "tags": [
+      "gof",
+      "factory-method",
+      "typescript"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Factory Method",
+        "url": "https://refactoring.guru/design-patterns/factory-method"
+      },
+      {
+        "title": "Wikipedia: Factory method pattern",
+        "url": "https://en.wikipedia.org/wiki/Factory_method_pattern"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-creational-abstract-factory-family",
+    "track": "architecture",
+    "topic": "Abstract Factory: семейство продуктов",
+    "section": "arch-gof-creational",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Abstract Factory: как гарантировать согласованность семейства продуктов и почему её часто заменяют объектом фабричных функций или DI?",
+    "shortAnswer": "Abstract Factory — интерфейс, который создаёт не один продукт, а согласованное семейство: кнопку, поле ввода и модалку одной темы. Она не даёт смешать объекты из разных семейств, но добавляет класс на каждый продукт; в TypeScript её часто заменяют объектом фабричных функций, передаваемым через DI.",
+    "answer": "### Задача\nСветлая кнопка рядом с тёмным полем — «франкенштейн». Abstract Factory создаёт всё семейство согласованно.\n```ts\ninterface Button { render(): string; }\ninterface Input { render(): string; }\ninterface UiFactory { button(): Button; input(): Input; }\n\nclass LightButton implements Button { render() { return \"light-btn\"; } }\nclass LightInput implements Input { render() { return \"light-input\"; } }\nclass LightFactory implements UiFactory {\n  button() { return new LightButton(); }\n  input() { return new LightInput(); }\n}\n\nfunction renderForm(f: UiFactory) {\n  return `${f.button().render()} + ${f.input().render()}`;\n}\n```\nКлиент получает `UiFactory` и не может смешать семейства.\n\n### Когда оправдана\n- Продуктов **несколько**, и они согласованы: тема, платформа, драйвер, версия API.\n- Семейства переключаются целиком по конфигу или окружению.\n\n### Критика и замена\n- Каждый новый продукт — новый метод интерфейса и правки во всех фабриках; это нарушает OCP по оси продуктов.\n- В TypeScript часто хватает **объекта фабричных функций**:\n```ts\ntype UiKit = { button: () => Button; input: () => Input };\nconst lightKit: UiKit = { button: () => new LightButton(), input: () => new LightInput() };\n```\nОбъект легко передать через DI и подменить в тесте; Abstract Factory нужна, если семейство большое и контракт важно зафиксировать типом.",
+    "pitfalls": [
+      "Не объяснить акцент на семействе и согласованности продуктов.",
+      "Не назвать минус: рост числа продуктов ломает все фабрики.",
+      "Не показать более простую альтернативу в TypeScript."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Abstract Factory отличается от Factory Method?",
+        "a": "Factory Method создаёт один продукт, а Abstract Factory — семейство взаимосвязанных продуктов. У Abstract Factory обычно несколько методов создания, и клиент получает её как единую зависимость."
+      },
+      {
+        "q": "Когда объект фабричных функций лучше интерфейса?",
+        "a": "Когда продуктов немного и не нужна отдельная иерархия классов: объект с функциями `button`, `input` проще типизировать, подменить в тесте и передать через DI. Интерфейс выигрывает при большом семействе и явном контракте."
+      }
+    ],
+    "tags": [
+      "gof",
+      "abstract-factory",
+      "di"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Abstract Factory",
+        "url": "https://refactoring.guru/design-patterns/abstract-factory"
+      },
+      {
+        "title": "Wikipedia: Abstract factory pattern",
+        "url": "https://en.wikipedia.org/wiki/Abstract_factory_pattern"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-creational-step-builder",
+    "track": "architecture",
+    "topic": "Step builder и типы",
+    "section": "arch-gof-creational",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как в TypeScript заставить Builder пройти обязательные шаги (step builder) и когда такие типы оправданы?",
+    "shortAnswer": "Step builder дробит интерфейс на этапы: каждый метод возвращает интерфейс следующего шага, а `build()` доступен только на последнем. Компилятор не даёт собрать объект без обязательных полей; это оправдано для сложных конфигураций, но для простых случаев объект опций читается проще.",
+    "answer": "### Идея\nВместо runtime-проверки `if (!host) throw` можно закодировать порядок шагов в типах: каждый метод возвращает интерфейс следующего шага.\n```ts\ninterface NeedsHost { host(host: string): NeedsUser; }\ninterface NeedsUser { user(user: string): NeedsPassword; }\ninterface NeedsPassword { password(password: string): ReadyToBuild; }\ninterface ReadyToBuild { build(): ConnectionConfig; }\n\nclass ConnectionConfigBuilder implements NeedsHost, NeedsUser, NeedsPassword, ReadyToBuild {\n  private host = \"\";\n  private user = \"\";\n  private password = \"\";\n\n  host(host: string): NeedsUser { this.host = host; return this; }\n  user(user: string): NeedsPassword { this.user = user; return this; }\n  password(pw: string): ReadyToBuild { this.password = pw; return this; }\n\n  build(): ConnectionConfig {\n    if (!this.password) throw new Error(\"password is required\");\n    return { host: this.host, user: this.user, password: this.password };\n  }\n}\n```\nВызов: `new ConnectionConfigBuilder().host(\"db\").user(\"app\").password(pw).build()`.\n\n### Плюсы и минусы\n- Компилятор гарантирует порядок: неполный конфиг не собрать.\n- Идея хорошо ложится на `this`-полиморфизм и fluent API.\n- Цена — больше типов, шумные ошибки и жёсткий порядок шагов; опции требуют доп. интерфейсов.\n- Для двух-трёх обязательных полей проще конструктор или объект опций.",
+    "pitfalls": [
+      "Не объяснить, что порядок шагов контролируется типами, а не рантаймом.",
+      "Не показать цену: больше интерфейсов и хуже сообщения компилятора.",
+      "Применять step builder к простой конфигурации из двух полей."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли сделать опциональные шаги в step builder?",
+        "a": "Да, но это усложняет типы: после обязательного этапа возвращается интерфейс с опциональными методами, каждый из которых возвращает тот же интерфейс, а `build()` доступен на нём. Часто проще оставить опции в объекте параметров."
+      },
+      {
+        "q": "Что произойдёт, если вызвать шаги не по порядку?",
+        "a": "Код просто не скомпилируется: после `host()` доступен только метод `user()` из `NeedsUser`. Это и есть цель — ошибка порядка видна в редакторе, а не в рантайме."
+      }
+    ],
+    "tags": [
+      "gof",
+      "builder",
+      "typescript"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Builder",
+        "url": "https://refactoring.guru/design-patterns/builder"
+      },
+      {
+        "title": "TypeScript Handbook: Classes",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/classes.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-creational-prototype-shallow-output",
+    "track": "architecture",
+    "topic": "Prototype: поверхностное копирование",
+    "section": "arch-gof-creational",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код?",
+    "code": "const template = {\n  name: \"report\",\n  options: { format: \"pdf\", tags: [\"finance\"] },\n};\n\nconst copy = { ...template };\ncopy.name = \"draft\";\ncopy.options.format = \"csv\";\ncopy.options.tags.push(\"internal\");\n\nconsole.log(template.name, template.options.format, template.options.tags.length);",
+    "shortAnswer": "`{ ...template }` копирует только верхний уровень, поэтому `options` у обеих переменных — один и тот же объект. Изменения `format` и `tags` видны в `template`, а `name` меняется только у копии; вывод — `report csv 2`.",
+    "answer": "### Что происходит\n```js\nconst template = { name: \"report\", options: { format: \"pdf\", tags: [\"finance\"] } };\nconst copy = { ...template };            // поверхностная копия\ncopy.name = \"draft\";                     // только у copy\ncopy.options.format = \"csv\";             // общий вложенный объект!\ncopy.options.tags.push(\"internal\");      // общий массив!\n```\nSpread копирует **ссылки** на вложенные значения, а не сами значения. Поэтому `copy.options === template.options` — `true`. Меняем `format` и `tags` — видим изменения в обоих местах. `template.name` остаётся `\"report\"`, потому что примитив скопирован по значению.\n\nИтог: `report csv 2`.\n\n### Как сделать глубокую копию\n- `structuredClone(template)` — для данных: объектов, массивов, `Date`, `Map`, `Set`; не клонирует функции и DOM-узлы и не сохраняет прототипы пользовательских классов.\n- Явный `clone()` для доменных объектов: `{ ...this, options: { ...this.options, tags: [...this.options.tags] } }` или конструктор.\n- `JSON.parse(JSON.stringify(...))` теряет `undefined`, превращает `Date` в строку и подходит далеко не всегда.\n\n### Связь с Prototype\nPrototype именно про клонирование; если вложенные структуры общие, «копия» ведёт себя как разделяемая ссылка — классическая ловушка при изменении шаблона.",
+    "pitfalls": [
+      "Решить, что spread делает глубокую копию.",
+      "Забыть, что `push` мутирует общий массив.",
+      "Не знать ограничений `structuredClone` для функций и прототипов."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `template.name` не изменился?",
+        "a": "`name` — примитивная строка, при поверхностном копировании она копируется по значению. Присваивание `copy.name` меняет свойство только у объекта `copy` и не затрагивает `template`."
+      },
+      {
+        "q": "Подходит ли `structuredClone` для доменной сущности с методами?",
+        "a": "Нет: он не сохраняет прототип и методы класса, а функции вообще не клонирует. Для доменных объектов лучше явный `clone()` или конструктор, который создаёт новый экземпляр с нужными полями."
+      }
+    ],
+    "tags": [
+      "gof",
+      "prototype",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "MDN: structuredClone()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/structuredClone"
+      },
+      {
+        "title": "MDN: Spread syntax (...)",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Spread_syntax"
+      }
+    ],
+    "options": [
+      "report csv 2",
+      "draft pdf 1",
+      "report pdf 1",
+      "draft csv 2",
+      "report pdf 2"
+    ],
+    "correctOption": 0,
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-creational-singleton-module-scope",
+    "track": "architecture",
+    "topic": "Singleton и модульная область в Node.js",
+    "section": "arch-gof-creational",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему модульный singleton в Node.js/TypeScript может оказаться не единственным и что это значит для серверного кода?",
+    "shortAnswer": "Единственность в пределах одного модуля — это единственность на конкретный экземпляр модуля и процесс, а не на систему. Дубли пакета в `node_modules`, разные форматы модулей, worker threads, cluster и несколько подов создают несколько независимых экземпляров; поэтому общее состояние опасно хранить в модульной переменной.",
+    "answer": "### Что обычно называют модульным singleton\n```ts\n// cache.ts — один экземпляр на загруженный модуль\nexport const cache = new Map<string, User>();\n```\nВ одном процессе и одном экземпляре модуля это действительно один объект, но гарантия локальная.\n\n### Где единственность ломается\n- **Дубли пакета**: два разных пути или версии в `node_modules` дают два разных модуля и два `Map`.\n- **ESM vs CJS**: один и тот же файл, загруженный как ESM и как CJS, может дать разные экземпляры модуля.\n- **Worker threads и cluster**: у каждого потока или процесса своя память и свой экземпляр модуля.\n- **Масштабирование**: несколько подов за балансировщиком — у каждого свой кеш и своё состояние.\n- **Тесты**: сброс кеша модулей (`vi.resetModules`, `jest.resetModules`) создаёт новый экземпляр; состояние между тестами протекает.\n\n### Что делать\n- Кеш в памяти процесса — нормально для локального ускорения. Для общих данных нужен внешний стор (Redis, БД) и явная инвалидация.\n- Счётчики, сессии, rate limit и идемпотентность храните вне процесса или делайте сервис stateless.\n- Зависимости передавайте через DI или composition root: экземпляр создаётся явно и подменяется в тестах.\n- Для уникальности бизнес-сущности нужен уникальный индекс в БД, а не Singleton.\n\nМодуль — удобный контейнер для пула или логгера, но не механизм распределённой единственности.",
+    "pitfalls": [
+      "Считать модульный экспорт глобально единственным во всей системе.",
+      "Не назвать дубли модулей, воркеры/кластер и тестовый сброс кеша.",
+      "Хранить в модульной переменной состояние пользователей или счётчики."
+    ],
+    "followUps": [
+      {
+        "q": "Почему дубль пакета создаёт второй экземпляр модуля?",
+        "a": "Кеш модулей в Node.js привязан к разрешённому пути и формату загрузки. Если пакет установлен в двух местах или загружен как ESM и CJS, получаются разные записи кеша и независимые экземпляры модуля."
+      },
+      {
+        "q": "Что использовать для общего кеша между подами?",
+        "a": "Внешний стор вроде Redis или таблицу в БД с явной инвалидацией и TTL. Локальный кеш можно оставить как L1-уровень, но решения о данных должны опираться на общий источник правды."
+      }
+    ],
+    "tags": [
+      "gof",
+      "singleton",
+      "nodejs",
+      "scaling"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: ECMAScript modules",
+        "url": "https://nodejs.org/api/esm.html"
+      },
+      {
+        "title": "Wikipedia: Singleton pattern",
+        "url": "https://en.wikipedia.org/wiki/Singleton_pattern"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-creational-factory-evolution",
+    "track": "architecture",
+    "topic": "Эволюция фабрик и антипаттерны",
+    "section": "arch-gof-creational",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Эволюция фабрик: от `new` к фабричной функции, Factory Method, Abstract Factory и DI. Где фабрики начинают вредить и какие антипаттерны появляются?",
+    "shortAnswer": "Начинать стоит с `new` или простой фабричной функции; Factory Method и Abstract Factory добавляют, когда появляется реальная вариация продукта или семейства. Вред начинается с фабрик ради галочки, бог-фабрик со всеми зависимостями и `FactoryFactory`; тогда как DI-контейнер или явная сборка в composition root проще и прозрачнее.",
+    "answer": "### Этапы эволюции\n```ts\n// 1. Один продукт — прямое создание\nconst repo = new PostgresOrderRepo(pool);\n\n// 2. Выбор по конфигу — фабричная функция\nfunction createRepo(kind: \"pg\" | \"memory\"): OrderRepo {\n  return kind === \"pg\" ? new PostgresOrderRepo(pool) : new InMemoryOrderRepo();\n}\n\n// 3. Семейство — Abstract Factory\ninterface PersistenceFactory {\n  orders(): OrderRepo;\n  outbox(): OutboxRepo;\n}\n```\nDI-контейнер — не «следующий уровень паттерна», а способ собрать граф зависимостей в одном месте; он полезен, когда объектов много.\n\n### Антипаттерны\n- **FactoryFactory** и многоэтажные фабрики: слои, которые ничего не решают, а только делегируют.\n- **God Factory**: одна фабрика знает все классы приложения и тянет все зависимости.\n- **Static factory со скрытым состоянием**: глобальный реестр, который нельзя подменить в тесте.\n- **Фабрика вместо DI**: сервис сам создаёт зависимости, и тестам приходится патчить модули.\n\n### Критерии выбора\nВыбор в рантайме — фабричная функция с `switch`. Контроль создания и валидация — статический фабричный метод. Несколько согласованных продуктов — Abstract Factory или объект фабричных функций. Нет реальной вариации и второго потребителя — оставайтесь на `new` или DI.\n\nХорошая фабрика скрывает класс, но не зависимости; если она знает слишком много, сборку пора отдать composition root.",
+    "pitfalls": [
+      "Считать DI-контейнер обязательной вершиной эволюции.",
+      "Не назвать антипаттерны вроде God Factory и FactoryFactory.",
+      "Не объяснить критерий: реальная вариация и несколько потребителей."
+    ],
+    "followUps": [
+      {
+        "q": "Чем God Factory отличается от нормальной фабрики?",
+        "a": "Нормальная фабрика инкапсулирует выбор одного продукта или семейства и не знает о бизнес-сценариях. God Factory создаёт всё приложение, импортирует все классы и зависимости, поэтому становится центром изменений и тормозит сборку."
+      },
+      {
+        "q": "Когда DI-контейнер — over-engineering?",
+        "a": "Когда в приложении десяток сервисов с явными зависимостями и ручная сборка в composition root читается за минуту. Контейнер добавляет магию, скрывает граф зависимостей и усложняет отладку, не давая выгоды."
+      }
+    ],
+    "tags": [
+      "gof",
+      "factory-method",
+      "di",
+      "anti-patterns"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Factory Method",
+        "url": "https://refactoring.guru/design-patterns/factory-method"
+      },
+      {
+        "title": "Martin Fowler: Inversion of Control Containers and the Dependency Injection pattern",
+        "url": "https://martinfowler.com/articles/injection.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]
