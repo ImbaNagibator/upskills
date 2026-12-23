@@ -20,6 +20,10 @@ export type QuestionMeta = {
   type: QuestionType;
   mustKnow: boolean;
   question: string;
+  /** Английский заголовок вопроса, если перевод уже добавлен. */
+  questionEn?: string;
+  /** Английский заголовок темы, если перевод уже добавлен. */
+  topicEn?: string;
   tags: string[];
 };
 

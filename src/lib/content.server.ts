@@ -86,6 +86,8 @@ export function toQuestionMeta(question: Question): QuestionMeta {
     type: question.type,
     mustKnow: question.mustKnow,
     question: question.question,
+    questionEn: question.en?.question,
+    topicEn: question.en?.topic,
     tags: question.tags,
   };
 }
