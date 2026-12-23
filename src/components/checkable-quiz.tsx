@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Check, CircleHelp, RotateCcw } from "lucide-react";
 import { QuizOptions } from "@/components/quiz-options";
+import { useI18n } from "@/components/i18n-provider";
 
 type CheckableQuizProps = {
   options: string[];
@@ -15,6 +16,7 @@ type CheckableQuizProps = {
  * Результат появляется после нажатия «Проверить ответ» или «Не знаю».
  */
 export function CheckableQuiz({ options, correctOption, className }: CheckableQuizProps) {
+  const { t } = useI18n();
   const [selected, setSelected] = useState<number | null>(null);
   const [checked, setChecked] = useState(false);
   const [unknown, setUnknown] = useState(false);
@@ -56,8 +58,8 @@ export function CheckableQuiz({ options, correctOption, className }: CheckableQu
         >
           <CircleHelp size={16} className="mt-0.5 shrink-0 text-muted" />
           <span>
-            Вы отметили <b className="font-semibold text-fg">«Не знаю»</b>. Правильный вариант подсвечен — разберите
-            эталонный ответ ниже и вернитесь к вопросу позже.
+            {t("Вы отметили")} <b className="font-semibold text-fg">{t("«Не знаю»")}</b>
+            {t(". Правильный вариант подсвечен — разберите эталонный ответ ниже и вернитесь к вопросу позже.")}
           </span>
         </div>
       )}
@@ -72,21 +74,21 @@ export function CheckableQuiz({ options, correctOption, className }: CheckableQu
               onClick={check}
             >
               <Check size={16} strokeWidth={2.4} />
-              Проверить ответ
+              {t("Проверить ответ")}
             </button>
             <button type="button" className="btn btn-secondary" onClick={markUnknown}>
               <CircleHelp size={16} />
-              Не знаю
+              {t("Не знаю")}
             </button>
             <span className="text-xs leading-relaxed text-muted">
               {selected === null
-                ? "Выберите вариант и нажмите «Проверить ответ» — или нажмите «Не знаю», чтобы увидеть правильный ответ."
-                : "Ответ выбран. Результат появится только после нажатия «Проверить ответ»."}
+                ? t("Выберите вариант и нажмите «Проверить ответ» — или нажмите «Не знаю», чтобы увидеть правильный ответ.")
+                : t("Ответ выбран. Результат появится только после нажатия «Проверить ответ».")}
             </span>
           </>
         ) : (
           <button type="button" className="btn btn-secondary btn-sm" onClick={reset}>
-            <RotateCcw size={14} /> Пройти ещё раз
+            <RotateCcw size={14} /> {t("Пройти ещё раз")}
           </button>
         )}
       </div>

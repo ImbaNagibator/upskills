@@ -5,9 +5,11 @@ import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ArrowRight, GitMerge } from "lucide-react";
 import { GradeFilter } from "@/components/grade-filter";
-import { PageHeader, ProgressBar, pluralRu } from "@/components/bits";
+import { PageHeader, ProgressBar } from "@/components/bits";
+import { useI18n } from "@/components/i18n-provider";
 import { getDb } from "@/lib/db";
 import { ALL_GRADES, GRADE_LABELS, normalizeGrades, type Grade } from "@/lib/grades";
+import { pluralize } from "@/lib/i18n";
 import { getTrack } from "@/lib/tracks";
 
 export type TopicHubItem = {
@@ -21,6 +23,7 @@ export type TopicHubItem = {
 };
 
 export function TopicsHub({ topics }: { topics: TopicHubItem[] }) {
+  const { locale, t } = useI18n();
   const [grades, setGrades] = useState<Grade[]>([...ALL_GRADES]);
   const [track, setTrack] = useState<string>("all");
   const progress = useLiveQuery(() => getDb().progress.toArray(), [], undefined);
@@ -64,9 +67,11 @@ export function TopicsHub({ topics }: { topics: TopicHubItem[] }) {
   return (
     <div>
       <PageHeader
-        kicker="Сквозные подборки"
-        title="Темы"
-        description="Не привязанные к одному треку подборки: Event Loop и асинхронность, React и Next.js: рендеринг и данные, CI/CD и релизы, SQL и базы данных, безопасность, архитектура и другие. Выберите грейды — и тренируйте тему целиком или точечно."
+        kicker={t("Сквозные подборки")}
+        title={t("Темы")}
+        description={t(
+          "Не привязанные к одному треку подборки: Event Loop и асинхронность, React и Next.js: рендеринг и данные, CI/CD и релизы, SQL и базы данных, безопасность, архитектура и другие. Выберите грейды — и тренируйте тему целиком или точечно.",
+        )}
       />
 
       <div className="card-flat p-4 sm:p-5">
@@ -80,39 +85,45 @@ export function TopicsHub({ topics }: { topics: TopicHubItem[] }) {
             />
           </div>
           <label className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-muted lg:w-64">
-            Трек в подборке
+            {t("Трек в подборке")}
             <select
               value={track}
               onChange={(event) => setTrack(event.target.value)}
               className="input !h-9 w-full !py-1.5 !pr-8 !text-xs font-semibold"
             >
-              <option value="all">Все треки</option>
+              <option value="all">{t("Все треки")}</option>
               {allTrackIds.map((id) => (
                 <option key={id} value={id}>
-                  {getTrack(id)?.navTitle ?? id}
+                  {t(getTrack(id)?.navTitle ?? id)}
                 </option>
               ))}
             </select>
           </label>
         </div>
         <p className="mt-3 text-xs leading-relaxed text-muted">
-          Показано <b className="text-fg">{items.length}</b> {pluralRu(items.length, ["тема", "темы", "тем"])} ·
-          вопросов по выбранным грейдам:{" "}
+          {t("Показано")} <b className="text-fg">{items.length}</b>{" "}
+          {pluralize(locale, items.length, {
+            ru: ["тема", "темы", "тем"],
+            en: ["topic", "topics"],
+          })}{" "}
+          · {t("вопросов по выбранным грейдам:")}{" "}
           <b className="text-fg">
             {ALL_GRADES.filter((grade) => effectiveGrades.includes(grade)).reduce(
               (sum, grade) => sum + gradeTotals[grade],
               0,
             )}
           </b>{" "}
-          (вопросы могут входить в несколько тем). Прогресс считается по всем вопросам темы.
+          {t("(вопросы могут входить в несколько тем). Прогресс считается по всем вопросам темы.")}
         </p>
       </div>
 
       {items.length === 0 ? (
         <div className="card-flat mt-4 px-6 py-12 text-center">
-          <p className="font-semibold">В этой выборке пока нет вопросов</p>
+          <p className="font-semibold">{t("В этой выборке пока нет вопросов")}</p>
           <p className="mt-1 text-sm text-muted">
-            Попробуйте выбрать больше грейдов или другой трек. Новые вопросы появляются в волнах расширения базы.
+            {t(
+              "Попробуйте выбрать больше грейдов или другой трек. Новые вопросы появляются в волнах расширения базы.",
+            )}
           </p>
         </div>
       ) : (
@@ -128,15 +139,15 @@ export function TopicsHub({ topics }: { topics: TopicHubItem[] }) {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="kicker mb-1 flex items-center gap-1.5">
-                      <GitMerge size={12} /> Сквозная тема
+                      <GitMerge size={12} /> {t("Сквозная тема")}
                     </p>
                     <h2 className="display text-xl font-bold leading-tight text-fg transition-colors group-hover:text-accent">
-                      {topic.title}
+                      {t(topic.title)}
                     </h2>
                   </div>
                   <span className="display shrink-0 text-2xl font-bold text-fg">{selectedCount}</span>
                 </div>
-                <p className="mt-2 flex-1 text-sm leading-relaxed text-muted">{topic.description}</p>
+                <p className="mt-2 flex-1 text-sm leading-relaxed text-muted">{t(topic.description)}</p>
 
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {ALL_GRADES.map((grade) => {
@@ -165,7 +176,7 @@ export function TopicsHub({ topics }: { topics: TopicHubItem[] }) {
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {topic.trackIds.slice(0, 4).map((trackId) => (
                     <span key={trackId} className="rounded-full bg-surface-2 px-2 py-0.5 text-[10.5px] text-muted">
-                      {getTrack(trackId)?.navTitle ?? trackId}
+                      {t(getTrack(trackId)?.navTitle ?? trackId)}
                     </span>
                   ))}
                   {topic.trackIds.length > 4 && (
@@ -178,13 +189,17 @@ export function TopicsHub({ topics }: { topics: TopicHubItem[] }) {
                 <div className="mt-4 border-t border-line pt-3">
                   <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted">
                     <span>
-                      Начато {started} · освоено {mastered} из {selectedCount}
+                      {t("Начато {started} · освоено {mastered} из {selected}", {
+                        started,
+                        mastered,
+                        selected: selectedCount,
+                      })}
                     </span>
                     <span className="font-mono">{pct}%</span>
                   </div>
                   <ProgressBar value={pct} />
                   <span className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-accent">
-                    Открыть тему <ArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" />
+                    {t("Открыть тему")} <ArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" />
                   </span>
                 </div>
               </Link>

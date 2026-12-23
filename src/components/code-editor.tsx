@@ -6,6 +6,7 @@ import { html } from "@codemirror/lang-html";
 import { javascript } from "@codemirror/lang-javascript";
 import { sql } from "@codemirror/lang-sql";
 import { oneDark } from "@codemirror/theme-one-dark";
+import { useT } from "@/components/i18n-provider";
 import { resolveTheme, useTheme } from "@/lib/theme";
 
 export type EditorLanguage = "js" | "jsx" | "sql" | "html";
@@ -25,8 +26,9 @@ export function CodeEditor({
   language,
   height = "320px",
   readOnly = false,
-  ariaLabel = "Редактор кода",
+  ariaLabel,
 }: CodeEditorProps) {
+  const t = useT();
   const { theme } = useTheme();
   const dark = resolveTheme(theme) === "dark";
 
@@ -45,7 +47,7 @@ export function CodeEditor({
   }, [language]);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-surface" aria-label={ariaLabel}>
+    <div className="overflow-hidden rounded-xl border border-line bg-surface" aria-label={ariaLabel ?? t("Редактор кода")}>
       <CodeMirror
         value={value}
         onChange={onChange}

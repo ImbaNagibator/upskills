@@ -16,9 +16,12 @@ import {
   Target,
   TrendingDown,
 } from "lucide-react";
-import { LevelBadge, PageHeader, ProgressBar, TrackDot, pluralRu } from "@/components/bits";
+import { LevelBadge, PageHeader, ProgressBar, TrackDot, formatDate, formatDateTime } from "@/components/bits";
+import { useI18n } from "@/components/i18n-provider";
+import { localizeMeta } from "@/lib/content-i18n";
 import { getDb, type ActivityRecord, type AssessmentRecord, type BookmarkRecord } from "@/lib/db";
-import { DAY_MS, calculateStreak, formatDueLabel, startOfDay } from "@/lib/srs";
+import { pluralize } from "@/lib/i18n";
+import { DAY_MS, calculateStreak, startOfDay } from "@/lib/srs";
 import { TRACKS, getTrack } from "@/lib/tracks";
 import type { QuestionMeta } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
@@ -67,6 +70,7 @@ function heatLevel(count: number): 0 | 1 | 2 | 3 | 4 {
 }
 
 export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
+  const { locale, t } = useI18n();
   const now = useNow();
   const progress = useLiveQuery(() => getDb().progress.toArray(), [], undefined);
   const activity = useLiveQuery(() => getDb().activity.toArray(), [], undefined);
@@ -91,7 +95,14 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
     bookmarks === undefined;
 
   const progressList = useMemo(() => progress ?? [], [progress]);
-  const questionMap = useMemo(() => new Map(questions.map((item) => [item.id, item])), [questions]);
+  const questionMap = useMemo(() => {
+    const map = new Map<string, QuestionMeta>();
+    for (const item of questions) {
+      const localized = localizeMeta(item, locale);
+      map.set(localized.id, localized);
+    }
+    return map;
+  }, [questions, locale]);
 
   const reviewed = progressList.length;
   const mastered = progressList.filter((item) => item.status === "mastered").length;
@@ -107,8 +118,7 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
     : 0;
   const heatmap = useMemo(() => (now ? buildHeatmap(activity ?? [], now) : []), [activity, now]);
   const heatmapTotal = heatmap.reduce((sum, cell) => sum + cell.count, 0);
-  const kindOfDay = (timestamp: number) =>
-    new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short" }).format(new Date(timestamp));
+  const kindOfDay = (timestamp: number) => formatDate(timestamp, locale);
 
   const weak = useMemo(
     () =>
@@ -152,12 +162,14 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
   return (
     <div>
       <PageHeader
-        kicker="Аналитика"
-        title="Прогресс"
-        description="Не про то, сколько вы прочитали, а про то, что осталось в голове. Здесь видно освоенные темы, слабые места и результаты стартовой диагностики."
+        kicker={t("Аналитика")}
+        title={t("Прогресс")}
+        description={t(
+          "Не про то, сколько вы прочитали, а про то, что осталось в голове. Здесь видно освоенные темы, слабые места и результаты стартовой диагностики.",
+        )}
         action={
           <Link href="/assessment/" className="btn btn-secondary btn-sm">
-            <Gauge size={15} /> Диагностика
+            <Gauge size={15} /> {t("Диагностика")}
           </Link>
         }
       />
@@ -173,27 +185,30 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
           <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatCard
               icon={<CalendarDays size={17} />}
-              label="Серия"
-              value={`${streak} ${pluralRu(streak, ["день", "дня", "дней"])}`}
+              label={t("Серия")}
+              value={`${streak} ${pluralize(locale, streak, {
+                ru: ["день", "дня", "дней"],
+                en: ["day", "days"],
+              })}`}
               accent
             />
             <StatCard
               icon={<CheckCircle2 size={17} />}
-              label="Освоено вопросов"
+              label={t("Освоено вопросов")}
               value={`${mastered} / ${questions.length}`}
-              hint={`${reviewed} начато`}
+              hint={`${reviewed} ${t("начато")}`}
             />
             <StatCard
               icon={<Target size={17} />}
-              label="Пора повторить"
+              label={t("Пора повторить")}
               value={String(due)}
-              hint={due > 0 ? "есть очередь на сегодня" : "очередь пуста"}
+              hint={due > 0 ? t("есть очередь на сегодня") : t("очередь пуста")}
             />
             <StatCard
               icon={<Mic size={17} />}
-              label="Практика"
+              label={t("Практика")}
               value={`${solvedTasks} / ${tasksTotal}`}
-              hint="задач решено"
+              hint={t("задач решено")}
             />
           </section>
 
@@ -201,29 +216,39 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
           <section className="card-flat mt-4 p-5 sm:p-6">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
               <div>
-                <p className="kicker mb-1">Активность</p>
-                <h2 className="display text-2xl font-bold">Последние {HEATMAP_WEEKS} недель</h2>
+                <p className="kicker mb-1">{t("Активность")}</p>
+                <h2 className="display text-2xl font-bold">
+                  {t("Последние {count} недель", { count: HEATMAP_WEEKS })}
+                </h2>
               </div>
               <p className="text-xs text-muted">
-                {heatmapTotal} {pluralRu(heatmapTotal, ["повторение", "повторения", "повторений"])} · English тоже считается
+                {heatmapTotal}{" "}
+                {pluralize(locale, heatmapTotal, {
+                  ru: ["повторение", "повторения", "повторений"],
+                  en: ["review", "reviews"],
+                })}{" "}
+                · {t("English тоже считается")}
               </p>
             </div>
             <div className="thin-scroll overflow-x-auto pb-1">
               <div className="flex min-w-[560px] gap-[3px]">
                 <div className="mr-1.5 grid grid-rows-7 gap-[3px] text-[10px] text-faint">
                   <span />
-                  <span className="flex items-center">Вт</span>
+                  <span className="flex items-center">{t("Вт")}</span>
                   <span />
-                  <span className="flex items-center">Чт</span>
+                  <span className="flex items-center">{t("Чт")}</span>
                   <span />
-                  <span className="flex items-center">Сб</span>
+                  <span className="flex items-center">{t("Сб")}</span>
                   <span />
                 </div>
                 <div className="grid flex-1 grid-flow-col grid-rows-7 gap-[3px]">
                   {heatmap.map((cell) => (
                     <div
                       key={cell.timestamp}
-                      title={`${kindOfDay(cell.timestamp)}: ${cell.count} ${pluralRu(cell.count, ["повторение", "повторения", "повторений"])}`}
+                      title={`${kindOfDay(cell.timestamp)}: ${cell.count} ${pluralize(locale, cell.count, {
+                        ru: ["повторение", "повторения", "повторений"],
+                        en: ["review", "reviews"],
+                      })}`}
                       className={clsx(
                         "aspect-square w-full min-w-[12px] rounded-[3px] border",
                         cell.count === 0 && "border-line bg-surface-2/60",
@@ -243,7 +268,7 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
               </div>
             </div>
             <div className="mt-3 flex items-center justify-end gap-1.5 text-[10.5px] text-faint">
-              меньше
+              {t("меньше")}
               {[0, 1, 2, 3, 4].map((level) => (
                 <span
                   key={level}
@@ -256,7 +281,7 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
                   }}
                 />
               ))}
-              больше
+              {t("больше")}
             </div>
           </section>
 
@@ -264,8 +289,8 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
             {/* Tracks */}
             <section className="card-flat p-5 sm:p-6">
               <div className="mb-4">
-                <p className="kicker mb-1">По программе</p>
-                <h2 className="display text-2xl font-bold">Треки подготовки</h2>
+                <p className="kicker mb-1">{t("По программе")}</p>
+                <h2 className="display text-2xl font-bold">{t("Треки подготовки")}</h2>
               </div>
               <ul className="space-y-4">
                 {trackStats.map(({ track, total, seen, mastered: masteredInTrack, due: dueInTrack }) => (
@@ -276,15 +301,15 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
                         className="inline-flex min-w-0 items-center gap-2 font-semibold transition-colors hover:text-accent"
                       >
                         <TrackDot track={track.id} />
-                        <span className="truncate">{track.navTitle}</span>
+                        <span className="truncate">{t(track.navTitle)}</span>
                         {dueInTrack > 0 && (
                           <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-fg">
-                            {dueInTrack} к повтору
+                            {t("{count} к повтору", { count: dueInTrack })}
                           </span>
                         )}
                       </Link>
                       <span className="shrink-0 font-mono text-[11px] text-muted">
-                        {seen}/{total} · освоено {masteredInTrack}
+                        {seen}/{total} · {t("освоено {count}", { count: masteredInTrack })}
                       </span>
                     </div>
                     <ProgressBar value={total > 0 ? (seen / total) * 100 : 0} color={track.color} />
@@ -293,10 +318,13 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
               </ul>
               <div className="mt-5 flex items-center justify-between border-t border-line pt-4 text-sm">
                 <span className="text-muted">
-                  English: начато {englishSeen}, освоено {englishMastered}
+                  {t("English: начато {started}, освоено {mastered}", {
+                    started: englishSeen,
+                    mastered: englishMastered,
+                  })}
                 </span>
                 <Link href="/english/train/" className="font-semibold text-accent hover:underline">
-                  Тренировать →
+                  {t("Тренировать")} →
                 </Link>
               </div>
             </section>
@@ -306,16 +334,20 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
               <section className="card-flat p-5 sm:p-6">
                 <div className="mb-4 flex items-start justify-between gap-3">
                   <div>
-                    <p className="kicker mb-1">Зона роста</p>
-                    <h2 className="display text-2xl font-bold">Слабые места</h2>
+                    <p className="kicker mb-1">{t("Зона роста")}</p>
+                    <h2 className="display text-2xl font-bold">{t("Слабые места")}</h2>
                   </div>
                   <TrendingDown size={18} className="mt-1 text-bad" />
                 </div>
                 {weak.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-sm leading-relaxed text-muted">
                     {reviewed === 0
-                      ? "Пока нет данных. Ответьте на несколько вопросов и оцените себя честно — здесь появятся темы, которые стоит подтянуть."
-                      : "Слабых мест не найдено: последние ответы были уверенными. Так держать."}
+                      ? t(
+                          "Пока нет данных. Ответьте на несколько вопросов и оцените себя честно — здесь появятся темы, которые стоит подтянуть.",
+                        )
+                      : t(
+                          "Слабых мест не найдено: последние ответы были уверенными. Так держать.",
+                        )}
                   </div>
                 ) : (
                   <ul className="space-y-1.5">
@@ -337,15 +369,15 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
                             </p>
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted">
                               <TrackDot track={record.track} />
-                              <span>{getTrack(record.track)?.navTitle}</span>
+                              <span>{t(getTrack(record.track)?.navTitle ?? record.track)}</span>
                               <span>·</span>
-                              <span>серия {record.reps}</span>
+                              <span>{t("серия {count}", { count: record.reps })}</span>
                               <span>·</span>
-                              <span>ошибок {record.lapses}</span>
+                              <span>{t("ошибок {count}", { count: record.lapses })}</span>
                               {now > 0 && record.dueAt <= now && (
                                 <>
                                   <span>·</span>
-                                  <span className="font-semibold text-accent">пора повторить</span>
+                                  <span className="font-semibold text-accent">{t("пора повторить")}</span>
                                 </>
                               )}
                             </div>
@@ -359,7 +391,7 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
                 {weak.length > 0 && (
                   <div className="mt-4 border-t border-line pt-4">
                     <Link href="/review/?mode=due" className="btn btn-secondary btn-sm w-full">
-                      Повторить то, что пора <ArrowRight size={14} />
+                      {t("Повторить то, что пора")} <ArrowRight size={14} />
                     </Link>
                   </div>
                 )}
@@ -369,9 +401,9 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
               {(mocks ?? []).length > 0 && (
                 <section className="card-flat p-5 sm:p-6">
                   <div className="mb-3 flex items-center justify-between">
-                    <h2 className="display text-xl font-bold">Последние mock-сессии</h2>
+                    <h2 className="display text-xl font-bold">{t("Последние mock-сессии")}</h2>
                     <Link href="/mock/" className="text-xs font-semibold text-accent hover:underline">
-                      Новая →
+                      {t("Новая")} →
                     </Link>
                   </div>
                   <ul className="space-y-2">
@@ -380,11 +412,14 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
                       return (
                         <li key={mock.id} className="flex items-center justify-between gap-3 rounded-xl bg-surface-2/60 px-3.5 py-2.5 text-sm">
                           <span className="text-muted">
-                            {new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short" }).format(new Date(mock.finishedAt))}
+                            {formatDate(mock.finishedAt, locale)}
                             {" · "}
                             {mock.config.tracks.length === 1
-                              ? getTrack(mock.config.tracks[0])?.navTitle
-                              : `${mock.config.tracks.length} трека`}
+                              ? t(getTrack(mock.config.tracks[0])?.navTitle ?? mock.config.tracks[0])
+                              : `${mock.config.tracks.length} ${pluralize(locale, mock.config.tracks.length, {
+                                  ru: ["трека", "трека", "трека"],
+                                  en: ["track", "tracks"],
+                                })}`}
                           </span>
                           <span className="font-mono text-xs font-bold">
                             {mock.score}/{mock.total} · {pct}%
@@ -402,17 +437,21 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
           <section id="important" className="card-flat mt-4 scroll-mt-24 p-5 sm:p-6">
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
               <div>
-                <p className="kicker mb-1">Личные ориентиры</p>
-                <h2 className="display text-2xl font-bold">Важное для себя</h2>
+                <p className="kicker mb-1">{t("Личные ориентиры")}</p>
+                <h2 className="display text-2xl font-bold">{t("Важное для себя")}</h2>
                 <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted">
-                  Вопросы, которые вы отметили как важные или трудные. Сюда стоит возвращаться перед собеседованием
-                  и после ошибок — независимо от расписания повторений.
+                  {t(
+                    "Вопросы, которые вы отметили как важные или трудные. Сюда стоит возвращаться перед собеседованием и после ошибок — независимо от расписания повторений.",
+                  )}
                 </p>
               </div>
               <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-warn/30 bg-warn-soft px-3 py-1.5 text-xs font-bold text-fg">
                 <Star size={14} className="fill-warn text-warn" />
                 {importantItems.length}{" "}
-                {pluralRu(importantItems.length, ["вопрос", "вопроса", "вопросов"])}
+                {pluralize(locale, importantItems.length, {
+                  ru: ["вопрос", "вопроса", "вопросов"],
+                  en: ["question", "questions"],
+                })}
               </span>
             </div>
 
@@ -420,9 +459,13 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
               <div className="flex items-start gap-3 rounded-xl border border-dashed border-line-strong px-4 py-5 text-sm leading-relaxed text-muted">
                 <Star size={18} className="mt-0.5 shrink-0 text-faint" />
                 <span>
-                  Пока ничего не отмечено. На странице вопроса, в режиме повторения или на карточке задачи нажмите{" "}
-                  <b className="font-semibold text-fg">«Отметить важным»</b> — и материал появится здесь. Отметка не
-                  меняет интервалы повторения: это ваш личный список того, что далось труднее всего.
+                  {t(
+                    "Пока ничего не отмечено. На странице вопроса, в режиме повторения или на карточке задачи нажмите",
+                  )}{" "}
+                  <b className="font-semibold text-fg">{t("«Отметить важным»")}</b>{" "}
+                  {t(
+                    "— и материал появится здесь. Отметка не меняет интервалы повторения: это ваш личный список того, что далось труднее всего.",
+                  )}
                 </span>
               </div>
             ) : (
@@ -437,7 +480,9 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
                     <span className="min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
                         <TrackDot track={question.track} />
-                        <span className="font-semibold text-fg">{getTrack(question.track)?.navTitle}</span>
+                        <span className="font-semibold text-fg">
+                          {t(getTrack(question.track)?.navTitle ?? question.track)}
+                        </span>
                         <span className="text-faint">·</span>
                         <span className="truncate">{question.topic}</span>
                         <LevelBadge level={question.level} />
@@ -456,22 +501,22 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
           <section id="diagnostics" className="card-flat mt-4 scroll-mt-24 p-5 sm:p-6">
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
               <div>
-                <p className="kicker mb-1">Стартовый срез</p>
-                <h2 className="display text-2xl font-bold">Диагностика пробелов</h2>
+                <p className="kicker mb-1">{t("Стартовый срез")}</p>
+                <h2 className="display text-2xl font-bold">{t("Диагностика пробелов")}</h2>
               </div>
               <Link href="/assessment/" className="btn btn-secondary btn-sm">
-                <Gauge size={14} /> {latestAssessment ? "Пройти заново" : "Пройти диагностику"}
+                <Gauge size={14} /> {latestAssessment ? t("Пройти заново") : t("Пройти диагностику")}
               </Link>
             </div>
 
             {!latestAssessment ? (
               <div className="rounded-xl border border-dashed border-line-strong px-5 py-7 text-sm leading-relaxed text-muted">
-                Стартовая диагностика ещё не пройдена. Это 39 вопросов с вариантами ответа: Junior, Middle и Senior
-                по всем трекам и English — можно выбрать один грейд или любую комбинацию. Диагностика покажет,
-                какие темы можно считать сильными, а где начинать с основ, и займёт 5–15 минут.
+                {t(
+                  "Стартовая диагностика ещё не пройдена. Это 39 вопросов с вариантами ответа: Junior, Middle и Senior по всем трекам и English — можно выбрать один грейд или любую комбинацию. Диагностика покажет, какие темы можно считать сильными, а где начинать с основ, и займёт 5–15 минут.",
+                )}
                 <div className="mt-4">
                   <Link href="/assessment/" className="btn btn-primary btn-sm">
-                    Начать диагностику <ArrowRight size={14} />
+                    {t("Начать диагностику")} <ArrowRight size={14} />
                   </Link>
                 </div>
               </div>
@@ -511,6 +556,7 @@ function StatCard({
 }
 
 function DiagnosticsResult({ assessment, now }: { assessment: AssessmentRecord; now: number }) {
+  const { locale, t } = useI18n();
   const pct = assessment.total > 0 ? Math.round((assessment.score / assessment.total) * 100) : 0;
   const rows = Object.entries(assessment.byTrack)
     .map(([track, stats]) => ({
@@ -527,17 +573,23 @@ function DiagnosticsResult({ assessment, now }: { assessment: AssessmentRecord; 
         <div>
           <p className="display text-5xl font-bold leading-none">{pct}%</p>
           <p className="mt-1 text-xs text-muted">
-            {assessment.score} из {assessment.total} верно
+            {t("{score} из {total} верно", { score: assessment.score, total: assessment.total })}
           </p>
         </div>
         <p className="max-w-md text-sm leading-relaxed text-muted">
           {gaps.length === 0
-            ? "Все треки не ниже 80%. Отличная база — переходите к Senior-вопросам, практике кода и system design."
-            : "Начинайте с тем, где результат ниже 80%: сначала база, затем практика и повторения. Сильные треки поддерживайте редкими повторениями."}
+            ? t(
+                "Все треки не ниже 80%. Отличная база — переходите к Senior-вопросам, практике кода и system design.",
+              )
+            : t(
+                "Начинайте с тем, где результат ниже 80%: сначала база, затем практика и повторения. Сильные треки поддерживайте редкими повторениями.",
+              )}
           <span className="mt-1 block text-xs text-faint">
-            Пройдена {new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(assessment.finishedAt))}
+            {t("Пройдена {date}", { date: formatDateTime(assessment.finishedAt, locale) })}
             {" · "}
-            {formatDueLabel(assessment.finishedAt + 30 * DAY_MS, now) === "пора повторить" ? "пора перепроверить" : "перепроверить через месяц"}
+            {assessment.finishedAt + 30 * DAY_MS <= now
+              ? t("пора перепроверить")
+              : t("перепроверить через месяц")}
           </span>
         </p>
       </div>
@@ -551,13 +603,19 @@ function DiagnosticsResult({ assessment, now }: { assessment: AssessmentRecord; 
                 className="inline-flex items-center gap-2 font-semibold transition-colors hover:text-accent"
               >
                 <TrackDot track={row.track as never} />
-                {getTrack(row.track)?.navTitle ?? row.track}
+                {t(getTrack(row.track)?.navTitle ?? row.track)}
                 {row.pct < 50 ? (
-                  <span className="rounded-full bg-bad-soft px-1.5 py-0.5 text-[10px] font-bold text-bad">пробел</span>
+                  <span className="rounded-full bg-bad-soft px-1.5 py-0.5 text-[10px] font-bold text-bad">
+                    {t("пробел")}
+                  </span>
                 ) : row.pct < 80 ? (
-                  <span className="rounded-full bg-warn-soft px-1.5 py-0.5 text-[10px] font-bold text-warn">подтянуть</span>
+                  <span className="rounded-full bg-warn-soft px-1.5 py-0.5 text-[10px] font-bold text-warn">
+                    {t("подтянуть")}
+                  </span>
                 ) : (
-                  <span className="rounded-full bg-good-soft px-1.5 py-0.5 text-[10px] font-bold text-good">сильно</span>
+                  <span className="rounded-full bg-good-soft px-1.5 py-0.5 text-[10px] font-bold text-good">
+                    {t("сильно")}
+                  </span>
                 )}
               </Link>
               <span className="font-mono text-[11px] text-muted">
@@ -574,18 +632,18 @@ function DiagnosticsResult({ assessment, now }: { assessment: AssessmentRecord; 
 
       {gaps.length > 0 && (
         <div className="mt-5 flex flex-wrap gap-2 border-t border-line pt-4">
-          <span className="mr-1 py-1.5 text-xs font-semibold text-muted">С чего начать:</span>
+          <span className="mr-1 py-1.5 text-xs font-semibold text-muted">{t("С чего начать:")}</span>
           {gaps.slice(0, 4).map((gap) => (
             <Link
               key={gap.track}
               href={`/review/?mode=new&track=${gap.track}`}
               className="btn btn-secondary btn-sm"
             >
-              <BookOpen size={13} /> {getTrack(gap.track)?.navTitle}
+              <BookOpen size={13} /> {t(getTrack(gap.track)?.navTitle ?? gap.track)}
             </Link>
           ))}
           <Link href="/catalog/" className="btn btn-ghost btn-sm">
-            <BarChart3 size={13} /> Вся база
+            <BarChart3 size={13} /> {t("Вся база")}
           </Link>
         </div>
       )}

@@ -1,3 +1,5 @@
+"use client";
+
 import Link from "next/link";
 import {
   ArrowUpRight,
@@ -10,6 +12,7 @@ import {
   Shapes,
 } from "lucide-react";
 import { PageHeader } from "@/components/bits";
+import { useT } from "@/components/i18n-provider";
 
 const ITEMS = [
   {
@@ -64,12 +67,13 @@ const ITEMS = [
 ];
 
 export default function MorePage() {
+  const t = useT();
   return (
     <div>
       <PageHeader
-        kicker="Навигация"
-        title="Ещё"
-        description="Диагностика, mock-интервью, английский, паттерны и настройки — всё, что не поместилось в нижнюю панель."
+        kicker={t("Навигация")}
+        title={t("Ещё")}
+        description={t("Диагностика, mock-интервью, английский, паттерны и настройки — всё, что не поместилось в нижнюю панель.")}
       />
       <div className="grid gap-3 sm:grid-cols-2">
         {ITEMS.map((item) => {
@@ -91,10 +95,10 @@ export default function MorePage() {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-fg group-hover:text-accent">{item.title}</span>
+                  <span className="font-semibold text-fg group-hover:text-accent">{t(item.title)}</span>
                   <ArrowUpRight size={16} className="shrink-0 text-faint group-hover:text-accent" />
                 </span>
-                <span className="mt-1 block text-sm leading-relaxed text-muted">{item.description}</span>
+                <span className="mt-1 block text-sm leading-relaxed text-muted">{t(item.description)}</span>
               </span>
             </Link>
           );

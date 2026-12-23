@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { RefreshCw, X } from "lucide-react";
+import Link from "next/link";
+import { CloudOff, RefreshCw, X } from "lucide-react";
 import { withBase } from "@/lib/base-path";
+import { useT } from "@/components/i18n-provider";
 
 export function PwaManager() {
+  const t = useT();
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const waitingRef = useRef<ServiceWorker | null>(null);
@@ -64,7 +67,7 @@ export function PwaManager() {
     <div className="fixed inset-x-0 bottom-[74px] z-[70] flex justify-center px-4 lg:bottom-6">
       <div className="flex items-center gap-3 rounded-2xl border border-line-strong bg-ink px-4 py-3 text-sm text-ink-fg shadow-2xl">
         <RefreshCw size={16} className="shrink-0 text-accent" />
-        <span className="font-medium">Доступна новая версия upskills</span>
+        <span className="font-medium">{t("Доступна новая версия upskills")}</span>
         <button
           type="button"
           className="rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-accent-fg transition-opacity hover:opacity-90"
@@ -73,17 +76,38 @@ export function PwaManager() {
             waitingRef.current?.postMessage({ type: "SKIP_WAITING" });
           }}
         >
-          Обновить
+          {t("Обновить")}
         </button>
         <button
           type="button"
-          aria-label="Скрыть уведомление"
+          aria-label={t("Скрыть уведомление")}
           className="rounded-lg p-1 text-ink-muted transition-colors hover:text-ink-fg"
           onClick={() => setDismissed(true)}
         >
           <X size={15} />
         </button>
       </div>
+    </div>
+  );
+}
+
+export function OfflinePageContent() {
+  const t = useT();
+  return (
+    <div className="mx-auto flex min-h-[60vh] max-w-lg flex-col items-center justify-center text-center">
+      <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-surface-2 text-faint">
+        <CloudOff size={24} />
+      </span>
+      <p className="kicker mb-2">{t("Офлайн")}</p>
+      <h1 className="display text-3xl font-bold">{t("Нет подключения к сети")}</h1>
+      <p className="mt-3 text-sm leading-relaxed text-muted">
+        {t(
+          "Эта страница ещё не сохранена на устройстве. Уже открытые вопросы, изученные карточки и скачанные треки доступны без интернета. Когда сеть появится, всё синхронизируется автоматически.",
+        )}
+      </p>
+      <Link href="/" className="btn btn-primary mt-6">
+        {t("На главную")}
+      </Link>
     </div>
   );
 }

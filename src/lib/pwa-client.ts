@@ -1,6 +1,13 @@
 "use client";
 
+import { translate } from "./i18n";
+import { getStoredLocale } from "./locale-store";
+
 const OFFLINE_PREFIX = "upskills:offline:";
+
+function t(key: string): string {
+  return translate(getStoredLocale(), key);
+}
 
 export function offlineSupported(): boolean {
   return (
@@ -28,18 +35,20 @@ export async function cacheTrackOffline(
   if (!offlineSupported()) {
     return {
       ok: false,
-      error: "Офлайн-загрузка доступна в опубликованной версии или production-сборке после первого открытия.",
+      error: t(
+        "Офлайн-загрузка доступна в опубликованной версии или production-сборке после первого открытия.",
+      ),
     };
   }
   const controller = navigator.serviceWorker.controller;
   if (!controller) {
-    return { ok: false, error: "Service worker ещё не активирован. Обновите страницу и попробуйте снова." };
+    return { ok: false, error: t("Service worker ещё не активирован. Обновите страницу и попробуйте снова.") };
   }
 
   return new Promise((resolve) => {
     const channel = new MessageChannel();
     const timer = window.setTimeout(() => {
-      resolve({ ok: false, error: "Сервис-воркер не ответил вовремя. Попробуйте ещё раз." });
+      resolve({ ok: false, error: t("Сервис-воркер не ответил вовремя. Попробуйте ещё раз.") });
     }, 60_000);
     channel.port1.onmessage = (event: MessageEvent<{ ok: boolean; cached?: number; error?: string }>) => {
       window.clearTimeout(timer);
@@ -47,7 +56,7 @@ export async function cacheTrackOffline(
       if (data?.ok) {
         window.localStorage.setItem(`${OFFLINE_PREFIX}${trackId}`, String(data.cached ?? 0));
       }
-      resolve(data ?? { ok: false, error: "Пустой ответ от service worker" });
+      resolve(data ?? { ok: false, error: t("Пустой ответ от service worker") });
     };
     controller.postMessage({ type: "CACHE_TRACK", trackId }, [channel.port2]);
   });

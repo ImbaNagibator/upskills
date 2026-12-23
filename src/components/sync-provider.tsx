@@ -8,11 +8,18 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { getAccountIdentity, type AccountIdentity } from "@/lib/account";
 import { withBase } from "@/lib/base-path";
 import { clearLocalData } from "@/lib/db";
+import { translate, type TFunction } from "@/lib/i18n";
+import {
+  getLocaleSnapshot,
+  getServerLocaleSnapshot,
+  subscribeLocale,
+} from "@/lib/locale-store";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 import { syncAll } from "@/lib/sync";
 
@@ -40,6 +47,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const userIdRef = useRef<string | null>(null);
   const inFlightRef = useRef<Promise<void> | null>(null);
+  const locale = useSyncExternalStore(subscribeLocale, getLocaleSnapshot, getServerLocaleSnapshot);
+  const translateRef = useRef<TFunction>((key, vars) => translate(locale, key, vars));
+  useEffect(() => {
+    translateRef.current = (key, vars) => translate(locale, key, vars);
+  }, [locale]);
+  const t = useCallback<TFunction>((key, vars) => translateRef.current(key, vars), []);
 
   useEffect(() => {
     userIdRef.current = user?.id ?? null;
@@ -95,7 +108,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         setStatus("synced");
       } catch (caught) {
         const message =
-          caught instanceof Error ? caught.message : "Не удалось синхронизировать данные";
+          caught instanceof Error ? caught.message : t("Не удалось синхронизировать данные");
         setError(message);
         setStatus("error");
       } finally {
@@ -105,7 +118,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
     inFlightRef.current = task;
     return task;
-  }, []);
+  }, [t]);
 
   // Первичная синхронизация после входа и периодические попытки.
   useEffect(() => {
@@ -141,7 +154,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
   const signInWithGitHub = useCallback(async () => {
     const supabase = getSupabase();
-    if (!supabase) throw new Error("Supabase не настроен");
+    if (!supabase) throw new Error(t("Supabase не настроен"));
     setError(null);
     const redirectTo = `${window.location.origin}${withBase("/auth/callback/")}`;
     const { error: authError } = await supabase.auth.signInWithOAuth({
@@ -155,11 +168,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       setError(authError.message);
       throw authError;
     }
-  }, []);
+  }, [t]);
 
   const signInWithEmail = useCallback(async (email: string) => {
     const supabase = getSupabase();
-    if (!supabase) return { ok: false, message: "Supabase не настроен" };
+    if (!supabase) return { ok: false, message: t("Supabase не настроен") };
     setError(null);
     const redirectTo = `${window.location.origin}${withBase("/auth/callback/")}`;
     const { error: authError } = await supabase.auth.signInWithOtp({
@@ -172,9 +185,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     }
     return {
       ok: true,
-      message: "Отправили ссылку для входа. Проверьте почту и откройте её на этом устройстве.",
+      message: t("Отправили ссылку для входа. Проверьте почту и откройте её на этом устройстве."),
     };
-  }, []);
+  }, [t]);
 
   const signOutAndClear = useCallback(async () => {
     const supabase = getSupabase();

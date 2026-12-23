@@ -5,6 +5,7 @@ import Link from "next/link";
 import clsx from "clsx";
 import { LogIn, Mail } from "lucide-react";
 import { useSync, type SyncStatus } from "@/components/sync-provider";
+import { useI18n } from "@/components/i18n-provider";
 import type { AccountIdentity } from "@/lib/account";
 
 export function GithubMark({ size = 16, className }: { size?: number; className?: string }) {
@@ -107,6 +108,7 @@ type AccountBadgeProps = {
  */
 export function AccountBadge({ variant }: AccountBadgeProps) {
   const { configured, user, status } = useSync();
+  const { t } = useI18n();
 
   // Локальная сборка без Supabase: индикатор не нужен.
   if (!configured) return null;
@@ -118,8 +120,8 @@ export function AccountBadge({ variant }: AccountBadgeProps) {
       return (
         <Link
           href={href}
-          aria-label="Войти в аккаунт"
-          title="Войти в аккаунт"
+          aria-label={t("Войти в аккаунт")}
+          title={t("Войти в аккаунт")}
           className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-muted transition-colors hover:border-line-strong hover:text-fg"
         >
           <LogIn size={17} />
@@ -135,21 +137,29 @@ export function AccountBadge({ variant }: AccountBadgeProps) {
           <LogIn size={16} />
         </span>
         <span className="min-w-0">
-          <span className="block text-sm font-semibold text-fg">Войти в аккаунт</span>
-          <span className="block text-[11px]">синхронизация устройств</span>
+          <span className="block text-sm font-semibold text-fg">{t("Войти в аккаунт")}</span>
+          <span className="block text-[11px]">{t("синхронизация устройств")}</span>
         </span>
       </Link>
     );
   }
 
-  const statusText = STATUS_TEXT[status];
-  const title = `${user.displayName}${user.email && user.email !== user.displayName ? ` · ${user.email}` : ""} — ${statusText}. Открыть настройки синхронизации`;
+  const statusText = t(STATUS_TEXT[status]);
+  const account = `${user.displayName}${user.email && user.email !== user.displayName ? ` · ${user.email}` : ""}`;
+  const title = t("{account} — {status}. Открыть настройки синхронизации", {
+    account,
+    status: statusText,
+  });
+  const ariaLabel = t("Вы вошли как {name}. {status}. Открыть настройки синхронизации", {
+    name: user.displayName,
+    status: statusText,
+  });
 
   if (variant === "mobile") {
     return (
       <Link
         href={href}
-        aria-label={`Вы вошли как ${user.displayName}. ${statusText}. Открыть настройки синхронизации`}
+        aria-label={ariaLabel}
         title={title}
         className="relative flex h-9 w-9 items-center justify-center rounded-full transition-transform active:scale-95"
       >
@@ -168,7 +178,7 @@ export function AccountBadge({ variant }: AccountBadgeProps) {
   return (
     <Link
       href={href}
-      aria-label={`Вы вошли как ${user.displayName}. ${statusText}. Открыть настройки синхронизации`}
+      aria-label={ariaLabel}
       title={title}
       className="flex items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 transition-colors hover:border-line-strong hover:bg-surface-2"
     >

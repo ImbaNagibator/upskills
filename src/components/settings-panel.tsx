@@ -22,9 +22,10 @@ import {
   Target,
   Upload,
 } from "lucide-react";
-import { PageHeader, formatDateTimeRu, pluralRu } from "@/components/bits";
+import { PageHeader, formatDateTime } from "@/components/bits";
 import { AccountAvatar } from "@/components/account-badge";
 import { GradeFilter } from "@/components/grade-filter";
+import { useI18n, useT } from "@/components/i18n-provider";
 import { ThemeSegmented } from "@/components/theme-toggle";
 import { LanguageSegmented } from "@/components/language-toggle";
 import { useSync, type SyncStatus } from "@/components/sync-provider";
@@ -38,6 +39,7 @@ import {
   setSettingValue,
   type BackupPayload,
 } from "@/lib/db";
+import { pluralize } from "@/lib/i18n";
 import {
   cacheTrackOffline,
   getOfflineTracks,
@@ -62,6 +64,7 @@ const SYNC_LABELS: Record<SyncStatus, string> = {
 };
 
 export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
+  const { locale, t } = useI18n();
   const goals = useLiveQuery(
     async () => {
       const rows = await getDb().settings.toArray();
@@ -129,11 +132,11 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
-      setDataMessage({ tone: "ok", text: "Резервная копия сохранена в файл." });
+      setDataMessage({ tone: "ok", text: t("Резервная копия сохранена в файл.") });
     } catch (error) {
       setDataMessage({
         tone: "error",
-        text: error instanceof Error ? error.message : "Не удалось экспортировать данные",
+        text: error instanceof Error ? error.message : t("Не удалось экспортировать данные"),
       });
     } finally {
       setBusyData(false);
@@ -151,12 +154,18 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
       const result = await importBackup(payload);
       setDataMessage({
         tone: "ok",
-        text: `Импорт завершён. В хранилище ${result.imported} ${pluralRu(result.imported, ["запись", "записи", "записей"])}; более свежие локальные данные сохранены.`,
+        text: t("Импорт завершён. В хранилище {count} {records}; более свежие локальные данные сохранены.", {
+          count: result.imported,
+          records: pluralize(locale, result.imported, {
+            ru: ["запись", "записи", "записей"],
+            en: ["record", "records"],
+          }),
+        }),
       });
     } catch (error) {
       setDataMessage({
         tone: "error",
-        text: error instanceof Error ? error.message : "Не удалось импортировать файл",
+        text: error instanceof Error ? error.message : t("Не удалось импортировать файл"),
       });
     } finally {
       setImporting(false);
@@ -164,7 +173,11 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
   };
 
   const handleReset = async () => {
-    if (!window.confirm("Сбросить весь локальный прогресс, заметки и черновики на этом устройстве? Действие необратимо.")) {
+    if (
+      !window.confirm(
+        t("Сбросить весь локальный прогресс, заметки и черновики на этом устройстве? Действие необратимо."),
+      )
+    ) {
       return;
     }
     setBusyData(true);
@@ -175,7 +188,7 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
       setBusyData(false);
       setDataMessage({
         tone: "error",
-        text: error instanceof Error ? error.message : "Не удалось сбросить данные",
+        text: error instanceof Error ? error.message : t("Не удалось сбросить данные"),
       });
     }
   };
@@ -186,13 +199,20 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
     try {
       const result = await cacheTrackOffline(trackId);
       if (result.ok) {
+        const cachedCount = result.cached ?? trackCounts[trackId] ?? 0;
         setDownloads(getOfflineTracks());
         setOfflineMessage({
           tone: "ok",
-          text: `Трек сохранён для офлайна: ${result.cached ?? trackCounts[trackId] ?? 0} ${pluralRu(result.cached ?? 0, ["страница", "страницы", "страниц"])}.`,
+          text: t("Трек сохранён для офлайна: {count} {pages}.", {
+            count: cachedCount,
+            pages: pluralize(locale, cachedCount, {
+              ru: ["страница", "страницы", "страниц"],
+              en: ["page", "pages"],
+            }),
+          }),
         });
       } else {
-        setOfflineMessage({ tone: "error", text: result.error ?? "Не удалось скачать трек" });
+        setOfflineMessage({ tone: "error", text: result.error ?? t("Не удалось скачать трек") });
       }
     } finally {
       setCachingTrack(null);
@@ -202,9 +222,11 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
-        kicker="Конфигурация"
-        title="Настройки"
-        description="Учебный ритм, оформление, синхронизация между телефоном и ноутбуком, резервные копии и офлайн-доступ."
+        kicker={t("Конфигурация")}
+        title={t("Настройки")}
+        description={t(
+          "Учебный ритм, оформление, синхронизация между телефоном и ноутбуком, резервные копии и офлайн-доступ.",
+        )}
       />
 
       <div className="grid grid-cols-1 gap-4">
@@ -216,15 +238,15 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
                 <Target size={17} />
               </span>
               <div>
-                <p className="kicker">Учёба</p>
-                <h2 className="display text-xl font-bold">Цель и грейды</h2>
+                <p className="kicker">{t("Учёба")}</p>
+                <h2 className="display text-xl font-bold">{t("Цель и грейды")}</h2>
               </div>
             </div>
 
             <div className="space-y-4">
               <GoalRow
-                label="Повторений в день"
-                hint="Сколько карточек из очереди брать за сессию"
+                label={t("Повторений в день")}
+                hint={t("Сколько карточек из очереди брать за сессию")}
                 value={goals.dailyGoal}
                 onMinus={() => void changeGoal("dailyGoal", -1)}
                 onPlus={() => void changeGoal("dailyGoal", 1)}
@@ -232,8 +254,8 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
                 canPlus={goals.dailyGoal < 60}
               />
               <GoalRow
-                label="Новых вопросов в день"
-                hint="Чтобы не перегружаться новыми темами"
+                label={t("Новых вопросов в день")}
+                hint={t("Чтобы не перегружаться новыми темами")}
                 value={goals.newGoal}
                 onMinus={() => void changeGoal("newGoal", -1)}
                 onPlus={() => void changeGoal("newGoal", 1)}
@@ -243,10 +265,11 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
             </div>
 
             <div className="mt-5 border-t border-line pt-4">
-              <p className="text-sm font-semibold">Какие грейды учить</p>
+              <p className="text-sm font-semibold">{t("Какие грейды учить")}</p>
               <p className="mb-3 mt-0.5 text-[11px] leading-relaxed text-muted">
-                Влияет на дневной план и подбор вопросов на главной. Например, «Начинаю с нуля» оставит только
-                Junior, «Джуниор → мидл» — Junior и Middle. Любую комбинацию можно собрать вручную.
+                {t(
+                  "Влияет на дневной план и подбор вопросов на главной. Например, «Начинаю с нуля» оставит только Junior, «Джуниор → мидл» — Junior и Middle. Любую комбинацию можно собрать вручную.",
+                )}
               </p>
               <GradeFilter
                 value={goals.studyGrades}
@@ -256,7 +279,7 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
             </div>
 
             <p className="mt-4 text-xs leading-relaxed text-faint">
-              Цель — ориентир, а не дедлайн. Лучше 15 минут каждый день, чем три часа раз в неделю.
+              {t("Цель — ориентир, а не дедлайн. Лучше 15 минут каждый день, чем три часа раз в неделю.")}
             </p>
           </div>
 
@@ -266,21 +289,23 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
                 <Palette size={17} />
               </span>
               <div>
-                <p className="kicker">Интерфейс</p>
-                <h2 className="display text-xl font-bold">Оформление</h2>
+                <p className="kicker">{t("Интерфейс")}</p>
+                <h2 className="display text-xl font-bold">{t("Оформление")}</h2>
               </div>
             </div>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-faint">Язык интерфейса</p>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-faint">{t("Язык интерфейса")}</p>
             <LanguageSegmented />
-            <p className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wide text-faint">Тема оформления</p>
+            <p className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wide text-faint">{t("Тема оформления")}</p>
             <ThemeSegmented />
             <p className="mt-4 text-sm leading-relaxed text-muted">
-              «Система» следует настройке телефона или ноутбука и автоматически переключает светлую и тёмную темы.
-              Выбор хранится локально на устройстве.
+              {t(
+                "«Система» следует настройке телефона или ноутбука и автоматически переключает светлую и тёмную темы. Выбор хранится локально на устройстве.",
+              )}
             </p>
             <div className="mt-5 rounded-xl border border-line bg-surface-2/50 px-4 py-3 text-xs leading-relaxed text-muted">
-              upskills — PWA: приложение можно добавить на домашний экран телефона. В Safari: «Поделиться → На экран
-              Домой», в Chrome: меню → «Установить приложение».
+              {t(
+                "upskills — PWA: приложение можно добавить на домашний экран телефона. В Safari: «Поделиться → На экран Домой», в Chrome: меню → «Установить приложение».",
+              )}
             </div>
           </div>
         </section>
@@ -295,18 +320,19 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
               <Download size={17} />
             </span>
             <div>
-              <p className="kicker">Данные</p>
-              <h2 className="display text-xl font-bold">Резервные копии и сброс</h2>
+              <p className="kicker">{t("Данные")}</p>
+              <h2 className="display text-xl font-bold">{t("Резервные копии и сброс")}</h2>
             </div>
           </div>
           <p className="text-sm leading-relaxed text-muted">
-            Прогресс, заметки, черновики кода, английский и диагностика хранятся в браузере. Экспорт в JSON пригодится
-            для переноса без облака или дополнительной страховки.
+            {t(
+              "Прогресс, заметки, черновики кода, английский и диагностика хранятся в браузере. Экспорт в JSON пригодится для переноса без облака или дополнительной страховки.",
+            )}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button type="button" className="btn btn-secondary btn-sm" disabled={busyData} onClick={() => void handleExport()}>
               {busyData ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-              Экспортировать JSON
+              {t("Экспортировать JSON")}
             </button>
             <button
               type="button"
@@ -315,7 +341,7 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
               onClick={() => fileInputRef.current?.click()}
             >
               {importing ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-              Импортировать JSON
+              {t("Импортировать JSON")}
             </button>
             <input
               ref={fileInputRef}
@@ -330,12 +356,13 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
               disabled={busyData}
               onClick={() => void handleReset()}
             >
-              <RotateCcw size={14} /> Сбросить локальные данные
+              <RotateCcw size={14} /> {t("Сбросить локальные данные")}
             </button>
           </div>
           <p className="mt-3 text-xs leading-relaxed text-faint">
-            Импорт мягкий: для каждой записи побеждает более свежая версия. Сброс очищает только это устройство — если
-            включена синхронизация, облачные данные вернутся при следующем входе.
+            {t(
+              "Импорт мягкий: для каждой записи побеждает более свежая версия. Сброс очищает только это устройство — если включена синхронизация, облачные данные вернутся при следующем входе.",
+            )}
           </p>
           {dataMessage && (
             <InlineMessage tone={dataMessage.tone} text={dataMessage.text} />
@@ -349,20 +376,22 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
               <HardDriveDownload size={17} />
             </span>
             <div>
-              <p className="kicker">Офлайн</p>
-              <h2 className="display text-xl font-bold">Скачать треки на устройство</h2>
+              <p className="kicker">{t("Офлайн")}</p>
+              <h2 className="display text-xl font-bold">{t("Скачать треки на устройство")}</h2>
             </div>
           </div>
           <p className="text-sm leading-relaxed text-muted">
-            Страницы трека кешируются в service worker и открываются без сети. Приложение и так работает офлайн после
-            первого визита; загрузка трека полезна перед поездкой или в метро.
+            {t(
+              "Страницы трека кешируются в service worker и открываются без сети. Приложение и так работает офлайн после первого визита; загрузка трека полезна перед поездкой или в метро.",
+            )}
           </p>
           {!offlineReady && (
             <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-warn/25 bg-warn-soft/60 px-4 py-3 text-xs leading-relaxed text-muted">
               <CircleAlert size={15} className="mt-0.5 shrink-0 text-warn" />
               <span>
-                Сейчас service worker не активен (dev-режим или первый визит). Загрузка треков станет доступна в
-                опубликованной версии после первого открытия.
+                {t(
+                  "Сейчас service worker не активен (dev-режим или первый визит). Загрузка треков станет доступна в опубликованной версии после первого открытия.",
+                )}
               </span>
             </div>
           )}
@@ -386,9 +415,17 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
                       {track.short}
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">{track.navTitle}</p>
+                      <p className="truncate text-sm font-semibold">{t(track.navTitle)}</p>
                       <p className="text-[11px] text-muted">
-                        {saved ? `Скачано · ${saved} ${pluralRu(saved, ["страница", "страницы", "страниц"])}` : `${trackCounts[track.id] ?? track.count} вопросов`}
+                        {saved
+                          ? t("Скачано · {count} {pages}", {
+                              count: saved,
+                              pages: pluralize(locale, saved, {
+                                ru: ["страница", "страницы", "страниц"],
+                                en: ["page", "pages"],
+                              }),
+                            })
+                          : t("{count} вопросов", { count: trackCounts[track.id] ?? track.count })}
                       </p>
                     </div>
                   </div>
@@ -405,7 +442,7 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
                     ) : (
                       <Download size={14} />
                     )}
-                    {saved ? "Обновить" : "Скачать"}
+                    {saved ? t("Обновить") : t("Скачать")}
                   </button>
                 </div>
               );
@@ -435,6 +472,7 @@ function GoalRow({
   canMinus: boolean;
   canPlus: boolean;
 }) {
+  const t = useT();
   return (
     <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3">
       <div>
@@ -447,7 +485,7 @@ function GoalRow({
           onClick={onMinus}
           disabled={!canMinus}
           className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-muted transition-colors hover:text-fg disabled:opacity-40"
-          aria-label={`Уменьшить: ${label}`}
+          aria-label={t("Уменьшить: {label}", { label })}
         >
           <Minus size={14} />
         </button>
@@ -457,7 +495,7 @@ function GoalRow({
           onClick={onPlus}
           disabled={!canPlus}
           className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-muted transition-colors hover:text-fg disabled:opacity-40"
-          aria-label={`Увеличить: ${label}`}
+          aria-label={t("Увеличить: {label}", { label })}
         >
           <Plus size={14} />
         </button>
@@ -486,6 +524,7 @@ function InlineMessage({ tone, text }: { tone: "ok" | "error"; text: string }) {
 }
 
 function SyncSection() {
+  const { locale, t } = useI18n();
   const {
     configured,
     user,
@@ -510,7 +549,7 @@ function SyncSection() {
       await signInWithGitHub();
     } catch (caught) {
       setSigningIn(false);
-      setLocalError(caught instanceof Error ? caught.message : "Не удалось начать вход через GitHub");
+      setLocalError(caught instanceof Error ? caught.message : t("Не удалось начать вход через GitHub"));
     }
   };
 
@@ -532,8 +571,8 @@ function SyncSection() {
           {configured ? <Cloud size={17} /> : <CloudOff size={17} />}
         </span>
         <div className="flex-1">
-          <p className="kicker">Устройства</p>
-          <h2 className="display text-xl font-bold">Синхронизация</h2>
+          <p className="kicker">{t("Устройства")}</p>
+          <h2 className="display text-xl font-bold">{t("Синхронизация")}</h2>
         </div>
         <span
           className={clsx(
@@ -559,17 +598,20 @@ function SyncSection() {
                     : "bg-faint",
             )}
           />
-          {SYNC_LABELS[status]}
+          {t(SYNC_LABELS[status])}
         </span>
       </div>
 
       {!configured ? (
         <div className="rounded-xl border border-line bg-surface-2/50 px-4 py-4 text-sm leading-relaxed text-muted">
-          В этой сборке облачная синхронизация не подключена — всё работает локально на устройстве, а перенести
-          прогресс можно через экспорт и импорт JSON. Чтобы включить Supabase, задайте{" "}
-          <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11.5px]">NEXT_PUBLIC_SUPABASE_URL</code> и{" "}
+          {t(
+            "В этой сборке облачная синхронизация не подключена — всё работает локально на устройстве, а перенести прогресс можно через экспорт и импорт JSON. Чтобы включить Supabase, задайте",
+          )}{" "}
+          <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11.5px]">NEXT_PUBLIC_SUPABASE_URL</code>{" "}
+          {t("и")}{" "}
           <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11.5px]">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>{" "}
-          при сборке и примените миграцию из <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11.5px]">supabase/migrations</code>.
+          {t("при сборке и примените миграцию из")}{" "}
+          <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11.5px]">supabase/migrations</code>.
         </div>
       ) : user ? (
         <div>
@@ -577,12 +619,18 @@ function SyncSection() {
             <div className="flex w-full min-w-0 flex-1 items-center gap-3 sm:w-auto">
               <AccountAvatar identity={user} size={40} />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">Вы вошли как {user.displayName}</p>
+                <p className="truncate text-sm font-semibold">
+                  {t("Вы вошли как {name}", { name: t(user.displayName) })}
+                </p>
                 <p className="mt-0.5 truncate text-xs text-muted">
-                  {user.providerLabel}
+                  {t(user.providerLabel)}
                   {user.email && user.email !== user.displayName ? ` · ${user.email}` : ""}
                   {" · "}
-                  Последняя синхронизация: {lastSyncedAt ? formatDateTimeRu(lastSyncedAt) : "ещё не было"}
+                  {lastSyncedAt
+                    ? t("Последняя синхронизация: {date}", {
+                        date: formatDateTime(lastSyncedAt, locale),
+                      })
+                    : t("Последняя синхронизация: ещё не было")}
                 </p>
               </div>
             </div>
@@ -594,7 +642,7 @@ function SyncSection() {
                 onClick={() => void syncNow()}
               >
                 <RefreshCw size={14} className={status === "syncing" ? "animate-spin" : ""} />
-                {status === "syncing" ? "Синхронизируем…" : "Синхронизировать"}
+                {status === "syncing" ? t("Синхронизируем…") : t("Синхронизировать")}
               </button>
               <button
                 type="button"
@@ -602,28 +650,32 @@ function SyncSection() {
                 onClick={() => {
                   if (
                     window.confirm(
-                      "Выйти из аккаунта и очистить данные на этом устройстве? Облачный прогресс сохранится — при следующем входе он вернётся.",
+                      t(
+                        "Выйти из аккаунта и очистить данные на этом устройстве? Облачный прогресс сохранится — при следующем входе он вернётся.",
+                      ),
                     )
                   ) {
                     void signOutAndClear();
                   }
                 }}
               >
-                <LogOut size={14} /> Выйти
+                <LogOut size={14} /> {t("Выйти")}
               </button>
             </div>
           </div>
           {(error || localError) && <InlineMessage tone="error" text={(error ?? localError) as string} />}
           <p className="mt-3 text-xs leading-relaxed text-faint">
-            Слияние идёт по последнему изменению каждого элемента. Прогресс, заметки, черновики, English, mock-сессии и
-            диагностика синхронизируются автоматически после изменений, при возврате во вкладку и раз в две минуты.
+            {t(
+              "Слияние идёт по последнему изменению каждого элемента. Прогресс, заметки, черновики, English, mock-сессии и диагностика синхронизируются автоматически после изменений, при возврате во вкладку и раз в две минуты.",
+            )}
           </p>
         </div>
       ) : (
         <div>
           <p className="text-sm leading-relaxed text-muted">
-            Войдите, чтобы прогресс с телефона и ноутбука был общим. Гостевой прогресс на этом устройстве
-            сохранится и сольётся с облачным после входа.
+            {t(
+              "Войдите, чтобы прогресс с телефона и ноутбука был общим. Гостевой прогресс на этом устройстве сохранится и сольётся с облачным после входа.",
+            )}
           </p>
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             <div>
@@ -634,15 +686,15 @@ function SyncSection() {
                 onClick={() => void handleGitHub()}
               >
                 {signingIn ? <Loader2 size={16} className="animate-spin" /> : <GitBranch size={16} />}
-                Войти через GitHub
+                {t("Войти через GitHub")}
               </button>
               <p className="mt-2 text-[11px] leading-relaxed text-faint">
-                Потребуется подтвердить доступ на GitHub. Пароль от GitHub приложению не передаётся.
+                {t("Потребуется подтвердить доступ на GitHub. Пароль от GitHub приложению не передаётся.")}
               </p>
             </div>
             <form onSubmit={(event) => void handleEmail(event)}>
               <label htmlFor="sync-email" className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-muted">
-                <Mail size={13} /> Или войти по email
+                <Mail size={13} /> {t("Или войти по email")}
               </label>
               <div className="flex gap-2">
                 <input
@@ -655,11 +707,11 @@ function SyncSection() {
                   className="input !h-10 min-w-0 flex-1 !text-sm"
                 />
                 <button type="submit" className="btn btn-secondary btn-sm !h-10 shrink-0 !px-4" disabled={sendingEmail}>
-                  {sendingEmail ? <Loader2 size={14} className="animate-spin" /> : "Получить ссылку"}
+                  {sendingEmail ? <Loader2 size={14} className="animate-spin" /> : t("Получить ссылку")}
                 </button>
               </div>
               <p className="mt-2 text-[11px] leading-relaxed text-faint">
-                Пришлём одноразовую ссылку для входа. В Supabase должен быть включён Email-провайдер.
+                {t("Пришлём одноразовую ссылку для входа. В Supabase должен быть включён Email-провайдер.")}
               </p>
             </form>
           </div>

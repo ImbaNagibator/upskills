@@ -9,6 +9,7 @@ import {
   toggleGrade,
   type Grade,
 } from "@/lib/grades";
+import { useI18n } from "@/components/i18n-provider";
 
 const ACTIVE_CLASS: Record<Grade, string> = {
   junior: "border-good/50 bg-good-soft text-fg",
@@ -44,10 +45,11 @@ export function GradeFilter({
   compact = false,
   className,
 }: GradeFilterProps) {
+  const { t } = useI18n();
   return (
     <div className={clsx("space-y-2", className)}>
-      <div className={clsx("flex flex-wrap items-center", compact ? "gap-1.5" : "gap-2")} role="group" aria-label="Грейды вопросов">
-        {!compact && <span className="mr-0.5 text-xs font-semibold text-muted">Грейд:</span>}
+      <div className={clsx("flex flex-wrap items-center", compact ? "gap-1.5" : "gap-2")} role="group" aria-label={t("Грейды вопросов")}>
+        {!compact && <span className="mr-0.5 text-xs font-semibold text-muted">{t("Грейд:")}</span>}
         {GRADES.map((grade) => {
           const active = value.includes(grade);
           const count = counts?.[grade];
@@ -69,7 +71,7 @@ export function GradeFilter({
                 className={clsx("h-1.5 w-1.5 rounded-full", active ? "bg-current opacity-70" : DOT_CLASS[grade])}
                 aria-hidden="true"
               />
-              {GRADE_LABELS[grade]}
+              {t(GRADE_LABELS[grade])}
               {typeof count === "number" && (
                 <span className={clsx("font-mono text-[10px]", active ? "opacity-70" : "text-faint")}>{count}</span>
               )}
@@ -79,7 +81,7 @@ export function GradeFilter({
       </div>
 
       {showPresets && (
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Готовые наборы грейдов">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("Готовые наборы грейдов")}>
           {GRADE_PRESETS.map((preset) => {
             const active = sameGrades(value, preset.grades);
             return (
@@ -87,7 +89,7 @@ export function GradeFilter({
                 key={preset.id}
                 type="button"
                 aria-pressed={active}
-                title={preset.description}
+                title={t(preset.description)}
                 onClick={() => onChange([...preset.grades])}
                 className={clsx(
                   "rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-4 transition-colors",
@@ -96,7 +98,7 @@ export function GradeFilter({
                     : "border-line bg-surface text-muted hover:border-line-strong hover:text-fg",
                 )}
               >
-                {preset.label}
+                {t(preset.label)}
               </button>
             );
           })}

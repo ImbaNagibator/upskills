@@ -57,6 +57,22 @@ const MOBILE_NAV: NavItem[] = [
   { href: "/more/", label: "Ещё", icon: MoreHorizontal },
 ];
 
+const ROUTE_TITLES: Record<string, string> = {
+  "/": "Сегодня",
+  "/catalog": "База вопросов",
+  "/review": "Повторение",
+  "/practice": "Практика",
+  "/mock": "Mock-интервью",
+  "/assessment": "Диагностика",
+  "/topics": "Темы",
+  "/patterns": "Паттерны",
+  "/english": "English for IT",
+  "/progress": "Прогресс",
+  "/settings": "Настройки",
+  "/more": "Ещё",
+  "/offline": "Нет сети",
+};
+
 function normalizePath(pathname: string): string {
   const clean = stripBase(pathname || "/").replace(/\/+$/, "");
   return clean === "" ? "/" : clean;
@@ -107,6 +123,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const path = normalizePath(pathname);
   const online = useOnlineStatus();
+
+  useEffect(() => {
+    const titleKey = ROUTE_TITLES[path];
+    if (titleKey) document.title = `${t(titleKey)} · upskills`;
+  }, [path, t]);
+
   const isMobilePrimary = MOBILE_NAV.slice(0, 4).some((item) => isItemActive(path, item));
   const moreActive = !isMobilePrimary && path !== "/";
 

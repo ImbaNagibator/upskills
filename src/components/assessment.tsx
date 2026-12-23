@@ -21,9 +21,12 @@ import {
 import { GradeFilter } from "@/components/grade-filter";
 import { LevelBadge, PageHeader, ProgressBar, TrackBadge, TrackDot } from "@/components/bits";
 import { QuizOptions } from "@/components/quiz-options";
+import { useI18n } from "@/components/i18n-provider";
 import type { DiagnosticQuestion } from "@/lib/content-schema";
 import { getDb, saveAssessment, type AssessmentRecord } from "@/lib/db";
+import { localizeDiagnostic } from "@/lib/content-i18n";
 import { ALL_GRADES, matchesGrades, type Grade } from "@/lib/grades";
+import { intlLocale, pluralize } from "@/lib/i18n";
 import { getTrack } from "@/lib/tracks";
 import type { TrackId } from "@/lib/tracks";
 
@@ -34,6 +37,7 @@ type AssessmentProps = {
 type Phase = "landing" | "session" | "result";
 
 export function Assessment({ questions }: AssessmentProps) {
+  const { locale, t } = useI18n();
   const [phase, setPhase] = useState<Phase>("landing");
   const [selectedGrades, setSelectedGrades] = useState<Grade[]>([...ALL_GRADES]);
   const [sessionQuestions, setSessionQuestions] = useState<DiagnosticQuestion[]>([]);
@@ -129,8 +133,8 @@ export function Assessment({ questions }: AssessmentProps) {
     return (
       <div className="card-flat mx-auto max-w-xl px-6 py-12 text-center">
         <Gauge size={24} className="mx-auto mb-3 text-faint" />
-        <h1 className="display text-xl font-bold">Диагностика пока недоступна</h1>
-        <p className="mt-2 text-sm text-muted">Вопросы стартового среза ещё не добавлены в эту сборку.</p>
+        <h1 className="display text-xl font-bold">{t("Диагностика пока недоступна")}</h1>
+        <p className="mt-2 text-sm text-muted">{t("Вопросы стартового среза ещё не добавлены в эту сборку.")}</p>
       </div>
     );
   }
@@ -139,9 +143,9 @@ export function Assessment({ questions }: AssessmentProps) {
     return (
       <div className="mx-auto max-w-4xl">
         <PageHeader
-          kicker="Стартовая диагностика"
-          title="Поймите, с чего начать"
-          description="Небольшой срез по всем трекам подготовки. Он не заменяет собеседование и не ставит оценку — задача одна: показать, где у вас уже сильная база, а где есть пробелы, которые стоит закрыть первыми."
+          kicker={t("Стартовая диагностика")}
+          title={t("Поймите, с чего начать")}
+          description={t("Небольшой срез по всем трекам подготовки. Он не заменяет собеседование и не ставит оценку — задача одна: показать, где у вас уже сильная база, а где есть пробелы, которые стоит закрыть первыми.")}
         />
 
         <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
@@ -154,30 +158,31 @@ export function Assessment({ questions }: AssessmentProps) {
             <div className="relative">
               <div className="flex flex-wrap gap-2">
                 <span className="chip !border-accent/25 !bg-accent-soft !font-semibold !text-fg">
-                  <Target size={13} className="text-accent" /> {availableQuestions.length} вопросов
+                  <Target size={13} className="text-accent" /> {availableQuestions.length}{" "}
+                  {pluralize(locale, availableQuestions.length, {
+                    ru: ["вопрос", "вопроса", "вопросов"],
+                    en: ["question", "questions"],
+                  })}
                 </span>
                 <span className="chip">
-                  <Timer size={13} /> 5–15 минут
+                  <Timer size={13} /> {t("5–15 минут")}
                 </span>
-                <span className="chip">13 треков + English</span>
+                <span className="chip">{t("13 треков + English")}</span>
               </div>
               <h2 className="display mt-5 text-3xl font-bold leading-tight">
                 {latest
-                  ? "Проверьте себя ещё раз"
-                  : "Сначала — карта пробелов, потом — план"}
+                  ? t("Проверьте себя ещё раз")
+                  : t("Сначала — карта пробелов, потом — план")}
               </h2>
               <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-muted">
-                В базе по одному вопросу каждого грейда на трек: Junior, Middle и Senior. Выберите, какие грейды
-                проверять — например, только Junior, если начинаете с нуля, или Middle + Senior для перехода на
-                сеньора. После выбора варианта нажмите «Проверить ответ» — только тогда вы увидите правильный
-                вариант и короткое объяснение. В конце — результаты по темам и рекомендации, с каких треков начать.
+                {t("В базе по одному вопросу каждого грейда на трек: Junior, Middle и Senior. Выберите, какие грейды проверять — например, только Junior, если начинаете с нуля, или Middle + Senior для перехода на сеньора. После выбора варианта нажмите «Проверить ответ» — только тогда вы увидите правильный вариант и короткое объяснение. В конце — результаты по темам и рекомендации, с каких треков начать.")}
               </p>
 
               <ul className="mt-5 space-y-2.5 text-sm">
                 {[
-                  "Вопросы с вариантами ответа: JavaScript, TypeScript, React, Next.js, Node.js, базы данных, архитектура, system design, инженерия и English.",
-                  "Результат сохраняется в прогрессе и синхронизируется между устройствами.",
-                  "Диагностику можно проходить повторно — например, через месяц подготовки.",
+                  t("Вопросы с вариантами ответа: JavaScript, TypeScript, React, Next.js, Node.js, базы данных, архитектура, system design, инженерия и English."),
+                  t("Результат сохраняется в прогрессе и синхронизируется между устройствами."),
+                  t("Диагностику можно проходить повторно — например, через месяц подготовки."),
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2.5">
                     <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-good" />
@@ -187,7 +192,7 @@ export function Assessment({ questions }: AssessmentProps) {
               </ul>
 
               <div className="mt-5 rounded-xl border border-line bg-surface-2/45 p-4">
-                <p className="kicker mb-2">Какие грейды проверяем</p>
+                <p className="kicker mb-2">{t("Какие грейды проверяем")}</p>
                 <GradeFilter
                   value={selectedGrades}
                   onChange={setSelectedGrades}
@@ -195,10 +200,13 @@ export function Assessment({ questions }: AssessmentProps) {
                   showPresets
                 />
                 <p className="mt-2.5 text-xs leading-relaxed text-muted">
-                  В диагностику войдёт{" "}
+                  {t("В диагностику войдёт")}{" "}
                   <b className="text-fg">{availableQuestions.length}</b>{" "}
-                  {availableQuestions.length === 1 ? "вопрос" : availableQuestions.length < 5 ? "вопроса" : "вопросов"}
-                  . Чем меньше грейдов выбрано, тем короче диагностика.
+                  {pluralize(locale, availableQuestions.length, {
+                    ru: ["вопрос", "вопроса", "вопросов"],
+                    en: ["question", "questions"],
+                  })}
+                  {t(". Чем меньше грейдов выбрано, тем короче диагностика.")}
                 </p>
               </div>
 
@@ -209,11 +217,11 @@ export function Assessment({ questions }: AssessmentProps) {
                   onClick={start}
                   disabled={availableQuestions.length === 0}
                 >
-                  {latest ? "Пройти диагностику заново" : "Начать диагностику"}
+                  {latest ? t("Пройти диагностику заново") : t("Начать диагностику")}
                   <ArrowRight size={17} />
                 </button>
                 <Link href="/" className="btn btn-ghost">
-                  На главную
+                  {t("На главную")}
                 </Link>
               </div>
             </div>
@@ -225,12 +233,12 @@ export function Assessment({ questions }: AssessmentProps) {
             )}
             {latest === null && (
               <section className="card-flat p-5 sm:p-6">
-                <p className="kicker mb-2">Что вы получите</p>
+                <p className="kicker mb-2">{t("Что вы получите")}</p>
                 <ul className="space-y-3">
                   {[
-                    { label: "Сильные треки", text: "Темы, где результат 80% и выше — их достаточно поддерживать повторениями.", color: "var(--good)" },
-                    { label: "Зоны роста", text: "50–79% — стоит освежить теорию и решить пару задач.", color: "var(--warn)" },
-                    { label: "Пробелы", text: "Ниже 50% — начинать с базы этого трека.", color: "var(--bad)" },
+                    { label: t("Сильные треки"), text: t("Темы, где результат 80% и выше — их достаточно поддерживать повторениями."), color: "var(--good)" },
+                    { label: t("Зоны роста"), text: t("50–79% — стоит освежить теорию и решить пару задач."), color: "var(--warn)" },
+                    { label: t("Пробелы"), text: t("Ниже 50% — начинать с базы этого трека."), color: "var(--bad)" },
                   ].map((item) => (
                     <li key={item.label} className="flex items-start gap-2.5">
                       <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
@@ -244,11 +252,9 @@ export function Assessment({ questions }: AssessmentProps) {
               </section>
             )}
             <section className="card-flat p-5 sm:p-6">
-              <p className="kicker mb-2">Совет</p>
+              <p className="kicker mb-2">{t("Совет")}</p>
               <p className="text-sm leading-relaxed text-muted">
-                Отвечайте честно и не подглядывайте: цель — не набрать максимум, а получить точную карту. Если
-                сомневаетесь между двумя вариантами, выберите тот, который кажется вам ближе, — это тоже сигнал
-                пробела.
+                {t("Отвечайте честно и не подглядывайте: цель — не набрать максимум, а получить точную карту. Если сомневаетесь между двумя вариантами, выберите тот, который кажется вам ближе, — это тоже сигнал пробела.")}
               </p>
             </section>
           </div>
@@ -258,6 +264,7 @@ export function Assessment({ questions }: AssessmentProps) {
   }
 
   if (phase === "session" && current) {
+    const view = localizeDiagnostic(current, locale);
     const isChecked = checked;
     const isUnknown = checked && unknown;
     const isCorrect = checked && selected !== null && selected === current.correctOption;
@@ -270,13 +277,13 @@ export function Assessment({ questions }: AssessmentProps) {
           <button
             type="button"
             onClick={() => {
-              if (window.confirm("Прервать диагностику? Ответы этой попытки не сохранятся.")) {
+              if (window.confirm(t("Прервать диагностику? Ответы этой попытки не сохранятся."))) {
                 setPhase("landing");
               }
             }}
             className="btn btn-ghost btn-sm !px-2"
           >
-            Выйти
+            {t("Выйти")}
           </button>
           <div className="flex flex-1 items-center gap-3 sm:max-w-md">
             <ProgressBar value={progressPct} className="flex-1" />
@@ -294,7 +301,7 @@ export function Assessment({ questions }: AssessmentProps) {
           </div>
 
           <h1 className="display mt-4 text-[23px] font-bold leading-[1.25] sm:text-[28px]">
-            {current.question}
+            {view.question}
           </h1>
 
           {current.code && (
@@ -306,7 +313,7 @@ export function Assessment({ questions }: AssessmentProps) {
           <div className="mt-5">
             <QuizOptions
               key={current.id}
-              options={current.options}
+              options={view.options}
               correctOption={current.correctOption}
               value={selected}
               onChange={(index) => {
@@ -319,11 +326,11 @@ export function Assessment({ questions }: AssessmentProps) {
           <p className="mt-3 text-xs leading-relaxed text-muted" aria-live="polite">
             {checked
               ? isUnknown
-                ? "Отмечено «Не знаю». Правильный вариант подсвечен — запомните объяснение."
-                : "Запомните объяснение — этот вопрос может встретиться в повторении."
+                ? t("Отмечено «Не знаю». Правильный вариант подсвечен — запомните объяснение.")
+                : t("Запомните объяснение — этот вопрос может встретиться в повторении.")
               : selected === null
-                ? "Выберите один вариант и нажмите «Проверить ответ» — или нажмите «Не знаю»."
-                : "Ответ выбран. Пока ничего не проверено — нажмите «Проверить ответ»."}
+                ? t("Выберите один вариант и нажмите «Проверить ответ» — или нажмите «Не знаю».")
+                : t("Ответ выбран. Пока ничего не проверено — нажмите «Проверить ответ».")}
           </p>
 
           {checked && (
@@ -350,9 +357,9 @@ export function Assessment({ questions }: AssessmentProps) {
                 ) : (
                   <CircleAlert size={16} />
                 )}
-                {isUnknown ? "Не знаю" : isCorrect ? "Верно" : "Неверно"}
+                {isUnknown ? t("Не знаю") : isCorrect ? t("Верно") : t("Неверно")}
               </p>
-              <p className="text-sm leading-relaxed text-muted">{current.explanation}</p>
+              <p className="text-sm leading-relaxed text-muted">{view.explanation}</p>
             </div>
           )}
 
@@ -361,8 +368,8 @@ export function Assessment({ questions }: AssessmentProps) {
               {checked
                 ? ""
                 : selected === null
-                  ? "Сначала выберите вариант или нажмите «Не знаю»."
-                  : "Проверка запустится только по кнопке."}
+                  ? t("Сначала выберите вариант или нажмите «Не знаю».")
+                  : t("Проверка запустится только по кнопке.")}
             </p>
             <div className="flex shrink-0 flex-col-reverse gap-2 sm:flex-row">
               {!checked && (
@@ -376,7 +383,7 @@ export function Assessment({ questions }: AssessmentProps) {
                   }}
                   className="btn btn-secondary btn-lg"
                 >
-                  <CircleHelp size={16} /> Не знаю
+                  <CircleHelp size={16} /> {t("Не знаю")}
                 </button>
               )}
               <button
@@ -394,11 +401,11 @@ export function Assessment({ questions }: AssessmentProps) {
               >
                 {!checked ? (
                   <>
-                    Проверить ответ <Check size={16} strokeWidth={2.6} />
+                    {t("Проверить ответ")} <Check size={16} strokeWidth={2.6} />
                   </>
                 ) : (
                   <>
-                    {saving ? "Сохраняем…" : isLast ? "Показать результат" : "Следующий вопрос"}
+                    {saving ? t("Сохраняем…") : isLast ? t("Показать результат") : t("Следующий вопрос")}
                     <ArrowRight size={16} />
                   </>
                 )}
@@ -418,6 +425,7 @@ export function Assessment({ questions }: AssessmentProps) {
 }
 
 function PreviousResult({ assessment }: { assessment: AssessmentRecord }) {
+  const { locale, t } = useI18n();
   const pct = assessment.total > 0 ? Math.round((assessment.score / assessment.total) * 100) : 0;
   const gaps = Object.entries(assessment.byTrack)
     .map(([track, stats]) => ({ track, pct: stats.total > 0 ? Math.round((stats.correct / stats.total) * 100) : 0 }))
@@ -426,35 +434,35 @@ function PreviousResult({ assessment }: { assessment: AssessmentRecord }) {
 
   return (
     <section className="card-flat p-5 sm:p-6">
-      <p className="kicker mb-1">Прошлая попытка</p>
+      <p className="kicker mb-1">{t("Прошлая попытка")}</p>
       <div className="flex items-end gap-4">
         <p className="display text-5xl font-bold leading-none">{pct}%</p>
         <p className="pb-1 text-sm text-muted">
-          {assessment.score} из {assessment.total} верно
+          {t("{correct} из {total} верно", { correct: assessment.score, total: assessment.total })}
         </p>
       </div>
       <p className="mt-2 text-xs text-faint">
-        {new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(
+        {new Intl.DateTimeFormat(intlLocale(locale), { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(
           new Date(assessment.finishedAt),
         )}
       </p>
       {gaps.length > 0 ? (
         <div className="mt-4">
-          <p className="mb-2 text-xs font-semibold text-muted">Где есть пробелы</p>
+          <p className="mb-2 text-xs font-semibold text-muted">{t("Где есть пробелы")}</p>
           <div className="flex flex-wrap gap-1.5">
             {gaps.slice(0, 5).map((gap) => (
               <span key={gap.track} className="inline-flex items-center gap-1.5 rounded-full bg-surface-2 px-2.5 py-1 text-[11px] font-medium">
                 <TrackDot track={gap.track as TrackId} />
-                {getTrack(gap.track)?.navTitle ?? gap.track} · {gap.pct}%
+                {t(getTrack(gap.track)?.navTitle ?? gap.track)} · {gap.pct}%
               </span>
             ))}
           </div>
         </div>
       ) : (
-        <p className="mt-4 text-sm text-muted">Во всех треках не меньше 80% — сильная база.</p>
+        <p className="mt-4 text-sm text-muted">{t("Во всех треках не меньше 80% — сильная база.")}</p>
       )}
       <Link href="/progress/#diagnostics" className="btn btn-secondary btn-sm mt-4 w-full">
-        Подробнее в прогрессе <ArrowRight size={14} />
+        {t("Подробнее в прогрессе")} <ArrowRight size={14} />
       </Link>
     </section>
   );
@@ -467,6 +475,7 @@ function ResultScreen({
   assessment: AssessmentRecord;
   onRetry: () => void;
 }) {
+  const { t } = useI18n();
   const pct = assessment.total > 0 ? Math.round((assessment.score / assessment.total) * 100) : 0;
   const rows = useMemo(
     () =>
@@ -493,26 +502,26 @@ function ResultScreen({
           style={{ background: "radial-gradient(circle, var(--accent), transparent 68%)" }}
         />
         <div className="relative">
-          <p className="kicker mb-2">Диагностика завершена · {minutes} мин</p>
+          <p className="kicker mb-2">{t("Диагностика завершена · {minutes} мин", { minutes })}</p>
           <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
             <h1 className="display text-6xl font-bold leading-none sm:text-7xl">{pct}%</h1>
             <div className="pb-1">
               <p className="text-lg font-semibold">
-                {assessment.score} из {assessment.total} верно
+                {t("{correct} из {total} верно", { correct: assessment.score, total: assessment.total })}
               </p>
               <p className="mt-1 max-w-lg text-sm leading-relaxed text-muted">
                 {gaps.length === 0
-                  ? "Все треки не ниже 80%. Отличная база — переходите к Senior-вопросам, практике кода и system design."
+                  ? t("Все треки не ниже 80%. Отличная база — переходите к Senior-вопросам, практике кода и system design.")
                   : gaps.length <= 3
-                    ? "База уверенная, есть несколько точечных пробелов. Начните с них — и через пару недель картина станет ровной."
-                    : "Есть заметные пробелы, и это нормальная стартовая точка. Начните с 2–3 самых слабых треков, а остальные поддерживайте повторениями."}
+                    ? t("База уверенная, есть несколько точечных пробелов. Начните с них — и через пару недель картина станет ровной.")
+                    : t("Есть заметные пробелы, и это нормальная стартовая точка. Начните с 2–3 самых слабых треков, а остальные поддерживайте повторениями.")}
               </p>
             </div>
           </div>
 
           <div className="mt-8 grid gap-4 md:grid-cols-[1.25fr_1fr]">
             <section>
-              <h2 className="kicker mb-3">Результат по трекам</h2>
+              <h2 className="kicker mb-3">{t("Результат по трекам")}</h2>
               <div className="space-y-3">
                 {rows.map((row) => (
                   <div key={row.track}>
@@ -522,13 +531,13 @@ function ResultScreen({
                         className="inline-flex items-center gap-2 font-semibold transition-colors hover:text-accent"
                       >
                         <TrackDot track={row.track as TrackId} />
-                        {getTrack(row.track)?.navTitle ?? row.track}
+                        {t(getTrack(row.track)?.navTitle ?? row.track)}
                         {row.pct < 50 ? (
-                          <span className="rounded-full bg-bad-soft px-1.5 py-0.5 text-[10px] font-bold text-bad">пробел</span>
+                          <span className="rounded-full bg-bad-soft px-1.5 py-0.5 text-[10px] font-bold text-bad">{t("пробел")}</span>
                         ) : row.pct < 80 ? (
-                          <span className="rounded-full bg-warn-soft px-1.5 py-0.5 text-[10px] font-bold text-warn">подтянуть</span>
+                          <span className="rounded-full bg-warn-soft px-1.5 py-0.5 text-[10px] font-bold text-warn">{t("подтянуть")}</span>
                         ) : (
-                          <span className="rounded-full bg-good-soft px-1.5 py-0.5 text-[10px] font-bold text-good">сильно</span>
+                          <span className="rounded-full bg-good-soft px-1.5 py-0.5 text-[10px] font-bold text-good">{t("сильно")}</span>
                         )}
                       </Link>
                       <span className="shrink-0 font-mono text-[11px] text-muted">
@@ -547,7 +556,7 @@ function ResultScreen({
             <div className="space-y-4">
               <section className="rounded-2xl border border-line bg-surface-2/45 p-4">
                 <h2 className="mb-2 flex items-center gap-1.5 text-sm font-bold">
-                  <Sparkles size={15} className="text-accent" /> План на ближайшие дни
+                  <Sparkles size={15} className="text-accent" /> {t("План на ближайшие дни")}
                 </h2>
                 {gaps.length > 0 ? (
                   <ol className="space-y-2.5">
@@ -558,12 +567,12 @@ function ResultScreen({
                         </span>
                         <span>
                           <Link href={`/review/?mode=new&track=${gap.track}`} className="font-semibold underline-offset-2 hover:text-accent hover:underline">
-                            {getTrack(gap.track)?.navTitle ?? gap.track}
+                            {t(getTrack(gap.track)?.navTitle ?? gap.track)}
                           </Link>
                           <span className="block text-xs leading-relaxed text-muted">
                             {gap.pct < 50
-                              ? "Начните с новых вопросов трека, затем закрепите повторением."
-                              : "Освежите теорию и проверьте себя в повторении."}
+                              ? t("Начните с новых вопросов трека, затем закрепите повторением.")
+                              : t("Освежите теорию и проверьте себя в повторении.")}
                           </span>
                         </span>
                       </li>
@@ -571,33 +580,33 @@ function ResultScreen({
                   </ol>
                 ) : (
                   <p className="text-sm leading-relaxed text-muted">
-                    Пробелов нет. Возьмите mock-интервью на 20 вопросов или практическую задачу повышенной сложности.
+                    {t("Пробелов нет. Возьмите mock-интервью на 20 вопросов или практическую задачу повышенной сложности.")}
                   </p>
                 )}
                 {strong.length > 0 && (
                   <p className="mt-4 border-t border-line pt-3 text-xs leading-relaxed text-muted">
-                    Сильные стороны:{" "}
+                    {t("Сильные стороны:")}{" "}
                     <span className="font-medium text-fg">
-                      {strong.map((row) => getTrack(row.track)?.navTitle ?? row.track).join(", ")}
+                      {strong.map((row) => t(getTrack(row.track)?.navTitle ?? row.track)).join(", ")}
                     </span>
-                    . Поддерживайте их редкими повторениями.
+                    {t(". Поддерживайте их редкими повторениями.")}
                   </p>
                 )}
               </section>
 
               <section className="rounded-2xl border border-line bg-surface-2/45 p-4">
-                <h2 className="mb-2 text-sm font-bold">Что дальше</h2>
+                <h2 className="mb-2 text-sm font-bold">{t("Что дальше")}</h2>
                 <div className="grid gap-2">
                   {weakest && (
                     <Link href={`/review/?mode=new&track=${weakest.track}`} className="btn btn-primary btn-sm w-full">
-                      <BookOpen size={14} /> Начать с «{getTrack(weakest.track)?.navTitle ?? weakest.track}»
+                      <BookOpen size={14} /> {t("Начать с «{track}»", { track: t(getTrack(weakest.track)?.navTitle ?? weakest.track) })}
                     </Link>
                   )}
                   <Link href="/mock/" className="btn btn-secondary btn-sm w-full">
-                    Пройти mock-интервью
+                    {t("Пройти mock-интервью")}
                   </Link>
                   <Link href="/progress/#diagnostics" className="btn btn-secondary btn-sm w-full">
-                    Открыть карту в прогрессе
+                    {t("Открыть карту в прогрессе")}
                   </Link>
                 </div>
               </section>
@@ -606,13 +615,13 @@ function ResultScreen({
 
           <div className="mt-7 flex flex-wrap gap-2.5 border-t border-line pt-5">
             <button type="button" className="btn btn-secondary" onClick={onRetry}>
-              <RotateCcw size={15} /> Пройти ещё раз
+              <RotateCcw size={15} /> {t("Пройти ещё раз")}
             </button>
             <Link href="/" className="btn btn-ghost">
-              На главную
+              {t("На главную")}
             </Link>
             <span className="ml-auto hidden items-center gap-1.5 self-center text-[11px] text-faint sm:inline-flex">
-              <XCircle size={13} /> Результат сохранён — его видно в разделе «Прогресс»
+              <XCircle size={13} /> {t("Результат сохранён — его видно в разделе «Прогресс»")}
             </span>
           </div>
         </div>
