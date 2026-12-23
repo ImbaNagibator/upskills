@@ -19,6 +19,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { stripBase } from "@/lib/base-path";
+import { AccountBadge } from "./account-badge";
 import { ThemeToggle } from "./theme-toggle";
 
 type NavItem = {
@@ -129,6 +130,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           </ul>
         </nav>
 
+        <div className="px-3.5 pb-3">
+          <AccountBadge variant="sidebar" />
+        </div>
+
         <div className="border-t border-line px-6 py-5">
           <div className="flex items-center justify-between gap-2">
             <span
@@ -160,6 +165,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <WifiOff size={12} /> офлайн
               </span>
             )}
+            <AccountBadge variant="mobile" />
             <ThemeToggle compact />
           </div>
         </div>
