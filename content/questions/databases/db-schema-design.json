@@ -1,0 +1,526 @@
+[
+  {
+    "id": "db-schema-er-modeling",
+    "track": "databases",
+    "topic": "ER-модель и переход к таблицам",
+    "section": "db-schema-design",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как перейти от предметной области к реляционной схеме: что такое сущность, атрибут, связь и кардинальность?",
+    "shortAnswer": "Сущность становится таблицей, её атрибуты — столбцами с типами и ограничениями, а связи задаются внешними ключами. Кардинальность (1:1, 1:N, M:N) определяет, куда поставить внешний ключ, а связь M:N раскладывается в отдельную соединительную таблицу.",
+    "answer": "### От слов к таблицам\n1. Выделите сущности — объекты, о которых храним данные (клиент, заказ, товар): обычно это существительные предметной области.\n2. Атрибуты сущности станут столбцами: имя, цена, дата; каждому выбирают тип, `NOT NULL`, `DEFAULT`, `UNIQUE` и `CHECK`.\n3. Связи превращаются во внешние ключи. Кардинальность отвечает на вопрос, сколько экземпляров одной сущности связано с одним экземпляром другой.\n\n### Кардинальность и таблицы\n- **1:1** — внешний ключ с `UNIQUE` в зависимой таблице (`profiles.user_id`).\n- **1:N** — внешний ключ на стороне «многие» (`orders.customer_id → customers.id`).\n- **M:N** — отдельная таблица связи с двумя внешними ключами и составным первичным ключом (`order_items(order_id, product_id)`).\n\n```sql\nCREATE TABLE customers (\n  id   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  name text NOT NULL\n);\nCREATE TABLE orders (\n  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  customer_id bigint NOT NULL REFERENCES customers(id),\n  created_at  timestamptz NOT NULL DEFAULT now()\n);\n```\n### Практика\nУ таблицы должен быть один grain: строка — один заказ, а не «заказ вместе со списком товаров». Связь без кардинальности на схеме — источник ошибок: именно она определяет, где окажется внешний ключ и нужна ли промежуточная таблица.",
+    "pitfalls": [
+      "Хранить список значений в одной текстовой колонке вместо отдельной таблицы связи.",
+      "Рисовать связи, не указывая кардинальность, а потом угадывать, где должен быть внешний ключ.",
+      "Смешивать в одной таблице разные grain: заказ и его позиции в одних строках."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое grain таблицы?",
+        "a": "Уровень детализации одной строки: например, одна строка order_items — одна позиция заказа с определённым товаром и количеством."
+      },
+      {
+        "q": "Как понять, что атрибут пора вынести в отдельную таблицу?",
+        "a": "Если у него есть собственные атрибуты, он повторяется у многих сущностей или допускает несколько значений у одной сущности — это признак отдельной сущности или справочника."
+      }
+    ],
+    "tags": [
+      "database-design",
+      "er-model",
+      "modeling",
+      "cardinality"
+    ],
+    "sources": [
+      {
+        "title": "Wikipedia: Entity–relationship model",
+        "url": "https://en.wikipedia.org/wiki/Entity%E2%80%93relationship_model"
+      },
+      {
+        "title": "PostgreSQL: Creating a New Table",
+        "url": "https://www.postgresql.org/docs/current/tutorial-table.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-schema-one-to-many-fk",
+    "track": "databases",
+    "topic": "Связи 1:N и 1:1",
+    "section": "db-schema-design",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как смоделировать связи один-ко-многим и один-к-одному и куда ставить внешний ключ?",
+    "shortAnswer": "В связи 1:N внешний ключ ставят в таблицу на стороне «многие», ссылаясь на первичный ключ таблицы «один». Для связи 1:1 внешний ключ обычно ставят в зависимую таблицу и добавляют UNIQUE на него, а по необходимости делают его первичным ключом.",
+    "answer": "### Один ко многим (1:N)\nКлиент делает много заказов, у заказа один клиент. Внешний ключ живёт на стороне «многие»:\n```sql\nCREATE TABLE orders (\n  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  customer_id bigint NOT NULL REFERENCES customers(id),\n  created_at  timestamptz NOT NULL DEFAULT now()\n);\n```\nОдин `customer_id` может встречаться в `orders` сколько угодно раз, а ссылаться он может только на существующего клиента.\n\n### Один к одному (1:1)\nПрофиль есть не у каждого пользователя, либо он редкий и объёмный. Ставим внешний ключ в зависимую таблицу и запрещаем дублировать связь через `UNIQUE`:\n```sql\nCREATE TABLE user_profiles (\n  user_id bigint PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n  bio     text,\n  avatar  text\n);\n```\n`user_id` здесь одновременно первичный и внешний ключ: у пользователя не больше одного профиля. Если связь обязательна для каждой строки, колонка будет `NOT NULL` + `UNIQUE` в отдельной таблице.\n\n### Когда 1:1 оправдана\nВынос редких или больших полей (`bio`, `settings`, бинарные данные), разграничение прав доступа и разные сценарии удаления. Если поля всегда есть и читаются вместе, чаще проще держать их в основной таблице.",
+    "pitfalls": [
+      "Ставить внешний ключ на сторону «один» и получать возможность указать только один заказ у клиента.",
+      "Забыть UNIQUE для 1:1 — тогда получится обычная связь 1:N.",
+      "Считать, что PostgreSQL сам индексирует внешний ключ: для JOIN и каскадов индекс по FK нужно создать отдельно."
+    ],
+    "followUps": [
+      {
+        "q": "Чем отличается необязательная 1:1 от обязательной?",
+        "a": "В зависимой таблице nullable FK + UNIQUE даёт необязательную связь (0 или 1), а PK/FK или NOT NULL + UNIQUE гарантирует ровно одну строку."
+      },
+      {
+        "q": "Зачем индексировать столбец внешнего ключа?",
+        "a": "PostgreSQL не создаёт индекс на ссылающийся столбец автоматически; без него JOIN и проверки или каскады при удалении родителя могут сканировать дочернюю таблицу."
+      }
+    ],
+    "tags": [
+      "database-design",
+      "foreign-key",
+      "one-to-many",
+      "one-to-one"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Constraints",
+        "url": "https://www.postgresql.org/docs/current/ddl-constraints.html"
+      },
+      {
+        "title": "PostgreSQL: CREATE TABLE",
+        "url": "https://www.postgresql.org/docs/current/sql-createtable.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-schema-db-vs-app-validation",
+    "track": "databases",
+    "topic": "Ограничения в БД и валидация в приложении",
+    "section": "db-schema-design",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Зачем дублировать валидацию в БД ограничениями, если приложение уже проверяет данные?",
+    "shortAnswer": "Приложение может быть обойдено другим сервисом, скриптом, миграцией или гонкой запросов, поэтому БД — последний рубеж целостности. Ограничения NOT NULL, UNIQUE, CHECK и FOREIGN KEY гарантируют инварианты для всех писателей атомарно, а приложение даёт понятные ошибки и проверяет то, что БД не выразит.",
+    "answer": "### Два разных рубежа\nВалидация в приложении нужна для пользовательского опыта: показать ошибку рядом с полем, не отправлять заведомо плохие данные, проверить формат. Ограничения БД нужны для целостности: они действуют для всех путей записи — API, фоновых задач, миграций, ручных SQL-скриптов.\n\n```sql\nCREATE TABLE accounts (\n  id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  email    text NOT NULL UNIQUE,\n  balance  numeric(14,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),\n  owner_id bigint NOT NULL REFERENCES users(id)\n);\n```\n### Почему только приложения мало\n- **Гонки**: два запроса одновременно проверили, что email свободен, и оба вставили запись. `UNIQUE` пропустит только одного.\n- **Несколько писателей**: админка, импорт и интеграция могут забыть проверку, которую делает основной сервис.\n- **Связи**: `CHECK` проверяет строку и не заменяет внешний ключ; ссылочную целостность гарантирует только FK.\n- **Атомарность**: ограничение проверяется внутри оператора, и при нарушении не остаётся половины изменений.\n\n### Что помнить\nОшибки ограничений нужно переводить в понятные ответы API (`unique_violation` → 409). `CHECK` не видит другие строки и таблицы; инварианты между строками требуют транзакций, FK, `EXCLUDE` или триггеров.",
+    "pitfalls": [
+      "Полагаться только на проверку в приложении: гонка или другой сервис легко создадут дубликаты и битые ссылки.",
+      "Ожидать, что CHECK сможет проверить условие по другим строкам или таблицам.",
+      "Дублировать всю бизнес-логику в триггерах без причины — она становится невидимой и сложной в отладке."
+    ],
+    "followUps": [
+      {
+        "q": "Почему проверка «email ещё не занят» в приложении не спасает от дублей?",
+        "a": "Два параллельных запроса могут пройти проверку до вставки; уникальный индекс или ограничение в БД пропустит только одного, второй получит ошибку unique_violation."
+      },
+      {
+        "q": "Что нельзя выразить через CHECK?",
+        "a": "Условия, ссылающиеся на другие строки или таблицы, и подзапросы; для ссылочной целостности есть FK, для пересечений — EXCLUDE, для сложных правил — триггеры или транзакционная логика."
+      }
+    ],
+    "tags": [
+      "database-design",
+      "constraints",
+      "validation",
+      "integrity"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Constraints",
+        "url": "https://www.postgresql.org/docs/current/ddl-constraints.html"
+      },
+      {
+        "title": "PostgreSQL: Data Definition",
+        "url": "https://www.postgresql.org/docs/current/ddl.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-schema-nullability-defaults",
+    "track": "databases",
+    "topic": "NULL, NOT NULL и DEFAULT",
+    "section": "db-schema-design",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда колонку делать NOT NULL, когда nullable и как DEFAULT соотносится с NULL?",
+    "shortAnswer": "NOT NULL объявляет поле обязательным и избавляет от лишних NULL в запросах, а nullable оставляют там, где отсутствие значения осмысленно. DEFAULT подставляет значение только если колонка не указана в INSERT; он не запрещает явно вставить NULL, если нет ограничения NOT NULL.",
+    "answer": "### NOT NULL и nullable\n`NOT NULL` — часть контракта: поле всегда содержит значение. Это упрощает запросы и помогает планировщику. Nullable уместен, когда отсутствие значения — нормальное состояние: дата удаления, необязательный телефон, завершённое время.\n\n### DEFAULT\n```sql\nCREATE TABLE tasks (\n  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  title       text NOT NULL,\n  status      text NOT NULL DEFAULT 'todo',\n  assignee_id bigint REFERENCES users(id),      -- может быть NULL\n  created_at  timestamptz NOT NULL DEFAULT now()\n);\n```\n- `INSERT INTO tasks (title) VALUES ('...')` — `status` получит `'todo'`, `assignee_id` — `NULL`.\n- `INSERT INTO tasks (title, status) VALUES ('...', NULL)` — упадёт из-за `NOT NULL`; без него сохранился бы `NULL`, а не `DEFAULT`.\n- `DEFAULT` — подстановка при отсутствии значения, а не «всегда не NULL».\n\n### Практика\nНе делайте все колонки nullable «на всякий случай»: позже `NOT NULL` на большой таблице добавляют через проверку и валидацию. Пустую строку и ноль не используйте как замену NULL без явного соглашения — иначе непонятно, где «нет данных», а где реальное значение.",
+    "pitfalls": [
+      "Думать, что DEFAULT защищает от явного NULL в INSERT.",
+      "Делать все колонки nullable по умолчанию — в запросах появляются неожиданные NULL и INNER JOIN теряет строки.",
+      "Путать NULL, пустую строку и 0: это разные значения."
+    ],
+    "followUps": [
+      {
+        "q": "Что сохранится, если явно указать NULL в колонку с DEFAULT?",
+        "a": "NULL, если нет ограничения NOT NULL: DEFAULT применяется только когда колонка пропущена или указано ключевое слово DEFAULT."
+      },
+      {
+        "q": "Как добавить NOT NULL в большую существующую таблицу?",
+        "a": "Сначала убрать NULL (backfill), затем при необходимости проверить данные через CHECK ... NOT VALID и VALIDATE CONSTRAINT, после чего выполнить ALTER COLUMN ... SET NOT NULL."
+      }
+    ],
+    "tags": [
+      "database-design",
+      "null",
+      "default",
+      "not-null"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Constraints",
+        "url": "https://www.postgresql.org/docs/current/ddl-constraints.html"
+      },
+      {
+        "title": "PostgreSQL: Default Values",
+        "url": "https://www.postgresql.org/docs/current/ddl-default.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-schema-audit-timestamps",
+    "track": "databases",
+    "topic": "Служебные колонки created_at и updated_at",
+    "section": "db-schema-design",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какие служебные колонки обычно добавляют в таблицы (created_at, updated_at) и кто должен их выставлять?",
+    "shortAnswer": "В таблицы обычно добавляют created_at и updated_at с типом timestamptz и NOT NULL DEFAULT now(): первый фиксирует создание, второй — последнее изменение. Их можно выставлять в приложении или триггером в БД, главное — чтобы все пути записи соблюдали одно правило.",
+    "answer": "### Зачем и какие\n`created_at` отвечает на вопрос «когда появилась строка», `updated_at` — «когда её последний раз меняли». Обе колонки стоит делать `timestamptz NOT NULL DEFAULT now()`: это моменты времени, и без зоны они зависят от настроек сессии.\n\n```sql\nCREATE TABLE articles (\n  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  title      text NOT NULL,\n  body       text NOT NULL,\n  created_at timestamptz NOT NULL DEFAULT now(),\n  updated_at timestamptz NOT NULL DEFAULT now()\n);\n```\n### Как обновлять updated_at\n`DEFAULT` срабатывает только при `INSERT`, поэтому при `UPDATE` значение нужно менять явно или триггером:\n```sql\nCREATE FUNCTION set_updated_at() RETURNS trigger AS $$\nBEGIN\n  NEW.updated_at := now();\n  RETURN NEW;\nEND;\n$$ LANGUAGE plpgsql;\n\nCREATE TRIGGER articles_set_updated_at\nBEFORE UPDATE ON articles\nFOR EACH ROW EXECUTE FUNCTION set_updated_at();\n```\nПриложение может делать `SET updated_at = now()` само, но тогда легко забыть его в массовом `UPDATE` или в другом сервисе. Триггер гарантирует правило для всех писателей; минус — скрытая логика и чуть большая сложность отладки.\n\n### Мелочи\n`now()` возвращает время начала транзакции, поэтому все изменения в одной транзакции получат одинаковую метку. `created_at` с индексом полезен для сортировки «сначала новые» и выборок по периоду.",
+    "pitfalls": [
+      "Использовать timestamp без зоны для событий: при смене TimeZone или переходе на DST метки поедут.",
+      "Ждать, что DEFAULT now() обновит updated_at при UPDATE — default работает только при вставке.",
+      "Обновлять updated_at только в одном сервисе: другие пути записи его не тронут."
+    ],
+    "followUps": [
+      {
+        "q": "Почему DEFAULT now() не обновляет updated_at при UPDATE?",
+        "a": "DEFAULT применяется только при INSERT, если колонка не указана. Для UPDATE нужно явно присвоить now() или использовать BEFORE UPDATE триггер."
+      },
+      {
+        "q": "Чем now() отличается от clock_timestamp()?",
+        "a": "now() — время начала текущей транзакции, оно одинаково для всех вызовов в ней; clock_timestamp() возвращает фактическое текущее время в момент вызова."
+      }
+    ],
+    "tags": [
+      "database-design",
+      "timestamps",
+      "triggers",
+      "audit"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Date/Time Functions",
+        "url": "https://www.postgresql.org/docs/current/functions-datetime.html"
+      },
+      {
+        "title": "PostgreSQL: CREATE TRIGGER",
+        "url": "https://www.postgresql.org/docs/current/sql-createtrigger.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-schema-junction-pk-quiz",
+    "track": "databases",
+    "topic": "Соединительная таблица M:N",
+    "section": "db-schema-design",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Есть users и projects. Нужна таблица memberships для связи многие-ко-многим: у пользователя может быть несколько проектов, у проекта — несколько пользователей, роль в проекте одна. Какой набор ограничений корректен?",
+    "shortAnswer": "Верен вариант с составным первичным ключом (user_id, project_id) и внешними ключами на обе таблицы: пара уникальна, дубли не пройдут, а role NOT NULL гарантирует роль. Суррогатный id без UNIQUE (user_id, project_id) разрешил бы повторно добавить пользователя в тот же проект.",
+    "answer": "### Верная схема\n```sql\nCREATE TABLE memberships (\n  user_id    bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,\n  role       text   NOT NULL CHECK (role IN ('owner', 'editor', 'viewer')),\n  PRIMARY KEY (user_id, project_id)\n);\n```\nСоставной `PRIMARY KEY (user_id, project_id)` одновременно гарантирует, что пара заполнена (NOT NULL) и уникальна: один пользователь не сможет дважды попасть в один проект. Два FK защищают ссылки на обе таблицы.\n\n### Почему остальные варианты неверны\n- Суррогатный `id PRIMARY KEY` без `UNIQUE (user_id, project_id)` допускает дубликаты одной и той же пары.\n- Два отдельных `PRIMARY KEY` в одной таблице невозможны (и тогда пользователь мог бы состоять только в одном проекте).\n- Вариант без FK на `projects` оставит `project_id`, который может ссылаться в никуда.\n\nСуррогатный `id` допустим, если к `memberships` будут ссылаться другие таблицы, но тогда всё равно нужен `UNIQUE (user_id, project_id)`.",
+    "options": [
+      "id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, user_id bigint NOT NULL REFERENCES users(id), project_id bigint NOT NULL REFERENCES projects(id), role text NOT NULL",
+      "user_id bigint NOT NULL REFERENCES users(id), project_id bigint NOT NULL REFERENCES projects(id), role text NOT NULL, PRIMARY KEY (user_id, project_id)",
+      "user_id bigint PRIMARY KEY REFERENCES users(id), project_id bigint PRIMARY KEY REFERENCES projects(id), role text NOT NULL",
+      "PRIMARY KEY (user_id, project_id), user_id bigint NOT NULL REFERENCES users(id), project_id bigint NOT NULL, role text NOT NULL"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Считать, что два внешних ключа сами по себе запрещают дубли пары — нужен PRIMARY KEY или UNIQUE на пару.",
+      "Добавить суррогатный id и забыть UNIQUE (user_id, project_id).",
+      "Объявить два PRIMARY KEY в одной таблице: первичный ключ может быть только один (составной — можно)."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли в memberships оставить суррогатный id?",
+        "a": "Да, если к таблице будут ссылаться другие таблицы; но тогда нужен UNIQUE (user_id, project_id), иначе связь перестанет быть уникальной."
+      },
+      {
+        "q": "Как запретить двух владельцев (role = 'owner') в одном проекте?",
+        "a": "Частичным уникальным индексом: CREATE UNIQUE INDEX ... ON memberships (project_id) WHERE role = 'owner'."
+      }
+    ],
+    "tags": [
+      "database-design",
+      "many-to-many",
+      "primary-key",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Constraints",
+        "url": "https://www.postgresql.org/docs/current/ddl-constraints.html"
+      },
+      {
+        "title": "PostgreSQL: CREATE TABLE",
+        "url": "https://www.postgresql.org/docs/current/sql-createtable.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-schema-soft-delete",
+    "track": "databases",
+    "topic": "Мягкое и жёсткое удаление",
+    "section": "db-schema-design",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда использовать мягкое удаление (deleted_at) вместо физического и какие проблемы схемы оно приносит?",
+    "shortAnswer": "Мягкое удаление сохраняет строку с отметкой deleted_at, чтобы можно было восстановить данные и сохранить историю, но оно добавляет фильтр deleted_at IS NULL в каждый запрос, ломает обычные UNIQUE-ограничения и внешние ключи и требует политики очистки.",
+    "answer": "### Как выглядит\n```sql\nALTER TABLE users ADD COLUMN deleted_at timestamptz;\nUPDATE users SET deleted_at = now() WHERE id = 42;\nSELECT * FROM users WHERE deleted_at IS NULL;\n```\nВосстановление — `SET deleted_at = NULL`, история ссылок сохраняется. Это удобно для корзины, отмены действий и связанных сущностей.\n\n### Что ломается\n- **Каждый запрос**: забытый `WHERE deleted_at IS NULL` в одном месте — и удалённые данные всплывут в выдаче.\n- **Уникальность**: `UNIQUE (email)` не даст снова зарегистрироваться с тем же email. Решение — частичный уникальный индекс: `CREATE UNIQUE INDEX uq_users_email_active ON users (email) WHERE deleted_at IS NULL;`\n- **Внешние ключи**: `ON DELETE CASCADE` не срабатывает, потому что строка не удалена; дочерние записи обрабатывают в приложении или триггером.\n- **Размер и приватность**: таблица растёт, а «удалённые» персональные данные нужно по-настоящему чистить по политике хранения.\n\n### Выбор\nФизическое удаление проще, если восстановление и история не нужны. Мягкое оправдано для корзины, аудита и сложных связей; тогда фильтр и индексы стоит зашить в представления или слой доступа.",
+    "pitfalls": [
+      "Забыть фильтр deleted_at IS NULL в одном из запросов — удалённые строки снова видны.",
+      "Оставить обычный UNIQUE на email и удивиться, что нельзя зарегистрироваться заново.",
+      "Ждать, что ON DELETE CASCADE почистит дочерние строки при мягком удалении."
+    ],
+    "followUps": [
+      {
+        "q": "Как сделать email уникальным только среди активных пользователей?",
+        "a": "Частичным уникальным индексом: CREATE UNIQUE INDEX ... ON users (email) WHERE deleted_at IS NULL."
+      },
+      {
+        "q": "Почему soft delete не запускает ON DELETE CASCADE?",
+        "a": "Строка физически не удаляется, поэтому каскадное действие внешнего ключа не срабатывает; дочерние строки нужно помечать или удалять отдельно."
+      }
+    ],
+    "tags": [
+      "database-design",
+      "soft-delete",
+      "partial-index",
+      "data-lifecycle"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Partial Indexes",
+        "url": "https://www.postgresql.org/docs/current/indexes-partial.html"
+      },
+      {
+        "title": "PostgreSQL: Constraints",
+        "url": "https://www.postgresql.org/docs/current/ddl-constraints.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-schema-history-audit",
+    "track": "databases",
+    "topic": "История изменений и аудит",
+    "section": "db-schema-design",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как спроектировать хранение истории изменений сущности: отдельная history-таблица, версионирование или CDC? В чём компромиссы?",
+    "shortAnswer": "Историю пишут в отдельную таблицу версий (id сущности, версия или время, автор, снимок или diff) из той же транзакции через приложение или триггер, либо снимают изменения из WAL через CDC. Приложение видит синхронную историю и простое чтение, CDC — асинхронный поток без нагрузки на запись.",
+    "answer": "### Три подхода\n1. **History/audit-таблица в той же БД.** При изменении сущности вставляем строку в `order_history`:\n```sql\nCREATE TABLE order_history (\n  order_id   bigint NOT NULL REFERENCES orders(id),\n  version    int    NOT NULL,\n  changed_at timestamptz NOT NULL DEFAULT now(),\n  changed_by bigint,\n  snapshot   jsonb  NOT NULL,\n  PRIMARY KEY (order_id, version)\n);\n```\nПишут в той же транзакции, что и `UPDATE orders` (приложением или триггером): история согласована с данными, но растёт объём записи и нужны индексы по времени и автору.\n2. **Версия строки без истории.** Колонка `version int` в основной таблице нужна для оптимистичных блокировок, но не хранит прошлые значения.\n3. **CDC (Debezium и т.п.).** Изменения читаются из WAL асинхронно и уходят в хранилище или шину. Запись не замедляется, но данные приходят с задержкой, и это отдельная инфраструктура.\n\n### Компромиссы\n- Хранить полный снимок проще читать, но он дороже; diff экономит место, но требует версии схемы.\n- History-строки не должны каскадно удаляться вместе с сущностью; для персональных данных нужна политика очистки или анонимизации.\n- Гарантию «каждое изменение записано» даёт только запись в той же транзакции; CDC зависит от настройки репликации и ретеншена WAL.",
+    "pitfalls": [
+      "Писать историю только в приложении: фоновый скрипт или прямой UPDATE в БД пройдут мимо.",
+      "Хранить diff без номера версии схемы — через месяц непонятно, что означают поля.",
+      "Ставить на history FK с ON DELETE CASCADE — при удалении сущности исчезнет и аудит."
+    ],
+    "followUps": [
+      {
+        "q": "Почему историю лучше писать в той же транзакции, что и изменение?",
+        "a": "Иначе при откате или сбое данные и история разойдутся; триггер или вставка в приложении внутри той же транзакции даёт атомарность."
+      },
+      {
+        "q": "Чем CDC отличается от триггерной history-таблицы?",
+        "a": "CDC читает журнал изменений (WAL) асинхронно и не нагружает транзакцию записи, но история доступна с задержкой во внешней системе; триггер пишет синхронно и сразу в БД."
+      }
+    ],
+    "tags": [
+      "database-design",
+      "audit",
+      "history",
+      "cdc"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: PL/pgSQL Trigger Functions",
+        "url": "https://www.postgresql.org/docs/current/plpgsql-trigger.html"
+      },
+      {
+        "title": "Debezium: PostgreSQL Connector",
+        "url": "https://debezium.io/documentation/reference/stable/connectors/postgresql.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-schema-custom-attributes",
+    "track": "databases",
+    "topic": "Гибкие атрибуты: столбцы, JSONB и EAV",
+    "section": "db-schema-design",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как хранить пользовательские или часто меняющиеся атрибуты сущностей: отдельные столбцы, JSONB или EAV-таблица? Сравните по целостности, запросам и миграциям.",
+    "shortAnswer": "Отдельные столбцы дают типы, ограничения и индексы, но каждый новый атрибут требует миграции; JSONB гибок и хранит весь набор в одной строке с индексами по выражениям и GIN, но не гарантирует схему; EAV позволяет добавлять атрибуты без ALTER, но превращает запросы в многочисленные JOIN и плохо контролируется ограничениями.",
+    "answer": "### Сравнение\n| Подход | Плюсы | Минусы |\n|---|---|---|\n| Столбцы | типы, `NOT NULL`/`CHECK`, FK, понятные планы | `ALTER TABLE` под каждый атрибут; широкая таблица с кучей NULL |\n| `jsonb` | гибко, одна строка на сущность, индексы по выражениям и GIN | нет типов и FK, ошибки в данных, перезапись документа при обновлении |\n| EAV | новые атрибуты без миграций, единая таблица | запросы через JOIN/агрегаты, сложно индексировать и валидировать |\n\n```sql\nCREATE TABLE products (\n  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  name        text NOT NULL,\n  price       numeric(12,2) NOT NULL CHECK (price >= 0),\n  attributes  jsonb NOT NULL DEFAULT '{}'::jsonb\n);\nCREATE INDEX products_attrs_gin ON products USING gin (attributes);\n```\n### Когда что\nСтабильные поля, по которым ищут, сортируют и строят связи, держите в столбцах. `jsonb` хорош для метаданных, настроек и атрибутов, которые читаются вместе с сущностью; валидируйте их через `CHECK` или приложение. EAV применяйте только для действительно произвольных наборов атрибутов, где JOIN оправданы. Гибрид «столбцы + jsonb» обычно практичнее чистого EAV.",
+    "pitfalls": [
+      "Выбирать EAV для основных полей продукта и потом строить отчёт из десятка JOIN.",
+      "Хранить в JSONB данные без CHECK и валидации, а потом ловить строки вместо чисел.",
+      "Ждать от JSONB внешних ключей и строгой схемы — их там нет."
+    ],
+    "followUps": [
+      {
+        "q": "Когда JSONB уместнее EAV?",
+        "a": "Когда набор атрибутов хранится и читается вместе с сущностью, не требует частых JOIN по каждому атрибуту и легко валидируется приложением."
+      },
+      {
+        "q": "Как индексировать конкретное поле JSONB?",
+        "a": "Индексом по выражению: CREATE INDEX ... ON products ((attributes->>'color')); запрос должен использовать то же выражение, либо GIN для операторов @> и ?."
+      }
+    ],
+    "tags": [
+      "database-design",
+      "jsonb",
+      "eav",
+      "modeling"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: JSON Types",
+        "url": "https://www.postgresql.org/docs/current/datatype-json.html"
+      },
+      {
+        "title": "PostgreSQL: Indexes on Expressions",
+        "url": "https://www.postgresql.org/docs/current/indexes-expressional.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-schema-polymorphic-relations",
+    "track": "databases",
+    "topic": "Полиморфные связи",
+    "section": "db-schema-design",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Нужно хранить комментарии к разным сущностям: заказам, товарам, статьям. Как смоделировать полиморфную связь и чем плох подход (target_type, target_id)?",
+    "shortAnswer": "Пара target_type и target_id проста, но не может быть обычным внешним ключом, поэтому БД не гарантирует существование цели и появляются висячие ссылки. Альтернативы — отдельные nullable FK с CHECK «заполнен ровно один», общий родитель (supertype) для всех комментируемых сущностей или отдельные таблицы связей.",
+    "answer": "### Полиморфная пара\n```sql\nCREATE TABLE comments (\n  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  target_type text   NOT NULL,\n  target_id   bigint NOT NULL,\n  body        text   NOT NULL\n);\nCREATE INDEX comments_target_idx ON comments (target_type, target_id);\n```\nПлюс — новая сущность не требует миграции. Минусы: внешний ключ на `target_id` поставить нельзя, БД не заметит удалённый заказ или опечатку в `target_type`, нужны проверки и фоновая чистка.\n\n### Варианты с целостностью\n1. **Несколько nullable FK + CHECK**:\n```sql\nALTER TABLE comments\n  ADD COLUMN order_id   bigint REFERENCES orders(id) ON DELETE CASCADE,\n  ADD COLUMN product_id bigint REFERENCES products(id) ON DELETE CASCADE,\n  ADD COLUMN article_id bigint REFERENCES articles(id) ON DELETE CASCADE,\n  ADD CONSTRAINT comments_one_target\n    CHECK (num_nonnulls(order_id, product_id, article_id) = 1);\n```\nЦелостность гарантирует БД, но с каждым новым типом добавляется столбец и индекс.\n2. **Общий родитель (supertype)**: таблица `commentable_entities(id)`, на неё ссылаются заказы, товары и статьи, а `comments.entity_id` ссылается на неё; плюс — новый тип не меняет `comments`, минус — лишний JOIN.\n3. **Отдельные таблицы** `order_comments`, `product_comments`: строго, но дублирование и разные запросы.\n\nПолиморфная пара оправдана для метаданных и событий.",
+    "pitfalls": [
+      "Ждать, что FK защитит target_id при полиморфной паре — его там нет.",
+      "Забыть CHECK на «ровно один» заполненный FK и получить комментарий сразу к двум сущностям или ни к одной.",
+      "Не создать составной индекс (target_type, target_id) — выборка комментариев станет сканированием."
+    ],
+    "followUps": [
+      {
+        "q": "Как в PostgreSQL выразить «заполнен ровно один из нескольких FK»?",
+        "a": "Через CHECK (num_nonnulls(order_id, product_id, article_id) = 1); сами столбцы при этом nullable, а FK гарантируют существование цели."
+      },
+      {
+        "q": "Когда полиморфная пара (target_type, target_id) оправдана?",
+        "a": "Для логов, событий, метаданных и ссылок на внешние или неоднородные сущности, где важна гибкость, а целостность обеспечивается приложением и фоновой чисткой."
+      }
+    ],
+    "tags": [
+      "database-design",
+      "polymorphic",
+      "foreign-key",
+      "modeling"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Constraints",
+        "url": "https://www.postgresql.org/docs/current/ddl-constraints.html"
+      },
+      {
+        "title": "PostgreSQL: Comparison Functions and Operators",
+        "url": "https://www.postgresql.org/docs/current/functions-comparison.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-schema-multitenant-isolation",
+    "track": "databases",
+    "topic": "Мультиарендная схема",
+    "section": "db-schema-design",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как спроектировать схему для multi-tenant SaaS: общий tenant_id во всех таблицах, схема на арендатора или база на арендатора? Как гарантировать, что запросы не увидят чужие данные?",
+    "shortAnswer": "В shared-schema модели tenant_id добавляют во все таблицы, включают его в PK, UNIQUE и составные внешние ключи, а доступ ограничивают фильтром в приложении и/или Row-Level Security. Schema-per-tenant и database-per-tenant дают более сильную изоляцию и проще в бэкапах и удалении, но дороже в миграциях и обслуживании многих баз.",
+    "answer": "### Shared schema: tenant_id везде\nВо всех таблицах добавляют `tenant_id`, включают его в PK и UNIQUE (`PRIMARY KEY (tenant_id, id)`, `UNIQUE (tenant_id, email)`) и в составные FK:\n```sql\nCREATE TABLE tasks (\n  tenant_id  bigint NOT NULL,\n  id         bigint NOT NULL,\n  project_id bigint NOT NULL,\n  PRIMARY KEY (tenant_id, id),\n  FOREIGN KEY (tenant_id, project_id)\n    REFERENCES projects(tenant_id, id)\n);\nALTER TABLE tasks ENABLE ROW LEVEL SECURITY;\nCREATE POLICY tasks_tenant ON tasks\n  USING (tenant_id = current_setting('app.tenant_id')::bigint);\n```\nСоставной FK не даст дочерней строке сослаться на проект другого арендатора, а индексы с ведущим `tenant_id` ускоряют выборки. Приложение фильтрует по `tenant_id`, RLS страхует на уровне БД. Владелец таблицы обходит RLS, пока не включён `FORCE ROW LEVEL SECURITY`; в пуле соединений `tenant_id` задают через `SET LOCAL` в транзакции.\n\n### Альтернативы\n- **Schema per tenant**: сильнее изоляция и проще удалить арендатора, но миграции по множеству схем дороже.\n- **Database per tenant**: максимальная изоляция и отдельные лимиты, но выше стоимость эксплуатации и соединений.\nОбщий `tenant_id` проще масштабировать и позже шардировать по арендатору; выбор — компромисс между изоляцией, миграциями и стоимостью.",
+    "pitfalls": [
+      "Делать FK только по id (project_id → projects.id) в shared-схеме: тогда строка арендатора A может сослаться на проект арендатора B.",
+      "Включить RLS, но не включить FORCE ROW LEVEL SECURITY: владелец таблицы продолжит видеть все строки.",
+      "Забыть SET LOCAL для tenant_id в пуле соединений: значение протечёт между запросами других арендаторов."
+    ],
+    "followUps": [
+      {
+        "q": "Почему составной FK (tenant_id, project_id) обязателен?",
+        "a": "Одиночный FK по project_id проверяет только существование проекта, но не его принадлежность тенанту; составной ключ связывает пару с PK projects(tenant_id, id) и исключает межтенантные ссылки."
+      },
+      {
+        "q": "Что делает FORCE ROW LEVEL SECURITY?",
+        "a": "Применяет RLS-политики и к владельцу таблицы; по умолчанию owner (и роли с BYPASSRLS) обходят политики."
+      }
+    ],
+    "tags": [
+      "database-design",
+      "multi-tenant",
+      "row-level-security",
+      "constraints"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Row Security Policies",
+        "url": "https://www.postgresql.org/docs/current/ddl-rowsecurity.html"
+      },
+      {
+        "title": "PostgreSQL: CREATE POLICY",
+        "url": "https://www.postgresql.org/docs/current/sql-createpolicy.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

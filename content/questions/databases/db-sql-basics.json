@@ -1,0 +1,441 @@
+[
+  {
+    "id": "db-sql-select-clauses",
+    "track": "databases",
+    "topic": "SELECT, WHERE и порядок выполнения",
+    "section": "db-sql-basics",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что делают части SELECT ... FROM ... WHERE ... ORDER BY ... LIMIT и в каком логическом порядке СУБД их выполняет?",
+    "shortAnswer": "SELECT перечисляет столбцы результата, FROM задаёт таблицы-источники, WHERE фильтрует строки, ORDER BY сортирует, а LIMIT ограничивает выдачу. Логический порядок — FROM → WHERE → SELECT → ORDER BY → LIMIT, поэтому псевдоним из SELECT в WHERE недоступен.",
+    "answer": "### Что делает каждая часть\n```sql\nSELECT name, price\nFROM products\nWHERE price >= 1000\nORDER BY price DESC, name\nLIMIT 10;\n```\n- `FROM` — источник строк; `WHERE` отбрасывает строки до сортировки и агрегации.\n- `SELECT` — какие столбцы вернуть и под какими именами (алиасы).\n- `ORDER BY` — порядок строк; без него порядок не гарантирован.\n- `LIMIT` — максимум строк; стандартный синоним — `FETCH FIRST n ROWS ONLY` (есть ещё `OFFSET`, но для больших сдвигов он медленный).\n\n### Порядок вычисления\nЛогически запрос идёт так: `FROM → WHERE → SELECT → ORDER BY → LIMIT`. Поэтому в `WHERE` нельзя сослаться на алиас `price` или на агрегат — их ещё нет. В `ORDER BY` алиас из `SELECT` уже доступен.\n\n### Практика\nПеречисляйте столбцы явно вместо `SELECT *`: так меньше лишних данных и стабильнее контракт. Всегда добавляйте уникальный tie-breaker (`id`) в `ORDER BY` при `LIMIT`, иначе строки с равным `price` вернутся в произвольном порядке.",
+    "pitfalls": [
+      "Ссылаться в WHERE на псевдоним, определённый в SELECT: на этом этапе его ещё не существует.",
+      "Использовать LIMIT без ORDER BY и ожидать стабильный порядок строк.",
+      "Тянуть SELECT * в продакшн-запросы, а потом ломаться при добавлении столбца."
+    ],
+    "followUps": [
+      {
+        "q": "Почему в WHERE нельзя сослаться на алиас из SELECT, а в ORDER BY можно?",
+        "a": "WHERE вычисляется до SELECT, поэтому псевдонима ещё нет. ORDER BY вычисляется после SELECT, и PostgreSQL разрешает использовать там имена выходных столбцов."
+      },
+      {
+        "q": "Чем LIMIT с большим OFFSET плох?",
+        "a": "Он заставляет прочитать и пропустить offset строк; для глубоких страниц лучше keyset-пагинацию по индексированному курсору."
+      }
+    ],
+    "tags": [
+      "sql",
+      "select",
+      "where",
+      "order-by"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: SELECT",
+        "url": "https://www.postgresql.org/docs/current/sql-select.html"
+      },
+      {
+        "title": "PostgreSQL: Querying a Table",
+        "url": "https://www.postgresql.org/docs/current/tutorial-select.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-sql-where-precedence-output",
+    "track": "databases",
+    "topic": "Приоритет AND и OR",
+    "section": "db-sql-basics",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что вернёт запрос: какие имена попадут в результат?",
+    "shortAnswer": "A, B и D: AND выполняется раньше OR, поэтому условие читается как category = 'book' OR (category = 'toy' AND price > 1000). Обе книги проходят по первому условию, из игрушек — только дорогая D, а C отсекается.",
+    "answer": "### Разбор приоритета\n`AND` связывает сильнее `OR`, поэтому условие `category = 'book' OR category = 'toy' AND price > 1000` вычисляется как `category = 'book' OR (category = 'toy' AND price > 1000)`.\n\nПроверяем строки:\n| name | category | price | Результат |\n|---|---|---|---|\n| A | book | 500 | да, первая ветка |\n| B | book | 1500 | да, первая ветка |\n| C | toy | 200 | нет, вторая ветка ложна |\n| D | toy | 1200 | да, вторая ветка |\n\n### Как не ошибаться\nРасставляйте скобки явно, даже если помните приоритет. `NOT` сильнее `AND`, поэтому `NOT a AND b` — это `(NOT a) AND b`. Если имелась в виду другая логика — например, только дорогие книги и дорогие игрушки, — напишите `(category = 'book' OR category = 'toy') AND price > 1000`, и останутся B и D.\n\n### Почему остальные варианты неверны\nB и D получились бы при скобках вокруг OR; A и B — если бы проверялись только книги; все четыре строки не подходят ни под одно чтение условия.",
+    "code": "CREATE TABLE products (id int PRIMARY KEY, name text, category text, price int);\nINSERT INTO products VALUES\n  (1, 'A', 'book', 500),\n  (2, 'B', 'book', 1500),\n  (3, 'C', 'toy', 200),\n  (4, 'D', 'toy', 1200);\n\nSELECT name, price\nFROM products\nWHERE category = 'book' OR category = 'toy' AND price > 1000\nORDER BY id;",
+    "options": [
+      "A, B и D",
+      "B и D",
+      "A и B",
+      "A, B, C и D"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Забывать, что AND приоритетнее OR, и читать условие слева направо.",
+      "Считать, что NOT относится ко всему выражению справа, хотя он связывает только ближайший предикат.",
+      "Писать сложные условия без скобок — читаемость и переносимость между СУБД страдают."
+    ],
+    "followUps": [
+      {
+        "q": "Что вернёт запрос с условием NOT category = 'book' AND price > 1000?",
+        "a": "NOT применится только к category = 'book': останутся не-книги дороже 1000, то есть только D. Для отрицания всего условия нужны скобки NOT (category = 'book' AND price > 1000)."
+      },
+      {
+        "q": "Где в SQL ещё важен приоритет AND/OR?",
+        "a": "В WHERE, HAVING, ON у JOIN и CHECK-ограничениях; везде лучше явно расставлять скобки."
+      }
+    ],
+    "tags": [
+      "sql",
+      "where",
+      "logical-operators",
+      "precedence"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Logical Operators",
+        "url": "https://www.postgresql.org/docs/current/functions-logical.html"
+      },
+      {
+        "title": "PostgreSQL: SELECT",
+        "url": "https://www.postgresql.org/docs/current/sql-select.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-sql-null-three-valued",
+    "track": "databases",
+    "topic": "NULL и трёхзначная логика",
+    "section": "db-sql-basics",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему WHERE discount = NULL не находит строки и что такое трёхзначная логика в SQL?",
+    "shortAnswer": "NULL — это отсутствие значения, а не 0 и не пустая строка, поэтому сравнение с ним через = или <> даёт UNKNOWN. WHERE пропускает все строки, где условие не TRUE, а не только FALSE, поэтому для проверки на NULL используют IS NULL и IS NOT NULL.",
+    "answer": "### Три значения истины\nSQL оперирует не двумя, а тремя значениями: `TRUE`, `FALSE` и `UNKNOWN`. Сравнение с `NULL` даёт `UNKNOWN`:\n```sql\nSELECT NULL = NULL, NULL <> NULL, NULL = 0;  -- UNKNOWN, UNKNOWN, UNKNOWN\n```\n`WHERE` оставляет только строки, для которых условие равно `TRUE`, поэтому `discount = NULL` не вернёт ничего, даже если в колонке лежит `NULL`.\n\n### Как правильно\n```sql\nSELECT id, name FROM products WHERE discount IS NULL;\nSELECT id, name FROM products WHERE discount IS NOT NULL;\nSELECT id, name FROM products WHERE discount <> 10;      -- строки с NULL не попадут\nSELECT id, coalesce(discount, 0) AS discount FROM products; -- подмена только в выводе\n```\n`IS NULL` — штатный способ проверить отсутствие значения; `IS DISTINCT FROM` сравнивает с NULL как с обычным значением. Помните: `NULL` в арифметике заражает результат (`price * NULL` → `NULL`).\n\n### Где ещё выстрелит\n`NOT IN` с подзапросом, содержащим `NULL`, не вернёт ничего; `count(discount)` не считает NULL-строки, в отличие от `count(*)`. Для замены значения используйте `coalesce`.",
+    "pitfalls": [
+      "Писать = NULL или <> NULL вместо IS NULL / IS NOT NULL.",
+      "Думать, что WHERE отбрасывает только FALSE: строки с UNKNOWN тоже не проходят.",
+      "Считать NULL нулём или пустой строкой и путать их в подсчётах и конкатенации."
+    ],
+    "followUps": [
+      {
+        "q": "Что вернёт NULL = NULL?",
+        "a": "UNKNOWN: в WHERE такая строка не попадёт. Для проверки используйте IS NULL или IS NOT DISTINCT FROM."
+      },
+      {
+        "q": "Почему count(discount) может быть меньше count(*)?",
+        "a": "count(col) игнорирует NULL, а count(*) считает все строки."
+      }
+    ],
+    "tags": [
+      "sql",
+      "null",
+      "three-valued-logic",
+      "where"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Comparison Functions and Operators",
+        "url": "https://www.postgresql.org/docs/current/functions-comparison.html"
+      },
+      {
+        "title": "PostgreSQL: Logical Operators",
+        "url": "https://www.postgresql.org/docs/current/functions-logical.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-sql-dml-statements",
+    "track": "databases",
+    "topic": "INSERT, UPDATE и DELETE",
+    "section": "db-sql-basics",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как работают INSERT, UPDATE и DELETE и почему UPDATE/DELETE без WHERE или без транзакции опасны?",
+    "shortAnswer": "INSERT добавляет строки, UPDATE меняет значения в строках, подходящих под WHERE, а DELETE удаляет эти строки. WHERE определяет, какие строки затронуты, поэтому его забывают чаще всего; RETURNING возвращает изменённые строки, а транзакция позволяет откатить ошибку.",
+    "answer": "### Три команды\n```sql\nINSERT INTO order_events (order_id, kind, payload)\nVALUES (42, 'created', '{\"source\":\"web\"}')\nRETURNING id, created_at;\n\nUPDATE orders\nSET status = 'cancelled', updated_at = now()\nWHERE id = 42 AND status = 'pending'\nRETURNING id, status;\n\nDELETE FROM sessions\nWHERE expires_at < now()\nRETURNING user_id;\n```\n- `INSERT` проверяет ограничения (`NOT NULL`, `UNIQUE`, `CHECK`, FK) и при нарушении откатывает весь оператор.\n- `UPDATE` меняет только строки, прошедшие `WHERE`; условие по старому статусу (`AND status = 'pending'`) делает операцию идемпотентной и защищает от гонок.\n- `DELETE` удаляет строки; `TRUNCATE` быстрее очищает всю таблицу, но это другое и более грубое действие.\n\n### Безопасность изменений\nПроверяйте число затронутых строк (в драйвере это `rowCount`) и сначала выполняйте `SELECT` с тем же `WHERE`. Опасные изменения оборачивайте в транзакцию:\n```sql\nBEGIN;\nUPDATE accounts SET balance = balance - 100 WHERE id = 1;\nCOMMIT; -- или ROLLBACK при ошибке\n```\n`RETURNING` — расширение PostgreSQL, удобно для аудита и получения сгенерированных значений.",
+    "pitfalls": [
+      "Забыть WHERE в UPDATE или DELETE и изменить все строки таблицы.",
+      "Проверять успех по отсутствию исключения: UPDATE с неверным WHERE не меняет строки и не падает.",
+      "Делать несколько связанных изменений без транзакции и оставлять данные в половинчатом состоянии."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем RETURNING, если можно сделать SELECT после INSERT?",
+        "a": "RETURNING возвращает строки в том же запросе и видит ровно то, что записал этот оператор: без гонки с параллельными изменениями и лишнего round-trip."
+      },
+      {
+        "q": "Чем DELETE отличается от TRUNCATE?",
+        "a": "DELETE удаляет строки по условию, пишет WAL и может использовать RETURNING; TRUNCATE быстро очищает таблицу целиком, не проходит построчно и требует более сильной блокировки."
+      }
+    ],
+    "tags": [
+      "sql",
+      "dml",
+      "insert",
+      "update"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: INSERT",
+        "url": "https://www.postgresql.org/docs/current/sql-insert.html"
+      },
+      {
+        "title": "PostgreSQL: UPDATE",
+        "url": "https://www.postgresql.org/docs/current/sql-update.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-sql-case-when",
+    "track": "databases",
+    "topic": "CASE WHEN и условная логика",
+    "section": "db-sql-basics",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как работает CASE WHEN в SQL и где его использовать: в SELECT, ORDER BY и агрегатах?",
+    "shortAnswer": "CASE WHEN — это выражение: оно проверяет условия по порядку и возвращает значение первой истинной ветки, иначе ELSE (или NULL). Его можно использовать в SELECT, ORDER BY, WHERE и внутри агрегатов, чтобы делать классификацию и условные суммы без нескольких запросов.",
+    "answer": "### Две формы\n```sql\nSELECT status,\n       CASE status\n         WHEN 'paid' THEN 'оплачен'\n         WHEN 'failed' THEN 'ошибка'\n         ELSE 'в обработке'\n       END AS status_ru\nFROM orders;\n```\n`CASE expression WHEN ...` сравнивает выражение со значениями через `=`, поэтому `WHEN NULL` никогда не сработает — для NULL нужна проверка `WHEN status IS NULL`. В поисковой форме `CASE WHEN condition THEN ...` можно писать любые условия.\n\n### Условные агрегаты и сортировка\n```sql\nSELECT customer_id,\n       count(*) FILTER (WHERE status = 'paid') AS paid_orders,\n       sum(CASE WHEN status = 'paid' THEN total ELSE 0 END) AS paid_total,\n       CASE WHEN sum(total) >= 100000 THEN 'vip' ELSE 'regular' END AS segment\nFROM orders\nGROUP BY customer_id;\n```\n`CASE` вычисляет ветки лениво: после первой истинной ветки остальные не считаются. В `ORDER BY` его используют для ручного порядка статусов: `ORDER BY CASE status WHEN 'new' THEN 1 WHEN 'paid' THEN 2 ELSE 3 END`.\n\n### Где ещё\nВ `CHECK` и `WHERE` CASE тоже допустим, но не заменяет `HAVING` для фильтра по агрегатам.",
+    "pitfalls": [
+      "Писать CASE status WHEN NULL THEN ... — простое CASE сравнивает через =, и NULL не совпадёт.",
+      "Забывать ELSE: без него несовпавшие строки получат NULL.",
+      "Пытаться фильтровать агрегаты через CASE в WHERE вместо HAVING или FILTER."
+    ],
+    "followUps": [
+      {
+        "q": "Чем CASE WHEN в SELECT отличается от FILTER в агрегате?",
+        "a": "FILTER относится только к агрегатной функции и пропускает строки мимо неё; CASE универсальнее и нужен для обычных столбцов, но внутри sum(...) без ELSE 0 даёт NULL для неподходящих строк."
+      },
+      {
+        "q": "Можно ли использовать CASE в GROUP BY?",
+        "a": "Да, GROUP BY принимает выражение; но проще вычислить CASE в подзапросе или CTE и группировать по готовому столбцу, чтобы не повторять выражение."
+      }
+    ],
+    "tags": [
+      "sql",
+      "case",
+      "conditional-expressions",
+      "aggregates"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Conditional Expressions",
+        "url": "https://www.postgresql.org/docs/current/functions-conditional.html"
+      },
+      {
+        "title": "PostgreSQL: Aggregate Functions",
+        "url": "https://www.postgresql.org/docs/current/functions-aggregate.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-sql-duplicates-find-delete",
+    "track": "databases",
+    "topic": "Поиск и удаление дубликатов",
+    "section": "db-sql-basics",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как найти дубликаты по бизнес-ключу и безопасно удалить лишние строки в PostgreSQL?",
+    "shortAnswer": "Дубликаты находят через GROUP BY по ключу с HAVING count(*) > 1. Для удаления лишних строк внутри каждой группы выбирают одну по правилу (например, минимальный id или самый свежий updated_at) через row_number() OVER (PARTITION BY ...), а DELETE выполняют по первичному ключу, предварительно проверив выборку и обернув изменения в транзакцию.",
+    "answer": "### Найти дубликаты\n```sql\nSELECT email, count(*) AS copies\nFROM users\nGROUP BY email\nHAVING count(*) > 1\nORDER BY copies DESC;\n```\n`GROUP BY` считает NULL равными: все строки с `email IS NULL` попадут в одну группу. Если такие строки не считаются дубликатами, добавьте `WHERE email IS NOT NULL`.\n\n### Оставить одну строку на группу\n```sql\nWITH ranked AS (\n  SELECT id,\n         row_number() OVER (\n           PARTITION BY email\n           ORDER BY updated_at DESC, id DESC\n         ) AS rn\n  FROM users\n)\nDELETE FROM users u\nUSING ranked r\nWHERE u.id = r.id AND r.rn > 1\nRETURNING u.id, u.email;\n```\nПеред `DELETE` выполните тот же `SELECT` с `WHERE rn > 1`, а удаление оберните в `BEGIN ... COMMIT`. `row_number()` назначает `rn = 1` одной строке на `email`, остальные получают `rn > 1`; порядок в `ORDER BY` окна задаёт, какую строку сохранить. После очистки добавьте `UNIQUE (email)` или частичный уникальный индекс, чтобы дубликаты не вернулись.",
+    "pitfalls": [
+      "Удалять строки по ctid без проверки: ctid меняется при UPDATE и VACUUM, а ошибка в условии легко удаляет все копии.",
+      "Забыть, что GROUP BY объединяет NULL в одну группу, тогда как UNIQUE по умолчанию считает NULL различными.",
+      "Не добавить уникальный индекс после чистки — дубликаты появятся снова."
+    ],
+    "followUps": [
+      {
+        "q": "Как оставить не одну строку на группу, а, например, две последние?",
+        "a": "В row_number() оставьте строки с rn <= 2 (или удаляйте rn > 2); для сохранения всех равных по updated_at используйте rank()/dense_rank()."
+      },
+      {
+        "q": "Почему лучше удалять по первичному ключу, а не по ctid?",
+        "a": "Первичный ключ стабилен и понятен в логах; ctid — физическая ссылка, которая меняется при UPDATE/VACUUM и зависит от состояния таблицы."
+      }
+    ],
+    "tags": [
+      "sql",
+      "duplicates",
+      "window-functions",
+      "delete"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Window Functions Tutorial",
+        "url": "https://www.postgresql.org/docs/current/tutorial-window.html"
+      },
+      {
+        "title": "PostgreSQL: DELETE",
+        "url": "https://www.postgresql.org/docs/current/sql-delete.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-sql-like-escaping-quiz",
+    "track": "databases",
+    "topic": "LIKE/ILIKE и экранирование шаблонов",
+    "section": "db-sql-basics",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Пользователь ищет товар по подстроке «50%». Запрос: WHERE name ILIKE '%' || $1 || '%' с параметром $1 = '50%'. Что произойдёт и как сделать правильно?",
+    "shortAnswer": "Символы % и _ внутри параметра остаются шаблонами, поэтому '50%' превратится в «50, затем что угодно» и найдёт лишние товары. Нужно экранировать %, _ и обратный слэш в значении и использовать ESCAPE, либо искать через position по подстроке.",
+    "answer": "### Почему так\nВ `LIKE`/`ILIKE` `%` означает любую последовательность символов, а `_` — один любой символ. Параметризация защищает от SQL-инъекций, но не от шаблонов: `$1 = '50%'` даёт шаблон `'%50%%'`, который совпадёт и с «50 оттенков», и с «Скидка 500 рублей».\n\n### Как исправить\n```sql\nSELECT name\nFROM products\nWHERE name ILIKE '%' || replace(replace(replace($1, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%'\n  ESCAPE '\\';\n```\nПорядок замен важен: сначала экранируйте сам обратный слэш. В PostgreSQL обратный слэш — escape-символ по умолчанию, но явный `ESCAPE '\\'` фиксирует правило; без него `_` в параметре совпадёт с любым одним символом.\n\n### Альтернатива и производительность\nЕсли шаблоны не нужны, ищите подстроку без LIKE:\n```sql\nWHERE position(lower($1) in lower(name)) > 0\n```\nШаблон с ведущим `%` не использует обычный B-tree-индекс; для ускорения подстроки подключают `pg_trgm` и GIN/GiST-индекс.",
+    "code": "-- name: 'Скидка 50% на всё', '50 оттенков', 'Скидка 500 рублей'\nSELECT name FROM products WHERE name ILIKE '%' || $1 || '%';",
+    "options": [
+      "Шаблон '%50%%' найдёт лишние товары; нужно экранировать %, _ и обратный слэш в параметре и добавить ESCAPE",
+      "ILIKE автоматически экранирует % и _ в параметрах, поэтому запрос корректен",
+      "Запрос упадёт с ошибкой синтаксиса: параметры нельзя использовать в LIKE",
+      "% в параметре станет литералом, а проблема только в регистре, поэтому достаточно ILIKE"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать, что параметризация ($1) отключает спецсимволы LIKE: % и _ в значении остаются шаблонами.",
+      "Экранировать % и _, но забыть обратный слэш или сам ESCAPE-символ.",
+      "Ждать от LIKE '%подстрока%' использования обычного B-tree-индекса."
+    ],
+    "followUps": [
+      {
+        "q": "Чем LIKE отличается от ILIKE?",
+        "a": "LIKE учитывает регистр, ILIKE — PostgreSQL-расширение, сравнивающее без учёта регистра; для переносимого кода с регистронезависимым поиском используют lower(col) LIKE lower($1)."
+      },
+      {
+        "q": "Какие индексы помогают для LIKE '%abc%'?",
+        "a": "GIN или GiST с расширением pg_trgm и операторным классом gin_trgm_ops/gist_trgm_ops; обычный B-tree применим только к префиксному шаблону 'abc%'."
+      }
+    ],
+    "tags": [
+      "sql",
+      "like",
+      "escaping",
+      "sql-injection"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Pattern Matching",
+        "url": "https://www.postgresql.org/docs/current/functions-matching.html"
+      },
+      {
+        "title": "PostgreSQL: pg_trgm",
+        "url": "https://www.postgresql.org/docs/current/pgtrgm.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-sql-integer-division-rounding",
+    "track": "databases",
+    "topic": "Целочисленное деление и округление",
+    "section": "db-sql-basics",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Почему выражения вроде 7 / 2 или count(*) * 100 / total могут дать неожиданный результат и как правильно считать проценты и округлять в PostgreSQL?",
+    "shortAnswer": "Деление двух integer даёт integer с отбрасыванием дробной части, поэтому 7 / 2 = 3, а процент может обрезаться до нуля. Один из операндов приводят к numeric (например, 100.0 * paid / total), а деньги и доли считают в numeric, помня, что round для numeric и double precision округляет по-разному.",
+    "answer": "### Целочисленное деление\n```sql\nSELECT 7 / 2 AS int_div,             -- 3\n       7::numeric / 2 AS exact,      -- 3.5000000000000000\n       round(7::numeric / 2) AS r;   -- 4\n```\nЕсли оба операнда — `integer` или `bigint`, PostgreSQL делит нацело. Приведите хотя бы один к `numeric` или умножьте на `100.0`. `avg(integer_col)` уже возвращает `numeric`, а `sum(integer_col)` — `bigint`.\n\n### Проценты\n```sql\nSELECT count(*) AS total,\n       count(*) FILTER (WHERE status = 'paid') AS paid,\n       round(100.0 * count(*) FILTER (WHERE status = 'paid') / count(*), 2) AS paid_pct\nFROM orders;\n```\nБез `100.0` выражение `paid * 100 / total` сначала поделит нацело и потеряет дробную часть, а при `paid < total / 100` даст ноль.\n\n### Округление\n`round(numeric)` округляет половину от нуля: `round(2.5::numeric) = 3`. Для `double precision` половина округляется к ближайшему чётному: `round(2.5::float8) = 2`. Для денег используйте `numeric(p,s)`, для отбрасывания — `trunc`, для границ — `ceil`/`floor`.",
+    "pitfalls": [
+      "Делить два целых и ожидать дробный результат — получается целое с усечением.",
+      "Считать деньги и проценты в double precision и ловить расхождения на округлении.",
+      "Полагаться на одинаковое поведение round у numeric и double precision."
+    ],
+    "followUps": [
+      {
+        "q": "Как посчитать процент без целочисленного деления?",
+        "a": "Умножьте на 100.0 или приведите числитель или знаменатель к numeric: round(100.0 * paid / total, 2)."
+      },
+      {
+        "q": "Чем round(numeric) отличается от round(double precision)?",
+        "a": "Для numeric половина округляется от нуля (2.5 → 3), для double precision — к ближайшему чётному (2.5 → 2)."
+      }
+    ],
+    "tags": [
+      "sql",
+      "numeric",
+      "rounding",
+      "integer-division"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Mathematical Functions and Operators",
+        "url": "https://www.postgresql.org/docs/current/functions-math.html"
+      },
+      {
+        "title": "PostgreSQL: Numeric Types",
+        "url": "https://www.postgresql.org/docs/current/datatype-numeric.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-sql-join-fanout-aggregates",
+    "track": "databases",
+    "topic": "Размножение строк в JOIN и агрегаты",
+    "section": "db-sql-basics",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Заказ соединяют с order_items и payments сразу, а затем считают SUM по позициям и платежам. Почему суммы оказываются завышены и как это исправить?",
+    "shortAnswer": "Каждый JOIN «один-ко-многим» размножает строки: если у заказа 3 позиции и 2 платежа, получится 6 строк, и каждая позиция и платёж просуммируются по нескольку раз. Сначала агрегируют каждую дочернюю таблицу до её grain в подзапросе или CTE, а потом соединяют результаты с заказом.",
+    "answer": "### Почему суммы завышены\n`JOIN` соединяет каждую строку с каждой подходящей строкой другой таблицы. Если у заказа 3 позиции и 2 платежа, соединение даст 3 × 2 = 6 строк: каждая позиция и каждый платёж повторятся по два раза, и `SUM` завысит итоги. Это ошибка гранулярности: агрегат считается по размноженной выборке.\n\n```sql\n-- неверно: позиции и платежи размножают друг друга\nSELECT sum(oi.price * oi.qty) AS items_total, sum(p.amount) AS paid\nFROM orders o\nJOIN order_items oi ON oi.order_id = o.id\nJOIN payments p ON p.order_id = o.id\nWHERE o.id = 1;\n\n-- верно: сначала агрегаты по своим grain, потом JOIN\nWITH i AS (\n  SELECT order_id, sum(price * qty) AS items_total\n  FROM order_items GROUP BY order_id\n), p AS (\n  SELECT order_id, sum(amount) AS paid\n  FROM payments GROUP BY order_id\n)\nSELECT coalesce(i.items_total, 0) AS items_total,\n       coalesce(p.paid, 0) AS paid\nFROM orders o\nLEFT JOIN i ON i.order_id = o.id\nLEFT JOIN p ON p.order_id = o.id\nWHERE o.id = 1;\n```\n\n### Выводы\n- Агрегируйте каждую дочернюю таблицу до её grain в CTE, затем соединяйте 1:1 с родителем; `LEFT JOIN` и `coalesce` сохранят заказы без позиций или платежей.\n- `DISTINCT` не лечит `SUM`: по размноженным строкам он всё равно неверен.\n- Для последнего платежа или top-N на заказ подойдёт `LEFT JOIN LATERAL (... ORDER BY ... LIMIT 1)` по индексу.",
+    "pitfalls": [
+      "Считать, что DISTINCT или COUNT(DISTINCT ...) чинит SUM по размноженной выборке.",
+      "Соединять несколько таблиц «один-ко-многим» до агрегации и получать декартово произведение внутри заказа.",
+      "Забывать, что LEFT JOIN без совпадений даёт NULL и SUM вернёт NULL без coalesce."
+    ],
+    "followUps": [
+      {
+        "q": "Почему SUM после JOIN с двумя дочерними таблицами завышен?",
+        "a": "Каждая строка одной дочерней таблицы соединяется с каждой строкой другой; число строк растёт как произведение, и значения суммируются несколько раз."
+      },
+      {
+        "q": "Когда поможет LATERAL?",
+        "a": "Когда на каждую строку родителя нужен ограниченный набор дочерних строк, например последний платёж или top-N по индексу: коррелированный подзапрос с ORDER BY ... LIMIT выполняется без размножения остальных строк."
+      }
+    ],
+    "tags": [
+      "sql",
+      "joins",
+      "aggregates",
+      "fanout"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Joined Tables",
+        "url": "https://www.postgresql.org/docs/current/queries-table-expressions.html"
+      },
+      {
+        "title": "PostgreSQL: Aggregate Functions",
+        "url": "https://www.postgresql.org/docs/current/functions-aggregate.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

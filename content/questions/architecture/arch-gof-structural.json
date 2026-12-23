@@ -1,0 +1,461 @@
+[
+  {
+    "id": "arch-gof-structural-adapter-basics",
+    "track": "architecture",
+    "topic": "Adapter: адаптация несовместимого интерфейса",
+    "section": "arch-gof-structural",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое паттерн Adapter и какую проблему он решает? Приведите простой пример на TypeScript.",
+    "shortAnswer": "Adapter оборачивает класс с несовместимым интерфейсом и приводит его к тому, который ожидает клиент. Клиент продолжает работать со своим интерфейсом, а детали преобразования остаются в адаптере.",
+    "answer": "### Суть\n\nAdapter решает несовместимость интерфейсов: клиент ждёт метод `pay(amount)`, а сторонняя библиотека предоставляет `charge({ cents, currency })`. Адаптер реализует ожидаемый интерфейс и внутри переводит вызов.\n\n```ts\ninterface PaymentGateway {\n  pay(amount: number): Promise<void>;\n}\n\nclass LegacyPayments {\n  charge(req: { cents: number; currency: string }): Promise<boolean> {\n    return Promise.resolve(true);\n  }\n}\n\nclass LegacyPaymentsAdapter implements PaymentGateway {\n  constructor(private legacy: LegacyPayments) {}\n  async pay(amount: number) {\n    const ok = await this.legacy.charge({ cents: amount * 100, currency: \"RUB\" });\n    if (!ok) throw new Error(\"Payment failed\");\n  }\n}\n```\n\nКлиент зависит от `PaymentGateway` и не знает про `LegacyPayments`.\n\n### Когда применять\n\n- Интегрируете сторонний SDK, старый код или внешний API с чужим контрактом.\n- Нужно использовать класс, который нельзя изменить.\n- Хотите изолировать детали библиотеки от домена.\n\n### Trade-off\n\nАдаптер добавляет слой и класс; если интерфейс уже совпадает, он не нужен. Это не Facade: Facade упрощает вход к целой подсистеме, а Adapter приводит один интерфейс к другому.",
+    "pitfalls": [
+      "Путать Adapter с Facade: адаптер меняет несовместимый интерфейс, фасад упрощает доступ к подсистеме.",
+      "Протаскивать типы стороннего SDK в клиентский код: адаптер должен возвращать доменные типы.",
+      "Создавать адаптер, когда класс уже реализует нужный интерфейс."
+    ],
+    "followUps": [
+      {
+        "q": "Adapter бывает объектный и классовый — в чём разница?",
+        "a": "Объектный адаптер хранит ссылку на адаптируемый объект и делегирует вызовы, поэтому работает с любыми реализациями. Классовый адаптер наследует адаптируемый класс и сам реализует нужный интерфейс, но сильнее связывает классы и хуже комбинируется."
+      },
+      {
+        "q": "Чем Adapter отличается от Proxy?",
+        "a": "Adapter меняет интерфейс ради совместимости, а Proxy сохраняет тот же интерфейс и управляет доступом к объекту: ленивой загрузкой, правами, кэшем или логированием."
+      }
+    ],
+    "tags": [
+      "gof",
+      "adapter",
+      "structural"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Adapter",
+        "url": "https://refactoring.guru/design-patterns/adapter"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-gof-structural-facade-basics",
+    "track": "architecture",
+    "topic": "Facade: простой вход в сложную подсистему",
+    "section": "arch-gof-structural",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое Facade и зачем он нужен, если у подсистемы уже есть публичные классы?",
+    "shortAnswer": "Facade — это один простой интерфейс к сложной подсистеме из нескольких классов. Он прячет порядок вызовов и зависимости, но не запрещает обращаться к подсистеме напрямую, если это действительно нужно.",
+    "answer": "### Суть\n\nFacade не меняет поведение подсистемы, а даёт клиенту одну точку входа для типичного сценария. Клиенту не нужно знать, что перед списанием денег надо проверить корзину, зарезервировать остаток, создать заказ и позвать платёжный шлюз.\n\n```ts\nclass CheckoutFacade {\n  constructor(\n    private cart: CartService,\n    private stock: StockService,\n    private orders: OrderService,\n    private payments: PaymentGateway,\n  ) {}\n\n  async placeOrder(userId: string): Promise<string> {\n    const items = await this.cart.items(userId);\n    await this.stock.reserve(items);\n    const order = await this.orders.create(userId, items);\n    await this.payments.pay(order.total);\n    return order.id;\n  }\n}\n```\n\nКонтроллер вызывает `checkout.placeOrder(userId)` и не знает деталей.\n\n### Когда применять\n\n- Сложный сценарий из многих шагов повторяется в нескольких местах.\n- Нужно закрыть клиента от внутренних классов и порядка вызовов.\n- Вы оборачиваете стороннюю подсистему с неудобным API.\n\n### Trade-off\n\nФасад уменьшает связанность клиента с подсистемой, но может превратиться в god object, если складывать в него все операции. Держите его тонким и не запрещайте прямой доступ к подсистеме там, где нужна гибкость.",
+    "pitfalls": [
+      "Считать Facade обязательным слоем для каждого сервиса.",
+      "Складывать в фасад всю бизнес-логику, пока он не станет god object.",
+      "Путать Facade с Adapter: фасад не адаптирует один несовместимый интерфейс, а упрощает вход к группе классов."
+    ],
+    "followUps": [
+      {
+        "q": "Обязан ли Facade скрывать все классы подсистемы?",
+        "a": "Нет. Фасад даёт удобный вход для типовых сценариев, но подсистема может оставаться доступной для продвинутых случаев. Скрывать всё — частая причина появления лишних обёрток."
+      },
+      {
+        "q": "Когда Facade становится god object?",
+        "a": "Когда в него складывают все операции подсистемы: он растёт быстрее сервисов и становится точкой конфликтов при каждом изменении. Помогает разделение фасадов по сценариям или клиентам."
+      }
+    ],
+    "tags": [
+      "gof",
+      "facade",
+      "structural"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Facade",
+        "url": "https://refactoring.guru/design-patterns/facade"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-gof-structural-decorator-basics",
+    "track": "architecture",
+    "topic": "Decorator: добавление поведения обёрткой",
+    "section": "arch-gof-structural",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как работает Decorator и почему ему не нужно наследоваться от исходного класса? Покажите минимальный пример.",
+    "shortAnswer": "Decorator реализует тот же интерфейс, что и оборачиваемый объект, и хранит ссылку на него. Он добавляет поведение до или после делегирования, поэтому обёртки можно комбинировать и применять во время выполнения.",
+    "answer": "### Суть\n\nДекоратор оборачивает объект, сохраняя его интерфейс, и добавляет обязанность, не меняя класс. Клиент работает с `Notifier`, не подозревая, что перед ним цепочка обёрток.\n\n```ts\ninterface Notifier {\n  send(message: string): string;\n}\n\nclass EmailNotifier implements Notifier {\n  send(message: string) { return `email:${message}`; }\n}\n\nclass SlackDecorator implements Notifier {\n  constructor(private inner: Notifier) {}\n  send(message: string) {\n    return `${this.inner.send(message)}|slack:${message}`;\n  }\n}\n\nconst notifier: Notifier = new SlackDecorator(new EmailNotifier());\nnotifier.send(\"deploy\");\n// email:deploy|slack:deploy\n```\n\nSlackDecorator не наследует EmailNotifier: он хранит ссылку и вызывает `inner.send`. Так можно сложить логирование, ретраи и метрики в любом порядке.\n\n### Зачем это нужно\n\n- Наследование статично: комбинацию «email + slack + retry» пришлось бы делать отдельными подклассами.\n- Декораторы независимы и тестируются по одному.\n- Один и тот же объект можно обернуть по-разному в разных сценариях.\n\n### Trade-off\n\nОбёртки добавляют классы и косвенность: стек вызовов глубже, а отладка сложнее. Не превращайте декоратор в способ прятать обязательные зависимости — для этого подходит обычный конструктор.",
+    "pitfalls": [
+      "Наследовать декоратор от оборачиваемого класса вместо реализации общего интерфейса: это ломает композицию.",
+      "Ожидать, что обёртки выполнятся в порядке создания: важен порядок вложенности.",
+      "Создавать декоратор для изменения API: если меняется интерфейс, это Adapter."
+    ],
+    "followUps": [
+      {
+        "q": "Почему порядок декораторов важен?",
+        "a": "Каждая обёртка решает, что сделать до и после вызова внутреннего объекта; поэтому retry(log(email)) и log(retry(email)) дают разное поведение при ошибке и разные записи в логах."
+      },
+      {
+        "q": "Чем Decorator отличается от наследования?",
+        "a": "Наследование задаёт поведение при объявлении класса и комбинируется только статически, а декоратор собирает поведение из объектов в рантайме и позволяет менять цепочку без правки базового класса."
+      }
+    ],
+    "tags": [
+      "gof",
+      "decorator",
+      "structural"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Decorator",
+        "url": "https://refactoring.guru/design-patterns/decorator"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-gof-structural-proxy-quiz",
+    "track": "architecture",
+    "topic": "Proxy: контроль доступа к объекту",
+    "section": "arch-gof-structural",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Класс реализует тот же интерфейс, что и оборачиваемый объект, но перед вызовом проверяет роль пользователя и кэширует результат. Какой паттерн используется?",
+    "shortAnswer": "Это Proxy: обёртка с тем же интерфейсом контролирует доступ к реальному объекту — проверяет права, кэширует, откладывает создание. Decorator тоже сохраняет интерфейс, но его цель — добавить поведение, а не управлять доступом.",
+    "answer": "### Почему Proxy\n\nУ Proxy и Decorator одинаковая структура: класс реализует общий интерфейс и хранит ссылку на внутренний объект. Различие в намерении. Proxy **управляет доступом** к субъекту: проверяет права, кэширует ответ, создаёт тяжёлый объект только при первом обращении.\n\n```ts\ninterface ReportReader {\n  read(id: string): Promise<string>;\n}\n\nclass ProtectedReportReader implements ReportReader {\n  constructor(private user: User, private real: ReportReader) {}\n  async read(id: string) {\n    if (!this.user.can(\"reports:read\")) throw new Error(\"Forbidden\");\n    return this.real.read(id);\n  }\n}\n```\n\nКлиент видит тот же `ReportReader`, но вызов проходит через проверку.\n\n### Proxy vs Decorator\n\n| Паттерн | Цель |\n| --- | --- |\n| Proxy | контролировать доступ, ленивость, кэш |\n| Decorator | добавить обязанность: логи, ретрай, форматирование |\n\nНа практике граница размыта, поэтому на интервью важно назвать намерение, а не только форму.\n\n### Trade-off\n\nПрозрачная обёртка добавляет вызов и может скрыть проблемы: лишний кэш отдаёт устаревшие данные, проверка прав забывается на новом пути. Proxy полезен на границе доступа, а не как универсальная «обёртка всего».",
+    "pitfalls": [
+      "Выбирать Decorator только потому, что структура классов совпадает.",
+      "Не назвать намерение Proxy: контроль доступа, ленивая инициализация, кэширование.",
+      "Считать Proxy и Decorator взаимоисключающими: проверка доступа может оборачивать цепочку декораторов."
+    ],
+    "followUps": [
+      {
+        "q": "Приведите ещё один пример Proxy.",
+        "a": "Виртуальный прокси для тяжёлого объекта: изображение или отчёт загружается только при первом обращении, а до этого прокси хранит заглушку и создаёт реальный объект по требованию."
+      },
+      {
+        "q": "Может ли Proxy менять результат вызова?",
+        "a": "Да, кэширующий прокси возвращает сохранённый результат, а защитный может бросить ошибку. Важно, чтобы клиент понимал контракт обёртки."
+      }
+    ],
+    "tags": [
+      "gof",
+      "proxy",
+      "structural",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Proxy",
+        "url": "https://refactoring.guru/design-patterns/proxy"
+      },
+      {
+        "title": "MDN: Proxy",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "options": [
+      "Decorator: он добавляет новое поведение к результату вызова.",
+      "Proxy: он сохраняет интерфейс и управляет доступом к объекту.",
+      "Adapter: он приводит несовместимый интерфейс к ожидаемому.",
+      "Facade: он объединяет несколько классов подсистемы одним входом."
+    ],
+    "correctOption": 1
+  },
+  {
+    "id": "arch-gof-structural-bridge",
+    "track": "architecture",
+    "topic": "Bridge: разделение абстракции и реализации",
+    "section": "arch-gof-structural",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Иерархия уведомлений начала расти: 3 типа сообщений × 4 канала доставки дают 12 классов. Как Bridge решает проблему и что он меняет в дизайне?",
+    "shortAnswer": "Bridge выносит канал доставки в отдельную иерархию реализаций и даёт абстракции сообщения ссылку на неё. Вместо комбинаторного взрыва классов получаем две независимые оси — тип сообщения и канал, — которые комбинируются в рантайме.",
+    "answer": "### Проблема\n\nЕсли наследовать каждую комбинацию, получаются `UrgentSmsNotification`, `DigestEmailNotification` и другие: `m × n` классов при двух независимых изменениях. Новая ось вариации ломает всю иерархию.\n\n### Решение\n\nBridge разделяет абстракцию (что делаем) и реализацию (как доставляем) на две иерархии и связывает их композицией:\n\n```ts\ninterface Channel { send(text: string): void }\nclass EmailChannel implements Channel { send(text: string) { /* ... */ } }\nclass SmsChannel implements Channel { send(text: string) { /* ... */ } }\n\nabstract class Notification {\n  constructor(protected channel: Channel) {}\n  abstract send(): void;\n}\nclass UrgentNotification extends Notification {\n  constructor(channel: Channel, private text: string) { super(channel); }\n  send() { this.channel.send(`[Urgent] ${this.text}`); }\n}\n```\n\nТеперь `2 × 2 = 4` класса вместо комбинаций, а новый канал не требует правки типов уведомлений.\n\n### Когда применять\n\n- Есть две или более независимые оси вариации, которые комбинируются.\n- Иерархия классов растёт быстрее, чем появляются реальные сценарии.\n\n### Trade-off\n\nBridge добавляет абстракцию, но не заменяет простую инъекцию параметра. Если ось вариации одна, хватит интерфейса и функции. Не путайте Bridge со Strategy: Strategy про один взаимозаменяемый алгоритм, Bridge — про две развивающиеся иерархии.",
+    "pitfalls": [
+      "Сделать Bridge там, где меняется только один параметр, и получить лишние классы.",
+      "Не отделить реализацию от абстракции и оставить оба измерения в одной иерархии.",
+      "Смешивать Bridge со Strategy: назовите две оси вариации."
+    ],
+    "followUps": [
+      {
+        "q": "Как понять, что пора применить Bridge?",
+        "a": "Если у класса есть две независимые причины изменения, которые комбинируются (тип и канал, платформа и тема, бренд и формат), и число подклассов начинает перемножаться."
+      },
+      {
+        "q": "Чем Bridge отличается от Adapter?",
+        "a": "Adapter применяют после появления несовместимых классов, чтобы состыковать их интерфейсы. Bridge проектируют заранее, чтобы две иерархии могли развиваться независимо и не порождать комбинации."
+      }
+    ],
+    "tags": [
+      "gof",
+      "bridge",
+      "structural"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Bridge",
+        "url": "https://refactoring.guru/design-patterns/bridge"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-gof-structural-composite",
+    "track": "architecture",
+    "topic": "Composite: дерево «часть–целое»",
+    "section": "arch-gof-structural",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как с помощью Composite реализовать подсчёт размера файлов и папок и какие операции требуют осторожности при обходе дерева?",
+    "shortAnswer": "Лист и папка реализуют общий интерфейс узла, поэтому клиент вызывает totalSize() рекурсивно, не различая файл и группу. Осторожность нужна с циклами, глубиной обхода и операциями вроде remove, которые бессмысленны для листа.",
+    "answer": "### Идея\n\nComposite строит дерево «часть–целое»: файл и папка имеют общий интерфейс, и обход идёт без проверок типа узла.\n\n```ts\ninterface FsNode {\n  size(): number;\n}\n\nclass FileNode implements FsNode {\n  constructor(private bytes: number) {}\n  size() { return this.bytes; }\n}\n\nclass FolderNode implements FsNode {\n  private children: FsNode[] = [];\n  add(node: FsNode) { this.children.push(node); }\n  size(): number {\n    return this.children.reduce((sum, node) => sum + node.size(), 0);\n  }\n}\n\nconst root = new FolderNode();\nroot.add(new FileNode(100));\nconst docs = new FolderNode();\ndocs.add(new FileNode(50));\nroot.add(docs);\nconsole.log(root.size()); // 150\n```\n\n### Что даёт\n\n- Клиентский код не делает `if (node instanceof Folder)`.\n- Единая операция работает на любой глубине.\n\n### Ловушки\n\n- **Циклы**: `add(parent)` в потомка даёт бесконечную рекурсию; их запрещают или проверяют.\n- **Глубина**: глубокое дерево может переполнить стек — обходят итеративно.\n- **Операции не для всех**: `add`/`remove` бессмысленны для листа; их выносят в интерфейс контейнера либо бросают ошибку.\n- **Общий интерфейс не должен быть раздутым**: иначе листья зависят от лишних методов.\n\n### Trade-off\n\nComposite упрощает обход, но скрывает разницу между листом и контейнером. Для мелкого дерева с парой типов явный обход функциями может быть проще.",
+    "pitfalls": [
+      "Складывать add/remove в общий интерфейс и заставлять FileNode бросать исключение.",
+      "Забыть про циклы и глубокую рекурсию.",
+      "Путать Composite с цепочкой обязанностей: здесь важна иерархия «часть–целое»."
+    ],
+    "followUps": [
+      {
+        "q": "Как запретить циклы в дереве Composite?",
+        "a": "Хранить у родителя ссылку на потомков и запрещать добавление предка либо строить дерево как неизменяемую структуру без права на перепривязку. Проверка циклов спасает от бесконечной рекурсии."
+      },
+      {
+        "q": "Почему Composite связан с принципом разделения интерфейсов?",
+        "a": "Общий интерфейс делает листья и контейнеры взаимозаменяемыми, но в него нельзя пихать управление детьми: иначе лист зависит от операций, которых у него нет. Помогает узкий интерфейс и отдельный интерфейс контейнера."
+      }
+    ],
+    "tags": [
+      "gof",
+      "composite",
+      "structural"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Composite",
+        "url": "https://refactoring.guru/design-patterns/composite"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-gof-structural-flyweight-output",
+    "track": "architecture",
+    "topic": "Flyweight: общее состояние и кэш",
+    "section": "arch-gof-structural",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код и какой паттерн здесь используется?",
+    "shortAnswer": "Код выведет `true false 2`: одинаковые комбинации возвращают один и тот же объект из Map, а разные — разные. Это Flyweight: тяжёлое разделяемое состояние вынесено в общий кэш, а координаты конкретного дерева должны храниться отдельно.",
+    "answer": "### Разбор\n\n`getTreeType` кэширует объекты по ключу `name:color`. Первый вызов создаёт `oak:green`, второй возвращает его же, третий создаёт `oak:red`. Поэтому `a === b` — `true`, `a === c` — `false`, в Map два элемента.\n\n### Это Flyweight\n\nFlyweight разделяет состояние на два вида:\n\n- **Внутреннее (intrinsic)** — общее и неизменяемое: название и цвет вида дерева.\n- **Внешнее (extrinsic)** — уникальное для экземпляра: координаты конкретного дерева, оно передаётся в метод.\n\n```ts\nfunction draw(type: TreeType, x: number, y: number) {\n  console.log(`${type.name}/${type.color} at ${x},${y}`);\n}\n```\n\nВ лесополосе тысячи деревьев, но объектов `TreeType` — единицы. Экономия заметна на тяжёлых данных: шрифтах, тайлах, спрайтах, иконках.\n\n### Когда применять\n\n- Объектов очень много, и большая часть состояния повторяется.\n- Объекты неизменяемы или общее состояние можно сделать таковым.\n- Расход памяти реально измерен и мешает.\n\n### Trade-off\n\nFlyweight усложняет код: состояние разделено на две части, нужен кэш и дисциплина неизменяемости. Если объектов мало или состояние меняется, выгода не окупается. Кэш также надо ограничивать или чистить, иначе он сам станет утечкой.",
+    "pitfalls": [
+      "Ожидать, что код выведет false для a === b: кэш возвращает один экземпляр.",
+      "Добавить в shared-объект изменяемое внешнее состояние: тогда все деревья начнут двигаться вместе.",
+      "Применять Flyweight без замеров памяти и усложнять код ради экономии."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Flyweight отличается от обычного кэша?",
+        "a": "Кэш ускоряет доступ к результату вычисления, а Flyweight разделяет одно и то же состояние между множеством объектов, чтобы сократить потребление памяти. Часто они используются вместе."
+      },
+      {
+        "q": "Почему внешнее состояние не хранится в flyweight?",
+        "a": "Если положить координаты или владельца в общий объект, все экземпляры начнут делить чужое состояние и изменения одного повлияют на остальные. Внешнее состояние передают в метод или хранят рядом со ссылкой."
+      }
+    ],
+    "tags": [
+      "gof",
+      "flyweight",
+      "structural",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Flyweight",
+        "url": "https://refactoring.guru/design-patterns/flyweight"
+      },
+      {
+        "title": "MDN: Map",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "code": "class TreeType {\n  constructor(public name: string, public color: string) {}\n}\n\nconst types = new Map<string, TreeType>();\n\nfunction getTreeType(name: string, color: string): TreeType {\n  const key = `${name}:${color}`;\n  if (!types.has(key)) types.set(key, new TreeType(name, color));\n  return types.get(key)!;\n}\n\nconst a = getTreeType(\"oak\", \"green\");\nconst b = getTreeType(\"oak\", \"green\");\nconst c = getTreeType(\"oak\", \"red\");\n\nconsole.log(a === b, a === c, types.size);",
+    "options": [
+      "true false 2",
+      "false false 3",
+      "true true 3",
+      "false true 2"
+    ],
+    "correctOption": 0
+  },
+  {
+    "id": "arch-gof-structural-adapter-practical",
+    "track": "architecture",
+    "topic": "Adapter в интеграции со сторонним SDK",
+    "section": "arch-gof-structural",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Вам нужно подключить старый платёжный SDK с callback-API и ошибками-строками к async/await-коду. Как спроектировать адаптер так, чтобы детали SDK не расползлись по приложению?",
+    "shortAnswer": "Опишите узкий порт в терминах домена, реализуйте адаптер поверх SDK и переводите ошибки в собственные типы. Домен зависит только от порта, а SDK импортируется в одном файле адаптера и легко заменяется в тестах.",
+    "answer": "### Порт и адаптер\n\nСначала опишите, что нужно приложению, а не что умеет SDK:\n\n```ts\nexport interface PaymentGateway {\n  charge(orderId: string, amountKopecks: number): Promise<void>;\n}\nexport class PaymentDeclinedError extends Error {}\n```\n\nЗатем адаптер поверх callback-API:\n\n```ts\nimport { LegacySdk } from \"legacy-sdk\";\n\nexport class LegacySdkAdapter implements PaymentGateway {\n  constructor(private readonly sdk: LegacySdk) {}\n\n  charge(orderId: string, amountKopecks: number): Promise<void> {\n    return new Promise((resolve, reject) => {\n      this.sdk.charge({ orderId, amount: amountKopecks }, (err) => {\n        if (!err) return resolve();\n        if (err === \"card_declined\") return reject(new PaymentDeclinedError(err));\n        reject(new Error(`Payment error: ${err}`));\n      });\n    });\n  }\n}\n```\n\n### Что здесь важно\n\n- **Один файл знает про SDK**: остальной код импортирует только `PaymentGateway`.\n- **Доменные единицы и ошибки**: не пропускайте `err: string` и типы SDK наружу.\n- **Асинхронность**: callback превращается в Promise один раз, на границе.\n\n### Trade-off\n\nАдаптер добавляет код и слой перевода, зато изолирует внешнюю зависимость. Не делайте адаптер для собственного класса с подходящим интерфейсом: это лишняя косвенность. Если ошибки SDK не размечены, ведите таблицу маппинга и покрывайте её тестами.",
+    "pitfalls": [
+      "Импортировать типы SDK по всему проекту и терять границу.",
+      "Пробрасывать строки ошибок и неизвестные единицы измерения в домен.",
+      "Забыть про ошибки, которые callback может вернуть синхронно или несколько раз."
+    ],
+    "followUps": [
+      {
+        "q": "Где располагать интерфейс порта?",
+        "a": "В модуле, которому он нужен (домен или прикладной слой), а реализацию-адаптер — в инфраструктурном пакете. Тогда направление зависимости идёт от инфраструктуры к домену, а не наоборот."
+      },
+      {
+        "q": "Что делать, если SDK меняет интерфейс при обновлении?",
+        "a": "Изменения локализуются в адаптере, а тесты порта остаются прежними. Это главная ценность границы: SDK можно обновить или заменить, не трогая бизнес-логику."
+      }
+    ],
+    "tags": [
+      "gof",
+      "adapter",
+      "integration"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Adapter",
+        "url": "https://refactoring.guru/design-patterns/adapter"
+      },
+      {
+        "title": "MDN: Promise",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-gof-structural-patterns-evolution",
+    "track": "architecture",
+    "topic": "Структурные паттерны в современном TypeScript",
+    "section": "arch-gof-structural",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "GoF-паттерны проектировали для C++ и Java. Какие структурные паттерны в TypeScript и JavaScript растворяются в возможностях языка, а какие остаются самостоятельными архитектурными решениями?",
+    "shortAnswer": "Часть паттернов становится функциями, композицией и типами: Decorator — это функция высшего порядка, Adapter — часто функция-маппер, Composite — рекурсивная структура данных. Остаются там, где важны границы, контроль доступа и замена инфраструктуры: Facade, Proxy, Bridge; но и они не должны быть самоцелью.",
+    "answer": "### Что растворяется в языке\n\n- **Decorator** в JS/TS часто не класс, а функция высшего порядка: `withRetry(withLog(send))`. Класс-обёртка нужен, если поведение должно быть объектом с жизненным циклом и DI.\n- **Adapter** на границе API часто сводится к функции-мапперу `toDomain(dto)` и схеме валидации. Класс нужен, когда есть состояние, порт и подменяемая реализация.\n- **Composite** — это рекурсивный тип-сумма: `type Node = { type: \"file\"; ... } | { type: \"folder\"; children: Node[] }`. Discriminated union в TS даёт исчерпывающий обход без иерархии классов.\n- **Flyweight** часто превращается в `Map`-кэш с неизменяемыми значениями.\n\n### Что остаётся\n\n- **Facade** — явная граница модуля или подсистемы, особенно для сторонних библиотек.\n- **Proxy** — контроль доступа, ленивая загрузка, кэширование; в JS есть встроенный `Proxy`, но его цена и ловушки инвариантов делают уместным не везде.\n- **Bridge** — осознанное разделение двух осей вариации, когда `m × n` классов уже болит.\n\n### Как выбирать\n\nСпросите, какую цену изменения вы снижаете. Один класс с `if` дешевле пяти абстракций, пока вариантов два. Когда паттерн скрывает границу (SDK, платёжный шлюз, права доступа) или устраняет комбинаторный рост, он оправдан. Когда он лишь повторяет форму GoF, это церемония, которая усложняет навигацию и отладку.",
+    "pitfalls": [
+      "Механически воспроизводить классовые иерархии GoF в TypeScript.",
+      "Считать, что функции и типы отменяют паттерны: границы и контроль доступа остаются.",
+      "Не назвать критерий выбора: цена изменения и комбинаторный рост."
+    ],
+    "followUps": [
+      {
+        "q": "Когда класс-декоратор лучше функции-обёртки?",
+        "a": "Когда обёртка должна быть объектом с зависимостями из DI, участвовать в жизненном цикле, иметь несколько методов интерфейса или сериализоваться. Для одной функции проще HOF."
+      },
+      {
+        "q": "Почему discriminated union не всегда заменяет Composite?",
+        "a": "Union хорошо работает для закрытого набора типов в одном модуле; если типы расширяют плагины или нужна полиморфная операция над произвольными узлами, интерфейс и классы могут быть уместнее."
+      }
+    ],
+    "tags": [
+      "gof",
+      "structural",
+      "typescript",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Design Patterns",
+        "url": "https://refactoring.guru/design-patterns"
+      },
+      {
+        "title": "TypeScript: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-gof-structural-proxy-cost",
+    "track": "architecture",
+    "topic": "Proxy: стоимость прозрачной обёртки",
+    "section": "arch-gof-structural",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Прокси делает доступ к объекту «прозрачным», но в продакшене обёртки часто становятся источником проблем. Чем платит команда за Proxy и как отличить полезный прокси от лишнего слоя?",
+    "shortAnswer": "Proxy платит латентностью, сложностью отладки, риском устаревшего кэша и нарушением инвариантов или идентичности объекта. Он оправдан на границе доступа или дорогого ресурса, но плох как универсальная обёртка каждого сервиса без измерений и явного контракта.",
+    "answer": "### Три смысла слова «Proxy»\n\n- **Паттерн GoF** — заместитель с тем же интерфейсом: защитный, ленивый, кэширующий.\n- **ES `Proxy`** — встроенный перехватчик операций (`get`, `set`, `ownKeys`): дороже обычного свойства и полон инвариантов.\n- **Сетевой reverse proxy** — балансировщик и TLS-терминатор; это инфраструктура, а не паттерн в коде.\n\n### Цена в коде\n\n```js\nconst target = { name: \"Ada\", secret: \"42\" };\nconst proxy = new Proxy(target, {\n  get(obj, key, receiver) {\n    if (key === \"secret\") return \"***\";\n    return Reflect.get(obj, key, receiver);\n  },\n});\n```\n\n- **Латентность**: в горячем цикле каждый `get` — вызов ловушки.\n- **Инварианты**: нельзя вернуть другое значение для неконфигурируемого свойства или скрыть его из `ownKeys`.\n- **Идентичность**: `proxy !== target`; WeakMap, `===` и `instanceof` могут вести себя иначе.\n\n### Как решить\n\n- Оставляйте Proxy на границе: права, дорогой ресурс, удалённый вызов, кэш с явной инвалидацией.\n- Кэш ограничивайте по TTL и размеру, иначе он станет утечкой.\n- Для добавления поведения берите Decorator или функцию; ES `Proxy` измеряйте на hot path.\n\n### Trade-off\n\nПрозрачность — одновременно сила и слабость: клиент не знает о дополнительном поведении, поэтому контракт (кэш, права, ошибки, время жизни) должен быть явным и покрыт тестами.",
+    "pitfalls": [
+      "Считать ES Proxy бесплатным: перехватчики заметны в горячем коде.",
+      "Забыть про инварианты и идентичность: proxy !== target, WeakMap ведёт себя иначе.",
+      "Прятать за прокси кэш без инвалидации и наблюдения."
+    ],
+    "followUps": [
+      {
+        "q": "Почему proxy !== target важно на практике?",
+        "a": "Код, который сравнивает объекты по ссылке, хранит их в WeakMap или проверяет instanceof, может повести себя неожиданно: ключом станет прокси, а не исходный объект, и запись не найдётся при передаче оригинала."
+      },
+      {
+        "q": "Когда кэширующий Proxy вреден?",
+        "a": "Когда данные меняются, а инвалидация не продумана, или когда кэш растёт без ограничений. Тогда лучше явный cache-слой с TTL, метриками и понятными правилами сброса."
+      }
+    ],
+    "tags": [
+      "gof",
+      "proxy",
+      "performance",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Proxy",
+        "url": "https://refactoring.guru/design-patterns/proxy"
+      },
+      {
+        "title": "MDN: Proxy",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

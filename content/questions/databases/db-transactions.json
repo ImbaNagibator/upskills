@@ -1,0 +1,433 @@
+[
+  {
+    "id": "db-tx-acid-basics",
+    "track": "databases",
+    "topic": "Транзакции и ACID",
+    "section": "db-transactions",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое транзакция в базе данных и что означают свойства ACID?",
+    "shortAnswer": "Транзакция — группа операций над БД, которая выполняется как единое целое: либо все изменения фиксируются, либо все отменяются. ACID расшифровывается как атомарность, согласованность, изолированность и долговечность.",
+    "answer": "### Транзакция\nТранзакция объединяет несколько операторов в неделимую единицу работы. Классический пример — перевод денег между счетами: списание и зачисление должны произойти вместе.\n\n```sql\nBEGIN;\nUPDATE accounts SET balance = balance - 100 WHERE id = 1;\nUPDATE accounts SET balance = balance + 100 WHERE id = 2;\nCOMMIT;\n```\n\nЕсли после списания произойдёт ошибка или сработает `ROLLBACK`, изменения отменятся целиком.\n\n### ACID\n| Свойство | Что гарантирует |\n|---|---|\n| **Atomicity** (атомарность) | «Всё или ничего»: незавершённая транзакция откатывается |\n| **Consistency** (согласованность) | После коммита соблюдены ограничения схемы и инварианты |\n| **Isolation** (изолированность) | Параллельные транзакции не видят промежуточных состояний друг друга |\n| **Durability** (долговечность) | После успешного `COMMIT` изменения переживут перезапуск |\n\nВ PostgreSQL атомарность и долговечность обеспечивает журнал WAL, а изолированность настраивается уровнем изоляции. «Согласованность» в ACID — это сохранение заявленных ограничений и инвариантов, а не автоматическая проверка бизнес-правил, которые не выражены в схеме.",
+    "pitfalls": [
+      "Путать атомарность с изолированностью: атомарность про «всё или ничего», изолированность — про невидимость промежуточных состояний для других.",
+      "Считать, что ACID проверяет любую бизнес-логику: БД гарантирует только заявленные ограничения и транзакционное поведение.",
+      "Думать, что COMMIT можно отменить: после него изменения зафиксированы, нужны только компенсирующие действия."
+    ],
+    "followUps": [
+      {
+        "q": "Какой уровень изоляции относится к букве I в ACID?",
+        "a": "Любой выбранный уровень: ACID требует изолированности, а конкретный уровень определяет, какие аномалии допустимы."
+      },
+      {
+        "q": "Что будет с транзакцией при обрыве соединения до COMMIT?",
+        "a": "Сервер откатит незавершённую транзакцию, и её изменения не попадут в таблицы."
+      }
+    ],
+    "tags": [
+      "acid",
+      "transactions",
+      "postgresql",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Transactions Tutorial",
+        "url": "https://www.postgresql.org/docs/current/tutorial-transactions.html"
+      },
+      {
+        "title": "PostgreSQL: Transaction Isolation",
+        "url": "https://www.postgresql.org/docs/current/transaction-iso.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-tx-begin-commit-rollback",
+    "track": "databases",
+    "topic": "BEGIN, COMMIT, ROLLBACK",
+    "section": "db-transactions",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как работают BEGIN, COMMIT и ROLLBACK? Что такое autocommit и что произойдёт, если не закрыть транзакцию?",
+    "shortAnswer": "BEGIN начинает транзакцию, COMMIT фиксирует её изменения, а ROLLBACK отменяет всё, что было сделано с начала транзакции. Без явного BEGIN PostgreSQL выполняет каждый оператор в собственной неявной транзакции (autocommit), а открытая транзакция держит блокировки и снимок до завершения.",
+    "answer": "### Управление транзакцией\n```sql\nBEGIN;\nUPDATE accounts SET balance = balance - 100 WHERE id = 1;\nUPDATE accounts SET balance = balance + 100 WHERE id = 2;\nCOMMIT;\n```\n\n`BEGIN` открывает блок, `COMMIT` фиксирует все изменения и снимает блокировки, `ROLLBACK` отменяет весь блок. В PostgreSQL также работают `BEGIN TRANSACTION`, `START TRANSACTION` и `END` как синоним `COMMIT`.\n\n### Autocommit\nЕсли не писать `BEGIN`, каждый оператор выполняется в собственной неявной транзакции и сразу фиксируется. Такой режим называют autocommit: он не делает всю последовательность запросов атомарной.\n\n| Состояние | Что происходит |\n|---|---|\n| Нет активной транзакции | каждый оператор — отдельная транзакция |\n| После `BEGIN` | операторы копятся до `COMMIT`/`ROLLBACK` |\n| Ошибка внутри транзакции | транзакция становится aborted, нужен `ROLLBACK` |\n\n### Открытая транзакция\nЕсли клиент не вызвал `COMMIT` и не оборвал соединение, транзакция остаётся открытой: блокировки строк не снимаются, а долгий снимок мешает VACUUM. В `pg_stat_activity` это состояние `idle in transaction`. Поэтому транзакции делают короткими, а параметр `idle_in_transaction_session_timeout` ограничивает простой.\n\n```sql\n-- откатить зависшую транзакцию\nROLLBACK;\n```",
+    "pitfalls": [
+      "Считать, что несколько операторов без BEGIN выполняются атомарно: в autocommit каждый фиксируется отдельно.",
+      "Оставлять транзакцию открытой на время долгого HTTP-запроса: блокировки и снимок живут до COMMIT или ROLLBACK.",
+      "Думать, что после COMMIT можно сделать ROLLBACK: зафиксированные изменения так не отменяются."
+    ],
+    "followUps": [
+      {
+        "q": "Чем COMMIT отличается от ROLLBACK по блокировкам?",
+        "a": "Оба завершают транзакцию и снимают блокировки, но COMMIT сохраняет изменения, а ROLLBACK отменяет их."
+      },
+      {
+        "q": "Что такое START TRANSACTION?",
+        "a": "Синоним BEGIN для явного начала транзакции; в PostgreSQL поддерживаются оба варианта."
+      }
+    ],
+    "tags": [
+      "begin",
+      "commit",
+      "rollback",
+      "autocommit"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Transactions Tutorial",
+        "url": "https://www.postgresql.org/docs/current/tutorial-transactions.html"
+      },
+      {
+        "title": "PostgreSQL: BEGIN",
+        "url": "https://www.postgresql.org/docs/current/sql-begin.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-tx-aborted-state-quiz",
+    "track": "databases",
+    "topic": "Ошибка в транзакции",
+    "section": "db-transactions",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Второй INSERT внутри транзакции PostgreSQL завершился ошибкой unique_violation. Что произойдёт при выполнении следующего INSERT до ROLLBACK?",
+    "shortAnswer": "Третий INSERT получит ошибку 25P02: после ошибки транзакция переходит в состояние aborted и отклоняет все команды, кроме ROLLBACK или ROLLBACK TO SAVEPOINT. Строка с id = 2 не вставится, пока транзакция не будет откачена или не будет выполнен откат к savepoint.",
+    "answer": "### Разбор\n```sql\nBEGIN;\nCREATE TABLE t (id int PRIMARY KEY);\nINSERT INTO t VALUES (1);\nINSERT INTO t VALUES (1); -- ERROR: duplicate key value violates unique constraint\nINSERT INTO t VALUES (2); -- ERROR: current transaction is aborted\nCOMMIT;\n```\n\nПосле `unique_violation` PostgreSQL помечает транзакцию как прерванную (`aborted`). В этом состоянии сервер отклоняет любые команды, кроме завершения транзакции или отката к savepoint, с ошибкой `25P02`. Третий `INSERT` не выполнится, а `COMMIT` в таком состоянии фактически откатит транзакцию: строка с `id = 1` тоже не сохранится.\n\n### Как продолжить работу\n1. **Откатить всю транзакцию**: `ROLLBACK;`\n2. **Откатиться к savepoint**, если часть работы нужно сохранить:\n\n```sql\nBEGIN;\nINSERT INTO t VALUES (1);\nSAVEPOINT sp;\nINSERT INTO t VALUES (1); -- ошибка\nROLLBACK TO SAVEPOINT sp;\nINSERT INTO t VALUES (2); -- выполнится\nCOMMIT;\n```\n\nSavepoint возвращает транзакцию в рабочее состояние и отменяет только изменения после точки. В приложении обработчик ошибки должен явно вызвать `ROLLBACK` или `ROLLBACK TO SAVEPOINT`, иначе соединение останется с прерванной транзакцией.\n\n| Ситуация | Результат |\n|---|---|\n| `COMMIT` после ошибки | откат, данные не сохранены |\n| `ROLLBACK` | откат и закрытие транзакции |\n| `ROLLBACK TO SAVEPOINT` | откат части и продолжение |",
+    "code": "BEGIN;\nCREATE TABLE t (id int PRIMARY KEY);\nINSERT INTO t VALUES (1);\nINSERT INTO t VALUES (1); -- ERROR: duplicate key\nINSERT INTO t VALUES (2); -- ?\nCOMMIT;",
+    "options": [
+      "Строка с id = 2 вставится, а ошибка будет проигнорирована",
+      "Транзакция автоматически откатит только второй INSERT и продолжит работу с id = 2",
+      "Третий INSERT завершится ошибкой 25P02: current transaction is aborted, commands ignored until end of transaction block",
+      "Третий INSERT выполнится, но COMMIT затем откатит только ошибочный INSERT"
+    ],
+    "correctOption": 2,
+    "pitfalls": [
+      "Продолжать выполнять запросы после ошибки в транзакции: PostgreSQL отклонит их до ROLLBACK или ROLLBACK TO SAVEPOINT.",
+      "Ожидать, что COMMIT сохранит успешные INSERT до ошибки: в PostgreSQL он откатит всю транзакцию.",
+      "Забывать, что для частичного отката нужен savepoint, созданный до проблемного оператора."
+    ],
+    "followUps": [
+      {
+        "q": "Как понять, что транзакция в состоянии aborted?",
+        "a": "Последующие команды возвращают SQLSTATE 25P02 с сообщением current transaction is aborted, commands ignored until end of transaction block."
+      },
+      {
+        "q": "Чем ROLLBACK TO SAVEPOINT отличается от ROLLBACK?",
+        "a": "Первый откатывает изменения после savepoint и оставляет транзакцию открытой, второй завершает и откатывает всю транзакцию."
+      }
+    ],
+    "tags": [
+      "transactions",
+      "savepoint",
+      "errors",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Transactions Tutorial",
+        "url": "https://www.postgresql.org/docs/current/tutorial-transactions.html"
+      },
+      {
+        "title": "PostgreSQL: ROLLBACK",
+        "url": "https://www.postgresql.org/docs/current/sql-rollback.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-tx-autocommit-ddl",
+    "track": "databases",
+    "topic": "Транзакционный DDL",
+    "section": "db-transactions",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Можно ли откатить CREATE TABLE или ALTER TABLE в PostgreSQL? Как это связано с транзакционным DDL и чем PostgreSQL отличается от MySQL?",
+    "shortAnswer": "Да, PostgreSQL поддерживает транзакционный DDL: CREATE TABLE, ALTER TABLE и DROP TABLE можно выполнить внутри BEGIN и откатить через ROLLBACK. В отличие от MySQL, где DDL неявно фиксирует транзакцию, в PostgreSQL схема меняется атомарно вместе с данными.",
+    "answer": "### Транзакционный DDL в PostgreSQL\nВ PostgreSQL DDL-команды полноценно участвуют в транзакции:\n\n```sql\nBEGIN;\nCREATE TABLE temp_report (id bigint PRIMARY KEY, payload jsonb);\nINSERT INTO temp_report VALUES (1, '{\"ok\": true}');\nALTER TABLE temp_report ADD COLUMN created_at timestamptz DEFAULT now();\nROLLBACK;\n\nSELECT to_regclass('temp_report'); -- NULL: таблицы нет\n```\n\nПосле `ROLLBACK` исчезнут и таблица, и вставленная строка, и добавленная колонка. Это удобно для миграций: неудачная миграция не оставляет схему в половинчатом состоянии.\n\n### Отличие от MySQL\nВ MySQL (InnoDB) многие DDL-операторы вызывают неявный `COMMIT` перед выполнением и после него, поэтому откатить `CREATE TABLE` внутри общей транзакции нельзя. В PostgreSQL такого неявного коммита нет.\n\n### Практические нюансы\n- Транзакционный DDL не отменяет блокировок: `ALTER TABLE` берёт тяжёлую блокировку и может ждать завершения других транзакций.\n- Не всё выполняется внутри транзакционного блока: например, `CREATE DATABASE` и `CREATE INDEX CONCURRENTLY` в нём запрещены.\n- Для безопасных миграций на большой таблице всё равно используют `lock_timeout` и поэтапные шаги, а не только транзакцию.",
+    "pitfalls": [
+      "Считать, что DDL всегда фиксируется сразу, как в MySQL: в PostgreSQL CREATE/ALTER TABLE откатываются вместе с транзакцией.",
+      "Пытаться запустить CREATE INDEX CONCURRENTLY внутри BEGIN: он требует выполнения вне транзакционного блока.",
+      "Думать, что транзакция отменяет блокировки DDL: ALTER TABLE всё равно блокирует таблицу на время операции."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли откатить DROP TABLE в PostgreSQL?",
+        "a": "Да, если он выполнен внутри транзакции: ROLLBACK вернёт таблицу вместе с данными и индексами."
+      },
+      {
+        "q": "Почему CREATE INDEX CONCURRENTLY нельзя выполнить в транзакции?",
+        "a": "Он строится в несколько этапов и ждёт завершения старых транзакций, поэтому не может быть частью одного атомарного блока."
+      }
+    ],
+    "tags": [
+      "ddl",
+      "transactions",
+      "postgresql",
+      "migrations"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Transactions Tutorial",
+        "url": "https://www.postgresql.org/docs/current/tutorial-transactions.html"
+      },
+      {
+        "title": "PostgreSQL: CREATE INDEX",
+        "url": "https://www.postgresql.org/docs/current/sql-createindex.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-tx-isolation-levels",
+    "track": "databases",
+    "topic": "Уровни изоляции",
+    "section": "db-transactions",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Перечислите уровни изоляции транзакций и какие аномалии они допускают. В чём особенности READ UNCOMMITTED и REPEATABLE READ в PostgreSQL?",
+    "shortAnswer": "Стандартные уровни: READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ и SERIALIZABLE. В PostgreSQL READ UNCOMMITTED ведёт себя как READ COMMITTED (грязного чтения нет), а REPEATABLE READ на снимке MVCC не допускает phantom reads, но возможны ошибки сериализации, требующие повтора.",
+    "answer": "### Уровни и аномалии\n| Уровень | Dirty read | Non-repeatable read | Phantom read | Write skew |\n|---|---|---|---|---|\n| READ UNCOMMITTED | возможно* | возможно | возможно | возможно |\n| READ COMMITTED | нет | возможно | возможно | возможно |\n| REPEATABLE READ | нет | нет | нет** | возможно |\n| SERIALIZABLE | нет | нет | нет | нет |\n\n\\* В PostgreSQL `READ UNCOMMITTED` принимается, но работает как `READ COMMITTED`.\n\\** В PostgreSQL `REPEATABLE READ` на снимке MVCC исключает и phantom reads.\n\n### Как задать уровень\n```sql\nBEGIN ISOLATION LEVEL REPEATABLE READ;\n-- или на сессию\nSET SESSION CHARACTERISTICS\n  AS TRANSACTION ISOLATION LEVEL SERIALIZABLE;\n```\n\nПо умолчанию в PostgreSQL используется `READ COMMITTED`.\n\n### Что это значит на практике\n- `READ COMMITTED`: каждый оператор видит новый снимок. Повторный `SELECT` может вернуть другие строки, а `UPDATE` перепроверяет условие на новой версии строки.\n- `REPEATABLE READ`: снимок фиксируется на первом операторе транзакции. При попытке изменить строку, уже изменённую и зафиксированную другой транзакцией, PostgreSQL вернёт `serialization_failure` (`40001`).\n- `SERIALIZABLE`: дополнительно использует SSI и отсекает write skew, но тоже требует retry при ошибках сериализации.\n\nЧем строже уровень, тем больше конфликтов и повторов: выбирайте минимально достаточный для инвариантов.",
+    "pitfalls": [
+      "Ожидать, что READ UNCOMMITTED в PostgreSQL даст грязное чтение: он ведёт себя как READ COMMITTED.",
+      "Считать, что REPEATABLE READ в PostgreSQL допускает phantom reads: снимок MVCC их исключает.",
+      "Забывать обрабатывать serialization_failure при REPEATABLE READ и SERIALIZABLE: транзакцию нужно повторить целиком."
+    ],
+    "followUps": [
+      {
+        "q": "Почему SERIALIZABLE не бесплатен?",
+        "a": "SSI отслеживает зависимости чтения и записи и может аварийно завершать конфликтующие транзакции, требуя retry в приложении."
+      },
+      {
+        "q": "Какой уровень изоляции по умолчанию в PostgreSQL?",
+        "a": "READ COMMITTED."
+      }
+    ],
+    "tags": [
+      "isolation-levels",
+      "transactions",
+      "mvcc",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Transaction Isolation",
+        "url": "https://www.postgresql.org/docs/current/transaction-iso.html"
+      },
+      {
+        "title": "PostgreSQL: Transactions Tutorial",
+        "url": "https://www.postgresql.org/docs/current/tutorial-transactions.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-tx-concurrent-updates",
+    "track": "databases",
+    "topic": "Конкурентные UPDATE и lost update",
+    "section": "db-transactions",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что происходит, когда две транзакции одновременно обновляют одну и ту же строку в PostgreSQL? Как возникает lost update и как его избежать на READ COMMITTED?",
+    "shortAnswer": "Второй UPDATE ждёт завершения транзакции, удерживающей блокировку строки. На READ COMMITTED после коммита первого PostgreSQL перечитывает новую версию строки и заново проверяет условие WHERE; на REPEATABLE READ попытка изменить уже изменённую строку даёт ошибку сериализации. Lost update возникает, когда решение принимается по старому значению, прочитанному в приложении.",
+    "answer": "### Как ведёт себя PostgreSQL\n`UPDATE` берёт эксклюзивную блокировку строки. Вторая транзакция ждёт коммита первой, затем:\n- на **READ COMMITTED** берёт новую версию строки и повторно применяет `WHERE`;\n- на **REPEATABLE READ / SERIALIZABLE** получает `serialization_failure`, если строка уже изменена после её снимка.\n\n```sql\n-- T1 и T2 одновременно списывают по 100\nUPDATE accounts SET balance = balance - 100\nWHERE id = 1 AND balance >= 100;\n```\n\nПри атомарном `balance = balance - 100` и проверке `balance >= 100` в `WHERE` вторая транзакция увидит уже новое значение и не уйдёт в минус: проверка выполнится на актуальной версии.\n\n### Где возникает lost update\nLost update появляется, когда приложение читает значение отдельным `SELECT`, считает новое в коде и пишет его обратно:\n\n```sql\n-- плохо: между SELECT и UPDATE значение может измениться\nSELECT balance FROM accounts WHERE id = 1; -- 100 в обеих T1 и T2\nUPDATE accounts SET balance = 50 WHERE id = 1; -- T2 перезапишет результат T1\n```\n\n### Как избежать\n- Делайте изменение **атомарным относительно текущего значения**: `balance = balance - 100` с условием в `WHERE`.\n- Используйте `SELECT ... FOR UPDATE` или оптимистичную блокировку по `version`.\n- Проверяйте число затронутых строк и обрабатывайте вариант `0`.\n- На строгих уровнях изоляции добавляйте retry на `40001` и `40P01`.",
+    "pitfalls": [
+      "Делать SELECT, считать новое значение в приложении и писать UPDATE без версии или блокировки — классический lost update.",
+      "Ожидать, что второй UPDATE молча перезапишет строку на REPEATABLE READ: он получит serialization_failure.",
+      "Забывать про перепроверку WHERE на READ COMMITTED: условие проверяется на новой версии строки, а не на старой."
+    ],
+    "followUps": [
+      {
+        "q": "Почему UPDATE ... SET balance = balance - 100 безопаснее цикла read-modify-write в приложении?",
+        "a": "Арифметика выполняется в БД над актуальной версией строки под блокировкой, поэтому обновления не теряются."
+      },
+      {
+        "q": "Когда нужен SELECT FOR UPDATE?",
+        "a": "Когда решение зависит от прочитанных данных и его нужно принять до записи, не полагаясь только на атомарный UPDATE."
+      }
+    ],
+    "tags": [
+      "lost-update",
+      "concurrency",
+      "transactions",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Transaction Isolation",
+        "url": "https://www.postgresql.org/docs/current/transaction-iso.html"
+      },
+      {
+        "title": "PostgreSQL: Explicit Locking",
+        "url": "https://www.postgresql.org/docs/current/explicit-locking.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-tx-ddl-locks",
+    "track": "databases",
+    "topic": "Блокировки DDL",
+    "section": "db-transactions",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какие блокировки берут ALTER TABLE, CREATE INDEX и VACUUM FULL и как выполнять миграции, не блокируя таблицу на долгое время?",
+    "shortAnswer": "ALTER TABLE обычно берёт ACCESS EXCLUSIVE и конфликтует со всеми чтениями и записями; он ждёт и блокирует очередь запросов. Обычный CREATE INDEX блокирует запись (SHARE), а CREATE INDEX CONCURRENTLY работает без блокировки записи. VACUUM FULL и CLUSTER переписывают таблицу под ACCESS EXCLUSIVE.",
+    "answer": "### Уровни блокировок DDL\n| Операция | Блокировка | Что блокирует |\n|---|---|---|\n| `ALTER TABLE` | `ACCESS EXCLUSIVE` | все чтения и записи |\n| `CREATE INDEX` | `SHARE` | запись в таблицу на время построения |\n| `CREATE INDEX CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` | не блокирует чтение и запись |\n| `VACUUM FULL` / `CLUSTER` | `ACCESS EXCLUSIVE` | переписывает таблицу целиком |\n\n`ALTER TABLE` конфликтует даже с `SELECT`, а ожидающий `ACCESS EXCLUSIVE` встаёт в очередь и блокирует все новые запросы. Поэтому одна тяжёлая миграция может незаметно остановить приложение.\n\n### Практика безопасной миграции\n```sql\nSET lock_timeout = '3s';\nALTER TABLE orders ADD COLUMN status text;\n```\n\n- Ставьте `lock_timeout`: если блокировку не удалось взять за 3 секунды, миграция упадёт, а не будет копить очередь.\n- Для больших таблиц избегайте переписывания таблицы: в PostgreSQL 11+ `ADD COLUMN` с константным `DEFAULT` быстрый, но `ALTER COLUMN TYPE` может переписать всё.\n- Индексы создавайте через `CREATE INDEX CONCURRENTLY` вне транзакции; при ошибке он может оставить невалидный индекс — проверяйте `pg_index.indisvalid`.\n- `VACUUM FULL` заменяйте на `pg_repack`, а для индексов используйте `REINDEX CONCURRENTLY`.\n\n```sql\nCREATE INDEX CONCURRENTLY idx_orders_status ON orders (status);\n```",
+    "pitfalls": [
+      "Забыть про lock_timeout: ожидающий ACCESS EXCLUSIVE ALTER TABLE блокирует все новые запросы к таблице.",
+      "Запускать CREATE INDEX CONCURRENTLY внутри транзакции: он не может выполняться в блоке BEGIN/COMMIT.",
+      "Считать VACUUM FULL безопасным обслуживанием: он берёт ACCESS EXCLUSIVE и требует места под копию таблицы."
+    ],
+    "followUps": [
+      {
+        "q": "Почему ALTER TABLE в очереди может заблокировать SELECT, даже если сам ещё не выполняется?",
+        "a": "Новые запросы встают за ждущим ACCESS EXCLUSIVE, чтобы не обойти его; поэтому lock_timeout критичен."
+      },
+      {
+        "q": "Что делать, если CREATE INDEX CONCURRENTLY упал и оставил невалидный индекс?",
+        "a": "Найти индекс с indisvalid = false, удалить его через DROP INDEX CONCURRENTLY и повторить построение."
+      }
+    ],
+    "tags": [
+      "ddl",
+      "locks",
+      "migrations",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Explicit Locking",
+        "url": "https://www.postgresql.org/docs/current/explicit-locking.html"
+      },
+      {
+        "title": "PostgreSQL: CREATE INDEX",
+        "url": "https://www.postgresql.org/docs/current/sql-createindex.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-tx-write-skew-ssi",
+    "track": "databases",
+    "topic": "Write skew и Serializable Snapshot Isolation",
+    "section": "db-transactions",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое write skew и как SERIALIZABLE в PostgreSQL через SSI защищает от него? Почему одного REPEATABLE READ для инвариантов недостаточно?",
+    "shortAnswer": "Write skew — аномалия, когда две транзакции читают пересекающиеся данные, принимают решения по снимку и пишут в разные строки, нарушая общий инвариант. REPEATABLE READ этого не ловит, а SERIALIZABLE в PostgreSQL использует SSI: отслеживает rw-зависимости между снимками и откатывает одну из конфликтующих транзакций с serialization_failure.",
+    "answer": "### Пример write skew\nНа дежурстве нужны минимум два врача. Сейчас их двое — Аня и Борис; оба одновременно снимают смену:\n\n```sql\nBEGIN ISOLATION LEVEL REPEATABLE READ;\nSELECT count(*) FROM doctors WHERE on_call = true; -- обе видят 2\nUPDATE doctors SET on_call = false WHERE name = 'Аня';\nCOMMIT; -- в другой сессии то же для 'Борис'\n```\n\nОбе читают `count(*) = 2`, каждая обновляет свою строку и фиксируется. Блокировок на одной строке нет, снимок это разрешает — дежурных не остаётся.\n\n### Как работает SERIALIZABLE (SSI)\nPostgreSQL поверх MVCC использует Serializable Snapshot Isolation (SSI): он отслеживает опасные зависимости чтения-записи (`rw-antidependency`) и ищет циклы. Вместо блокировки всех чтений SSI выявляет конфликт и обрывает одну из транзакций:\n\n```sql\nBEGIN ISOLATION LEVEL SERIALIZABLE;\n-- одна из транзакций получит ERROR:\n-- could not serialize access due to read/write dependencies\nCOMMIT;\n```\n\nКод `40001` (`serialization_failure`) значит, что транзакцию нужно повторить целиком. Ложные конфликты — плата за автоматическую защиту.\n\n### Что делать в приложении\n- Используйте `SERIALIZABLE` для инвариантов, которые не выразить ограничением одной строки.\n- Оборачивайте транзакцию в retry с backoff на `40001` и `40P01`.\n- Альтернатива — материализовать инвариант в строке и блокировать её через `SELECT ... FOR UPDATE`.",
+    "pitfalls": [
+      "Считать, что REPEATABLE READ защищает от write skew: он даёт стабильный снимок, но не отсекает цикл rw-зависимостей.",
+      "Забывать про retry: SERIALIZABLE в PostgreSQL может завершить транзакцию ошибкой 40001, и это штатное поведение.",
+      "Пытаться решить write skew блокировкой своих строк: транзакции пишут в разные строки и не мешают друг другу."
+    ],
+    "followUps": [
+      {
+        "q": "Чем write skew отличается от lost update?",
+        "a": "Lost update — потеря изменения одной строки при read-modify-write; write skew — нарушение инварианта из-за записи в разные строки после чтения общего условия."
+      },
+      {
+        "q": "Какие транзакции SSI может откатить?",
+        "a": "Любую из участниц опасного цикла; приложение не должно полагаться на то, что выживет конкретная транзакция."
+      }
+    ],
+    "tags": [
+      "serializable",
+      "ssi",
+      "write-skew",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Transaction Isolation",
+        "url": "https://www.postgresql.org/docs/current/transaction-iso.html"
+      },
+      {
+        "title": "PostgreSQL: Multiversion Concurrency Control",
+        "url": "https://www.postgresql.org/docs/current/mvcc.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-tx-wal-durability",
+    "track": "databases",
+    "topic": "WAL и долговечность",
+    "section": "db-transactions",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как PostgreSQL обеспечивает долговечность транзакций через WAL? Что меняют synchronous_commit, fsync и синхронная репликация и какими trade-offs вы готовы заплатить за производительность?",
+    "shortAnswer": "Перед фиксацией COMMIT PostgreSQL записывает изменения в журнал WAL и при synchronous_commit = on дожидается сброса WAL на диск (fsync) до подтверждения клиенту. Отключение синхронной записи или synchronous_commit (например, off) ускоряет коммиты, но при сбое можно потерять последние подтверждённые транзакции.",
+    "answer": "### WAL и путь COMMIT\nPostgreSQL использует write-ahead logging: изменения страниц данных сначала пишутся в журнал WAL, а затем (при checkpoint или вытеснении) — в файлы таблиц. При сбое СУБД восстанавливает согласованное состояние, проигрывая WAL с последней контрольной точки.\n\nПри `COMMIT` с `synchronous_commit = on` (значение по умолчанию) сервер:\n1. записывает запись коммита в WAL;\n2. дожидается `fsync` WAL-файла на диск;\n3. только после этого подтверждает фиксацию клиенту.\n\n```sql\nSHOW synchronous_commit;\nSET synchronous_commit = off;\n```\n\n### Trade-offs параметров\n| Настройка | Гарантия | Цена |\n|---|---|---|\n| `synchronous_commit = on` | подтверждённый коммит переживёт сбой | задержка на fsync |\n| `synchronous_commit = off` | при сбое возможна потеря последних транзакций | меньше задержка, но нарушена Durability на последних коммитах |\n| синхронная репликация | коммит ждёт применения на реплике | выше latency, зависимость от сети и реплики |\n| `fsync = off` | — | **нельзя** на продакшене: риск порчи БД после сбоя |\n\n`synchronous_commit = off` не нарушает атомарность: база остаётся согласованной, но теряет последние подтверждённые коммиты при краше. Для критичных платежей оставляют `on` и синхронную репликацию, для некритичных логов и метрик — ослабляют ради пропускной способности.",
+    "pitfalls": [
+      "Отключать fsync ради скорости: это грозит повреждением БД после сбоя, а не только потерей последних транзакций.",
+      "Считать synchronous_commit = off нарушением атомарности: транзакция остаётся атомарной, но возможна потеря недавно подтверждённых коммитов.",
+      "Забывать, что синхронная репликация добавляет задержку коммита и зависит от доступности реплики."
+    ],
+    "followUps": [
+      {
+        "q": "Чем synchronous_commit = off отличается от fsync = off?",
+        "a": "off откладывает сброс WAL и жертвует частью долговечности, но состояние БД после сбоя остаётся согласованным; fsync = off может привести к физическим повреждениям файлов."
+      },
+      {
+        "q": "Зачем WAL нужен для репликации?",
+        "a": "Реплики получают и применяют поток WAL-записей, поэтому WAL — основа физической репликации и восстановления на момент времени."
+      }
+    ],
+    "tags": [
+      "wal",
+      "durability",
+      "synchronous-commit",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Write-Ahead Logging (WAL)",
+        "url": "https://www.postgresql.org/docs/current/wal.html"
+      },
+      {
+        "title": "PostgreSQL: Write-Ahead Logging — Configuration",
+        "url": "https://www.postgresql.org/docs/current/runtime-config-wal.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

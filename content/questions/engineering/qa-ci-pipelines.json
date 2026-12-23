@@ -1,0 +1,492 @@
+[
+  {
+    "id": "qa-ci-cd-basics",
+    "track": "engineering",
+    "topic": "CI и CD: зачем нужен пайплайн",
+    "section": "qa-ci-pipelines",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое CI и CD и какие задачи решает пайплайн на каждый pull request? Чем continuous delivery отличается от continuous deployment?",
+    "shortAnswer": "CI — автоматическая проверка и сборка каждого изменения: lint, тесты, сборка. Continuous delivery доводит проверенный артефакт до готового к деплою состояния, а continuous deployment сам выкатывает его в продакшен после зелёных проверок.",
+    "answer": "### CI: быстрая обратная связь\nContinuous Integration — практика, при которой разработчики часто сливают небольшие изменения в основную ветку, а каждый push и PR автоматически проверяется. Пайплайн отвечает на вопросы: «код собирается?», «типы и линтер проходят?», «тесты зелёные?». Результат — статус на PR и артефакт сборки.\n\n```yaml\n# .github/workflows/ci.yml\non: [pull_request, push]\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/setup-node@v7\n        with: { node-version: 26, cache: npm }\n      - run: npm ci\n      - run: npm run lint && npm run typecheck && npm test\n      - run: npm run build\n```\n`npm ci` ставит зависимости строго по lockfile, а проверки идут до сборки.\n\n### CD: доставка\nContinuous Delivery — каждый зелёный коммит собирается в релизный артефакт (образ, бандл) и автоматически попадает на staging; выкатка в прод требует кнопки или одобрения. Continuous Deployment — следующий шаг: если прошли все проверки, включая тесты и проверки безопасности, релиз уходит в прод без ручного участия. Откат и мониторинг при этом должны быть автоматизированы.\n\n### Как отвечать\nCI отвечает за интеграцию и уверенность в коде, CD — за предсказуемую доставку.",
+    "pitfalls": [
+      "Путать continuous delivery (готово к ручной выкатке) и continuous deployment (автоматическая выкатка).",
+      "Сводить CI только к прогону тестов, забывая сборку и воспроизводимость окружения.",
+      "Считать, что зелёный CI гарантирует отсутствие багов: он проверяет только автоматизированное."
+    ],
+    "followUps": [
+      {
+        "q": "Чем CI на PR отличается от CI в main?",
+        "a": "На PR проверяется кандидат на слияние; в main обычно добавляют сборку артефакта и публикацию, а иногда деплой на staging."
+      },
+      {
+        "q": "Почему CI должен быть быстрым?",
+        "a": "Медленные проверки разработчики обходят, PR долго висят, растёт стоимость конфликтов; быстрые проверки ставят первыми, тяжёлые — параллельно."
+      }
+    ],
+    "tags": [
+      "ci",
+      "cd",
+      "github-actions"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Continuous integration",
+        "url": "https://docs.github.com/en/actions/get-started/continuous-integration"
+      },
+      {
+        "title": "GitHub Docs: Continuous deployment",
+        "url": "https://docs.github.com/en/actions/get-started/continuous-deployment"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-gha-workflow-basics",
+    "track": "engineering",
+    "topic": "GitHub Actions: workflow, job, step",
+    "section": "qa-ci-pipelines",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Из каких сущностей состоит workflow в GitHub Actions: событие, job, step, runner? Чем `uses` отличается от `run`?",
+    "shortAnswer": "Workflow — YAML-файл в `.github/workflows`, запускаемый событием. Джобы (`jobs`) выполняются на раннерах (`runs-on`) независимо, шаги внутри джобы идут последовательно: `uses` подключает готовый action, `run` выполняет команду в shell.",
+    "answer": "### Иерархия\n1. **Событие (`on`)** — что запустило workflow: `push`, `pull_request`, `schedule`, `workflow_dispatch`, `merge_group`.\n2. **Workflow** — YAML-файл в `.github/workflows/`.\n3. **Job (`jobs`)** — набор шагов на одном раннере (`runs-on`). Джобы по умолчанию идут параллельно, зависимость задаётся через `needs`.\n4. **Step** — `uses` (готовый action) или `run` (команда shell). Шаги одной джобы последовательны и делят файловую систему, но не состояние между джобами.\n\n```yaml\non: [pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/setup-node@v7\n        with: { node-version: 26, cache: npm }\n      - run: npm ci\n      - run: npm test\n```\n\n### `uses` и `run`\n- `uses: actions/checkout@v7` вызывает опубликованный action (клонирует репозиторий); параметры передаются в `with`.\n- `run: npm test` выполняет команду: на Linux и macOS по умолчанию `bash`, на Windows — `pwsh`.\n\n`checkout` нужен первым шагом: раннер чистый, без кода. `setup-node` ставит выбранную версию Node.js и умеет кешировать зависимости.\n\n### Что важно помнить\n- Файлы из одной джобы не видны в другой — для обмена нужны артефакты или кеш.\n- `env` задаётся на уровне workflow, job или step; секреты — `${{ secrets.NAME }}`.\n- Актуальные мажоры `checkout@v7`, `setup-node@v7`, `cache@v6`, `upload-artifact@v7` работают на Node 24; self-hosted раннер должен быть обновлён.\n- Права `GITHUB_TOKEN` ограничивают через `permissions`, сторонние actions закрепляют на SHA.",
+    "pitfalls": [
+      "Забыть `actions/checkout` и удивляться, что нет `package.json`.",
+      "Ждать, что файлы из одного job будут доступны в другом.",
+      "Использовать устаревшие мажоры actions или закреплять сторонние actions на плавающий тег."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `pull_request` отличается от `pull_request_target`?",
+        "a": "`pull_request` запускает workflow из merge-коммита PR с read-only токеном и без секретов для форков; `pull_request_target` — из default-ветки с доступом к секретам, поэтому запускать там код форка нельзя."
+      },
+      {
+        "q": "Как передать файл из одной джобы в другую?",
+        "a": "Через `actions/upload-artifact` и `actions/download-artifact`: артефакты сохраняются после завершения job и доступны другим job того же запуска."
+      }
+    ],
+    "tags": [
+      "github-actions",
+      "ci",
+      "workflow"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Workflow syntax for GitHub Actions",
+        "url": "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+      },
+      {
+        "title": "actions/checkout",
+        "url": "https://github.com/actions/checkout"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-gha-needs-quiz",
+    "track": "engineering",
+    "topic": "Зависимости джоб",
+    "section": "qa-ci-pipelines",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "В workflow объявлены джобы: `lint` и `build` без `needs`, `test` с `needs: build`, `e2e` с `needs: [lint, test]`, `deploy` с `needs: [test, e2e]`. Что начнёт выполняться сразу после старта workflow?",
+    "shortAnswer": "Сразу стартуют только `lint` и `build`, потому что у них нет `needs`. Остальные ждут успешного завершения указанных джоб: `test` — `build`, `e2e` — `lint` и `test`, `deploy` — `test` и `e2e`.",
+    "answer": "### Как читать граф\n`needs` задаёт ребро «джоба A должна успешно завершиться до старта B». Джобы без `needs` независимы и запускаются параллельно, насколько позволяет пул раннеров.\n\n| Джоба | Ждёт | Стартует, когда |\n| --- | --- | --- |\n| `lint` | никого | сразу |\n| `build` | никого | сразу |\n| `test` | `build` | `build` успешен |\n| `e2e` | `lint`, `test` | обе успешны |\n| `deploy` | `test`, `e2e` | обе успешны |\n\nИтоговые слои: `{lint, build}` → `test` → `e2e` → `deploy`.\n\n### Почему остальные ответы неверны\n- Порядок объявления в YAML не задаёт порядок запуска: джобы независимы, пока нет `needs`.\n- `test` не может стартовать раньше `build`: GitHub ждёт успешного завершения зависимости.\n- `needs` есть не только у `deploy`, поэтому вариант «все, кроме deploy» неверен.\n\n### Нюансы\n- Если зависимость упала или была пропущена, зависимая джоба по умолчанию тоже пропускается. Чтобы выполнить её всегда (например, отчёт или деплой), нужно явное условие `if: always()`.\n- Указывать в `deploy` и `test`, и `e2e` не обязательно: `e2e` уже транзитивно зависит от `test`. Но явный список читается лучше и защищает при рефакторинге графа.\n- Параллелизм ограничивают `strategy.max-parallel`, а длину очереди одинаковых запусков — `concurrency`.",
+    "options": [
+      "`lint` и `build` — у них нет зависимостей; `test` ждёт `build`, `e2e` ждёт `lint` и `test`, `deploy` — `test` и `e2e`",
+      "Только `lint`: GitHub Actions запускает джобы строго в порядке объявления в YAML",
+      "`lint`, `build` и `test`: `test` зависит только от `build`, но GitHub запускает его заранее",
+      "Все джобы, кроме `deploy`: он один имеет `needs`"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Думать, что джобы выполняются в порядке объявления в YAML.",
+      "Забывать, что упавшая или пропущенная зависимость отменяет запуск зависимой джобы без `if: always()`.",
+      "Строить длинную цепочку `needs` там, где джобы могли бы идти параллельно."
+    ],
+    "followUps": [
+      {
+        "q": "Когда джоба с `needs` всё же запустится после падения зависимости?",
+        "a": "Если у неё есть условие со status-функцией, например `if: always()` или `if: failure()`; без такого условия неявно подразумевается `success()`."
+      },
+      {
+        "q": "Как ограничить число одновременно идущих джоб матрицы?",
+        "a": "Через `strategy.max-parallel`; по умолчанию GitHub старается запускать максимум доступных параллельно."
+      }
+    ],
+    "tags": [
+      "github-actions",
+      "needs",
+      "ci"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Workflow syntax for GitHub Actions",
+        "url": "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+      },
+      {
+        "title": "GitHub Docs: Control jobs with conditions",
+        "url": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-ci-test-services",
+    "track": "engineering",
+    "topic": "Тесты и сервисы в CI",
+    "section": "qa-ci-pipelines",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как в CI прогнать интеграционные тесты с PostgreSQL и почему ставят зависимости через `npm ci`? Как поднять сервис-контейнер и дождаться его готовности?",
+    "shortAnswer": "Зависимости в CI ставят `npm ci` по lockfile — воспроизводимо и без обновления версий. PostgreSQL поднимают как service container в job с health-check (`pg_isready`), а тесты запускают после того, как контейнер стал здоров и миграции применились.",
+    "answer": "### `npm ci` вместо `npm install`\n`npm ci` ставит зависимости строго по `package-lock.json`, падает при расхождении с `package.json` и не меняет lockfile. Это даёт одинаковые версии локально и в CI.\n\n```yaml\njobs:\n  integration:\n    runs-on: ubuntu-latest\n    services:\n      postgres:\n        image: postgres:18\n        env: { POSTGRES_USER: app, POSTGRES_PASSWORD: app, POSTGRES_DB: app_test }\n        ports: [\"5432:5432\"]\n        options: --health-cmd \"pg_isready -U app\" --health-interval 10s --health-retries 5\n    env:\n      DATABASE_URL: postgres://app:app@localhost:5432/app_test\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/setup-node@v7\n        with: { node-version: 26, cache: npm }\n      - run: npm ci\n      - run: npx prisma migrate deploy\n      - run: npm run test:integration\n```\nНа runner PostgreSQL доступен на `localhost:5432`; если сама job запущена в контейнере, хостом становится имя сервиса `postgres`.\n\n### Готовность\n`ports` публикует порт, но не гарантирует, что БД принимает соединения: `--health-cmd` с `pg_isready` и `health-retries` заставляют runner ждать готовности. Без этого первый тест может упасть по таймауту.\n\n### Почему «работает локально» не аргумент\nНа runner чистый образ без вашей БД, кешей и переменных. CI проверяет, что проект поднимается с нуля: миграции применяются, переменные заданы, тесты не зависят от ручных данных.",
+    "pitfalls": [
+      "Использовать `npm install` в CI — lockfile может незаметно измениться.",
+      "Забыть health-check и ловить случайные падения первого теста.",
+      "Путать `localhost` и имя сервиса при запуске job внутри контейнера."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем `npm ci --ignore-scripts`?",
+        "a": "Отключает postinstall-скрипты зависимостей и снижает риск выполнения кода из пакетов; подходит, если нативные модули не требуют сборки."
+      },
+      {
+        "q": "Чем service container отличается от `docker compose up` в шаге?",
+        "a": "Сервис GitHub Actions управляется раннером и ждёт health-check, а compose запускается вручную в шаге и требует явной очистки и ожидания готовности."
+      }
+    ],
+    "tags": [
+      "ci",
+      "services",
+      "postgres",
+      "npm"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Creating PostgreSQL service containers",
+        "url": "https://docs.github.com/en/actions/tutorials/use-containerized-services/create-postgresql-service-containers"
+      },
+      {
+        "title": "npm Docs: npm ci",
+        "url": "https://docs.npmjs.com/commands/npm-ci/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-gha-cache",
+    "track": "engineering",
+    "topic": "Кеш зависимостей и сборок",
+    "section": "qa-ci-pipelines",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как работает кеширование в GitHub Actions: ключ, `restore-keys`, `cache-hit` и ограничения? Почему кеш нельзя считать надёжным хранилищем и какие есть подводные камни с безопасностью?",
+    "shortAnswer": "Кеш ищется по точному ключу, а при промахе — по префиксам `restore-keys`; существующую запись нельзя изменить, только создать новую с новым ключом. Кеш ограничен по объёму и сроку жизни, поэтому сборка обязана работать без него, а хранить секреты в кеше нельзя.",
+    "answer": "### Ключ и восстановление\n`actions/cache` сохраняет файлы после успешной job и ищет их по `key`:\n- точное совпадение → `cache-hit == 'true'`, файлы распакованы;\n- промах → перебор `restore-keys` по порядку, затем поиск в default-ветке;\n- совпадения нет → файлы создаются заново и сохраняются после job.\n\n```yaml\n- uses: actions/cache@v6\n  with:\n    path: ~/.npm\n    key: npm-${{ runner.os }}-${{ hashFiles('**/package-lock.json') }}\n    restore-keys: npm-${{ runner.os }}-\n```\nДля npm чаще проще встроенный кеш: `actions/setup-node@v7` с `cache: npm`. Отключить автоматический кеш при поле `packageManager` можно через `package-manager-cache: false`.\n\n### Свойства\n- **Иммутабельность:** существующий кеш нельзя перезаписать. Изменился lockfile — новый ключ и новая запись.\n- **Ограничения:** запись, которую не трогали 7 дней, удаляется; общий объём по умолчанию 10 ГБ на репозиторий, дальше вытесняются самые старые. Поэтому `npm ci` и сборка обязаны работать с нуля.\n- **`cache-hit`** различает точное попадание и частичное восстановление: не пропускайте установку зависимостей на частичном совпадении.\n\n### Подводные камни\n- Кеш привязан к ветке/ref: PR-прогоны не пишут в кеш default-ветки, форки ограничены. Не храните в кеше секреты и артефакты из недоверенного ввода.\n- Не кешируйте `node_modules` между версиями Node и платформами — кешируйте скачиваемые пакеты (`~/.npm`).\n- Слишком общий `restore-keys` восстановит несовместимый кеш; добавляйте ОС и версию Node.\n- Для передачи файлов между job используйте артефакты, а не кеш.",
+    "pitfalls": [
+      "Считать `cache-hit` гарантией точного совпадения при использовании `restore-keys`: частичное восстановление не даёт `true`.",
+      "Кешировать `node_modules` между версиями Node и платформами.",
+      "Хранить в кеше токены или доверять кешу как обязательному источнику данных."
+    ],
+    "followUps": [
+      {
+        "q": "Почему кеш из PR не попадает в default-ветку?",
+        "a": "Кеши, созданные в run для `pull_request`, привязаны к merge-ref и изолированы, чтобы недоверенный код из форка не мог отравить кеш основной ветки."
+      },
+      {
+        "q": "Когда `upload-artifact`, а когда `actions/cache`?",
+        "a": "Кеш — для ускорения повторяющихся загрузок; артефакт — для сохранения результата job (отчёты, скриншоты, бинарник) и передачи его другим job или людям."
+      }
+    ],
+    "tags": [
+      "github-actions",
+      "cache",
+      "ci"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Dependency caching reference",
+        "url": "https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching"
+      },
+      {
+        "title": "actions/cache",
+        "url": "https://github.com/actions/cache"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-gha-matrix-concurrency",
+    "track": "engineering",
+    "topic": "Матрицы, параллелизм и concurrency",
+    "section": "qa-ci-pipelines",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как матрица запусков и параллелизм ускоряют CI: зачем `matrix`, `fail-fast`, `max-parallel`, шардирование тестов и `concurrency`? Что выбрать для PR, а что для main?",
+    "shortAnswer": "Матрица запускает одну джобу с разными параметрами (Node, ОС, шарды e2e) параллельно; `max-parallel` и `fail-fast` управляют шириной и остановкой при ошибке. `concurrency` с `cancel-in-progress` отменяет устаревшие прогоны — на PR это экономит раннеры, а на main деплой отменять нельзя.",
+    "answer": "### Матрица\n```yaml\nstrategy:\n  fail-fast: false\n  max-parallel: 4\n  matrix:\n    node: [24, 26]\n    shard: [1, 2, 3]\n    include:\n      - node: 26\n        coverage: true\n    exclude:\n      - node: 24\n        shard: 3\n# затем в шаге: npx playwright test --shard=${{ matrix.shard }}/3\n```\n- `include`/`exclude` добавляют или убирают комбинации; `include` также задаёт переменные части матрицы.\n- `fail-fast: true` (по умолчанию) отменяет остальные job матрицы при первом падении. Для матрицы по версиям ОС ставят `false`, чтобы увидеть все падения; для шардов e2e — `true`, чтобы не тратить минуты.\n- `max-parallel` ограничивает число одновременных job, если раннеров мало или тесты бьют в общий staging.\n\n### Шардирование\nРазделяйте e2e встроенным шардированием Playwright (`--shard=i/n`) или Vitest. Каждому шарду — свой отчёт и уникальное имя артефакта.\n\n### Concurrency\n```yaml\nconcurrency:\n  group: ci-${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n```\nНовый push в PR отменяет предыдущий прогон. В main и на деплое отмена опасна — можно прервать выкатку, поэтому там `cancel-in-progress: false` или отдельная группа с очередью. В группу включайте ветку/PR и имя workflow, иначе разные workflow будут отменять друг друга.\n\n### Что не забыть\n- Матрица умножает стоимость: 2 версии Node × 3 шарда = 6 job.\n- Имена артефактов из разных job матрицы должны различаться (`report-${{ matrix.node }}-${{ matrix.shard }}`), иначе upload упадёт из-за дубликата.",
+    "pitfalls": [
+      "Оставлять `fail-fast: true` в матрице, где нужно увидеть все падения, или гонять все шарды после явной ошибки.",
+      "Ставить `cancel-in-progress: true` на деплой в main.",
+      "Не различать имена артефактов в матрице — загрузка падает из-за дубликата."
+    ],
+    "followUps": [
+      {
+        "q": "Почему Playwright шардируют, а не просто увеличивают число воркеров?",
+        "a": "Воркеры ограничены CPU одного раннера; шарды разносят тесты по нескольким машинам и сокращают общее время."
+      },
+      {
+        "q": "Как отменить только устаревшие PR-прогоны, но не main?",
+        "a": "Задать `cancel-in-progress` выражением по `github.event_name` или вынести concurrency отдельно для workflow PR и main."
+      }
+    ],
+    "tags": [
+      "github-actions",
+      "matrix",
+      "concurrency",
+      "ci"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Workflow syntax for GitHub Actions",
+        "url": "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+      },
+      {
+        "title": "GitHub Docs: Control workflow concurrency",
+        "url": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-gha-if-always-output",
+    "track": "engineering",
+    "topic": "Условия выполнения шагов",
+    "section": "qa-ci-pipelines",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что произойдёт с этим workflow, если шаг `npm test` завершится с ошибкой?",
+    "shortAnswer": "Упадёт job: `upload report` выполнится благодаря `if: always()` и сохранит отчёт, если папка есть, а `deploy preview` будет пропущен — в его условии нет status-функции, поэтому неявно добавляется `success()`, который уже false.",
+    "answer": "### Что произойдёт по шагам\n1. `npm ci` успешен.\n2. `npm test` возвращает ненулевой код → шаг и job помечаются failed, но job продолжает выполнение.\n3. `upload report` с `if: always()` выполнится даже при падении. Если `coverage/` есть, отчёт загрузится; если нет — `if-no-files-found: ignore` не даст шагу упасть.\n4. `deploy preview`: в условии только `github.event_name == 'pull_request'`. GitHub неявно добавляет `success()`, а статус job уже failed → шаг пропускается.\n5. Итог job и workflow — **failure**.\n\n### Почему это неочевидно\nStatus-функции (`success()`, `failure()`, `always()`, `cancelled()`) — исключение из правила неявного `success()`. Если в `if` есть такая функция, проверка успеха не добавляется; если только обычные выражения вроде `github.event_name == 'pull_request'`, GitHub подставляет `success() && (...)`.\n\n### Как не задеплоить превью после падения тестов\nВынести деплой в отдельную job с `needs` на тесты и `if: success() && github.event_name == 'pull_request'` либо явно добавить `success()` в условие шага. Отчёты и артефакты держать в шаге с `if: always()` (или `failure()`), чтобы они не смешивались с деплоем.\n\n### Про артефакты\n`if: always()` — типовой приём для отчётов, скриншотов и трейсов упавших тестов. Имена артефактов уникальны в пределах workflow, а `if-no-files-found: ignore` полезен, когда тесты могли не создать папку отчёта.",
+    "code": "jobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 26\n      - run: npm ci\n      - name: unit tests\n        run: npm test\n      - name: upload report\n        if: always()\n        uses: actions/upload-artifact@v7\n        with:\n          name: coverage\n          path: coverage/\n          if-no-files-found: ignore\n      - name: deploy preview\n        if: github.event_name == 'pull_request'\n        run: ./scripts/deploy-preview.sh",
+    "options": [
+      "upload report выполнится благодаря `if: always()`; deploy preview пропустится, потому что в его условии нет status-функции и неявно действует `success()`; job завершится с ошибкой",
+      "Workflow сразу остановится на упавшем шаге: последующие шаги не выполнятся даже с `if: always()`",
+      "Оба последующих шага выполнятся: `if: always()` действует на весь job, а deploy preview зависит только от `github.event_name`",
+      "upload report выполнится, а deploy preview запустится и задеплоит превью: явное `if` отменяет проверку успеха предыдущих шагов"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Думать, что `if: always()` на шаге включает `success()` для остальных шагов.",
+      "Ожидать, что deploy preview выполнится после падения тестов.",
+      "Забывать, что при падении `npm test` workflow всё равно красный, несмотря на `if: always()` у загрузки отчёта."
+    ],
+    "followUps": [
+      {
+        "q": "Как выполнить шаг только при падении предыдущих?",
+        "a": "Указать `if: failure()` — шаг сработает, если хотя бы один предыдущий шаг упал."
+      },
+      {
+        "q": "Почему загрузка отчёта не делает workflow зелёным?",
+        "a": "Успех шага с `if: always()` не отменяет статус failed у job: итог job — failure, если не использован `continue-on-error`."
+      }
+    ],
+    "tags": [
+      "github-actions",
+      "if",
+      "ci",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Control jobs with conditions",
+        "url": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions"
+      },
+      {
+        "title": "GitHub Docs: Evaluate expressions in workflows and actions",
+        "url": "https://docs.github.com/en/actions/reference/workflows-and-actions/expressions"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-gha-oidc-permissions",
+    "track": "engineering",
+    "topic": "Секреты, OIDC и permissions",
+    "section": "qa-ci-pipelines",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как безопасно выдавать CI-пайплайну доступ к облаку и секретам: зачем `permissions`, OIDC, environments и чем опасны секреты в fork-PR? Опишите схему для деплоя в AWS.",
+    "shortAnswer": "`GITHUB_TOKEN` ограничивают `permissions` до минимально нужных; долгоживущие ключи облака заменяют OIDC: job получает `id-token: write` и короткоживущий токен по trust-политике. Секреты привязывают к environment с одобрением, а PR из форков не получают ни секретов, ни write-токена.",
+    "answer": "### Права `GITHUB_TOKEN`\n```yaml\npermissions:\n  contents: read\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    environment: production\n    permissions:\n      contents: read\n      id-token: write\n```\n`permissions` на job заменяет, а не дополняет верхний блок: перечислите все нужные права заново. Для деплоя обычно хватает `contents: read` и `id-token: write`. `pull_request_target` получает права базового репозитория — запускать в нём код форка нельзя.\n\n### OIDC вместо статических ключей\nВместо `AWS_ACCESS_KEY_ID` и `SECRET` job запрашивает OIDC-JWT (`id-token: write`) и меняет его в облаке на короткоживущие credentials:\n```yaml\n- uses: aws-actions/configure-aws-credentials@v4\n  with:\n    role-to-assume: arn:aws:iam::123456789012:role/github-deploy\n    aws-region: eu-central-1\n```\nВ trust-политике роли ограничивают `sub` репозиторием, веткой или environment: `repo:org/app:environment:production`. Без ограничения `sub`/`aud` роль сможет принять любой workflow организации. Токен живёт минуты и не хранится в GitHub.\n\n### Environments и fork-PR\n- Секреты environment доступны job только после protection rules (required reviewers, ограничение веток) — это даёт одобрение и аудит для production.\n- Workflow из `pull_request` для форка получает read-only `GITHUB_TOKEN` без секретов. Не обходите это через `pull_request_target` с checkout форка: `checkout@v7` блокирует такой checkout по умолчанию (`allow-unsafe-pr-checkout` включать нельзя).\n- Секреты не логируйте и не подставляйте через `${{ }}` прямо в `run` — передавайте через `env`.\n\n### Итоговая схема\nPR: `contents: read`, без секретов. Merge в main: сборка и публикация артефакта. Деплой: `environment: production` с reviewers, OIDC-роль с trust-политикой на `sub` и `aud`, а менять workflow в main могут только владельцы через branch protection и code owners.",
+    "pitfalls": [
+      "Считать, что `permissions` на job дополняет права workflow — он их полностью заменяет.",
+      "Настроить OIDC-доверие без ограничения `sub`/`aud` и разрешить вход всем workflow организации.",
+      "Пытаться дать секреты PR из форка через `pull_request_target` и checkout кода PR."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен `aud` в OIDC trust-политике?",
+        "a": "Он фиксирует, какому получателю предназначен токен (например, AWS STS); вместе с `sub` это сужает круг workflow, которые могут принять роль."
+      },
+      {
+        "q": "Что произойдёт с секретами, если включить `pull_request_target`?",
+        "a": "Workflow возьмётся из default-ветки и получит доступ к секретам; если в нём выполнить код из форка, секреты и токен окажутся у атакующего."
+      }
+    ],
+    "tags": [
+      "github-actions",
+      "oidc",
+      "security",
+      "secrets"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: OpenID Connect reference",
+        "url": "https://docs.github.com/en/actions/reference/security/oidc"
+      },
+      {
+        "title": "GitHub Docs: Securely using pull_request_target",
+        "url": "https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-gha-workflow-security",
+    "track": "engineering",
+    "topic": "Безопасность workflow и supply chain",
+    "section": "qa-ci-pipelines",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какие угрозы есть у GitHub Actions workflow и как их закрыть: pin actions, script injection, `pull_request_target`, dependency review? Что включить в чек-лист безопасности пайплайна?",
+    "shortAnswer": "Чек-лист: минимальные `permissions`, сторонние actions закреплены на полный commit SHA и обновляются Dependabot, пользовательский ввод передаётся через `env` и не подставляется в `run`, `pull_request_target` не запускает код PR, а dependency review блокирует уязвимые пакеты.",
+    "answer": "### 1. Закрепление actions и зависимостей\nПлавающий тег (`@v4`) может быть перезаписан владельцем action. Сторонние actions фиксируют на полный SHA и обновляют автоматически:\n```yaml\non: pull_request\npermissions:\n  contents: read\n  pull-requests: read\njobs:\n  review:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/dependency-review-action@<full-sha> # v5.x\n        with:\n          fail-on-severity: high\n```\nDependabot обновляет ссылки на actions, сохраняя pin на SHA. Официальные `actions/*` можно держать на мажорном теге, но политика должна быть записанной.\n\n### 2. Инъекция скриптов\n`${{ github.event.pull_request.title }}`, имя ветки, тело issue — пользовательский ввод. Подстановка в `run:` позволяет выполнить произвольный shell-код. Передавайте данные через `env`:\n```yaml\n- run: ./scripts/label.sh \"$PR_TITLE\"\n  env:\n    PR_TITLE: ${{ github.event.pull_request.title }}\n```\nТак переменная не склеивается с кодом скрипта.\n\n### 3. `pull_request_target` и `workflow_run`\nОни работают с правами базового репозитория и доступом к секретам. Запуск кода из PR (checkout head, `npm install`, `make`) — классический pwn request. `actions/checkout@v7` теперь по умолчанию отказывается выкачивать код форка в таких workflow (исключение — явный `allow-unsafe-pr-checkout`), но это защита от одной ошибки, а не разрешение на рискованную схему. Для тестов PR используйте `pull_request`.\n\n### 4. Зависимости и секреты\n- `actions/dependency-review-action` на PR блокирует уязвимые пакеты и лицензии из deny-list.\n- `npm ci --ignore-scripts` там, где не нужны postinstall-скрипты; lockfile коммитится.\n- Секреты — через `env`/`secrets`, не в логах и не в PR из форков; для облака — OIDC.\n- Артефакты и кеш не содержат токенов.\n\n### Чек-лист\n`permissions: read` → сторонние actions по SHA + Dependabot → ввод только через `env` → никакого выполнения кода PR в `pull_request_target` → dependency review в PR → секреты в environment с ревью.",
+    "pitfalls": [
+      "Закреплять сторонние actions на мажорный тег и считать это безопасным.",
+      "Подставлять `${{ github.event.* }}` прямо в `run` — это shell-инъекция.",
+      "Думать, что новый checkout полностью защищает `pull_request_target` и разрешает тестировать форки с секретами."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `npm ci --ignore-scripts` не всегда возможен?",
+        "a": "Некоторым пакетам с нативными модулями нужен postinstall для сборки; тогда ограничивают набор зависимостей и проверяют их через lockfile и аудит."
+      },
+      {
+        "q": "Чем dependency review лучше `npm audit` в CI?",
+        "a": "Он сравнивает зависимости в PR с базовой веткой и показывает только новые уязвимости и изменения лицензий, поэтому сигнал относится к конкретному изменению."
+      }
+    ],
+    "tags": [
+      "github-actions",
+      "security",
+      "supply-chain"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Dependency review",
+        "url": "https://docs.github.com/en/code-security/concepts/supply-chain-security/dependency-review"
+      },
+      {
+        "title": "actions/dependency-review-action",
+        "url": "https://github.com/actions/dependency-review-action"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-monorepo-merge-queue",
+    "track": "engineering",
+    "topic": "Монорепо, скорость CI и merge queue",
+    "section": "qa-ci-pipelines",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как построить быстрый и обязательный CI для монорепозитория: affected-задачи, удалённый кеш, path filters, merge queue и борьба с flaky-тестами? Где здесь типичные ловушки?",
+    "shortAnswer": "В монорепо проверяют только затронутые пакеты (`affected`/`--filter`) и переиспользуют удалённый кеш сборки, а тяжёлые проверки распараллеливают. Обязательные проверки должны всегда давать статус (в том числе при пропуске), а merge queue проверяет PR в составе очереди на актуальном main.",
+    "answer": "### Проверять только затронутое\nNx (`nx affected`), Turborepo (`--filter=...[origin/main]`) и аналоги строят граф зависимостей и запускают задачи только для изменённых пакетов и их потребителей. Главный источник ускорения, но при неверном графе можно пропустить поломку — поэтому периодически гоняйте полный прогон (ночью или перед релизом).\n\n```yaml\n- uses: actions/checkout@v7\n  with: { fetch-depth: 0 }\n- run: npx turbo run lint test build --filter=...[origin/main]\n```\nДля `origin/main` нужна история или явная догрузка базовой ветки, иначе diff пуст и affected посчитается неверно.\n\n### Удалённый кеш\nЛокальный кеш на эфемерном раннере не помогает; remote cache (Turborepo Remote Cache, Nx Cloud, S3) переиспользует результаты по хешу входов между машинами и PR. Ключ должен учитывать lockfile, версию Node и влияющие переменные; секреты в кеш не пишите. Кеш — оптимизация: без него пайплайн просто медленнее.\n\n### Path filters и обязательные проверки\n`on.pull_request.paths` экономит запуски, но ломает branch protection: пропущенный workflow оставляет требуемый check в pending. Варианты: всегда запускаемая джоба-«воронка», которая успешно завершается при пропуске; rulesets с checks, которые всегда отчитываются; merge queue, которая запускает проверки сама.\n\n### Merge queue и flaky-тесты\nКогда PR много, проверка только последнего коммита недостаточна: два зелёных PR вместе ломают main. Merge queue (событие `merge_group`) проверяет PR поверх актуального main и соседей, затем мержит без гонки. Flaky-тесты не лечат бесконечными ретраями: владелец, тикет, карантин на срок, затем починка или удаление. Следите за временем до обратной связи и долей падений не по вине кода.",
+    "pitfalls": [
+      "Использовать path filters вместе с обязательным check без всегда запускаемой джобы — PR зависает в pending.",
+      "Считать кеш сборки источником истины и не проверять полный прогон хотя бы ночью.",
+      "Терпеть flaky-тесты бесконечными ретраями без владельца и срока карантина."
+    ],
+    "followUps": [
+      {
+        "q": "Почему merge queue лучше проверки только PR?",
+        "a": "Очередь проверяет комбинацию PR с актуальным main и соседями, поэтому ловит конфликты, невидимые при проверке каждого PR по отдельности."
+      },
+      {
+        "q": "Как affected-задачи узнают, что изменилось?",
+        "a": "По git diff с базовой веткой и графу зависимостей воркспейса; для этого в checkout нужно достаточно истории или явный fetch базы."
+      }
+    ],
+    "tags": [
+      "monorepo",
+      "github-actions",
+      "ci",
+      "merge-queue"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Managing a merge queue",
+        "url": "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue"
+      },
+      {
+        "title": "Turborepo: Constructing CI",
+        "url": "https://turborepo.com/docs/crafting-your-repository/constructing-ci"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

@@ -1,0 +1,354 @@
+[
+  {
+    "id": "qa-cd-immutable-artifacts",
+    "track": "engineering",
+    "topic": "Неизменяемые артефакты",
+    "section": "qa-cd-release",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему артефакт стоит собирать один раз и продвигать между окружениями без пересборки? Как помечать Docker-образы и гарантировать, что в прод попал именно проверенный билд?",
+    "shortAnswer": "Сборка должна один раз дать неизменяемый артефакт, который проверяется в staging и продвигается в prod по ссылке, а не пересобирается заново. Теги вроде 1.4.2 или sha — это указатели, а неизменность обеспечивает digest образа, поэтому деплоить нужно по нему.",
+    "answer": "### Почему одна сборка\nЕсли собирать образ заново в каждом окружении, меняются базовый образ, версии зависимостей и тулчейн: в прод может уехать артефакт, который никто не тестировал. Поэтому CI собирает **один образ**, прогоняет на нём тесты и сканирование, а CD только продвигает его: staging → prod.\n\n### Тег и digest\n`app:1.4.2` или `app:sha-abc1234` — изменяемые **указатели**, их можно перезаписать. Неизменен сам **digest** вида `sha256:...`. Деплой по digest исключает подмену и гарантирует, что все реплики сервиса получили один и тот же билд.\n\n```yaml\njobs:\n  build:\n    outputs:\n      digest: ${{ steps.push.outputs.digest }}\n    steps:\n      - uses: docker/build-push-action@v6\n        id: push\n        with:\n          push: true\n          tags: ghcr.io/acme/app:${{ github.sha }}\n  deploy:\n    needs: build\n    environment: production\n    steps:\n      - run: |\n          IMAGE=ghcr.io/acme/app@${{ needs.build.outputs.digest }}\n          kubectl set image deploy/app app=$IMAGE\n```\n\n### Продвижение\nОдин и тот же digest проходит проверки в staging, затем тот же digest едет в prod без пересборки; окружение отличается только конфигом и секретами. В прод попадает ровно то, что видели тесты, а не «та же ветка, собранная заново».",
+    "pitfalls": [
+      "Пересобирать образ в каждом окружении из одной ветки и считать, что это одинаковый артефакт.",
+      "Деплоить по тегу latest или переиспользуемому тегу staging — его легко перезаписать между деплоями.",
+      "Передавать digest только в логе сборки, а не как явный output между джобами."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужны attestations и provenance у образа?",
+        "a": "Они фиксируют, из какого репозитория, коммита и каким билдером создан образ; по ним можно проверить, что задеплоен digest ровно из проверенного CI-прогона."
+      },
+      {
+        "q": "Можно ли пересобрать образ, чтобы закрыть CVE?",
+        "a": "Да, но это будет уже новый артефакт: его заново проверяют и выпускают под новым тегом или digest, а не подменяют тег старого."
+      }
+    ],
+    "tags": [
+      "cd",
+      "artifacts",
+      "docker",
+      "immutable-builds"
+    ],
+    "sources": [
+      {
+        "title": "Docker Docs: Build attestations",
+        "url": "https://docs.docker.com/build/attestations/slsa-provenance/"
+      },
+      {
+        "title": "Kubernetes Docs: Images",
+        "url": "https://kubernetes.io/docs/concepts/containers/images/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-cd-environments-approvals-quiz",
+    "track": "engineering",
+    "topic": "Окружения и approval деплоя",
+    "section": "qa-cd-release",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "В репозитории настроен environment production: единственный required reviewer — @alice, включён Prevent self-review, разрешён деплой только с main. @alice запушила в main, и workflow дошёл до джобы deploy. Что произойдёт?",
+    "shortAnswer": "Джоба упрётся в protection rules окружения и будет ждать одобрения. Но запуск инициировала @alice, а Prevent self-review не даёт ей подтвердить свой же деплой; других ревьюеров в списке нет, поэтому деплой зависнет, пока не добавят второго ревьюера или команду либо не отменят запуск.",
+    "answer": "### Что делают правила окружения\n`environment: production` — это гейт: джоба с ним не стартует, пока не выполнены правила окружения.\n- **Required reviewers** — до 6 пользователей или команд; достаточно одобрения одного, кнопка Approve появляется в ревью деплоя.\n- **Prevent self-review** — инициатор запуска не может одобрить собственный деплой, даже если он в списке.\n- **Deployment branches and tags** — разрешают деплой только с main или тегов вроде `v*`.\n- **Wait timer** — задержка от 1 минуты до 30 дней перед стартом.\n- **Environment secrets** — доступны только джобе, допущенной к окружению.\n\n```yaml\njobs:\n  deploy:\n    environment: production\n    concurrency:\n      group: deploy-production\n      cancel-in-progress: false\n    steps:\n      - run: ./deploy.sh\n```\n\n### Почему деплой зависнет\nЕдинственный ревьюер — инициатор пуша, а Prevent self-review блокирует его одобрение; других ревьюеров нет, и джоба остаётся в ожидании. Лечится добавлением второго ревьюера или команды (команда надёжнее — не зависит от отпусков). `concurrency` с `cancel-in-progress: false` дополнительно не даёт двум деплоям идти одновременно.",
+    "code": "# environment: production\n#   Deployment branches: main only\n#   Required reviewers: @alice\n#   Prevent self-review: ON\n\nname: deploy\non:\n  push:\n    branches: [main]\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - uses: actions/checkout@v4\n      - run: ./deploy.sh",
+    "options": [
+      "Деплой начнётся сразу: required reviewers применяются только к ручным запускам workflow_dispatch.",
+      "Джоба deploy остановится и будет ждать одобрения, но @alice не сможет подтвердить свой запуск: других ревьюеров в списке нет, поэтому деплой зависнет до отмены или добавления ревьюера.",
+      "Workflow упадёт с ошибкой на этапе checkout: GitHub не разрешает назначать ревьюером пользователя, который может пушить в main.",
+      "Деплой выполнится, но environment secrets не будут доступны джобе, пока кто-то не нажмёт Approve."
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Назначить единственным required reviewer автора деплоя и включить Prevent self-review — прод встанет.",
+      "Думать, что environment защищает только секреты: это ещё и гейт на запуск джобы с ревьюерами, ветками и таймером.",
+      "Оставить Deployment branches: No restriction и пустить деплой в прод с любой ветки."
+    ],
+    "followUps": [
+      {
+        "q": "Что происходит с environment secrets до одобрения?",
+        "a": "Джоба не стартует, пока не выполнены protection rules, поэтому её шаги не выполняются и секреты окружения в них не подставляются."
+      },
+      {
+        "q": "Как не заморозить деплой, если ревьюер недоступен?",
+        "a": "Добавить в required reviewers команду или нескольких людей и держать настройки в коде; для срочных случаев описать runbook и ответственного с правом одобрения."
+      }
+    ],
+    "tags": [
+      "github-actions",
+      "environments",
+      "approvals",
+      "deployments"
+    ],
+    "sources": [
+      {
+        "title": "GitHub Docs: Deployments and environments",
+        "url": "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments"
+      },
+      {
+        "title": "GitHub Docs: Managing environments for deployment",
+        "url": "https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-cd-release-notes",
+    "track": "engineering",
+    "topic": "Release notes и версионирование",
+    "section": "qa-cd-release",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как автоматизировать release notes и версионирование: зачем нужны conventional commits, как из них получается версия по SemVer и что должно попасть в changelog?",
+    "shortAnswer": "Conventional commits задают машиночитаемые типы изменений (feat, fix, !), из них инструмент выводит следующую версию по SemVer, собирает changelog, ставит тег и создаёт GitHub Release. Ломающие изменения нужно явно помечать, а версия артефакта должна совпадать с тегом.",
+    "answer": "### Conventional commits\nФормат `type(scope): описание` делает историю машиночитаемой:\n```text\nfeat(cart): add promo code input\nfix(api): return 409 on duplicate email\nfeat(auth)!: drop legacy session cookie\n\nBREAKING CHANGE: клиенты должны перейти на новую cookie\n```\n`!` или футер `BREAKING CHANGE:` помечают ломающее изменение. При squash-мерже сообщением коммита становится заголовок PR, поэтому его проверяют линтером (`commitlint`).\n\n### SemVer и автоматизация\nИнструмент читает коммиты с прошлого тега: breaking → major, `feat` → minor, `fix` → patch. Дальше он обновляет `CHANGELOG.md`, ставит тег `v1.5.0`, создаёт GitHub Release и тем же тегом помечает Docker-образ.\n```yaml\n- uses: googleapis/release-please-action@v4\n  with:\n    release-type: node\n```\n`semantic-release` публикует без PR, а `changesets` хранит описание изменения в PR и собирает release PR — удобно для монорепо и ревью changelog.\n\n### Что писать\nПишите для потребителя: что изменилось, как мигрировать, ссылки на PR. Списки всех `chore` и «обновлены зависимости» превращают заметки в шум. Защитите main от бесконечного цикла релизных коммитов.",
+    "pitfalls": [
+      "Публиковать список всех коммитов, включая chore и refactor.",
+      "Не пометить ломающее изменение — SemVer-инструмент выпустит minor вместо major.",
+      "Не защититься от циклов: релизный коммит снова триггерит релиз."
+    ],
+    "followUps": [
+      {
+        "q": "Чем changesets отличается от semantic-release?",
+        "a": "Changesets собирает версии и changelog в отдельном release PR и хорошо работает с несколькими пакетами; semantic-release сам считает версию и публикует сразу после зелёного main."
+      },
+      {
+        "q": "Как выпустить hotfix старой версии?",
+        "a": "Исправление черри-пикают в ветку поддерживаемой линии, выпускают patch-тег от неё и не тащат туда новый код с main."
+      }
+    ],
+    "tags": [
+      "release-notes",
+      "semver",
+      "conventional-commits",
+      "changelog"
+    ],
+    "sources": [
+      {
+        "title": "Conventional Commits 1.0.0",
+        "url": "https://www.conventionalcommits.org/en/v1.0.0/"
+      },
+      {
+        "title": "GitHub Docs: About releases",
+        "url": "https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-cd-rolling-readiness-output",
+    "track": "engineering",
+    "topic": "Rolling update и readiness",
+    "section": "qa-cd-release",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Новая версия сервиса catalog поднимается 30–40 секунд, прежде чем начать принимать запросы. При таком Deployment идёт rolling update. Что увидят пользователи и как это исправить?",
+    "shortAnswer": "Без readinessProbe под становится Ready сразу после запуска контейнера, и Service начинает слать трафик, пока приложение ещё не слушает порт, — отсюда 502/503 на части запросов. Нужна readinessProbe на /healthz, а для медленного старта — startupProbe и корректное завершение по SIGTERM.",
+    "answer": "### Что происходит\n`maxUnavailable: 0` управляет только числом подов, но «готовность» определяется условием `Ready`. Без `readinessProbe` контейнер становится Ready, как только запустился. Deployment обновляет поды, Service сразу добавляет новый под в endpoints, а приложение ещё 30–40 секунд не слушает порт → часть запросов получает 502/503.\n\n### Исправление\n```yaml\nreadinessProbe:\n  httpGet: { path: /healthz, port: 3000 }\n  periodSeconds: 5\n  failureThreshold: 3\nstartupProbe:\n  httpGet: { path: /healthz, port: 3000 }\n  periodSeconds: 5\n  failureThreshold: 12\nlifecycle:\n  preStop:\n    exec: { command: [\"sleep\", \"5\"] }\nterminationGracePeriodSeconds: 30\n```\n`readinessProbe` не пустит трафик до готовности, `startupProbe` даёт приложению время на старт, а `preStop` и graceful shutdown помогают старым подам доработать запросы.\n\n### Откат и доступность\n`kubectl rollout undo deployment/catalog` вернёт предыдущий ReplicaSet, `kubectl rollout status` покажет ход выкатки. Для добровольных вытеснений (drain, автоскейлер) дополнительно нужен PodDisruptionBudget.",
+    "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: catalog\nspec:\n  replicas: 3\n  strategy:\n    type: RollingUpdate\n    rollingUpdate:\n      maxSurge: 1\n      maxUnavailable: 0\n  selector:\n    matchLabels: { app: catalog }\n  template:\n    metadata:\n      labels: { app: catalog }\n    spec:\n      containers:\n        - name: catalog\n          image: ghcr.io/acme/catalog@sha256:4f2c1a9\n          ports:\n            - containerPort: 3000",
+    "options": [
+      "Пользователи не заметят обновления: maxUnavailable: 0 гарантирует, что трафик получит только готовый под.",
+      "Часть запросов получит 502/503: без readinessProbe Kubernetes считает под готовым сразу после старта контейнера, и Service шлёт трафик до того, как приложение поднялось.",
+      "Новые поды зависнут в Pending: без readinessProbe планировщик не может разместить контейнер.",
+      "Rolling update автоматически откатится: Deployment не найдёт проверку готовности и вернёт старый ReplicaSet."
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Считать maxUnavailable: 0 заменой readinessProbe: он ограничивает число подов, а не готовность принимать трафик.",
+      "Путать livenessProbe с readinessProbe: liveness перезапускает контейнер, но не убирает под из endpoints.",
+      "Ставить агрессивный livenessProbe без startupProbe на медленно стартующее приложение — поды уходят в рестарт-цикл."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем при rolling update ещё и PodDisruptionBudget?",
+        "a": "PDB ограничивает число одновременно недоступных подов при добровольных вытеснениях (drain, автоскейлер); вместе с maxUnavailable и пробами он защищает доступность с разных сторон."
+      },
+      {
+        "q": "Чем readinessProbe отличается от startupProbe?",
+        "a": "Readiness управляет трафиком на протяжении жизни пода, а startup один раз ждёт успешного запуска приложения, чтобы liveness не перезапускал его раньше времени."
+      }
+    ],
+    "tags": [
+      "kubernetes",
+      "rolling-update",
+      "readiness-probe",
+      "deployments"
+    ],
+    "sources": [
+      {
+        "title": "Kubernetes Docs: Deployments",
+        "url": "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"
+      },
+      {
+        "title": "Kubernetes Docs: Liveness, Readiness, and Startup Probes",
+        "url": "https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-cd-dora-metrics",
+    "track": "engineering",
+    "topic": "DORA-метрики",
+    "section": "qa-cd-release",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие метрики DORA вы бы внедрили в команде, как считать их из CI/CD и почему нельзя превращать их в KPI? Чем метрики пропускной способности отличаются от метрик нестабильности?",
+    "shortAnswer": "DORA делит метрики на пропускную способность (deployment frequency, change lead time) и нестабильность (change fail rate, failed deployment recovery time, deployment rework rate). Их считают из событий деплоя, коммитов и инцидентов по каждому сервису, смотрят на тренд и используют для поиска узких мест, а не для оценки людей.",
+    "answer": "### Пять метрик DORA\n| Группа | Метрика | Что показывает |\n|---|---|---|\n| Throughput | Deployment frequency | как часто изменения доходят до прода |\n| Throughput | Change lead time | время от коммита до продакшена |\n| Instability | Change fail rate | доля деплоев, потребовавших rollback или hotfix |\n| Instability | Failed deployment recovery time | сколько занял возврат работоспособности после неудачного деплоя |\n| Instability | Deployment rework rate | доля незапланированных деплоев после инцидента |\n\nРаньше говорили о «четырёх ключах» и MTTR; сейчас DORA использует пять метрик с уточнёнными формулировками.\n\n### Как считать\nИсточник — события, а не опросы: продовые деплои из CD (GitHub Deployments, Argo CD), время коммита и мержа для lead time, rollback, hotfix и инциденты для нестабильности. Полезно автоматизировать: rollback-пайплайн сам помечает деплой как неуспешный и открывает инцидент. Смотрите медиану и перцентили по каждому сервису отдельно и тренд за недели.\n\n### Чего не делать\nНе назначать метрики KPI и не сравнивать команды: по закону Гудхарта начнут дробить деплои, переименовывать откаты и закрывать инциденты, не починив причину. Исследования DORA показывают, что скорость и стабильность не компромисс: сильные команды хороши в обеих группах. Метрика — повод обсудить узкое место, а не оценка разработчика.",
+    "pitfalls": [
+      "Считать MTTR по всем инцидентам и выдавать за DORA-метрику восстановления после деплоя.",
+      "Использовать DORA-метрики как KPI для рейтинга разработчиков или команд.",
+      "Усреднять метрики по всей организации и сравнивать несопоставимые сервисы."
+    ],
+    "followUps": [
+      {
+        "q": "Почему change lead time считают от коммита, а не от создания задачи?",
+        "a": "Метрика измеряет доставку кода: путь от попадания изменения в version control до production; время в бэклоге до коммита — отдельная часть общего потока."
+      },
+      {
+        "q": "С чего начать, если нет платной платформы?",
+        "a": "Хватит GitHub Deployments и API плюс таблицы инцидентов: сначала можно вручную размечать rollback-деплои и считать метрики по сервису в недельном срезе."
+      }
+    ],
+    "tags": [
+      "dora",
+      "metrics",
+      "devops",
+      "delivery"
+    ],
+    "sources": [
+      {
+        "title": "DORA: Software delivery performance metrics",
+        "url": "https://dora.dev/guides/dora-metrics-four-keys/"
+      },
+      {
+        "title": "DORA: A history of DORA's software delivery metrics",
+        "url": "https://dora.dev/insights/dora-metrics-history/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-cd-gitops",
+    "track": "engineering",
+    "topic": "GitOps",
+    "section": "qa-cd-release",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое GitOps и чем подход отличается от классического CD, где пайплайн сам применяет манифесты в кластер? Как работают reconciliation, дрейф конфигурации, промоушен между окружениями и секреты?",
+    "shortAnswer": "В GitOps желаемое состояние кластера хранится в Git, а агент вроде Argo CD или Flux постоянно сверяет с ним кластер и сам устраняет расхождения. CI собирает образ, а деплой — это коммит или PR с новой версией в Git-репозитории окружения; откат — revert этого коммита.",
+    "answer": "### Суть\nВ классическом CD пайплайн после сборки сам делает `kubectl apply` или `helm upgrade` и для этого хранит доступ к кластеру. В GitOps источник истины — **Git**: манифесты, Helm values или Kustomize overlays лежат в репозитории, а агент в кластере (Argo CD, Flux) сам тянет их и приводит кластер к описанному состоянию. CI отвечает за сборку и проверки, CD — за синхронизацию.\n\n### Reconciliation и дрейф\nАгент в цикле сравнивает желаемое состояние с реальным. При расхождении он синхронизирует ресурсы, `selfHeal` возвращает ручные правки, а `prune` удаляет объекты, убранные из Git. Ручной `kubectl edit` либо виден как OutOfSync, либо автоматически затирается — дрейф становится заметным и воспроизводимым.\n\n### Промоушен и откат\nРелиз — PR, меняющий версию образа в нужном окружении:\n```yaml\n# overlays/prod/kustomization.yaml\nimages:\n  - name: ghcr.io/acme/catalog\n    newTag: sha-4f2c1a9\n```\nПосле мержа агент выкатывает прод; откат — revert коммита или PR с прежним тегом. История изменений кластера проходит ревью и остаётся в Git.\n\n### Оговорки\nСекреты в открытом виде в Git не кладут: нужны SOPS, Sealed Secrets или External Secrets из Vault. Для миграций порядок задают sync waves и хуки; защита ветки и ревью обязательны, иначе GitOps превращается в push в прод через Git.",
+    "pitfalls": [
+      "Коммитить секреты в открытом виде в GitOps-репозиторий, потому что он приватный.",
+      "Оставлять ручные kubectl-правки как хотфикс: selfHeal их откатит, а аудит потеряется.",
+      "Ждать от агента синхронизации сборки образов: сборка и деплой в GitOps разделены."
+    ],
+    "followUps": [
+      {
+        "q": "Чем pull-модель GitOps лучше push из CI?",
+        "a": "Кластеру не нужны учётные данные от CI: он сам читает Git, замечает дрейф и повторяет синхронизацию, если был недоступен; состояние всегда можно восстановить из репозитория."
+      },
+      {
+        "q": "Как в GitOps задеплоить миграцию БД?",
+        "a": "Отдельным Job или хуком в нужной sync wave до Deployment; миграция должна быть обратно совместимой, а Job — идемпотентным и завершаться до старта нового кода."
+      }
+    ],
+    "tags": [
+      "gitops",
+      "argocd",
+      "kubernetes",
+      "cd"
+    ],
+    "sources": [
+      {
+        "title": "OpenGitOps: Principles",
+        "url": "https://opengitops.dev/"
+      },
+      {
+        "title": "Argo CD Docs: Sync Phases and Waves",
+        "url": "https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "qa-cd-zero-downtime-migrations",
+    "track": "engineering",
+    "topic": "Миграции без простоя",
+    "section": "qa-cd-release",
+    "topics": [
+      "testing-quality",
+      "ci-cd-release"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Миграция из релиза обновляет 20 млн строк. Как встроить её в CD-пайплайн и написать так, чтобы деплой не положил прод: что делать с блокировками, длинными операциями и бэкфиллом?",
+    "shortAnswer": "Миграцию запускают отдельным шагом до выкатки нового кода и держат схему обратно совместимой с предыдущей версией приложения. Тяжёлые операции дробят: индексы строят CONCURRENTLY, ограничения добавляют NOT VALID и валидируют позже, а бэкфилл идёт батчами с таймаутами и метрикой отставания реплик.",
+    "answer": "### Порядок в пайплайне\n1. Миграция — **отдельный шаг** до выкатки нового кода, один запуск на релиз, а не в каждом поде, под распределённой блокировкой.\n2. Схема совместима с предыдущей версией приложения: старый код продолжает работать, пока катится новый.\n3. Тяжёлый бэкфилл — не синхронный шаг деплоя, а фоновый Job, за которым следят.\n\n### Блокировки и таймауты\n`CREATE INDEX` без `CONCURRENTLY`, смена типа колонки или проверка по миллионам строк держат блокировки. `lock_timeout` заставляет миграцию упасть, а не выстроить очередь запросов за собой:\n```sql\nSET lock_timeout = '2s';\nSET statement_timeout = '30s';\nCREATE INDEX CONCURRENTLY idx_orders_user ON orders (user_id);\nALTER TABLE orders ADD CONSTRAINT total_positive\n  CHECK (total_cents >= 0) NOT VALID;\nALTER TABLE orders VALIDATE CONSTRAINT total_positive;\n```\n`CREATE INDEX CONCURRENTLY` нельзя выполнять в транзакции: в инструменте миграций её помечают как выполняемую вне транзакции. При сбое остаётся INVALID-индекс — его удаляют и повторяют.\n\n### Бэкфилл и откат\n20 млн строк не обновляют одним `UPDATE`: это рост WAL, bloat и отставание реплик. Идите батчами по первичному ключу (10–50 тыс. строк), с паузой, метрикой лага и возможностью докатки. Полагаться на `down`-миграцию нельзя; безопасность даёт совместимая схема и переключение кода или фича-флага.",
+    "pitfalls": [
+      "Запускать миграции в init-контейнере каждого пода: параллельные ALTER TABLE конкурируют за блокировки.",
+      "Выполнять CREATE INDEX CONCURRENTLY внутри транзакции — PostgreSQL такую миграцию отклонит.",
+      "Обновлять 20 млн строк одним UPDATE, надеясь, что «база справится»."
+    ],
+    "followUps": [
+      {
+        "q": "Почему lock_timeout важнее statement_timeout для DDL?",
+        "a": "DDL ждёт эксклюзивную блокировку, а пока ждёт — блокирует очередь остальных запросов к таблице; lock_timeout заставляет миграцию сдаться, не парализуя таблицу."
+      },
+      {
+        "q": "Как проверить миграцию до прода?",
+        "a": "Прогнать на копии продового объёма, замерить блокировки и время, посмотреть pg_locks; тяжёлые операции выносить в фоновый Job с наблюдаемостью."
+      }
+    ],
+    "tags": [
+      "migrations",
+      "postgresql",
+      "zero-downtime",
+      "cd"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL Docs: CREATE INDEX",
+        "url": "https://www.postgresql.org/docs/current/sql-createindex.html"
+      },
+      {
+        "title": "PostgreSQL Docs: ALTER TABLE",
+        "url": "https://www.postgresql.org/docs/current/sql-altertable.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

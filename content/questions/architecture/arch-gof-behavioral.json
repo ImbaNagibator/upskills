@@ -1,0 +1,332 @@
+[
+  {
+    "id": "arch-gof-behavioral-strategy-junior",
+    "track": "architecture",
+    "topic": "Strategy: взаимозаменяемые алгоритмы",
+    "section": "arch-gof-behavioral",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое паттерн Strategy и зачем выносить алгоритм в отдельный объект? Приведите простой пример на TypeScript.",
+    "shortAnswer": "Strategy инкапсулирует взаимозаменяемые алгоритмы за общим интерфейсом, и клиент выбирает нужный во время выполнения. Это убирает разрастающиеся if/switch и позволяет добавлять новые варианты без правки контекста.",
+    "answer": "### Суть\n\nStrategy выносит изменяющийся алгоритм в отдельный класс или функцию с общим контрактом. Контекст хранит ссылку на стратегию и вызывает её, не зная, какая реализация внутри.\n\n```ts\ninterface DiscountStrategy {\n  apply(total: number): number;\n}\n\nclass NoDiscount implements DiscountStrategy {\n  apply(total: number) { return total; }\n}\nclass PercentDiscount implements DiscountStrategy {\n  constructor(private percent: number) {}\n  apply(total: number) { return total * (1 - this.percent / 100); }\n}\n\nclass Checkout {\n  constructor(private discount: DiscountStrategy) {}\n  total(amount: number) { return this.discount.apply(amount); }\n}\n\nnew Checkout(new PercentDiscount(10)).total(1000); // 900\n```\n\n### Что это даёт\n\n- Новый способ скидки — новый класс или функция, `Checkout` не меняется.\n- Выбор стратегии можно делать по конфигу, роли пользователя или промокоду.\n- Стратегию легко подменить в тесте.\n\n### Strategy vs if/switch\n\nЕсли вариантов два и они стабильны, обычный `if` или `switch` по union-типу читается проще. Strategy оправдана, когда алгоритмы сложные, их много, они меняются независимо или выбираются извне.\n\n### Trade-off\n\nПоявляется дополнительный интерфейс и объекты, а логика разносится по файлам. В TypeScript роль стратегии часто играет функция `(total: number) => number`, переданная в конструктор.",
+    "pitfalls": [
+      "Путать Strategy с State: у Strategy клиент выбирает алгоритм, у State переходы задаёт сам объект.",
+      "Создавать интерфейс и классы для двух стабильных веток if.",
+      "Забыть, что в TypeScript стратегией может быть просто функция."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Strategy отличается от State?",
+        "a": "В Strategy выбор реализации обычно делает клиент или конфигурация, и стратегии не знают друг о друге. В State объект сам переключает состояние по событиям, а каждое состояние решает, какой переход допустим."
+      },
+      {
+        "q": "Как выбрать стратегию по ключу без длинного switch?",
+        "a": "Храните реестр Record<Key, Strategy> или Map, а полноту ключей проверяйте типом. Тогда добавление варианта — новая запись, а не ветка в switch."
+      }
+    ],
+    "tags": [
+      "gof",
+      "strategy",
+      "behavioral"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Strategy",
+        "url": "https://refactoring.guru/design-patterns/strategy"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-gof-behavioral-mediator-middle",
+    "track": "architecture",
+    "topic": "Mediator: централизация взаимодействия",
+    "section": "arch-gof-behavioral",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "В диалоге настроек пять полей и три кнопки начинают напрямую включать и выключать друг друга. Как Mediator упрощает эту схему и где он сам становится проблемой?",
+    "shortAnswer": "Mediator заменяет связи «каждый с каждым» одним посредником: компоненты сообщают ему о событиях, а он решает, кого уведомить и что изменить. Это уменьшает связанность, но при разрастании логики посредник рискует стать god object.",
+    "answer": "### Проблема\n\nЕсли пять полей и три кнопки знают друг о друге, получается сеть из `N × (N − 1)` зависимостей. Изменение одного поля требует правок в нескольких местах, а компонент трудно тестировать в изоляции.\n\n### Решение\n\nMediator — единственный, кто знает всех участников: компоненты общаются только с ним.\n\n```ts\ninterface DialogMediator {\n  notify(sender: string, event: string): void;\n}\n\nclass SettingsForm implements DialogMediator {\n  constructor(private ui: { advanced: Checkbox; apiKey: Input; save: Button }) {}\n\n  notify(sender: string, event: string) {\n    if (sender === \"advanced\" && event === \"change\") {\n      this.ui.apiKey.setVisible(this.ui.advanced.checked);\n      this.ui.save.setEnabled(!this.ui.advanced.checked || this.ui.apiKey.valid);\n    }\n  }\n}\n```\n\n### Выгода\n\n- Связей `N²` → `N`: компоненты переиспользуемы.\n- Правила диалога собраны в одном месте и видны целиком.\n\n### Где ловушка\n\nMediator концентрирует логику и легко становится **god object**: методы растут, условия ветвятся, тесты усложняются. Признаки — сотни строк в `notify` и десятки флагов состояния. Лечится разбиением на нескольких посредников по сценариям или переносом правил в модель или конечный автомат.\n\n### Trade-off\n\nMediator убирает прямые связи ценой центральной точки сложности. Для пары компонентов хватит прямого вызова.",
+    "pitfalls": [
+      "Не показать замену N² связей на N связей через посредника.",
+      "Не назвать риск god object и способ его избежать.",
+      "Превратить Mediator в глобальный event bus без границ и владельца."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Mediator отличается от Observer?",
+        "a": "Observer — механизм уведомления «издатель → много подписчиков», а Mediator — роль координатора, который знает участников и принимает решения о взаимодействии. Внутри Mediator может использовать Observer для оповещения."
+      },
+      {
+        "q": "Когда Mediator не нужен?",
+        "a": "Когда участников два-три и их взаимодействие линейно: прямой вызов или колбэк проще и не создаёт лишнего слоя. Mediator окупается при множестве связей и общих правилах координации."
+      }
+    ],
+    "tags": [
+      "gof",
+      "mediator",
+      "behavioral"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Mediator",
+        "url": "https://refactoring.guru/design-patterns/mediator"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-gof-behavioral-memento-middle",
+    "track": "architecture",
+    "topic": "Memento: снимки состояния для Undo",
+    "section": "arch-gof-behavioral",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как реализовать отмену действий в редакторе через Memento так, чтобы состояние объекта не пришлось раскрывать наружу?",
+    "shortAnswer": "Memento сохраняет снимок состояния внутри узла, не открывая его поля: редактор отдаёт наружу непрозрачный снимок, а восстановить его может только сам. История снимков живёт в отдельном caretaker, который не знает, что внутри.",
+    "answer": "### Суть\n\nMemento фиксирует состояние объекта, не нарушая инкапсуляцию: оригинатор создаёт непрозрачный снимок и умеет из него восстановиться, а caretaker (History) лишь хранит последовательность.\n\n```ts\ntype Snapshot = { text: string };\n\nclass Editor {\n  constructor(private text = \"\") {}\n  type(chars: string) { this.text += chars; }\n  save(): Snapshot { return { text: this.text } as const; }\n  restore(s: Snapshot) { this.text = s.text; }\n}\n\nclass History {\n  private stack: Snapshot[] = [];\n  push(s: Snapshot) { this.stack.push(s); }\n  pop() { return this.stack.pop(); }\n}\n```\n\nПоля `Editor` остаются `private`: History не читает и не меняет снимок, только хранит.\n\n### Что даёт\n\n- Undo/redo без раскрытия внутренних полей.\n- Просто для небольших состояний: текст, форма, настройки.\n\n### Ловушки\n\n- **Память**: полный снимок на каждое действие дорог; нужен лимит истории или дельты.\n- **Внешние ресурсы**: файлы, сеть, БД, таймеры не откатываются вместе с полями — их отменяют отдельно.\n- **Ссылки**: поверхностный снимок делит вложенные изменяемые объекты с оригиналом; нужно копирование.\n- **Частота**: снимок на каждый символ накладен; лучше на значимые действия или с debounce.\n\n### Trade-off\n\nMemento прост, но дорог по памяти. Для сложных операций с побочными эффектами лучше Command с явным `undo`, а Memento — для компактных снимков.",
+    "pitfalls": [
+      "Хранить историю внутри самого Editor и раскрывать поля через публичные методы.",
+      "Забыть про изменяемые вложенные объекты при копировании снимка.",
+      "Ожидать, что Memento откатит сетевые вызовы и отправленные письма."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Memento отличается от Command для Undo?",
+        "a": "Memento запоминает полное состояние и восстанавливает его; Command запоминает операцию и умеет выполнить обратную. Command гибче для сложных действий, Memento проще, когда состояние компактно."
+      },
+      {
+        "q": "Как ограничить память истории снимков?",
+        "a": "Держать кольцевой буфер фиксированного размера, хранить дельты или чекпоинты с периодическим полным снимком. Лимит должен быть явным и покрыт тестом."
+      }
+    ],
+    "tags": [
+      "gof",
+      "memento",
+      "behavioral"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Memento",
+        "url": "https://refactoring.guru/design-patterns/memento"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-gof-behavioral-chain-output",
+    "track": "architecture",
+    "topic": "Chain of Responsibility: передача по цепочке",
+    "section": "arch-gof-behavioral",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код и как поведение изменилось бы, если бы обработчики не возвращали boolean?",
+    "shortAnswer": "Код выведет `blocked`, затем `allow` и `done`: `every` останавливает цепочку на первом false, поэтому для пользователя без прав `allow` не вызывается. Это Chain of Responsibility с коротким замыканием: обработчик решает, передать запрос дальше или остановить.",
+    "answer": "### Разбор\n\n`chain.every(...)` вызывает обработчики по порядку, пока не получит `false`.\n\n1. Первый запрос: `auth` — `true`, `admin` — `false` (`role: \"user\"`), цепочка остановлена, `allow` не вызывается, печатается `blocked`.\n2. Второй запрос: `auth` — `true`, `admin` — `true`, `allow` печатает `allow` и возвращает `true`, после чего печатается `done`.\n\n### Это Chain of Responsibility\n\nКаждый обработчик получает запрос и сам решает: обработать его и остановить цепочку или передать следующему. Получатель не знает, кто стоит до и после него, а отправитель — только первого.\n\n```ts\n// Вариант с передачей запроса дальше\nfunction handle(req: Req, next: () => void) {\n  if (!req.user) return deny(req);\n  next();\n}\n```\n\n### Если убрать boolean\n\nТогда цепочка перестанет останавливаться: придётся явно вызывать `next()` или возвращать результат-команду (`stop | next | response`). Это и есть главный контракт Chain — правило, когда поток останавливается; без него легко случайно выполнить несколько обработчиков, включая `allow` после отказа.\n\n### Trade-off\n\nЦепочка убирает жёсткую связь отправителя с получателями и позволяет собирать конвейеры из middleware. Но порядок обработчиков и короткое замыкание становятся частью поведения: перестановка ломает логику. Список обработчиков и тесты порядка обязательны.",
+    "pitfalls": [
+      "Забыть про короткое замыкание every/some и ожидать вызов allow.",
+      "Не назвать контракт цепочки: когда обработчик передаёт запрос дальше.",
+      "Считать порядок обработчиков неважным."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Chain of Responsibility отличается от middleware?",
+        "a": "Middleware — практическая реализация той же идеи: функции получают контекст и next, решают, вызвать следующего или завершить запрос. Chain в GoF — более общее описание; middleware добавляет конкретный интерфейс конвейера."
+      },
+      {
+        "q": "Как протестировать цепочку?",
+        "a": "Проверяйте каждый обработчик отдельно с fake next и отдельно порядок и короткое замыкание на собранной цепочке. Тест должен фиксировать, вызывается ли следующий обработчик при отказе."
+      }
+    ],
+    "tags": [
+      "gof",
+      "chain-of-responsibility",
+      "behavioral",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Chain of Responsibility",
+        "url": "https://refactoring.guru/design-patterns/chain-of-responsibility"
+      },
+      {
+        "title": "MDN: Array.prototype.every()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/every"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "code": "type Handler = (req: { user?: string; role?: string; path: string }) => boolean;\n\nconst auth: Handler = (req) => Boolean(req.user);\nconst admin: Handler = (req) => req.path !== \"/admin\" || req.role === \"admin\";\nconst allow: Handler = () => { console.log(\"allow\"); return true; };\n\nconst chain = [auth, admin, allow];\n\nfunction run(req: { user?: string; role?: string; path: string }) {\n  const passed = chain.every((h) => h(req));\n  console.log(passed ? \"done\" : \"blocked\");\n}\n\nrun({ user: \"ada\", role: \"user\", path: \"/admin\" });\nrun({ user: \"ada\", role: \"admin\", path: \"/admin\" });",
+    "options": [
+      "blocked\nallow\ndone",
+      "blocked\ndone",
+      "allow\ndone\nblocked",
+      "blocked\nallow\nallow\ndone"
+    ],
+    "correctOption": 0
+  },
+  {
+    "id": "arch-gof-behavioral-observer-notify-output",
+    "track": "architecture",
+    "topic": "Observer: обход подписчиков и утечки",
+    "section": "arch-gof-behavioral",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код и какие две особенности работы с подписчиками он демонстрирует?",
+    "shortAnswer": "Код выведет `A,C,D`: удалённый до визита подписчик `B` пропускается, а добавленный во время обхода `D` вызывается. Это показывает, что Observer не должен мутировать список подписчиков во время уведомления и что отписка и подписка требуют снимка или отложенной обработки.",
+    "answer": "### Разбор\n\n`Set` обходит элементы в порядке вставки и живёт по правилам итератора:\n\n- `A` удаляет `B` до того, как до `B` дошла очередь, — он пропускается.\n- `C` добавляет нового подписчика `D` прямо во время обхода — итератор его посещает.\n\nИтог: `A,C,D`.\n\n### Что это говорит про Observer\n\nПаттерн Observer позволяет издателю уведомлять подписчиков, не зная их. Но здесь видны две классические проблемы:\n\n1. **Мутация во время обхода** даёт неочевидный порядок: новый подписчик может получить событие, которое пропустил старый. Вместо прямого обхода делают снимок `[...listeners]` или откладывают изменения до конца уведомления.\n2. **Утечки и отписка**: подписчик, забывший отписаться, живёт, пока жив издатель. Нужны `unsubscribe`, отмена в жизненном цикле и, где уместно, `WeakRef` или `AbortSignal`.\n\n### Как сделать надёжнее\n\n- Уведомлять по копии списка: `for (const l of [...listeners]) l()`.\n- Изолировать ошибки: один упавший подписчик не должен ломать остальных.\n- В UI отписываться в cleanup эффекта, в сервисах — при закрытии.\n\n### Trade-off\n\nПростота in-process Observer обманчива: синхронный вызов подписчиков связывает их время выполнения с издателем. Очередь или асинхронная доставка развязывают, но добавляют задержку, повторы и идемпотентность.",
+    "pitfalls": [
+      "Ожидать, что B будет вызван после удаления.",
+      "Считать, что новый подписчик не получит текущее уведомление.",
+      "Не предложить снимок или отложенную мутацию и отписку."
+    ],
+    "followUps": [
+      {
+        "q": "Как избежать утечек в Observer?",
+        "a": "Давать подписчику явную функцию отписки и вызывать её при уничтожении или закрытии владельца; в UI привязывать к cleanup эффекта, а для долгоживущих издателей следить, чтобы подписчики не держали ссылки на удалённые объекты."
+      },
+      {
+        "q": "Почему Set не гарантирует предсказуемость при мутации во время обхода?",
+        "a": "Итератор Set отражает изменения коллекции: удалённые до визита элементы пропускаются, добавленные — посещаются. Поэтому порядок зависит от того, кто что удалил и добавил в процессе."
+      }
+    ],
+    "tags": [
+      "gof",
+      "observer",
+      "behavioral",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Set",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set"
+      },
+      {
+        "title": "Refactoring Guru: Observer",
+        "url": "https://refactoring.guru/design-patterns/observer"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "code": "const listeners = new Set<() => void>();\nconst log: string[] = [];\n\nconst b = () => log.push(\"B\");\nlisteners.add(() => { log.push(\"A\"); listeners.delete(b); });\nlisteners.add(b);\nlisteners.add(() => { log.push(\"C\"); listeners.add(() => log.push(\"D\")); });\n\nfor (const listener of listeners) listener();\n\nconsole.log(log.join(\",\"));",
+    "options": [
+      "A,B,C",
+      "A,C,D",
+      "A,C",
+      "A,B,C,D"
+    ],
+    "correctOption": 1
+  },
+  {
+    "id": "arch-gof-behavioral-undo-tradeoffs",
+    "track": "architecture",
+    "topic": "Undo на масштабе: Command, Memento и журнал событий",
+    "section": "arch-gof-behavioral",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "В приложении нужна история изменений и отмена действий. Когда достаточно Memento, когда Command, а когда событийного журнала, и какие подводные камни появляются при переносе Undo на сервер?",
+    "shortAnswer": "Memento хранит снимки состояния и прост для локальных форм, но дорог по памяти. Command хранит операции с execute/undo и лучше ложится на очереди и макрокоманды, но требует обратимых операций. Журнал событий даёт аудит и восстановление, но приносит версионирование, идемпотентность и запрет менять прошлое.",
+    "answer": "### Три подхода\n\n| Подход | Что хранит | Минус |\n| --- | --- | --- |\n| Memento | снимок состояния | память, копирование |\n| Command | операцию и обратную | нужен обратимый `undo` |\n| Журнал событий | поток фактов | версионирование, сложность |\n\n### Command\n\n```ts\ninterface Command {\n  execute(): Promise<void>;\n  undo(): Promise<void>;\n}\nclass MoveCard implements Command {\n  private prev?: string;\n  constructor(private board: Board, private id: string, private to: string) {}\n  async execute() {\n    this.prev = this.board.positionOf(this.id);\n    await this.board.move(this.id, this.to);\n  }\n  async undo() { if (this.prev) await this.board.move(this.id, this.prev); }\n}\n```\n\nКоманды складывают в стек, объединяют в макрокоманды и сериализуют для очередей. Undo требует обратимой операции или компенсации.\n\n### Где всё ломается\n\n- **Сайд-эффекты**: письмо, списание, webhook нельзя отменить локально — нужны компенсация и идемпотентность.\n- **Конкурентность**: пока пользователь жмёт Undo, объект уже изменил другой; нужна версия или optimistic locking.\n- **Память**: история не растёт вечно — лимиты, чекпоинты, TTL.\n\n### Выбор\n\nЛокальный редактор — Memento или Command с лимитом. Процесс с аудитом и восстановлением — журнал событий с идемпотентными обработчиками. Undo пользователя и откат транзакции БД — разные границы, время и гарантии.",
+    "pitfalls": [
+      "Считать, что Command автоматически отменяет внешние побочные эффекты.",
+      "Не упомянуть конкурентность и версионирование при серверном Undo.",
+      "Хранить бесконечную историю снимков без лимитов и миграций."
+    ],
+    "followUps": [
+      {
+        "q": "Почему Command не всегда лучше Memento?",
+        "a": "Command требует, чтобы каждое действие было обратимым, и для сложных составных изменений написать корректный undo трудно. Memento просто восстанавливает снимок, но тратит память пропорционально числу шагов."
+      },
+      {
+        "q": "Что такое компенсирующая операция?",
+        "a": "Действие, которое отменяет эффект уже совершённого шага в саге: возврат платежа, отмена резерва, уведомление партнёра. Она не стирает прошлое, а добавляет новое событие."
+      }
+    ],
+    "tags": [
+      "gof",
+      "command",
+      "memento",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Command",
+        "url": "https://refactoring.guru/design-patterns/command"
+      },
+      {
+        "title": "Refactoring Guru: Memento",
+        "url": "https://refactoring.guru/design-patterns/memento"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-gof-behavioral-patterns-evolution",
+    "track": "architecture",
+    "topic": "Поведенческие паттерны в современном TypeScript",
+    "section": "arch-gof-behavioral",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какие поведенческие паттерны GoF в современном TypeScript и React всё чаще заменяются функциями, типами и платформенными механизмами, а что остаётся незаменимым?",
+    "shortAnswer": "Strategy и Template Method часто становятся функциями и композицией, State и Visitor — discriminated union и конечными автоматами, Iterator — протоколом for...of, Chain — middleware, Observer — событиями и сигналами. Остаются там, где важны явные контракты и границы: Command для очередей и Undo, Mediator для координации, Memento для снимков.",
+    "answer": "### Что заменили язык и функции\n\n- **Strategy** → функция-параметр `(total: number) => number` или реестр `Record<Key, Handler>`.\n- **Template Method** → функция высшего порядка, принимающая шаги-колбэки; это избавляет от хрупкого наследования.\n- **Command** → в простых случаях reducer или action; полноценный объект нужен для очередей, Undo и сериализуемых задач.\n- **Iterator** → протокол `Symbol.iterator` и генераторы: `for...of`, spread и деструктуризация работают с любой коллекцией.\n- **Chain** → конвейер middleware и функций `(ctx, next)`.\n- **State** → discriminated union и switch для малого числа состояний или конечный автомат для сложных переходов.\n- **Visitor** → switch по union с проверкой исчерпываемости `never`, если типы закрыты и живут в одном модуле.\n\n### Что остаётся\n\n- **Observer** как идея: события, EventTarget, RxJS, сигналы. Нужны явная отписка и правила порядка.\n- **Mediator** для координации многих компонентов: чат, event bus с владельцем.\n- **Command и Memento** для Undo/Redo, очередей задач, аудита и истории.\n\n### Критерий\n\nПаттерн нужен, когда снижает цену изменения: убирает комбинаторный рост, инкапсулирует изменяемую ось или задаёт явную границу. Если он лишь добавляет классы к простому `if`, это церемония: платим навигацией, отладкой и тестами. Берите простейшее решение, которое переживёт изменения.",
+    "pitfalls": [
+      "Дословно переносить классовые иерархии GoF в TypeScript и React.",
+      "Считать функции и типы полной отменой паттернов: Observer и Command остаются как идеи.",
+      "Не назвать критерий: снижение цены изменения и явная граница."
+    ],
+    "followUps": [
+      {
+        "q": "Когда State лучше discriminated union?",
+        "a": "Для небольшого числа состояний с простыми переходами union и switch нагляднее и типобезопаснее. Когда переходов много, есть guards, действия и запрещённые состояния, конечный автомат или таблица переходов уменьшает число ошибок."
+      },
+      {
+        "q": "Почему Template Method через наследование в TS часто хуже функции?",
+        "a": "Наследование связывает подкласс с реализацией базы и плохо комбинируется; функция, принимающая шаги, позволяет собрать алгоритм из независимых частей и легко заменить шаг в тесте."
+      }
+    ],
+    "tags": [
+      "gof",
+      "behavioral",
+      "typescript",
+      "evolution"
+    ],
+    "sources": [
+      {
+        "title": "Refactoring Guru: Strategy",
+        "url": "https://refactoring.guru/design-patterns/strategy"
+      },
+      {
+        "title": "TypeScript: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

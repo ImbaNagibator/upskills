@@ -1,0 +1,386 @@
+[
+  {
+    "id": "db-redis-data-structures-basics",
+    "track": "databases",
+    "topic": "Redis",
+    "section": "db-redis-mongo",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какие основные структуры данных есть в Redis и какую выбрать для счётчика, кеша объекта, очереди и рейтинга?",
+    "shortAnswer": "Строки — для простых значений и счётчиков (INCR), хеши — для объектов из полей, списки — для простых очередей и стеков, множества — для уникальных элементов, сортированные множества — для рейтингов, стримы — для журнала событий. В Redis 8 в ядро также вошли JSON, time series, вероятностные структуры и vector sets.",
+    "answer": "### Базовые типы\n| Тип | Пример команд | Типичное применение |\n|---|---|---|\n| string | `SET`, `GET`, `INCR`, `SETEX` | кеш, счётчики, блокировки |\n| hash | `HSET`, `HGET`, `HINCRBY` | объект или сессия из полей |\n| list | `LPUSH`, `RPOP`, `BRPOP` | простая очередь, стек |\n| set | `SADD`, `SISMEMBER`, `SINTER` | уникальные значения, теги |\n| sorted set | `ZADD`, `ZINCRBY`, `ZRANGE` | рейтинги, приоритеты |\n| stream | `XADD`, `XREADGROUP` | журнал событий для consumer groups |\n\n```redis\nSET page:42 \"<html>...\" EX 300   # кеш с TTL\nINCR rate:user:7:minute          # атомарный счётчик\nHSET user:7 name \"Ann\" plan \"pro\"\nZADD board 1200 \"ann\" 950 \"bob\"  # рейтинг\n```\n\n### Что учесть\n- Ключи — плоские строки с префиксами; в кластере ключи одной multi-key команды должны жить в одном слоте.\n- TTL задавайте осознанно: без него память растёт до вытеснения по `maxmemory-policy`.\n- В Redis 8.0 (Redis Open Source) в ядро включили бывшие модули Stack: JSON, time series, вероятностные структуры, Query Engine и vector sets.\n- Большие (big) ключи нагружают сеть и обработку — дробите их или храните в основной БД.",
+    "pitfalls": [
+      "Хранить объект целиком в string и перезаписывать его ради одного поля вместо hash или JSON.",
+      "Забывать TTL у кеша, получая рост памяти и вытеснение полезных ключей.",
+      "Считать list надёжной очередью без подтверждений и продумывания потери сообщений."
+    ],
+    "followUps": [
+      {
+        "q": "Чем sorted set удобен для рейтингов и лимитов?",
+        "a": "Элементы упорядочены по score: ZINCRBY меняет счёт, ZRANGE/ZRANGEBYSCORE отдают рейтинг и выборку за O(log N)."
+      },
+      {
+        "q": "Когда взять hash, а когда JSON?",
+        "a": "Hash — для простых полей и атомарного HINCRBY; JSON — когда нужна вложенность и path-запросы (JSON.SET/JSON.GET в Redis 8)."
+      }
+    ],
+    "tags": [
+      "redis",
+      "data-structures",
+      "caching",
+      "ttl"
+    ],
+    "sources": [
+      {
+        "title": "Redis: Data Types",
+        "url": "https://redis.io/docs/latest/develop/data-types"
+      },
+      {
+        "title": "Redis 8.0: What's new",
+        "url": "https://redis.io/docs/latest/develop/whats-new/8-0"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-mongodb-document-basics",
+    "track": "databases",
+    "topic": "MongoDB",
+    "section": "db-redis-mongo",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое документ и коллекция в MongoDB, чем базовая модель отличается от таблицы и строки в SQL и почему у поля _id по умолчанию есть уникальный индекс?",
+    "shortAnswer": "Коллекция — набор BSON-документов (аналог таблицы), документ — набор пар поле-значение (аналог строки) с гибкой схемой. Поле _id обязательно и уникально: если его не передать, драйвер сгенерирует ObjectId, а уникальный индекс по _id создаётся автоматически. Максимальный размер документа — 16 МБ.",
+    "answer": "### Основные понятия\n| SQL | MongoDB |\n|---|---|\n| таблица | коллекция |\n| строка | документ (BSON) |\n| колонка | поле документа |\n| PRIMARY KEY | поле `_id` + уникальный индекс |\n| JOIN | вложение или `$lookup` в агрегации |\n\n```javascript\n// mongosh\ndb.users.insertOne({\n  name: \"Ann\",\n  email: \"ann@example.com\",\n  addresses: [{ city: \"Berlin\", zip: \"10115\" }],\n  createdAt: new Date()\n});\ndb.users.find({ \"addresses.city\": \"Berlin\" });\n```\n\n### Что важно знать\n- **Схема гибкая**: у документов одной коллекции бывают разные поля; дисциплину задают `$jsonSchema`-валидацией.\n- **`_id` уникален и индексируется по умолчанию**: если не передать его, драйвер сгенерирует 12-байтовый `ObjectId` (время создания + случайные байты + счётчик).\n- **Лимит документа — 16 МБ**: большие данные хранят частями или в GridFS.\n- Данные моделируют под чтение: связанные части встраивают в документ или ссылаются на них по `_id`.",
+    "pitfalls": [
+      "Ждать, что MongoDB вообще не ограничивает схему: валидация опциональна, но документ — это BSON с лимитом 16 МБ.",
+      "Хранить в одном документе постоянно растущий массив (например, все события пользователя).",
+      "Считать, что в MongoDB есть JOIN по умолчанию: связи делают вложением или через $lookup."
+    ],
+    "followUps": [
+      {
+        "q": "Почему ObjectId примерно сортируется по времени создания?",
+        "a": "Старшие 4 байта — Unix timestamp; поэтому сортировка по _id близка к порядку добавления документов."
+      },
+      {
+        "q": "Чем в MongoDB заменяют JOIN?",
+        "a": "Вложением документов или этапом $lookup в aggregation pipeline, часто с индексом по внешнему полю."
+      }
+    ],
+    "tags": [
+      "mongodb",
+      "documents",
+      "bson",
+      "data-modeling"
+    ],
+    "sources": [
+      {
+        "title": "MongoDB: Documents",
+        "url": "https://www.mongodb.com/docs/manual/core/document/"
+      },
+      {
+        "title": "MongoDB: SQL to MongoDB Mapping Chart",
+        "url": "https://www.mongodb.com/docs/manual/reference/sql-comparison/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-redis-transactions-lua",
+    "track": "databases",
+    "topic": "Redis",
+    "section": "db-redis-mongo",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как обеспечить атомарность нескольких операций в Redis: чем MULTI/EXEC, WATCH и Lua-скрипты отличаются друг от друга и что выбрать?",
+    "shortAnswer": "MULTI/EXEC выполняет команды пачкой без вклинивания других клиентов, но не откатывает уже выполненные команды при ошибке во время выполнения. WATCH даёт оптимистичную блокировку (CAS с повтором), а Lua-скрипт или Redis Function атомарно читает, проверяет и меняет данные одним вызовом.",
+    "answer": "### MULTI/EXEC\n```redis\nMULTI\nSET balance:1 100\nINCRBY balance:1 -30\nEXEC\n```\nКоманды между `MULTI` и `EXEC` выполняются подряд, без других клиентов. Это не SQL-транзакция с откатом:\n- ошибка постановки в очередь (неизвестная команда, неверные аргументы) отменяет весь `EXEC`;\n- ошибка времени выполнения (например, `INCR` по строке) возвращается в ответе, а остальные команды всё равно выполняются.\n\n### WATCH — оптимистичная блокировка\n```redis\nWATCH stock:sku42\nGET stock:sku42\nMULTI\nDECR stock:sku42\nEXEC   -- nil, если ключ изменили после WATCH\n```\nПри изменении ключа `EXEC` вернёт `nil`, и клиент повторяет сценарий; под нагрузкой это даёт много повторов.\n\n### Lua и Functions\n`EVAL` выполняет скрипт атомарно: другие команды ждут его завершения. Это нужно для compare-and-set, снятия блокировки по токену, лимитов.\n```lua\n-- KEYS[1] = ключ, ARGV[1] = ожидаемый токен\nif redis.call('GET', KEYS[1]) == ARGV[1] then\n  return redis.call('DEL', KEYS[1])\nend\nreturn 0\n```\nКлючи перечисляйте в `KEYS` — в кластере они должны быть в одном слоте. Долгий скрипт блокирует шард: `SCRIPT KILL` сработает, только если скрипт ещё ничего не записал.\n\n### Что выбрать\nНезависимые команды — `MULTI/EXEC`; редкие конфликты read-modify-write — `WATCH` с повтором; логика «проверить и изменить» — Lua или Redis Functions (`FUNCTION LOAD`/`FCALL`, с Redis 7).",
+    "pitfalls": [
+      "Ждать от MULTI/EXEC отката уже выполненных команд при ошибке во время выполнения.",
+      "Использовать WATCH без цикла повтора: при изменении ключа EXEC вернёт nil, и изменение не применится.",
+      "Обращаться в Lua к ключам, не перечисленным в KEYS: в кластере это ломает маршрутизацию."
+    ],
+    "followUps": [
+      {
+        "q": "Почему Lua-скрипт опасен для задержек?",
+        "a": "Он исполняется атомарно и блокирует другие команды на шарде; долгий цикл или тяжёлая логика создаёт задержки всем клиентам."
+      },
+      {
+        "q": "Чем Redis Functions отличаются от EVAL?",
+        "a": "Функции загружаются в сервер один раз (FUNCTION LOAD) и вызываются по имени (FCALL), а не передаются целиком в каждом запросе."
+      }
+    ],
+    "tags": [
+      "redis",
+      "transactions",
+      "lua",
+      "atomicity"
+    ],
+    "sources": [
+      {
+        "title": "Redis: Transactions",
+        "url": "https://redis.io/docs/latest/develop/using-commands/transactions"
+      },
+      {
+        "title": "Redis: Scripting with Lua",
+        "url": "https://redis.io/docs/latest/develop/programmability/eval-intro"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-redis-cluster-hash-tags",
+    "track": "databases",
+    "topic": "Redis Cluster",
+    "section": "db-redis-mongo",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "В Redis Cluster ключи user:42:profile и user:42:cart попали в разные слоты, и MGET возвращает CROSSSLOT. Почему так и как hash tags помогают?",
+    "shortAnswer": "Redis Cluster делит ключи на 16384 слота по CRC16(key) mod 16384, поэтому две разные строки почти наверняка лежат в разных слотах. MGET, транзакции и Lua требуют один слот: оберните общую часть ключа в {...}, например user:{42}:profile и user:{42}:cart, тогда хешируется только 42.",
+    "answer": "### Как считается слот\n```text\nHASH_SLOT = CRC16(key) mod 16384\n```\nВ Redis Cluster ровно 16384 слота; каждый принадлежит одному primary, а реплики его повторяют. Клиент при `MOVED` обновляет карту слотов; `ASK` временно перенаправляет на узел, куда слот переезжает.\n\n### Почему CROSSSLOT\n`user:42:profile` и `user:42:cart` — разные строки, значит разные хеши и почти наверняка разные слоты. Команды с несколькими ключами (`MGET`, `MSET`, `SUNION`, `MULTI/EXEC`, Lua) в кластере должны видеть все ключи на одном узле, иначе ошибка `CROSSSLOT`.\n\n### Hash tags\nЕсли в ключе есть `{...}`, хешируется только содержимое скобок:\n```redis\nSET user:{42}:profile \"...\"\nSET user:{42}:cart \"...\"\nMGET user:{42}:profile user:{42}:cart\nCLUSTER KEYSLOT user:{42}:profile\n```\nОба ключа попадают в один слот. Так же работают блокировки и Lua с несколькими ключами.\n\n### Trade-offs\n- Все ключи тега живут на одном шарде: крупный тег вроде `{global}` создаёт горячий слот и перекос.\n- Тег должен быть осмысленным и не слишком большим (`user_id`, `tenant_id`), иначе шардирование не помогает.\n- В Lua и функциях все ключи из `KEYS` должны принадлежать одному слоту.\n\n### Что ещё\n`KEYS`, `SCAN`, `DBSIZE` работают на каждом узле отдельно; `SELECT` и несколько логических БД в Cluster не поддерживаются.",
+    "pitfalls": [
+      "Делать хеш-тег из общего префикса вроде {orders} и свести весь трафик в один слот.",
+      "Использовать multi-key команды и Lua без общего хеш-тега, получая CROSSSLOT.",
+      "Ожидать, что SELECT и несколько логических БД работают в Redis Cluster."
+    ],
+    "followUps": [
+      {
+        "q": "Чем MOVED отличается от ASK?",
+        "a": "MOVED сообщает, что слот постоянно принадлежит другому узлу и карту пора обновить; ASK — временный редирект на узел, куда слот мигрирует."
+      },
+      {
+        "q": "Почему слотов именно 16384?",
+        "a": "Это размер битовой карты слотов в gossip-сообщениях кластера: 16384 бита = 2 КБ, а 65536 сделали бы обмен слишком тяжёлым."
+      }
+    ],
+    "tags": [
+      "redis",
+      "cluster",
+      "sharding",
+      "hash-tags"
+    ],
+    "sources": [
+      {
+        "title": "Redis: Cluster Specification",
+        "url": "https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec"
+      },
+      {
+        "title": "Redis: Scale with Redis Cluster",
+        "url": "https://redis.io/docs/latest/operate/oss_and_stack/management/scaling"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-output-redis-hash",
+    "track": "databases",
+    "topic": "Redis",
+    "section": "db-redis-mongo",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что вернут команды HSET, HINCRBY, HSET и HDEL после выполнения этого скрипта в redis-cli?",
+    "shortAnswer": "Команды вернут 1, 5, 1 и 2: HSET возвращает число новых полей, HINCRBY — новое значение поля, а HDEL — число реально удалённых полей (bananas в хеше нет).",
+    "answer": "### По шагам\n1. `HSET cart:42 apples 2` — хеша ещё нет, поле `apples` новое → **1**.\n2. `HINCRBY cart:42 apples 3` — `2 + 3 = 5`, возвращается новое значение → **5**.\n3. `HSET cart:42 pears 1` — новое поле `pears` → **1**.\n4. `HDEL cart:42 apples pears bananas` — `apples` и `pears` есть, `bananas` нет → удалено два поля → **2**.\n\n```redis\n127.0.0.1:6379> HGETALL cart:42\n1) \"apples\"\n2) \"5\"\n3) \"pears\"\n4) \"1\"\n```\n\n### Почему это важно\n- `HSET` возвращает количество **новых** полей, а не общее число полей хеша; при обновлении существующего поля вернёт `0`.\n- `HINCRBY` создаёт поле со значением `0`, если его не было, и выполняет инкремент атомарно; на нечисловом значении вернёт ошибку.\n- `HDEL` возвращает число удалённых полей, а не булево значение; удаление несуществующего поля — `0`.\n- Значения в Redis — байтовые строки: `HGET cart:42 apples` вернёт строку `\"5\"`, а не число.\n\n### Практика\nХеш удобен для объекта с небольшим числом полей: обновление одного поля не перезаписывает весь объект. Не кладите в один хеш бесконечно растущее число полей (в Redis 7.4+ есть TTL отдельных полей — `HEXPIRE`), иначе получите big key.",
+    "code": "HSET cart:42 apples 2\nHINCRBY cart:42 apples 3\nHSET cart:42 pears 1\nHDEL cart:42 apples pears bananas",
+    "options": [
+      "1, 5, 1, 2",
+      "0, 5, 0, 1",
+      "1, \"5\", 1, 2",
+      "1, 5, 1, 3"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать, что HSET возвращает число всех полей хеша, а не только новых.",
+      "Ожидать ошибку при удалении несуществующего поля: HDEL просто не посчитает его в результате.",
+      "Забывать, что HGET возвращает строку \"5\", а не число."
+    ],
+    "followUps": [
+      {
+        "q": "Что вернёт HSET cart:42 apples 7 для уже существующего поля?",
+        "a": "0: значение поля обновилось, но новых полей не появилось."
+      },
+      {
+        "q": "Зачем в Redis 7.4+ TTL отдельных полей хеша?",
+        "a": "HEXPIRE позволяет истекать отдельным полям, не создавая отдельный ключ на каждый счётчик или атрибут."
+      }
+    ],
+    "tags": [
+      "redis",
+      "hashes",
+      "commands",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "Redis: HINCRBY",
+        "url": "https://redis.io/docs/latest/commands/hincrby/"
+      },
+      {
+        "title": "Redis: HDEL",
+        "url": "https://redis.io/docs/latest/commands/hdel/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-mongodb-esr-compound-index",
+    "track": "databases",
+    "topic": "MongoDB",
+    "section": "db-redis-mongo",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "В MongoDB запрос ищет заказы по status и диапазону createdAt с сортировкой по createdAt DESC. Как построить составной индекс по правилу ESR и что смотреть в explain()?",
+    "shortAnswer": "Поля равенства ставятся в индекс первыми, затем поле сортировки, затем диапазона: {status: 1, createdAt: -1}. Тогда MongoDB использует индекс и для фильтра, и для сортировки без in-memory SORT. В explain(\"executionStats\") смотрят IXSCAN вместо COLLSCAN, totalKeysExamined/totalDocsExamined относительно nReturned и отсутствие стадии SORT.",
+    "answer": "### Правило ESR\nДля составного индекса: **Equality → Sort → Range**.\n\n```javascript\ndb.orders.createIndex({ status: 1, createdAt: -1 });\ndb.orders.find({ status: \"paid\", createdAt: { $gte: ISODate(\"2026-12-01\") } })\n         .sort({ createdAt: -1 })\n         .explain(\"executionStats\");\n```\n- `status` — равенство, идёт первым и фиксирует одну точку в индексе.\n- `createdAt: -1` — одновременно диапазон и сортировка, поэтому индекс отдаёт документы уже в нужном порядке.\n- При обратном порядке полей (`{createdAt: 1, status: 1}`) появится in-memory `SORT`.\n\n### Что смотреть в explain\n- `winningPlan`: `IXSCAN`, а не `COLLSCAN`.\n- `totalKeysExamined` и `totalDocsExamined` не должны быть на порядки больше `nReturned`.\n- Нет стадии `SORT`; иначе сортировка в памяти, а при превышении лимита и выключенном `allowDiskUse` запрос упадёт.\n- Запись `SORT` + `IXSCAN` с обратным направлением — норма: сортировка индексная.\n\n### Нюансы\n- ESR — ориентир: при очень селективном диапазоне бывает выгоднее поставить его раньше сортировки и принять `SORT`.\n- Покрытый запрос: если проекция берёт только поля индекса и `{_id: 0}`, MongoDB отвечает из индекса (`PROJECTION_COVERED`, `totalDocsExamined: 0`).\n- Индекс работает по префиксу: `{status: 1, createdAt: -1}` ускорит запрос по `status`, но сортировку только по `createdAt` без `status` он не обеспечит.",
+    "pitfalls": [
+      "Ставить sort-поле после range-поля и получать in-memory SORT.",
+      "Думать, что индекс {status: 1, createdAt: -1} ускорит запрос без ведущего поля status.",
+      "Считать ESR жёстким законом: при очень селективном диапазоне порядок полей может быть другим."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое покрытый запрос (covered query)?",
+        "a": "Запрос, который MongoDB полностью выполняет по индексу без чтения документов; в explain это видно по totalDocsExamined = 0."
+      },
+      {
+        "q": "Почему индекс {status: 1, createdAt: -1} не убирает сортировку по createdAt без фильтра по status?",
+        "a": "Без равенства по ведущему полю индекс не упорядочен глобально по createdAt, поэтому понадобится блокирующий SORT."
+      }
+    ],
+    "tags": [
+      "mongodb",
+      "indexes",
+      "esr",
+      "query-optimization"
+    ],
+    "sources": [
+      {
+        "title": "MongoDB: The ESR (Equality, Sort, Range) Guideline",
+        "url": "https://www.mongodb.com/docs/manual/tutorial/equality-sort-range-guideline/"
+      },
+      {
+        "title": "MongoDB: Query Optimization",
+        "url": "https://www.mongodb.com/docs/manual/core/query-optimization/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-mongodb-write-read-concern",
+    "track": "databases",
+    "topic": "MongoDB",
+    "section": "db-redis-mongo",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как в MongoDB задать гарантии согласованности: чем writeConcern w:1 и w:\"majority\" отличаются, что дают readConcern и readPreference и как сделать read-your-writes с secondary?",
+    "shortAnswer": "С MongoDB 5.0 writeConcern по умолчанию — majority: запись подтверждается большинством голосующих data-bearing узлов и не откатится при failover, а w:1 подтверждает только primary и может откатиться. readConcern local читает последние данные узла (могут откатиться), majority — только подтверждённые большинством; readPreference лишь выбирает узел, а read-your-writes даёт чтение с primary или причинно-согласованная сессия.",
+    "answer": "### Write concern\n```javascript\ndb.orders.insertOne(doc, { writeConcern: { w: \"majority\", j: true, wtimeout: 5000 } });\n```\n- `w: 1` — подтверждение primary; при stepdown или падении запись может **откатиться**.\n- `w: \"majority\"` — подтверждение большинства голосующих data-bearing участников; переживает смену primary. С MongoDB 5.0 — **дефолт** для replica set (включая MongoDB 8).\n- `j: true` — дождаться journal; `w: 0` — без подтверждения.\n\n### Read concern и read preference\n- `readConcern: \"local\"` (по умолчанию) — последние данные узла; на secondary они могут откатиться.\n- `\"majority\"` — данные, подтверждённые большинством (majority-commit point), не откатятся.\n- `\"snapshot\"` — согласованный снимок для многодокументных транзакций.\n- `\"linearizable\"` — одиночное чтение с primary (при `writeConcern: \"majority\"` и таймауте): видит все подтверждённые записи.\n- `readPreference` (`primary`, `secondary`, `nearest`) лишь выбирает узел: secondary может отставать.\n\n### Read-your-writes\n- Читайте с primary после записи или используйте причинно-согласованную сессию (`readConcern: \"majority\"` + `afterClusterTime`): secondary дождётся метки oplog.\n- В транзакциях `snapshot` + `majority` — согласованный снимок и надёжный коммит.\n- `majority` повышает задержку и зависит от кворума: без большинства запись ждёт или падает — нужен `wtimeout`.",
+    "pitfalls": [
+      "Думать, что w:1 гарантирует сохранность при failover: такая запись может откатиться.",
+      "Считать readPreference: secondary гарантией консистентности: это только выбор узла, лаг остаётся.",
+      "Читать с secondary с readConcern local сразу после записи и ждать актуальных данных."
+    ],
+    "followUps": [
+      {
+        "q": "Как MongoDB определяет majority для writeConcern?",
+        "a": "Берётся меньшее из большинства всех голосующих участников и числа всех data-bearing голосующих участников; арбитры данные не хранят."
+      },
+      {
+        "q": "Зачем readConcern majority, если writeConcern уже majority?",
+        "a": "Он гарантирует, что чтение не увидит данные, которые ещё могут откатиться, в том числе на отстающем secondary или в транзакции."
+      }
+    ],
+    "tags": [
+      "mongodb",
+      "consistency",
+      "write-concern",
+      "read-concern"
+    ],
+    "sources": [
+      {
+        "title": "MongoDB: Write Concern",
+        "url": "https://www.mongodb.com/docs/manual/reference/write-concern/"
+      },
+      {
+        "title": "MongoDB: Read Concern",
+        "url": "https://www.mongodb.com/docs/manual/reference/read-concern/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-storage-choice-tradeoffs",
+    "track": "databases",
+    "topic": "Выбор хранилища",
+    "section": "db-redis-mongo",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как выбрать между PostgreSQL, Redis и MongoDB для новой системы: по каким критериям сравнивать хранилища и какие ошибки чаще всего совершают при выборе?",
+    "shortAnswer": "Сравнивайте модель данных и паттерны доступа, транзакции и консистентность, масштабирование записи и операционную зрелость. PostgreSQL — система записи с ACID и сложными запросами, Redis — слой скорости с TTL и структурами данных, MongoDB — документная БД с гибкой схемой и шардированием; обычно их комбинируют, а не выбирают одну.",
+    "answer": "### Критерии\n| Критерий | PostgreSQL 18 | Redis 8 | MongoDB 8 |\n|---|---|---|---|\n| Модель | реляционная, JSONB | key-value, структуры, JSON, vector sets | BSON-документы |\n| Транзакции | ACID, MVCC | MULTI/Lua без отката | multi-document в replica set/шардах |\n| Консистентность | строгая на primary | один узел, асинхронная репликация | majority write/read concern |\n| Где живёт | диск | RAM | диск + WiredTiger-кеш |\n\n### Как выбирать\n- **PostgreSQL** — система записи: целостность, JOIN-ы, сложные транзакции, отчёты. JSONB закрывает полуструктурированные поля, pgvector — векторный поиск рядом.\n- **Redis** (Open Source 8.x) — слой скорости: кеш, счётчики, лимиты, сессии, рейтинги, очереди, блокировки (для критичных — с fencing token). Плох как единственный источник истины: дорогая память, eviction, потеря записей при сбое.\n- **MongoDB** — когда документ естественная единица чтения/записи, схема часто меняется, нужны шардирование и предсказуемый write concern. Не для тяжёлых JOIN-ов и сложных инвариантов.\n\n### Типичные ошибки\n- «NoSQL быстрее» без учёта паттернов доступа: согласованность придётся строить в приложении.\n- Redis как единственное хранилище без бэкапов и плана восстановления.\n- MongoDB под реляционную модель и JOIN-ы через `$lookup`.\n- Игнорирование эксплуатации: бэкапы/PITR, миграции и мониторинг важнее бенчмарка.",
+    "pitfalls": [
+      "Использовать Redis как единственный источник истины без бэкапов и плана на eviction.",
+      "Выбирать MongoDB под строго реляционные инварианты и сложные JOIN-ы.",
+      "Сравнивать хранилища по бенчмаркам без учёта паттернов доступа, консистентности и стоимости эксплуатации."
+    ],
+    "followUps": [
+      {
+        "q": "Когда разумно держать PostgreSQL и Redis вместе?",
+        "a": "Кеш горячих чтений, счётчики, rate limiting и эфемерные данные — в Redis, бизнес-данные и транзакции — в PostgreSQL; инвалидация после коммита."
+      },
+      {
+        "q": "Что даёт JSONB в PostgreSQL по сравнению с MongoDB?",
+        "a": "Гибкие JSON-поля без отказа от реляционных JOIN-ов, транзакций и строгих ограничений."
+      }
+    ],
+    "tags": [
+      "postgresql",
+      "redis",
+      "mongodb",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Redis: Data Types",
+        "url": "https://redis.io/docs/latest/develop/data-types"
+      },
+      {
+        "title": "MongoDB: SQL to MongoDB Mapping Chart",
+        "url": "https://www.mongodb.com/docs/manual/reference/sql-comparison/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

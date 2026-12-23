@@ -1,0 +1,390 @@
+[
+  {
+    "id": "arch-service-layer-basics",
+    "track": "architecture",
+    "topic": "Service Layer",
+    "section": "arch-app-patterns",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое паттерн Service Layer (сервисный слой) и какие задачи он берёт на себя в приложении?",
+    "shortAnswer": "Service Layer — слой прикладных сервисов, который задаёт границу приложения и оркестрирует сценарии: принимает запрос из UI/API, вызывает домен и репозитории, управляет транзакцией. Контроллеры и транспорт остаются тонкими, а бизнес-правила не размазываются по обработчикам.",
+    "answer": "### Суть\nService Layer (Мартин Фаулер, PoEAA) — слой, который определяет границы приложения и реализует сценарии использования поверх доменной модели. Он отделяет транспорт (HTTP, CLI, очередь) от бизнес-логики и координирует вызовы репозиториев и доменных объектов.\n\n```ts\nclass OrderService {\n  constructor(\n    private readonly orders: OrderRepository,\n    private readonly uow: UnitOfWork,\n  ) {}\n\n  async cancel(orderId: string, reason: string) {\n    await this.uow.transaction(async () => {\n      const order = await this.orders.get(orderId);\n      if (!order) throw new NotFoundError(\"order\");\n      order.cancel(reason);\n      await this.orders.save(order);\n    });\n  }\n}\n```\n\n### Что важно\n- Сервис отвечает за **сценарий и транзакцию**, а инварианты — за доменными объектами.\n- Транспорт (`controller`, `handler`) только парсит вход, вызывает сервис и маппит результат/ошибки.\n- Один сервис — одна группа связанных операций, а не «класс на все случаи».\n\n### Когда не нужен\nВ простом CRUD-приложении слой может быть тонкой обёрткой над репозиторием. Но как только появляется несколько шагов, внешние вызовы или общая транзакция, сервис упрощает тесты и переиспользование сценария.",
+    "pitfalls": [
+      "Смешивать в сервисе HTTP-детали (req/res) и бизнес-правила.",
+      "Превращать Service Layer в god object со всеми зависимостями приложения.",
+      "Оставлять инварианты в сервисе вместо доменной модели."
+    ],
+    "followUps": [
+      {
+        "q": "Чем Service Layer отличается от Repository?",
+        "a": "Repository даёт доступ к коллекции агрегатов и прячет хранилище, а Service Layer оркестрирует сценарий: получает агрегаты, вызывает их поведение, управляет транзакцией и внешними вызовами."
+      },
+      {
+        "q": "Где выполнять проверку входных данных?",
+        "a": "Формат и типы проверяют на границе (схема запроса), бизнес-инварианты — в домене; сервис может проверить права и существование ресурса до вызова домена."
+      }
+    ],
+    "tags": [
+      "service-layer",
+      "application-layer",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: Service Layer",
+        "url": "https://martinfowler.com/eaaCatalog/serviceLayer.html"
+      },
+      {
+        "title": "Martin Fowler: Patterns of Enterprise Application Architecture",
+        "url": "https://martinfowler.com/books/eaa.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-bff-basics",
+    "track": "architecture",
+    "topic": "Backend for Frontend (BFF)",
+    "section": "arch-app-patterns",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое паттерн BFF (Backend for Frontend) и какую проблему он решает?",
+    "shortAnswer": "BFF — отдельный бэкенд-слой под конкретный клиент (веб, мобильное, ТВ), который агрегирует данные из сервисов и отдаёт ответ в удобной для этого клиента форме. Он убирает подгонку одного API под все интерфейсы и снижает связность клиентов с внутренними сервисами.",
+    "answer": "### Суть\nBackend for Frontend — выделенный бэкенд для одного типа клиента. Вместо одного общего API для веба, мобильного приложения и партнёров для каждого интерфейса появляется свой фасад: он знает, какие данные нужны экрану, как их собрать и как сократить число сетевых запросов.\n\n```ts\n// BFF для мобильного каталога: один запрос вместо трёх\napp.get(\"/mobile/products/:id\", async (req, res) => {\n  const id = req.params.id;\n  const [product, stock, reviews] = await Promise.all([\n    catalog.getProduct(id),\n    inventory.getStock(id),\n    reviews.getSummary(id),\n  ]);\n  res.json({\n    id: product.id,\n    title: product.title,\n    price: product.price,\n    inStock: stock.available > 0,\n    rating: reviews.average,\n  });\n});\n```\n\n### Что даёт\n- **Клиентская форма ответа**: мобильному не нужны тяжёлые поля десктопа.\n- **Агрегация и экономия запросов**: один вызов BFF вместо нескольких к внутренним сервисам.\n- **Изоляция изменений**: переделка UI меняет свой BFF, а не общий API.\n\n### Важно\nBFF — не место для доменных правил: он оркестрирует и трансформирует данные, а бизнес-логика живёт в сервисах. Обычно BFF развивает та же команда, что и клиент; иначе он становится ещё одним согласованием.",
+    "pitfalls": [
+      "Считать BFF общим API-шлюзом для всех клиентов.",
+      "Переносить бизнес-логику в BFF и дублировать её между клиентами.",
+      "Забыть про частичные отказы: один упавший сервис не должен ронять весь ответ."
+    ],
+    "followUps": [
+      {
+        "q": "BFF и API Gateway — это одно и то же?",
+        "a": "Нет: gateway — общая точка входа с маршрутизацией, аутентификацией и лимитами; BFF — клиенто-специфичный слой агрегации и трансформации, который может стоять за gateway."
+      },
+      {
+        "q": "Когда BFF не нужен?",
+        "a": "Когда клиент один или все клиенты используют один и тот же контракт: дополнительный слой добавит деплой и задержку без выгоды."
+      }
+    ],
+    "tags": [
+      "bff",
+      "api",
+      "architecture-patterns"
+    ],
+    "sources": [
+      {
+        "title": "Microsoft Azure Architecture Center: Backends for Frontends pattern",
+        "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/backends-for-frontends"
+      },
+      {
+        "title": "Sam Newman: Pattern: Backends For Frontends",
+        "url": "https://samnewman.io/patterns/architectural/bff/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-di-lifetimes-output",
+    "track": "architecture",
+    "topic": "Время жизни зависимостей (DI lifetimes)",
+    "section": "arch-app-patterns",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что выведет код и какую проблему времени жизни зависимостей он демонстрирует?",
+    "code": "class Counter {\n  private n = 0;\n  next() { return ++this.n; }\n}\n\nconst singletonCounter = new Counter();\n\nfunction handlerFor(counter: Counter) {\n  return () => counter.next();\n}\n\nconst shared = handlerFor(singletonCounter);\nconst makeRequestHandler = () => handlerFor(new Counter());\n\nconsole.log(shared(), shared(), makeRequestHandler()(), makeRequestHandler()());",
+    "options": [
+      "1 2 3 4",
+      "1 2 1 1",
+      "1 1 1 1",
+      "1 2 1 2"
+    ],
+    "correctOption": 1,
+    "shortAnswer": "Код выведет `1 2 1 1`: `shared` держит один экземпляр счётчика, поэтому его состояние накапливается, а каждый вызов `makeRequestHandler()` создаёт новый счётчик. Это иллюстрирует разницу между singleton- и per-request/per-call временем жизни зависимости.",
+    "answer": "### Что выведет\n`1 2 1 1`.\n\n### Разбор\n`singletonCounter` создан один раз, и `shared` замыкается на него: первый вызов даёт `1`, второй — `2`, состояние живёт с экземпляром. `makeRequestHandler()` каждый раз создаёт `new Counter()`, поэтому новый обработчик при первом вызове возвращает `1`, а старый экземпляр больше не используется.\n\n### Связь с DI\nВ DI-контейнерах это время жизни зависимостей:\n- **Singleton** — один экземпляр на приложение: пул соединений, конфигурация, stateless-сервисы.\n- **Scoped / per-request** — один на запрос: контекст пользователя, транзакция, Unit of Work.\n- **Transient** — новый на каждую инъекцию: лёгкие stateless-объекты.\n\nЛовушка — **captive dependency**: singleton захватывает scoped/transient-зависимость и держит её дольше положенного. Тогда request-scoped данные (текущий пользователь) протекают между запросами, а состояние счётчика становится общим.\n\n```ts\n// Антипаттерн: singleton держит request-контекст\nclass AppCache {\n  constructor(private readonly ctx: RequestContext) {}\n}\n```\n\n### Вывод\nВыбирайте lifetime по владению состоянием: данные запроса должны жить столько же, сколько запрос. Проверяйте граф в composition root или контейнере и включайте валидацию scope при старте.",
+    "pitfalls": [
+      "Решить, что `shared()` каждый раз создаёт новый счётчик.",
+      "Не связать вывод с singleton/scoped lifetime и captive dependency.",
+      "Сделать request-контекст singleton «для удобства»."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое captive dependency?",
+        "a": "Ситуация, когда долгоживущая зависимость (singleton) получает более короткоживущую (scoped/transient) и удерживает её после окончания области жизни; контейнеры ловят это валидацией scope."
+      },
+      {
+        "q": "Почему пул соединений обычно singleton, а транзакция — scoped?",
+        "a": "Пул дорог в создании и рассчитан на всё приложение, а транзакция и Unit of Work привязаны к одному запросу и не должны разделяться между пользователями."
+      }
+    ],
+    "tags": [
+      "di",
+      "lifetimes",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "Microsoft Learn: Dependency injection guidelines",
+        "url": "https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection-guidelines"
+      },
+      {
+        "title": "Martin Fowler: Inversion of Control Containers and the Dependency Injection pattern",
+        "url": "https://martinfowler.com/articles/injection.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-service-layer-quiz",
+    "track": "architecture",
+    "topic": "Service Layer и границы транзакций",
+    "section": "arch-app-patterns",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "В контроллере оформления заказа нужно проверить остаток, списать оплату и сохранить заказ. Где корректнее разместить этот сценарий и транзакционную границу?",
+    "options": [
+      "В контроллере: он уже знает HTTP-запрос и может сам открыть транзакцию и вызвать репозитории.",
+      "В доменной сущности Order: она должна сама ходить в платёжный шлюз и базу данных.",
+      "В прикладном сервисе/use case: он оркестрирует домен и репозитории, управляет транзакцией, а контроллер только принимает запрос и возвращает ответ.",
+      "В репозитории заказа: он объединит оплату, склад и сохранение, чтобы контроллер сделал один вызов."
+    ],
+    "correctOption": 2,
+    "shortAnswer": "Сценарий и транзакцию стоит держать в прикладном сервисе (use case): он координирует доменные объекты, репозитории и внешние порты, а контроллер остаётся тонким адаптером. Доменная сущность не должна знать про платёжный шлюз и БД, а репозиторий — про чужие агрегаты и оплату.",
+    "answer": "### Правильный выбор\nПрикладной сервис (Service Layer / use case). Он выражает сценарий «оформить заказ»: получает агрегаты, вызывает доменное поведение, обращается к платёжному порту и фиксирует изменения в транзакции.\n\n```ts\nclass CheckoutService {\n  constructor(\n    private readonly orders: OrderRepository,\n    private readonly inventory: InventoryPort,\n    private readonly payments: PaymentPort,\n    private readonly uow: UnitOfWork,\n  ) {}\n\n  async checkout(cmd: CheckoutCommand) {\n    return this.uow.transaction(async () => {\n      const order = await this.orders.get(cmd.orderId);\n      if (!order) throw new NotFoundError(\"order\");\n      await this.inventory.reserve(order.items);\n      await this.payments.charge(order.total, cmd.idempotencyKey);\n      order.markPaid();\n      await this.orders.save(order);\n      return order.id;\n    });\n  }\n}\n```\n\n### Почему не остальные\n- **Контроллер** — транспортный адаптер; его заменяют на CLI или очередь, он не должен знать о транзакциях и бизнес-шагах.\n- **Доменная сущность** не вызывает платёжный шлюз и не работает с БД.\n- **Репозиторий** сохраняет и загружает свой агрегат, а не оркестрирует чужие сервисы.\n\n### Нюанс\nДолгий внешний HTTP внутри БД-транзакции держит соединение и блокировки. На практике оплату и резерв часто выносят в Saga/outbox, а транзакцию делают короткой.",
+    "pitfalls": [
+      "Отдать транзакцию и оркестрацию контроллеру.",
+      "Поселить вызовы БД и платёжного шлюза в доменную сущность.",
+      "Не заметить, что внешний вызов внутри транзакции БД удерживает блокировки."
+    ],
+    "followUps": [
+      {
+        "q": "Чем use case отличается от сервиса домена?",
+        "a": "Use case/прикладной сервис координирует шаги сценария и транзакции, а доменный сервис содержит бизнес-правило, которое не принадлежит одному агрегату."
+      },
+      {
+        "q": "Нужно ли делать внешний вызов оплаты внутри транзакции БД?",
+        "a": "Обычно нет: лучше короткая транзакция и Saga/outbox, иначе сбой или таймаут внешнего API держит блокировки и соединения."
+      }
+    ],
+    "tags": [
+      "service-layer",
+      "use-case",
+      "transactions",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: Service Layer",
+        "url": "https://martinfowler.com/eaaCatalog/serviceLayer.html"
+      },
+      {
+        "title": "Microsoft Azure Architecture Center: Saga distributed transactions pattern",
+        "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/saga"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-saga-choreography-orchestration",
+    "track": "architecture",
+    "topic": "Saga: хореография и оркестрация",
+    "section": "arch-app-patterns",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем Saga на хореографии отличается от Saga с оркестратором и как выбрать между ними?",
+    "shortAnswer": "В хореографии сервисы реагируют на события друг друга без центрального координатора, в оркестрации есть координатор, который явно управляет шагами и компенсациями. Хореография проще для коротких сценариев, оркестрация — для длинных, с ветвлениями, таймаутами и понятным владельцем процесса.",
+    "answer": "### Два способа\n**Хореография.** Участники публикуют события и подписываются на них; следующий шаг запускает тот, кто получил событие.\n\n```ts\norders.on(\"OrderCreated\", (e) => payments.reserve(e.orderId, e.total));\npayments.on(\"PaymentReserved\", (e) => inventory.reserve(e.orderId, e.items));\n// при PaymentFailed заказ сам запускает компенсации\n```\n\n**Оркестрация.** Координатор (оркестратор или state machine) вызывает шаги и знает порядок, таймауты и компенсации.\n\n```ts\nasync function placeOrder(cmd: PlaceOrderCommand) {\n  const payment = await payments.authorize(cmd);\n  try {\n    await inventory.reserve(cmd.items);\n    await shipping.create(cmd);\n  } catch (e) {\n    await inventory.release(cmd.items);\n    await payments.void(payment);\n    throw e;\n  }\n}\n```\n\n### Как выбрать\n- **Хореография** дешевле в старте и слабее связывает сервисы, но поток управления размазан по событиям: трудно понять, где застрял заказ и кто за что отвечает. Хороша для 2–3 шагов.\n- **Оркестрация** даёт явную картину процесса, проще отладку, таймауты и компенсации; но появляется центральный компонент, который надо масштабировать и версионировать.\n\n### Что не меняется\nКомпенсации должны быть идемпотентны, шаги — повторяемы: при доставке at-least-once событие может прийти дважды. Оркестратор хранит состояние как данные, а не в памяти процесса.",
+    "pitfalls": [
+      "Считать хореографию «без координации» — события всё равно задают неявный контракт.",
+      "Забыть про идемпотентность шагов и компенсаций.",
+      "Держать состояние оркестратора только в памяти процесса."
+    ],
+    "followUps": [
+      {
+        "q": "Кто владеет состоянием Saga при оркестрации?",
+        "a": "Оркестратор: он хранит текущий шаг и результат в надёжном хранилище или durable state machine, чтобы пережить рестарт и продолжить или компенсировать процесс."
+      },
+      {
+        "q": "Можно ли смешивать оба подхода?",
+        "a": "Да: оркестрировать основной сценарий, а внутри шагов реагировать на события; главное — не получить двух конкурирующих владельцев одним процессом."
+      }
+    ],
+    "tags": [
+      "saga",
+      "choreography",
+      "orchestration",
+      "distributed-transactions"
+    ],
+    "sources": [
+      {
+        "title": "Microservices.io: Saga",
+        "url": "https://microservices.io/patterns/data/saga.html"
+      },
+      {
+        "title": "Microsoft Azure Architecture Center: Saga distributed transactions pattern",
+        "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/saga"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-cqrs-projection-sync",
+    "track": "architecture",
+    "topic": "CQRS: синхронизация read-модели",
+    "section": "arch-app-patterns",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "В CQRS read-модель отстаёт от записи. Как синхронизировать проекции и что делать с лагом и повторной обработкой событий?",
+    "shortAnswer": "Проекцию обновляют либо синхронно в той же транзакции (проще, но связывает модели), либо асинхронно по событиям/outbox (масштабируемее, но даёт eventual consistency). Асинхронный вариант требует идемпотентных обработчиков, позиции/чекпоинта и понятного UX для устаревших данных.",
+    "answer": "### Почему возникает лаг\nПри CQRS запись идёт в нормализованную модель, а чтение — из отдельной проекции. Если проекция обновляется через брокер, между коммитом и обновлением read-модели есть окно со старым значением.\n\n### Два способа\n**1. Синхронно, в одной транзакции.**\n```sql\nBEGIN;\nUPDATE orders SET status = 'paid' WHERE id = $1;\nUPDATE order_read_model SET status = 'paid' WHERE order_id = $1;\nCOMMIT;\n```\nЛага нет, но модели снова связаны, а сложные проекции удлиняют транзакцию записи.\n\n**2. Асинхронно, через outbox и события.**\n```ts\nasync function onOrderPaid(event: OrderPaid) {\n  if (await checkpoint.has(event.id)) return;\n  await readDb.upsertOrder({ id: event.orderId, status: \"paid\" });\n  await checkpoint.save(event.id);\n}\n```\nЗапись быстрая, проекцию можно перестроить и масштабировать отдельно. Цена — eventual consistency, дубли и порядок событий.\n\n### Практика\n- Пишите событие в **outbox** в той же транзакции, что и изменение, публикуйте отдельным релеем.\n- Храните **чекпоинт** и делайте проекции идемпотентными (`upsert`, дедупликация по id события).\n- Для порядка событий одного агрегата используйте ключ партиционирования, например `orderId`.\n- Проекцию должно быть можно **пересобрать с нуля** из событий — главный тест корректности CQRS.",
+    "pitfalls": [
+      "Обновлять проекцию в фоне без идемпотентности и чекпоинта.",
+      "Ожидать строгой согласованности от асинхронной read-модели.",
+      "Публиковать событие в брокер до коммита транзакции."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен чекпоинт в проекции?",
+        "a": "Он фиксирует, до какого события/оффсета проекция обработана, чтобы после рестарта продолжить без пропусков и понимать, насколько она отстала."
+      },
+      {
+        "q": "Как пересобрать read-модель без простоя?",
+        "a": "Строят новую проекцию/таблицу с нуля из событий или снапшота, затем переключают чтение на неё; старая служит запасным вариантом до проверки."
+      }
+    ],
+    "tags": [
+      "cqrs",
+      "projections",
+      "eventual-consistency",
+      "idempotency"
+    ],
+    "sources": [
+      {
+        "title": "Microservices.io: CQRS",
+        "url": "https://microservices.io/patterns/data/cqrs.html"
+      },
+      {
+        "title": "Martin Fowler: CQRS",
+        "url": "https://martinfowler.com/bliki/CQRS.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-event-sourcing-versioning",
+    "track": "architecture",
+    "topic": "Event Sourcing: версионирование и снапшоты",
+    "section": "arch-app-patterns",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Event Sourcing живёт годами: как эволюционировать схему событий, не ломая replay, и когда нужны снапшоты?",
+    "shortAnswer": "События в Event Sourcing неизменяемы, поэтому изменения схемы делают через версионирование и upcasting старых событий при чтении, а не переписыванием истории. Снапшоты сокращают replay длинных потоков, но должны версионироваться вместе с логикой и уметь пересобираться из событий.",
+    "answer": "### Проблема эволюции\nСобытия — источник истины и хранятся вечно. Нельзя просто переименовать поле или изменить смысл события: старые записи останутся в прежнем формате, и чтение обязано работать.\n\n### Версионирование и upcasting\n- **Не меняйте смысл старого события.** Новое правило — новое событие или версия типа (`OrderPlacedV2`).\n- **Upcast при чтении:** преобразуйте старую версию в актуальную на границе загрузки потока.\n\n```ts\nfunction upcast(e: StoredEvent): DomainEvent {\n  if (e.type === \"OrderPlaced\" && e.version === 1) {\n    const v1 = e.payload as { orderId: string; total: number };\n    return { type: \"OrderPlaced\", version: 2,\n      payload: { orderId: v1.orderId, totalCents: v1.total * 100 } };\n  }\n  return e as DomainEvent;\n}\n```\n\n- **Толерантный ридер:** отсутствующие поля заполняйте дефолтами, неизвестные типы логируйте, а не роняйте молча.\n\n### Снапшоты\nReplay тысяч событий дорог. Снапшот — состояние на позиции N: загружаем его и доигрываем хвост.\n- Снапшот — **производное** состояние, его можно пересоздать из событий; он не источник истины.\n- Версионируйте снапшоты: после изменения логики старые декодируются через upcast или игнорируются.\n- Храните позицию последнего события, иначе получите дубли или пропуски при дозаписи.\n\n### Trade-off\nНужны версии, тесты replay и план пересборки проекций.",
+    "pitfalls": [
+      "Переписывать старые события при миграции схемы.",
+      "Считать снапшот источником истины.",
+      "Не хранить версию события/снапшота и ломать replay."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое upcasting?",
+        "a": "Преобразование события старой версии в актуальную схему при чтении, чтобы код обработчиков работал с одной текущей моделью, а история оставалась неизменной."
+      },
+      {
+        "q": "Почему снапшот нельзя считать источником истины?",
+        "a": "Он может устареть или быть пересоздан при изменении логики; истина — поток событий, поэтому снапшот всегда должен быть восстановим и содержать позицию потока."
+      }
+    ],
+    "tags": [
+      "event-sourcing",
+      "versioning",
+      "snapshots",
+      "replay"
+    ],
+    "sources": [
+      {
+        "title": "Microsoft Azure Architecture Center: Event Sourcing pattern",
+        "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing"
+      },
+      {
+        "title": "Martin Fowler: Event Sourcing",
+        "url": "https://martinfowler.com/eaaDev/EventSourcing.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "arch-service-layer-migration",
+    "track": "architecture",
+    "topic": "Эволюция прикладного слоя",
+    "section": "arch-app-patterns",
+    "topics": [
+      "architecture-patterns"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как постепенно мигрировать приложение с «толстых» контроллеров и SQL в них к Service Layer и Repository без big-bang рефакторинга?",
+    "shortAnswer": "Двигайтесь по одному сценарию: оборачивайте существующее поведение тонким прикладным сервисом, выносите SQL за репозиторий и переключайте контроллер на новый путь, оставляя старый вызов как fallback. Начинайте с самых изменяемых сценариев, фиксируйте границы тестами и не смешивайте миграцию с изменением бизнес-правил.",
+    "answer": "### Принцип: вертикальные срезы\nBig-bang переписывание опасно: долго нет релизов, поведение расходится, а старый и новый код живут рядом хуже, чем могли бы. Безопаснее мигрировать **по сценарию использования** (use case), а не по слоям всего проекта.\n\n### Шаги для одного сценария\n1. **Зафиксируйте контракт.** Напишите интеграционный тест на текущий HTTP-сценарий: вход, ответ, побочные эффекты, ошибки.\n2. **Введите шов.** В контроллере оставьте разбор запроса и ответа, тело перенесите в сервис:\n```ts\napp.post(\"/orders/:id/cancel\", async (req, res) => {\n  await cancelOrderService.cancel(req.params.id, req.body.reason);\n  res.status(204).end();\n});\n```\n3. **Вынесите данные.** Репозиторий сначала может быть тонкой обёрткой над текущими SQL-запросами. Не переписывайте запросы заодно — сохраните поведение.\n4. **Инвертируйте зависимости.** Сервис принимает порты (`OrderRepository`, `Clock`), инфраструктура их реализует, сборка — в composition root.\n5. **Переключите вызовы.** Старый путь оставьте за фича-флагом на один-два релиза, затем удалите: так можно откатиться без редеплоя.\n\n### Что не делать\n- Не переносите код без тестов и не смешивайте рефакторинг с изменением правил.\n\n### Результат\nКонтроллеры тонкие, SQL в адаптерах, сценарий покрыт тестом без HTTP. Двойной путь и лишние адаптеры временны, зато шаги обратимы.",
+    "pitfalls": [
+      "Делать big-bang переписывание всего приложения.",
+      "Смешивать перенос кода с изменением бизнес-логики.",
+      "Создавать generic-репозитории и god-сервисы ради паттерна."
+    ],
+    "followUps": [
+      {
+        "q": "С чего начать миграцию, если тестов нет?",
+        "a": "С одного сценария: сначала напишите характеризующий интеграционный тест на текущее поведение через публичный вход, затем выносите его в сервис за фича-флагом."
+      },
+      {
+        "q": "Зачем оставлять старый путь за фича-флагом?",
+        "a": "Чтобы сравнивать поведение и мгновенно откатиться при расхождении, не делая релиз; после стабилизации старый код удаляют."
+      }
+    ],
+    "tags": [
+      "service-layer",
+      "repository",
+      "migration",
+      "refactoring"
+    ],
+    "sources": [
+      {
+        "title": "Martin Fowler: Service Layer",
+        "url": "https://martinfowler.com/eaaCatalog/serviceLayer.html"
+      },
+      {
+        "title": "Martin Fowler: Strangler Fig Application",
+        "url": "https://martinfowler.com/bliki/StranglerFigApplication.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

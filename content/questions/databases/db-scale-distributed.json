@@ -1,0 +1,385 @@
+[
+  {
+    "id": "db-horizontal-vertical-scaling",
+    "track": "databases",
+    "topic": "Масштабирование БД",
+    "section": "db-scale-distributed",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем вертикальное масштабирование базы данных отличается от горизонтального и почему read-реплика сама по себе не масштабирует запись?",
+    "shortAnswer": "Вертикальное — это более мощный сервер (CPU, RAM, быстрый диск), горизонтальное — распределение нагрузки и данных по нескольким узлам. Реплики копируют те же данные и помогают читать, но INSERT/UPDATE идут через один primary, поэтому запись они не масштабируют.",
+    "answer": "### Два направления\n- **Вертикальное (scale up)**: более мощный сервер — CPU, RAM, быстрый NVMe. Просто, но дорого и упирается в физический потолок одного узла.\n- **Горизонтальное (scale out)**: нагрузка и данные делятся между узлами: read-реплики для чтения, шардирование для записи, партиционирование для обслуживания.\n\n### Что реально даёт каждый шаг\n| Приём | Что масштабирует | Чего не делает |\n|---|---|---|\n| Read-реплики | SELECT на нескольких узлах | не масштабирует запись |\n| Партиционирование | обслуживание, pruning, DROP старых частей | не делит запись по серверам |\n| Шардирование | запись и объём данных | добавляет кросс-шардовую сложность |\n\n### Почему реплика не спасает запись\nPrimary остаётся один: каждый `INSERT`/`UPDATE` применяется на нём и только потом попадает в WAL и на standby. Реплики дают копии данных и дополнительные точки чтения, но не параллельную запись. Масштабировать запись помогают шардирование и уменьшение самой нагрузки: батчи, асинхронная обработка, денормализация, меньше синхронных индексов.",
+    "pitfalls": [
+      "Считать, что добавление read-реплик ускорит INSERT/UPDATE: запись всё равно идёт через один primary.",
+      "Путать вертикальное масштабирование с шардированием: scale up не делит данные между серверами.",
+      "Ждать от партиционирования в одном PostgreSQL горизонтального масштабирования записи."
+    ],
+    "followUps": [
+      {
+        "q": "Когда пора шардировать, а не просто увеличивать сервер?",
+        "a": "Когда упёрлись в возможности одного primary по записи или объёму, есть естественный ключ доступа (tenant_id/user_id) и команда готова к кросс-шардовой сложности."
+      },
+      {
+        "q": "Почему read-реплика не заменяет бэкап?",
+        "a": "Реплика повторяет и ошибочные изменения (случайный DELETE, порчу индекса), а асинхронная ещё и отстаёт на момент отказа."
+      }
+    ],
+    "tags": [
+      "scaling",
+      "replication",
+      "sharding",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: High Availability, Load Balancing, and Replication",
+        "url": "https://www.postgresql.org/docs/current/high-availability.html"
+      },
+      {
+        "title": "PostgreSQL: Table Partitioning",
+        "url": "https://www.postgresql.org/docs/current/ddl-partitioning.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-read-replica-quiz",
+    "track": "databases",
+    "topic": "Репликация",
+    "section": "db-scale-distributed",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "К PostgreSQL добавили две асинхронные read-реплики и направили на них часть SELECT. Что изменится?",
+    "shortAnswer": "Часть чтения распределится по репликам, но запись по-прежнему идёт только через primary, а данные на репликах могут отставать. Реплика также не заменяет резервную копию.",
+    "answer": "### Что дают реплики\nАсинхронный standby получает и применяет WAL от primary с небольшой задержкой. Приложение может направить часть чтения на реплики, но чтение — единственное, что так масштабируется; запись и объём данных остаются на primary.\n\n- **Запись остаётся на primary**: `INSERT`/`UPDATE`/`DELETE` по репликам не распределяются.\n- **Возможны устаревшие чтения**: отставшая реплика вернёт старое состояние; для read-your-writes читайте с primary или ждите нужный LSN.\n- **Реплика — не бэкап**: она воспроизводит и ошибочные изменения, а асинхронная при failover может не содержать последних транзакций.\n\n```sql\n-- отставание реплик видно на primary\nSELECT client_addr, state, replay_lag FROM pg_stat_replication;\n```\n\n### Разбор вариантов\nВерен вариант про распределение SELECT при записи только в primary и возможном лаге. Остальные приписывают репликам шардирование записи, автоматическую консолидацию или роль резервной копии — это не так.",
+    "options": [
+      "INSERT/UPDATE распределятся между primary и репликами, запись станет быстрее",
+      "Часть SELECT можно направить на реплики, запись по-прежнему идёт через primary, а чтение с реплик может вернуть устаревшие данные",
+      "PostgreSQL автоматически шардирует таблицы по репликам, увеличивая объём записи",
+      "Реплики можно не бэкапить и не настраивать PITR: это и так полные копии данных"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Думать, что реплика масштабирует запись: все изменения всё равно проходит через primary.",
+      "Читать с реплики сразу после записи и ожидать актуальных данных.",
+      "Считать асинхронную реплику заменой бэкапу и PITR."
+    ],
+    "followUps": [
+      {
+        "q": "Как гарантировать read-your-writes после записи?",
+        "a": "Маршрутизировать чтение на primary в пределах сессии или дождаться, пока реплика применит нужный LSN."
+      },
+      {
+        "q": "Чем синхронная реплика отличается для клиента?",
+        "a": "COMMIT ждёт подтверждения standby: надёжнее, но выше задержка и запись зависит от доступности реплики."
+      }
+    ],
+    "tags": [
+      "replication",
+      "read-replica",
+      "consistency",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: High Availability, Load Balancing, and Replication",
+        "url": "https://www.postgresql.org/docs/current/high-availability.html"
+      },
+      {
+        "title": "PostgreSQL: Replication and Recovery Parameters",
+        "url": "https://www.postgresql.org/docs/current/runtime-config-replication.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-time-partitioning-maintenance",
+    "track": "databases",
+    "topic": "Партиционирование",
+    "section": "db-scale-distributed",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как на практике обслуживать таблицу, партиционированную по времени: создавать и удалять партиции, почему мешает default partition и что ломает partition pruning?",
+    "shortAnswer": "Партиции создают заранее (cron, pg_partman, миграции) и удаляют через DETACH/DROP, а не массовым DELETE. Default partition спасает от ошибок вставки, но сканируется при ATTACH новой партиции и запрещает DETACH PARTITION CONCURRENTLY; pruning работает только при фильтре по ключу партиционирования без функций.",
+    "answer": "### Зачем партиционировать по времени\nТаблица событий делится по `RANGE (created_at)`: старые данные удаляются через `DROP`/`DETACH` мгновенно, индексы меньше, а запросы с фильтром по дате отсекают лишние партиции (partition pruning).\n\n```sql\nCREATE TABLE events (\n  id bigint GENERATED ALWAYS AS IDENTITY,\n  created_at timestamptz NOT NULL,\n  payload jsonb\n) PARTITION BY RANGE (created_at);\n\nCREATE TABLE events_2026_12 PARTITION OF events\n  FOR VALUES FROM ('2026-12-01') TO ('2027-01-01');\n```\n\n### Эксплуатация\n- Партиции создают заранее (cron, `pg_partman`, миграции): без подходящей партиции `INSERT` упадёт.\n- Удаляют через `DETACH PARTITION ... CONCURRENTLY` (PG 14+; прерванный detach завершает `FINALIZE` в PG 16+) или `DROP TABLE`; массовый `DELETE` даёт bloat и VACUUM.\n- Ключ партиционирования обязан входить в PRIMARY KEY и уникальные индексы.\n- `DEFAULT`-партиция: при `ATTACH` новой партиции её сканируют на пересечение границ, а `DETACH CONCURRENTLY` при наличии default запрещён.\n\n### Что ломает pruning\nФильтр не по ключу партиционирования, обёртка функцией (`date_trunc('day', created_at)`), несовпадение типов. Проверяйте `EXPLAIN`: в плане должны остаться только нужные партиции.",
+    "pitfalls": [
+      "Полагаться на default partition: она мешает DETACH PARTITION CONCURRENTLY и сканируется при создании новой партиции.",
+      "Удалять старые данные через DELETE вместо DETACH/DROP: получаем bloat, долгий VACUUM и нагрузку на репликацию.",
+      "Ждать pruning от предиката, обёрнутого в функцию или не совпадающего с ключом партиционирования."
+    ],
+    "followUps": [
+      {
+        "q": "Почему партиционирование не заменяет шардирование?",
+        "a": "Все партиции лежат в одном инстансе: запись и CPU делятся только логически, а не по серверам."
+      },
+      {
+        "q": "Как безопасно убрать старую партицию, не блокируя запись?",
+        "a": "Сначала DETACH PARTITION CONCURRENTLY (вне транзакции; при сбое — FINALIZE), затем DROP TABLE; запись в остальные партиции продолжается."
+      }
+    ],
+    "tags": [
+      "partitioning",
+      "postgresql",
+      "maintenance",
+      "time-series"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Table Partitioning",
+        "url": "https://www.postgresql.org/docs/current/ddl-partitioning.html"
+      },
+      {
+        "title": "PostgreSQL: ALTER TABLE",
+        "url": "https://www.postgresql.org/docs/current/sql-altertable.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-logical-replication-cdc",
+    "track": "databases",
+    "topic": "Логическая репликация",
+    "section": "db-scale-distributed",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как устроена логическая репликация PostgreSQL и CDC: зачем нужны publication и replication slot, чем pgoutput/Debezium отличаются от физической реплики и где ловушка?",
+    "shortAnswer": "Логическая репликация декодирует WAL в построчные изменения через pgoutput и доставляет их подписчикам; CDC-инструменты вроде Debezium читают тот же поток в Kafka. Publication задаёт, что публиковать, а slot хранит позицию чтения и удерживает WAL: забытый slot переполнит диск, а DDL и последовательности так не реплицируются.",
+    "answer": "### Как это работает\nФизическая реплика копирует WAL побайтово в такой же кластер. Логическая декодирует WAL в поток строковых изменений (`INSERT`/`UPDATE`/`DELETE`) и доставляет их подписчикам или внешним потребителям. Нужен `wal_level = 'logical'` (с перезапуском).\n\n```sql\nCREATE PUBLICATION app_pub FOR TABLE orders, order_items;\nSELECT pg_create_logical_replication_slot('cdc_orders', 'pgoutput');\n-- на подписчике:\n-- CREATE SUBSCRIPTION ... CONNECTION '...' PUBLICATION app_pub;\n```\n\nPublication задаёт, что публиковать, subscription — куда доставлять; PostgreSQL сам создаёт слот и делает начальную копию таблиц.\n\n### CDC наружу и outbox\nDebezium или свой consumer читает слот через `pgoutput` (или `pg_logical_slot_get_binary_changes`) и пишет события в Kafka. На этом строят outbox: приложение в одной транзакции пишет бизнес-строку и событие, а CDC доставляет его без dual-write.\n\n### Ловушки\n- **Слот держит WAL**: если коннектор не читает, `pg_replication_slots` копит WAL до `max_slot_wal_keep_size` и диск заполняется.\n- **Не реплицируются** DDL, последовательности и large objects; row filters и column lists есть с PG 15, но это не замена всех сценариев.\n- Начальная копия большой таблицы нагружает primary; слоты мониторьте и удаляйте после отставания потребителей.",
+    "pitfalls": [
+      "Забыть про wal_level = logical: без него слот не создастся, а изменение параметра требует перезапуска.",
+      "Оставить replication slot без читающего коннектора: WAL копится и заполняет диск.",
+      "Ждать, что логическая репликация перенесёт DDL и значения sequence."
+    ],
+    "followUps": [
+      {
+        "q": "Почему логическая репликация не заменяет бэкап?",
+        "a": "Она доставляет изменения, но не защищает от логических ошибок и не даёт восстановление на точку во времени."
+      },
+      {
+        "q": "Чем CDC по WAL лучше триггеров?",
+        "a": "Триггеры пишут в таблицу в той же транзакции и нагружают primary, а CDC читает WAL и не добавляет запись в таблицы."
+      }
+    ],
+    "tags": [
+      "logical-replication",
+      "cdc",
+      "wal",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Logical Replication",
+        "url": "https://www.postgresql.org/docs/current/logical-replication.html"
+      },
+      {
+        "title": "PostgreSQL: Logical Replication — Publication",
+        "url": "https://www.postgresql.org/docs/current/logical-replication-publication.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-failover-split-brain",
+    "track": "databases",
+    "topic": "Отказоустойчивость",
+    "section": "db-scale-distributed",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как устроен failover primary в PostgreSQL-кластере (например, с Patroni) и как не допустить split-brain при выборе нового лидера?",
+    "shortAnswer": "Менеджер вроде Patroni держит leader lock в DCS с кворумом (etcd/Consul/ZooKeeper): новый primary — только тот, кто получил блокировку большинством. Старого primary нужно изолировать (fencing, watchdog, остановка), иначе после сетевой паузы он может продолжить принимать запись и получится split-brain.",
+    "answer": "### Кто решает, кто лидер\nPatroni не назначает лидера сам: он держит ключ-лидер в DCS с кворумом (etcd, Consul, ZooKeeper). Новый primary — только тот, кто записал ключ и получил подтверждение большинства.\n\nПри отказе:\n1. Узел перестаёт продлевать lease → ключ истекает.\n2. Один из оставшихся узлов получает лидерство в DCS.\n3. Patroni повышает наиболее свежую реплику (`pg_promote`), остальные переводятся в read-only.\n4. Вернувшийся старый primary проходит `pg_rewind` и становится репликой.\n\n### Как не получить split-brain\n- **Fencing**: старый primary должен быть гарантированно остановлен или лишён записи (watchdog, `pg_ctl stop`, отзыв VIP). Если он просто потерял связь с DCS, но продолжает работать — получаем два primary.\n- **Watchdog**: Patroni умеет гасить PostgreSQL, если не может продлить лидерство.\n- **Кворум DCS**: etcd из двух узлов не переживает потерю одного; потеря кворума должна останавливать запись, а не создавать нового лидера.\n\n### Данные при переключении\nС асинхронной репликой новый primary может не содержать последних коммитов. Для нулевой потери включают синхронную репликацию (`synchronous_standby_names`), платя задержкой и зависимостью от реплики. Таймауты Patroni (`ttl`, `loop_wait`, `retry_timeout`) настраивают под сеть.",
+    "pitfalls": [
+      "Считать, что Patroni без fencing защищает от старого primary, продолжающего писать после потери связи с DCS.",
+      "Строить DCS из двух узлов: потеря любого из них лишает кластер кворума и отказоустойчивости.",
+      "Ожидать нулевой потери данных при failover на асинхронную реплику."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем pg_rewind при возвращении старого primary?",
+        "a": "Он переводит устаревший timeline и подтягивает расхождения с новым primary, чтобы переиспользовать узел без полной перебазы."
+      },
+      {
+        "q": "Зачем синхронная репликация при автоматическом failover?",
+        "a": "Она гарантирует, что новый лидер содержит подтверждённые коммиты, но повышает задержку и зависит от доступности синхронной реплики."
+      }
+    ],
+    "tags": [
+      "failover",
+      "high-availability",
+      "patroni",
+      "split-brain"
+    ],
+    "sources": [
+      {
+        "title": "Patroni Documentation",
+        "url": "https://patroni.readthedocs.io/en/latest/"
+      },
+      {
+        "title": "PostgreSQL: Failover",
+        "url": "https://www.postgresql.org/docs/current/warm-standby-failover.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-multi-tenant-postgres",
+    "track": "databases",
+    "topic": "Multi-tenant данные",
+    "section": "db-scale-distributed",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какие подходы к multi-tenant хранению в PostgreSQL (отдельная БД, схема на тенанта, общие таблицы с tenant_id) и как Row-Level Security помогает в общем подходе?",
+    "shortAnswer": "Отдельная БД на тенанта даёт строгую изоляцию, но дороже в миграциях и пулах; схема на тенанта — похожий компромисс. Общие таблицы с tenant_id проще шардировать, а RLS изолирует строки, если tenant_id выставляется из проверенной сессии через SET LOCAL и роль не владеет таблицами.",
+    "answer": "### Три модели\n| Подход | Плюсы | Минусы |\n|---|---|---|\n| БД на тенанта | строгая изоляция, свои бэкапы и лимиты | много БД, миграции × N, пулы соединений |\n| Схема на тенанта | один инстанс, изоляция объектов | каталог разрастается, миграции × N схем |\n| Общая таблица + `tenant_id` | одна схема, проще пулить и шардировать | нужна дисциплина запросов и изоляция |\n\n### RLS в общей таблице\n```sql\nALTER TABLE orders ENABLE ROW LEVEL SECURITY;\nCREATE POLICY tenant_isolation ON orders\n  USING (tenant_id = current_setting('app.tenant_id')::bigint);\n-- в начале транзакции:\nSELECT set_config('app.tenant_id', '42', true);  -- true = SET LOCAL\n```\nПолитика добавляет фильтр ко всем запросам и проверяет `WITH CHECK` при записи.\n\nВажно:\n- Владелец таблиц обходит RLS, пока не включён `FORCE ROW LEVEL SECURITY`; приложение ходит ролью без владения.\n- `tenant_id` выставляет доверенная прослойка после проверки токена, а не клиент в заголовке.\n- В transaction pooling используйте `SET LOCAL`/`set_config(..., true)`: сессионный `SET` утечёт следующему клиенту пула.\n- Индексы для частых запросов начинайте с `tenant_id`.\n\n### Масштабирование\nОбщий подход позволяет шардировать по тенанту и выносить крупных клиентов на отдельные шарды (гибрид). Следите за «шумным соседом» и лимитами на тенанта.",
+    "pitfalls": [
+      "Доверять tenant_id из query-параметра или заголовка без проверки токена.",
+      "Забыть FORCE ROW LEVEL SECURITY: владелец таблиц видит все строки.",
+      "Выставлять tenant_id через сессионный SET в пулере: значение утечёт другому клиенту."
+    ],
+    "followUps": [
+      {
+        "q": "Почему схема на тенанта плохо масштабируется на тысячи клиентов?",
+        "a": "Каталог PostgreSQL раздувается, миграции и autovacuum обходят тысячи таблиц, растёт время планирования."
+      },
+      {
+        "q": "Как RLS влияет на производительность?",
+        "a": "Предикат политики добавляется к каждому запросу, поэтому нужен индекс, поддерживающий условие по tenant_id."
+      }
+    ],
+    "tags": [
+      "multi-tenant",
+      "row-level-security",
+      "postgresql",
+      "saas"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Row Security Policies",
+        "url": "https://www.postgresql.org/docs/current/ddl-rowsecurity.html"
+      },
+      {
+        "title": "PostgreSQL: CREATE POLICY",
+        "url": "https://www.postgresql.org/docs/current/sql-createpolicy.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-distributed-id-generation",
+    "track": "databases",
+    "topic": "Генерация ID",
+    "section": "db-scale-distributed",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как генерировать уникальные ID в шардированной системе: AUTOINCREMENT, UUIDv4, UUIDv7 (uuidv7() в PostgreSQL 18) и Snowflake — какие trade-offs по индексам и сортировке?",
+    "shortAnswer": "Sequence/identity прост, но локален для одного узла и конфликтует между шардами. UUIDv4 уникален без координации, но случайный порядок вставки бьёт по B-tree; UUIDv7 упорядочен по времени (в PostgreSQL 18 есть uuidv7()), а Snowflake даёт компактный bigint с временем, но требует уникальных worker id.",
+    "answer": "### Варианты\n| Схема | Размер | Глобальность | Порядок вставки |\n|---|---|---|---|\n| sequence/identity (`bigint`) | 8 байт | только один узел | идеальный |\n| UUIDv4 | 16 байт | без координации | случайный |\n| UUIDv7 | 16 байт | без координации | по времени |\n| Snowflake (64 бита) | 8 байт | нужен worker id | по времени |\n\n- **AUTOINCREMENT** на шардах конфликтует без схемы шагов/диапазонов, зато компактен.\n- **UUIDv4** (122 случайных бита) вставляет в случайные страницы B-tree: page split, больше WAL и индекс шире (16 байт против 8).\n- **UUIDv7** (RFC 9562): старшие 48 бит — Unix-время в миллисекундах, дальше случайность. В PostgreSQL 18 появилась встроенная функция:\n```sql\nCREATE TABLE orders (\n  id uuid PRIMARY KEY DEFAULT uuidv7(),\n  created_at timestamptz NOT NULL DEFAULT now()\n);\n```\nВставки идут в правый край индекса, сортировка по `id` близка к хронологии. Время создания видно — это не анонимность.\n- **Snowflake**: 41 бит времени + 10 бит worker/машины + 12 бит счётчика (классическая раскладка) в 64-битном `bigint`. Нужны уникальные worker id (DCS или заранее выданные) и защита от отката часов.\n\n### Что выбрать\nНужен короткий ключ — Snowflake или bigint с распределённой выдачей; нужна независимость узлов и время-упорядоченность — UUIDv7; порядок не важен — можно UUIDv4.",
+    "pitfalls": [
+      "Использовать BIGSERIAL на каждом шарде и получить дубли ID.",
+      "Брать UUIDv4 для большой таблицы с интенсивной вставкой, не учитывая случайный порядок и размер индекса.",
+      "Считать UUIDv7 анонимным: в нём виден timestamp создания."
+    ],
+    "followUps": [
+      {
+        "q": "Почему UUID хуже ложится в B-tree, чем bigint?",
+        "a": "Ключ шире (16 байт против 8): индекс и страницы крупнее, а у v4 ещё и случайный порядок вставки с page split."
+      },
+      {
+        "q": "Что делать при откате часов на узле, генерирующем Snowflake ID?",
+        "a": "Не выдавать ID до восстановления времени или заложить логический счётчик/запас; иначе возможны дубли и нарушение порядка."
+      }
+    ],
+    "tags": [
+      "uuidv7",
+      "snowflake",
+      "distributed-ids",
+      "postgresql"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: UUID Functions",
+        "url": "https://www.postgresql.org/docs/current/functions-uuid.html"
+      },
+      {
+        "title": "RFC 9562: Universally Unique IDentifiers (UUIDs)",
+        "url": "https://www.rfc-editor.org/rfc/rfc9562.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "db-distributed-transactions-2pc-saga",
+    "track": "databases",
+    "topic": "Распределённые транзакции",
+    "section": "db-scale-distributed",
+    "topics": [
+      "sql-databases"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему распределённые транзакции через 2PC/XA плохо масштабируются и какие альтернативы (saga, transactional outbox, идемпотентность) применяют на практике?",
+    "shortAnswer": "2PC держит блокировки и подготовленные транзакции до решения координатора: его падение оставляет in-doubt транзакции. Saga разбивает операцию на локальные транзакции с компенсациями, outbox пишет событие в одной локальной транзакции с данными, а идемпотентность делает повторные доставки безопасными.",
+    "answer": "### Как работает 2PC\nКоординатор опрашивает участников: каждый выполняет `PREPARE TRANSACTION`, фиксирует решение и держит блокировки до `COMMIT PREPARED`/`ROLLBACK PREPARED`. В PostgreSQL по умолчанию `max_prepared_transactions = 0`, а зависшие транзакции видны в `pg_prepared_xacts`.\n\nПочему плохо масштабируется:\n- **Блокировки на время сети**: до решения координатора строки заблокированы.\n- **In-doubt транзакции**: упал координатор — участники ждут решения; долгие prepared-транзакции мешают VACUUM.\n- **Доступность и задержка**: синхронная связь участников; чем больше сервисов, тем выше latency и риск сбоя.\n- **Накладные расходы**: лишний раунд и журналирование на каждом узле.\n\n### Альтернативы\n- **Transactional outbox**: в одной локальной транзакции пишем бизнес-данные и событие в таблицу `outbox`; relay или CDC публикует его в брокер. Доставка at-least-once → потребитель идемпотентен (idempotency key, `ON CONFLICT DO NOTHING`).\n- **Saga**: цепочка локальных транзакций с компенсациями. Нет изоляции: промежуточные состояния видны, компенсации должны быть идемпотентны.\n- **Проектирование без распределённых транзакций**: держать инварианты агрегата в одном шарде/сервисе, между сервисами обмениваться событиями.\n\n2PC уместен точечно — короткие операции в одном кластере, где атомарность важнее масштабируемости.",
+    "pitfalls": [
+      "Считать, что 2PC даёт масштабируемость: он добавляет синхронную координацию и блокировки.",
+      "Оставлять prepared-транзакции висеть: они держат блокировки и мешают обслуживанию.",
+      "Строить outbox без идемпотентного потребителя: доставка at-least-once даёт дубли."
+    ],
+    "followUps": [
+      {
+        "q": "Чем saga отличается от 2PC по изоляции?",
+        "a": "Saga не даёт атомарности и изоляции: промежуточные состояния видны другим, а откат делают компенсации."
+      },
+      {
+        "q": "Как потребитель защищается от повторной доставки события?",
+        "a": "Уникальный ключ события/idempotency key и INSERT ... ON CONFLICT DO NOTHING в той же транзакции, что и обработка."
+      }
+    ],
+    "tags": [
+      "2pc",
+      "saga",
+      "outbox",
+      "distributed-transactions"
+    ],
+    "sources": [
+      {
+        "title": "PostgreSQL: Two-Phase Transactions",
+        "url": "https://www.postgresql.org/docs/current/two-phase.html"
+      },
+      {
+        "title": "PostgreSQL: PREPARE TRANSACTION",
+        "url": "https://www.postgresql.org/docs/current/sql-prepare-transaction.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

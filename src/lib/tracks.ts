@@ -132,7 +132,7 @@ export const TRACKS: Track[] = [
       "SQL, JOIN и агрегаты, индексы, планы запросов, транзакции и MVCC, блокировки, миграции, Redis, MongoDB, масштабирование.",
     color: "#d65f92",
     prefix: "db-",
-    count: 48,
+    count: 100,
     order: 9,
   },
   {
@@ -144,7 +144,7 @@ export const TRACKS: Track[] = [
       "GoF-паттерны в TypeScript, архитектурные стили, SOLID, DDD, монолиты и микросервисы, надёжность и интеграции.",
     color: "#ee8a44",
     prefix: "arch-",
-    count: 36,
+    count: 100,
     order: 10,
   },
   {
@@ -156,7 +156,7 @@ export const TRACKS: Track[] = [
       "Полный цикл проектирования продукта: требования, оценки, данные, API, клиент, кеши, очереди, отказоустойчивость.",
     color: "#c9a22b",
     prefix: "sd-",
-    count: 22,
+    count: 100,
     order: 11,
   },
   {
@@ -168,7 +168,7 @@ export const TRACKS: Track[] = [
       "Пирамида тестов, RTL и Playwright, CI/CD, Docker, логи, метрики, трейсы, фичефлаги и деплой-стратегии.",
     color: "#5f9f96",
     prefix: "qa-",
-    count: 28,
+    count: 100,
     order: 12,
   },
   {
