@@ -5,7 +5,7 @@ test.describe("Учёба: главная, база, вопрос, повтор�
   test("главная показывает дневной план, диагностику и треки", async ({ page }) => {
     await page.goto(appUrl("/"));
     await expect(page.getByRole("heading", { level: 1, name: "Сегодня" })).toBeVisible();
-    await expect(page.getByText(/Стартовая диагностика: 26 вопросов/)).toBeVisible();
+    await expect(page.getByText(/Стартовая диагностика: 39 вопросов/)).toBeVisible();
     await expect(page.getByRole("heading", { name: "Треки подготовки" })).toBeVisible();
     await expect(page.getByRole("link", { name: /JavaScript и event loop/ }).first()).toBeVisible();
     await expect(page.getByRole("link", { name: /English for IT/ }).first()).toBeVisible();
@@ -14,6 +14,12 @@ test.describe("Учёба: главная, база, вопрос, повтор�
   test("каталог ищет по запросу и фильтрует по треку", async ({ page }) => {
     await page.goto(appUrl("/catalog/?track=javascript"), { waitUntil: "networkidle" });
     await expect(page.getByRole("heading", { level: 1, name: "База вопросов" })).toBeVisible();
+    const sectionChip = page.getByRole("button", { name: /Event loop и планирование/ });
+    await expect(sectionChip).toBeVisible();
+    await sectionChip.click();
+    await expect(sectionChip).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator('main a[href*="/questions/"]').first()).toBeVisible();
+    await page.getByRole("button", { name: "Все подтемы" }).click();
     const search = page.getByRole("searchbox", { name: /Поиск по базе вопросов/ });
     await search.fill("event loop");
     await expect(page.locator('a[href*="/questions/"]').first()).toBeVisible();
@@ -105,19 +111,48 @@ test.describe("Учёба: главная, база, вопрос, повтор�
     await expect(page.getByText("Не знаю", { exact: true }).last()).toBeVisible();
   });
 
-  test("стартовая диагностика: 26 вопросов, результат и карта пробелов", async ({ page }, testInfo) => {
+  test("стартовая диагностика: выбор грейда Junior, результат и карта пробелов", async ({ page }, testInfo) => {
     test.skip(isMobileProject(testInfo), "Полный сценарий диагностики проверяем на десктопе");
     await page.goto(appUrl("/assessment/"), { waitUntil: "networkidle" });
     await expect(page.getByRole("heading", { level: 1, name: "Поймите, с чего начать" })).toBeVisible();
-    await expect(page.getByText("26 вопросов").first()).toBeVisible();
-    await completeDiagnostic(page);
+    await expect(page.getByText(/39 вопросов/).first()).toBeVisible();
+    await expect(page.getByText("Какие грейды проверяем")).toBeVisible();
+    const completed = await completeDiagnostic(page);
+    expect(completed).toBe(13);
     await expect(page.getByRole("heading", { level: 2, name: "Результат по трекам" })).toBeVisible();
+    await expect(page.getByText(/из 13 верно/)).toBeVisible();
 
-    await page.goto(appUrl("/progress/"));
+    await page.goto(appUrl("/progress/"), { waitUntil: "networkidle" });
     await expect(page.getByRole("heading", { level: 1, name: "Прогресс" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Диагностика пробелов" })).toBeVisible();
-    await expect(page.getByText(/из 26 верно/)).toBeVisible();
+    await expect(page.getByText(/из 13 верно/)).toBeVisible();
     await page.locator("#diagnostics").scrollIntoViewIfNeeded();
     await expect(page.locator("#diagnostics")).toBeVisible();
+  });
+
+  test("Темы: сквозная подборка, фильтр грейдов и запуск тренировки", async ({ page }, testInfo) => {
+    test.skip(isMobileProject(testInfo), "Сценарий проверяем на десктопе");
+    await page.goto(appUrl("/topics/"), { waitUntil: "networkidle" });
+    await expect(page.getByRole("heading", { level: 1, name: "Темы" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Грейды вопросов" }).first()).toBeVisible();
+    const topicLink = page.getByRole("link", { name: /Event Loop и асинхронность/ }).first();
+    await expect(topicLink).toBeVisible();
+    await topicLink.click();
+
+    await expect(page.getByRole("heading", { level: 1, name: "Event Loop и асинхронность" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Тренировать тему/ }).first()).toBeVisible();
+    await expect(page.getByRole("group", { name: "Готовые наборы грейдов" })).toBeVisible();
+    const trainLink = page.getByRole("link", { name: /Тренировать тему/ }).first();
+    const href = await trainLink.getAttribute("href");
+    expect(href).toContain("/review/?topic=async-event-loop");
+    expect(href).toContain("levels=");
+    await trainLink.click();
+
+    await expect(page.getByRole("heading", { name: "Выберите фокус сессии" })).toBeVisible();
+    await expect(page.getByText(/Тема: Event Loop и асинхронность/)).toBeVisible();
+    const selectedValues = await page.locator("select").evaluateAll((selects) =>
+      selects.map((select) => (select as HTMLSelectElement).value),
+    );
+    expect(selectedValues).toContain("async-event-loop");
   });
 });

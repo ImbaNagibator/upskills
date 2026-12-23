@@ -17,10 +17,13 @@ import {
   XCircle,
 } from "lucide-react";
 import { LevelBadge, PageHeader, ProgressBar, TrackBadge, TypeBadge, pluralRu } from "@/components/bits";
+import { GradeFilter } from "@/components/grade-filter";
 import { Markdown } from "@/components/markdown";
 import { withBase } from "@/lib/base-path";
 import type { Question } from "@/lib/content-schema";
 import { saveMockSession, type MockAnswer, type MockRecord } from "@/lib/db";
+import { ALL_GRADES, matchesGrades, type Grade } from "@/lib/grades";
+import { CURATED_TOPICS } from "@/lib/taxonomy";
 import { TRACKS, getTrack, type TrackId } from "@/lib/tracks";
 import type { QuestionMeta } from "@/lib/types";
 
@@ -60,6 +63,8 @@ function formatTime(ms: number): string {
 export function MockInterview({ questions }: MockInterviewProps) {
   const [phase, setPhase] = useState<Phase>("setup");
   const [selectedTracks, setSelectedTracks] = useState<TrackId[]>(DEFAULT_TRACKS);
+  const [grades, setGrades] = useState<Grade[]>([...ALL_GRADES]);
+  const [topic, setTopic] = useState<string>("all");
   const [count, setCount] = useState(15);
   const [minutes, setMinutes] = useState(20);
   const [pool, setPool] = useState<Question[] | null>(null);
@@ -90,10 +95,24 @@ export function MockInterview({ questions }: MockInterviewProps) {
     return map;
   }, [questions]);
 
-  const availableCount = useMemo(
+  const baseCandidates = useMemo(
     () =>
-      questions.filter((question) => selectedTracks.includes(question.track)).length,
-    [questions, selectedTracks],
+      questions.filter(
+        (question) =>
+          selectedTracks.includes(question.track) && (topic === "all" || question.topics.includes(topic)),
+      ),
+    [questions, selectedTracks, topic],
+  );
+
+  const gradeCounts = useMemo(() => {
+    const counts: Record<Grade, number> = { junior: 0, middle: 0, senior: 0 };
+    for (const question of baseCandidates) counts[question.level] += 1;
+    return counts;
+  }, [baseCandidates]);
+
+  const availableCount = useMemo(
+    () => baseCandidates.filter((question) => matchesGrades(question.level, grades)).length,
+    [baseCandidates, grades],
   );
   const plannedCount = Math.min(count, availableCount);
 
@@ -158,9 +177,14 @@ export function MockInterview({ questions }: MockInterviewProps) {
         all = (await response.json()) as Question[];
         setPool(all);
       }
-      const candidates = all.filter((question) => selectedTracks.includes(question.track));
+      const candidates = all.filter(
+        (question) =>
+          selectedTracks.includes(question.track) &&
+          matchesGrades(question.level, grades) &&
+          (topic === "all" || question.topics.includes(topic)),
+      );
       if (candidates.length === 0) {
-        throw new Error("В выбранных треках пока нет вопросов");
+        throw new Error("В выбранных треках, теме и грейдах пока нет вопросов");
       }
       const selected = shuffle(candidates).slice(0, count);
       const config: MockConfig = { tracks: [...selectedTracks], count: selected.length, minutes };
@@ -277,8 +301,9 @@ export function MockInterview({ questions }: MockInterviewProps) {
                 })}
               </div>
               <p className="mt-3 text-xs text-muted">
-                Доступно вопросов в выбранных треках: <b className="text-fg">{availableCount}</b>. Вопросы
-                выбираются случайно, без повторов внутри сессии.
+                Доступно вопросов по выбранным трекам, теме и грейдам:{" "}
+                <b className="text-fg">{availableCount}</b>. Вопросы выбираются случайно, без повторов внутри
+                сессии.
               </p>
             </div>
 
@@ -328,6 +353,30 @@ export function MockInterview({ questions }: MockInterviewProps) {
             </div>
           </div>
 
+          <div className="mt-5 grid grid-cols-1 gap-4 rounded-xl border border-line bg-surface-2/40 p-4 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.45fr)]">
+            <label className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-muted">
+              Сквозная тема
+              <select
+                value={topic}
+                onChange={(event) => setTopic(event.target.value)}
+                className="input !h-9 w-full !py-1.5 !pr-8 !text-xs font-semibold"
+              >
+                <option value="all">Все темы</option>
+                {CURATED_TOPICS.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}
+                  </option>
+                ))}
+              </select>
+              <span className="font-normal leading-relaxed text-faint">
+                Сузит пул вопросов до выбранной темы поверх треков.
+              </span>
+            </label>
+            <div className="min-w-0">
+              <GradeFilter value={grades} onChange={setGrades} counts={gradeCounts} showPresets />
+            </div>
+          </div>
+
           {error && (
             <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-bad/25 bg-bad-soft/60 px-4 py-3 text-sm">
               <CircleAlert size={16} className="mt-0.5 shrink-0 text-bad" />
@@ -340,7 +389,7 @@ export function MockInterview({ questions }: MockInterviewProps) {
               {selectedTracks.length === 0
                 ? "Выберите хотя бы один трек."
                 : plannedCount === 0
-                  ? "В выбранных треках пока нет вопросов."
+                  ? "В выбранных треках, теме и грейдах пока нет вопросов."
                   : `В сессии будет ${plannedCount} ${pluralRu(plannedCount, ["вопрос", "вопроса", "вопросов"])}${minutes > 0 ? ` · ${minutes} минут` : " · без таймера"}.`}
             </p>
             <button

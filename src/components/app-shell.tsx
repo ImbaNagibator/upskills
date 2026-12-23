@@ -10,6 +10,7 @@ import {
   Gauge,
   House,
   Languages,
+  Layers,
   LibraryBig,
   Mic,
   MoreHorizontal,
@@ -39,6 +40,7 @@ const PRIMARY_NAV: NavItem[] = [
 
 const SECONDARY_NAV: NavItem[] = [
   { href: "/assessment/", label: "Диагностика", icon: Gauge, match: ["/assessment"] },
+  { href: "/topics/", label: "Темы", icon: Layers, match: ["/topics"] },
   { href: "/patterns/", label: "Паттерны", icon: Shapes, match: ["/patterns"] },
   { href: "/english/", label: "English for IT", icon: Languages, match: ["/english"] },
   { href: "/progress/", label: "Прогресс", icon: ChartNoAxesColumnIncreasing, match: ["/progress"] },

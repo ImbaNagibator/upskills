@@ -30,6 +30,14 @@ import {
   reviewedToday,
   type AssessmentRecord,
 } from "@/lib/db";
+import {
+  ALL_GRADES,
+  GRADE_LABELS,
+  gradesToParam,
+  matchesGrades,
+  normalizeGrades,
+  type Grade,
+} from "@/lib/grades";
 import { DAY_MS, calculateStreak, formatDueLabel, startOfDay } from "@/lib/srs";
 import { TRACKS, getTrack } from "@/lib/tracks";
 import type { QuestionMeta } from "@/lib/types";
@@ -62,9 +70,13 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
         const value = rows.find((row) => row.key === key)?.value;
         return typeof value === "number" ? value : fallback;
       };
+      const rawGrades = rows.find((row) => row.key === "studyGrades")?.value;
+      const parsedGrades = Array.isArray(rawGrades) ? normalizeGrades(rawGrades) : [];
+      const studyGrades: Grade[] = parsedGrades.length > 0 ? parsedGrades : [...ALL_GRADES];
       return {
         dailyGoal: get("dailyGoal", DEFAULT_SETTINGS.dailyGoal),
         newGoal: get("newGoal", DEFAULT_SETTINGS.newGoal),
+        studyGrades,
       };
     },
     [],
@@ -86,13 +98,18 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
 
   const dailyGoal = settings?.dailyGoal ?? DEFAULT_SETTINGS.dailyGoal;
   const newGoal = settings?.newGoal ?? DEFAULT_SETTINGS.newGoal;
+  const studyGrades = normalizeGrades(settings?.studyGrades ?? ALL_GRADES);
+  const activeGrades: Grade[] = studyGrades.length > 0 ? studyGrades : [...ALL_GRADES];
+  const levelsParam = gradesToParam(activeGrades);
+  const scopedQuestions = questions.filter((item) => matchesGrades(item.level, activeGrades));
+  const scopedIds = new Set(scopedQuestions.map((item) => item.id));
   const progressMap = new Map((progress ?? []).map((item) => [item.id, item]));
   const due = now
     ? (progress ?? [])
-        .filter((item) => item.dueAt <= now)
+        .filter((item) => item.dueAt <= now && scopedIds.has(item.id))
         .sort((a, b) => a.dueAt - b.dueAt)
     : [];
-  const unseen = questions.filter((item) => !progressMap.has(item.id));
+  const unseen = scopedQuestions.filter((item) => !progressMap.has(item.id));
   const dueCount = due.length;
   const doneToday = movedToday(activity, now);
   const goalPct = dailyGoal > 0 ? Math.min(100, Math.round((doneToday / dailyGoal) * 100)) : 0;
@@ -110,7 +127,7 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
     ? (englishProgress ?? []).filter((item) => item.dueAt <= now).length
     : 0;
   const englishSeen = (englishProgress ?? []).length;
-  const questionById = new Map(questions.map((item) => [item.id, item]));
+  const questionById = new Map(scopedQuestions.map((item) => [item.id, item]));
 
   const queueEntries: Array<{
     meta: QuestionMeta;
@@ -129,9 +146,9 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
   const newLimit = Math.min(unseen.length, newGoal);
   const primaryHref =
     dueCount > 0
-      ? `/review/?mode=due&limit=${Math.max(1, dailyGoal)}`
+      ? `/review/?mode=due&limit=${Math.max(1, dailyGoal)}&levels=${encodeURIComponent(levelsParam)}`
       : unseen.length > 0
-        ? `/review/?mode=new&limit=${Math.max(1, newGoal)}`
+        ? `/review/?mode=new&limit=${Math.max(1, newGoal)}&levels=${encodeURIComponent(levelsParam)}`
         : "/catalog/";
   const primaryLabel =
     dueCount > 0
@@ -187,6 +204,16 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
                   Пора повторить: {dueCount}
                 </span>
               )}
+              <Link
+                href="/settings/#study"
+                className="chip transition-colors hover:border-line-strong hover:text-fg"
+                title="Изменить грейды в настройках"
+              >
+                Грейды:{" "}
+                {activeGrades.length === ALL_GRADES.length
+                  ? "все"
+                  : activeGrades.map((grade) => GRADE_LABELS[grade]).join(" + ")}
+              </Link>
             </div>
 
             <h2 className="display mt-5 max-w-xl text-[28px] font-bold leading-[1.12] sm:text-[36px]">
@@ -210,7 +237,10 @@ export function Dashboard({ questions, contentStats }: DashboardProps) {
                 <ArrowRight size={17} />
               </Link>
               {dueCount > 0 && unseen.length > 0 && (
-                <Link href={`/review/?mode=new&limit=${Math.max(1, newGoal)}`} className="btn btn-secondary btn-lg">
+                <Link
+                  href={`/review/?mode=new&limit=${Math.max(1, newGoal)}&levels=${encodeURIComponent(levelsParam)}`}
+                  className="btn btn-secondary btn-lg"
+                >
                   <BookOpen size={16} />
                   Учить новое{newLimit ? ` · ${newLimit}` : ""}
                 </Link>

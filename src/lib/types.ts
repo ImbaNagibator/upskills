@@ -1,6 +1,7 @@
 import type { TrackId } from "./tracks";
 
-export type QuestionLevel = "middle" | "senior";
+export type QuestionLevel = "junior" | "middle" | "senior";
+
 export type QuestionType =
   | "theory"
   | "output"
@@ -13,6 +14,8 @@ export type QuestionMeta = {
   id: string;
   track: TrackId;
   topic: string;
+  section: string;
+  topics: string[];
   level: QuestionLevel;
   type: QuestionType;
   mustKnow: boolean;

@@ -22,10 +22,13 @@ import {
   TYPE_LABELS,
   pluralRu,
 } from "@/components/bits";
+import { GradeFilter } from "@/components/grade-filter";
 import { getDb } from "@/lib/db";
+import { ALL_GRADES, matchesGrades, parseGradesParam, sameGrades, type Grade } from "@/lib/grades";
 import { matchScore } from "@/lib/search";
+import { TRACK_SECTIONS, getSectionDef, getTopicDef } from "@/lib/taxonomy";
 import { TRACKS, getTrack, type TrackId } from "@/lib/tracks";
-import type { QuestionLevel, QuestionMeta, QuestionType } from "@/lib/types";
+import type { QuestionMeta, QuestionType } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
 
 type CatalogProps = {
@@ -46,15 +49,24 @@ export function Catalog({ questions }: CatalogProps) {
   const searchParams = useSearchParams();
   const initialTrack = searchParams.get("track");
   const initialType = searchParams.get("type");
+  const initialSection = searchParams.get("section");
+  const validInitialTrack: "all" | TrackId = TRACKS.some((item) => item.id === initialTrack)
+    ? (initialTrack as TrackId)
+    : "all";
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
-  const [track, setTrack] = useState<"all" | TrackId>(
-    TRACKS.some((item) => item.id === initialTrack) ? (initialTrack as TrackId) : "all",
+  const [track, setTrack] = useState<"all" | TrackId>(validInitialTrack);
+  const [section, setSection] = useState<string>(() =>
+    validInitialTrack !== "all" &&
+    initialSection &&
+    TRACK_SECTIONS[validInitialTrack].some((item) => item.id === initialSection)
+      ? initialSection
+      : "all",
   );
   const [type, setType] = useState<"all" | QuestionType>(
     TYPE_OPTIONS.some((option) => option.value === initialType) ? (initialType as QuestionType) : "all",
   );
-  const [level, setLevel] = useState<"all" | QuestionLevel>("all");
+  const [grades, setGrades] = useState<Grade[]>(() => parseGradesParam(searchParams.get("levels")));
   const [status, setStatus] = useState<StatusFilter>("all");
   const [mustKnowOnly, setMustKnowOnly] = useState(false);
   const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
@@ -84,12 +96,34 @@ export function Catalog({ questions }: CatalogProps) {
     return map;
   }, [questions]);
 
+  const gradeCounts = useMemo(() => {
+    const counts: Record<Grade, number> = { junior: 0, middle: 0, senior: 0 };
+    for (const question of questions) {
+      if (track !== "all" && question.track !== track) continue;
+      counts[question.level] += 1;
+    }
+    return counts;
+  }, [questions, track]);
+
+  const sectionCounts = useMemo(() => {
+    if (track === "all") return [];
+    const counts = new Map<string, number>();
+    for (const question of questions) {
+      if (question.track !== track) continue;
+      counts.set(question.section, (counts.get(question.section) ?? 0) + 1);
+    }
+    return TRACK_SECTIONS[track]
+      .map((item) => ({ ...item, count: counts.get(item.id) ?? 0 }))
+      .filter((item) => item.count > 0);
+  }, [questions, track]);
+
   const filtered = useMemo(() => {
     const rows: Array<{ question: QuestionMeta; score: number; index: number }> = [];
     questions.forEach((question, index) => {
       if (track !== "all" && question.track !== track) return;
+      if (section !== "all" && question.section !== section) return;
       if (type !== "all" && question.type !== type) return;
-      if (level !== "all" && question.level !== level) return;
+      if (!matchesGrades(question.level, grades)) return;
       if (mustKnowOnly && !question.mustKnow) return;
       if (bookmarkedOnly && !bookmarkSet.has(question.id)) return;
       if (importantOnly && !importantSet.has(question.id)) return;
@@ -105,6 +139,8 @@ export function Catalog({ questions }: CatalogProps) {
         [
           { text: question.question, weight: 5 },
           { text: question.topic, weight: 3 },
+          { text: question.topics.map((id) => getTopicDef(id)?.title ?? "").join(" "), weight: 2.5 },
+          { text: getSectionDef(question.track, question.section)?.title ?? "", weight: 2 },
           { text: question.tags.join(" "), weight: 2 },
           { text: `${info?.title ?? ""} ${info?.short ?? ""}`, weight: 1 },
         ],
@@ -120,8 +156,9 @@ export function Catalog({ questions }: CatalogProps) {
   }, [
     questions,
     track,
+    section,
     type,
-    level,
+    grades,
     status,
     mustKnowOnly,
     bookmarkedOnly,
@@ -135,8 +172,9 @@ export function Catalog({ questions }: CatalogProps) {
 
   const activeFilters =
     track !== "all" ||
+    section !== "all" ||
     type !== "all" ||
-    level !== "all" ||
+    !sameGrades(grades, ALL_GRADES) ||
     status !== "all" ||
     mustKnowOnly ||
     bookmarkedOnly ||
@@ -146,8 +184,9 @@ export function Catalog({ questions }: CatalogProps) {
   const resetFilters = () => {
     setQuery("");
     setTrack("all");
+    setSection("all");
     setType("all");
-    setLevel("all");
+    setGrades([...ALL_GRADES]);
     setStatus("all");
     setMustKnowOnly(false);
     setBookmarkedOnly(false);
@@ -199,6 +238,7 @@ export function Catalog({ questions }: CatalogProps) {
             type="button"
             onClick={() => {
               setTrack("all");
+              setSection("all");
               setVisible(36);
             }}
             className={clsx(
@@ -221,6 +261,7 @@ export function Catalog({ questions }: CatalogProps) {
                 type="button"
                 onClick={() => {
                   setTrack(item.id);
+                  setSection("all");
                   setVisible(36);
                 }}
                 className={clsx(
@@ -242,6 +283,54 @@ export function Catalog({ questions }: CatalogProps) {
             );
           })}
         </div>
+
+        {/* Подтемы выбранного трека */}
+        {track !== "all" && sectionCounts.length > 1 && (
+          <div className="no-scrollbar -mx-1 mt-2 flex items-center gap-1.5 overflow-x-auto px-1 pb-1">
+            <span className="shrink-0 pr-1 text-[10.5px] font-bold uppercase tracking-[0.12em] text-faint">
+              Подтемы
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSection("all");
+                setVisible(36);
+              }}
+              aria-pressed={section === "all"}
+              className={clsx(
+                "shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                section === "all"
+                  ? "border-fg bg-fg text-bg"
+                  : "border-line bg-surface text-muted hover:border-line-strong hover:text-fg",
+              )}
+            >
+              Все подтемы
+            </button>
+            {sectionCounts.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                title={item.description}
+                onClick={() => {
+                  setSection(item.id);
+                  setVisible(36);
+                }}
+                aria-pressed={section === item.id}
+                className={clsx(
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                  section === item.id
+                    ? "border-fg bg-fg text-bg"
+                    : "border-line bg-surface text-muted hover:border-line-strong hover:text-fg",
+                )}
+              >
+                {item.title}
+                <span className={clsx("font-mono text-[10px]", section === item.id ? "opacity-70" : "text-faint")}>
+                  {item.count}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Filters */}
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -277,19 +366,15 @@ export function Catalog({ questions }: CatalogProps) {
                 </option>
               ))}
             </select>
-            <select
-              value={level}
-              onChange={(event) => {
-                setLevel(event.target.value as "all" | QuestionLevel);
+            <GradeFilter
+              compact
+              value={grades}
+              counts={gradeCounts}
+              onChange={(next) => {
+                setGrades(next);
                 setVisible(36);
               }}
-              className="input !h-9 !w-auto !py-1.5 !pr-8 !text-xs font-semibold"
-              aria-label="Уровень"
-            >
-              <option value="all">Любой уровень</option>
-              <option value="middle">Middle</option>
-              <option value="senior">Senior</option>
-            </select>
+            />
             <select
               value={status}
               onChange={(event) => {

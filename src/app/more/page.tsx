@@ -4,6 +4,7 @@ import {
   ChartNoAxesColumnIncreasing,
   Gauge,
   Languages,
+  Layers,
   Mic,
   Settings,
   Shapes,
@@ -14,7 +15,7 @@ const ITEMS = [
   {
     href: "/assessment/",
     title: "Стартовая диагностика",
-    description: "26 вопросов по всем трекам и English. Покажет сильные стороны и пробелы, с которых стоит начать.",
+    description: "39 вопросов по всем трекам и English с выбором грейдов Junior / Middle / Senior. Покажет сильные стороны и пробелы, с которых стоит начать.",
     icon: Gauge,
     accent: "#ee8a44",
   },
@@ -31,6 +32,13 @@ const ITEMS = [
     description: "IT-лексика и фразы для собеседований, дейликов и code review. Карточки с озвучкой и повторением.",
     icon: Languages,
     accent: "#a98cf0",
+  },
+  {
+    href: "/topics/",
+    title: "Темы",
+    description: "Сквозные подборки по грейдам: Event Loop и асинхронность, React и Next.js, CI/CD, SQL, безопасность, архитектура.",
+    icon: Layers,
+    accent: "#c9971c",
   },
   {
     href: "/patterns/",

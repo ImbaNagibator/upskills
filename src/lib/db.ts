@@ -288,16 +288,13 @@ export async function saveNote(id: string, note: string): Promise<void> {
   notifyLocalChange();
 }
 
-export async function setSettingValue<T>(key: keyof typeof DEFAULT_SETTINGS, value: T): Promise<void> {
+export async function setSettingValue<T>(key: string, value: T): Promise<void> {
   const db = getDb();
   await db.settings.put({ key, value, updatedAt: nextTimestamp() });
   notifyLocalChange();
 }
 
-export async function getSettingValue<T>(
-  key: keyof typeof DEFAULT_SETTINGS,
-  fallback: T,
-): Promise<T> {
+export async function getSettingValue<T>(key: string, fallback: T): Promise<T> {
   const row = await getDb().settings.get(key);
   return (row?.value as T | undefined) ?? fallback;
 }
