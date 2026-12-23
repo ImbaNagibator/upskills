@@ -43,7 +43,33 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/removeEventListener"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you subscribe to an event and properly remove a handler? Why is `addEventListener` better than `onclick`?",
+      "shortAnswer": "Subscribe with `target.addEventListener(type, handler, options)` and remove with `removeEventListener` using the same function and the same `capture` flag. Unlike `onclick`, you can attach multiple handlers, control phases, and use the `once`, `passive`, and `signal` options.",
+      "answer": "### Subscribe and unsubscribe\n\n```js\nconst btn = document.querySelector('#save');\n\nfunction onSave(event) {\n  console.log('click', event.type, event.currentTarget);\n}\n\nbtn.addEventListener('click', onSave);\nbtn.removeEventListener('click', onSave); // the same function reference\n```\n\n`removeEventListener` matches a handler by three things: event type, function reference, and the `capture` flag. If you subscribed with `{ capture: true }`, you must remove with `capture: true` too; an anonymous arrow function cannot be removed — keep a reference.\n\n### Options\n\n- `once: true` — the handler is removed after its first invocation.\n- `capture: true` — listen during the capture phase.\n- `passive: true` — a promise not to call `preventDefault()`.\n- `signal` — an `AbortController`: `abort()` removes a group of listeners at once.\n\n```js\nconst controller = new AbortController();\nbtn.addEventListener('click', onSave, { signal: controller.signal });\nbtn.addEventListener('keydown', onKey, { signal: controller.signal });\ncontroller.abort(); // both subscriptions removed\n```\n\n### Why not `onclick`\n\n`btn.onclick = fn` stores a single handler: a new assignment overwrites the previous one. `addEventListener` appends listeners to a list and calls them in registration order, which suits components and delegation.",
+      "pitfalls": [
+        "Trying to remove a handler with `removeEventListener` using a new arrow function: the references differ, so the listener stays.",
+        "Subscribing with `{ capture: true }` but removing without `capture` — the registration does not match.",
+        "Thinking `onclick = fn` adds a second handler rather than replacing the first."
+      ],
+      "followUps": [
+        {
+          "q": "How do you remove several listeners at once?",
+          "a": "Create one `AbortController`, pass its `signal` to every `addEventListener`, then call `controller.abort()`."
+        },
+        {
+          "q": "What does `once: true` do?",
+          "a": "The browser removes the listener after its first invocation, so later events no longer reach that handler."
+        }
+      ],
+      "topic": "addEventListener and removing handlers",
+      "tags": [
+        "events",
+        "addeventlistener",
+        "dom"
+      ]
+    }
   },
   {
     "id": "web-events-input-change-submit",
@@ -90,7 +116,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/HTMLFormElement/submit_event"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do the `input`, `change`, and `submit` events differ, and when should you use each?",
+      "shortAnswer": "`input` fires on every change of a field's value, while `change` fires when the user commits the change (for example, leaves the field or presses Enter; for select and checkbox — immediately). `submit` fires on the form when it is submitted; its handler usually calls `preventDefault()` and collects data via `FormData`.",
+      "answer": "### input\n\nThe `input` event bubbles and fires on every step of text editing, paste from the clipboard, `range` and `date` changes. It fits live search, character counters, and on-the-fly validation.\n\n```js\nsearch.addEventListener('input', (e) => {\n  console.log(e.target.value); // on every value change\n});\n```\n\n### change\n\nFor a text field, `change` fires when the value has been modified and committed by the user: focus left the field or Enter was pressed. If a character was deleted and then the same value restored, `change` does not fire. For `select`, `checkbox`, and `radio`, `change` fires immediately on selection. It is a good moment to save a draft or send a request without hitting the server on every keystroke.\n\n### submit\n\n`submit` is dispatched on the `<form>`, not on the button: pressing Enter in a field or clicking a `<button type='submit'>` triggers it too. Listening for `click` on the button misses keyboard submission and does not see native validation.\n\n```js\nform.addEventListener('submit', (e) => {\n  e.preventDefault(); // cancels navigation and reload\n  const data = new FormData(form);\n  save(Object.fromEntries(data));\n});\n```\n\nRemember: a `button` without a `type` inside a form defaults to `submit`. If fields fail `required`/`pattern`, the browser blocks submission and the `submit` event never fires; for custom logic, check `form.checkValidity()` or add `novalidate`.",
+      "pitfalls": [
+        "Listening for `click` on the submit button and missing submission via Enter.",
+        "Assuming `change` fires on every character: that is what `input` does.",
+        "Expecting `submit` on an invalid form: the browser blocks submission with native validation first."
+      ],
+      "followUps": [
+        {
+          "q": "Does setting `input.value = 'x'` programmatically fire an `input` event?",
+          "a": "No, assigning a value from code does not generate user events; only real input or a manual `dispatchEvent` does."
+        },
+        {
+          "q": "Why can a button without `type` unexpectedly submit the form?",
+          "a": "Inside a `<form>`, a `<button>` defaults to `type='submit'`; for a plain button, explicitly set `type='button'`."
+        }
+      ],
+      "topic": "Form events: input, change, and submit",
+      "tags": [
+        "events",
+        "forms",
+        "input",
+        "submit"
+      ]
+    }
   },
   {
     "id": "web-events-document-lifecycle",
@@ -137,7 +190,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Document/readyState"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does `DOMContentLoaded` differ from `load`? What is `document.readyState`, and when is it safe to work with the DOM?",
+      "shortAnswer": "`DOMContentLoaded` fires when the HTML has been parsed and synchronous and `defer` scripts have run; it does not wait for images or iframes. `load` waits for all page resources too. `document.readyState` goes `loading` → `interactive` → `complete`: by `DOMContentLoaded` the document is already `interactive`, and after `load` it is `complete`.",
+      "answer": "### The two main events\n\n`DOMContentLoaded` fires on `document` when the DOM tree is built and deferred scripts have run. It does not wait for images, fonts, or `iframe`s. `load` fires on `window` when all page subresources, including images, have loaded.\n\n```js\ndocument.addEventListener('DOMContentLoaded', () => {\n  console.log('DOM ready', document.readyState); // 'interactive'\n});\nwindow.addEventListener('load', () => {\n  console.log('Everything loaded', document.readyState); // 'complete'\n});\n```\n\n### readyState\n\n- `loading` — the document is still being parsed.\n- `interactive` — parsing is finished, but subresources may still be loading; `DOMContentLoaded` fires around this point.\n- `complete` — all resources are loaded, then `load` fires.\n\nA script at the end of `<body>`, with `defer`, or as a module runs after the DOM is built — it does not need a `DOMContentLoaded` subscription. If a script may run later (dynamic loading, `async`), check `readyState`: if it is `loading`, wait for the event; otherwise initialize immediately.\n\n### What not to confuse\n\n`load` on `window` is not the same as `load` on `<img>` or `<iframe>`. Resource events do not bubble, and `DOMContentLoaded` does not wait for `async` scripts and may fire before them. Returning from bfcache replays neither `DOMContentLoaded` nor `load` — use `pageshow` for that.",
+      "pitfalls": [
+        "Waiting for `load` just to attach handlers to existing elements: this delays initialization until images load.",
+        "Thinking `DOMContentLoaded` waits for all images, fonts, and `async` scripts.",
+        "Forgetting the event may have already fired: if the script loads late, `DOMContentLoaded` may have passed and the subscription never runs."
+      ],
+      "followUps": [
+        {
+          "q": "Why does a `defer` script see the DOM while a regular script in `<head>` does not?",
+          "a": "`defer` runs after the document is parsed, whereas a regular script blocks the parser and runs when encountered, before later nodes are built."
+        },
+        {
+          "q": "When is `DOMContentLoaded` delayed anyway?",
+          "a": "It waits for deferred scripts (`defer` and modules) and parser-blocking scripts; a heavy `defer` bundle delays the event."
+        }
+      ],
+      "topic": "DOMContentLoaded, load, and readyState",
+      "tags": [
+        "events",
+        "domcontentloaded",
+        "load",
+        "readystate"
+      ]
+    }
   },
   {
     "id": "web-events-pointer-events",
@@ -184,7 +264,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Element/setPointerCapture"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why do we need Pointer Events if there are mouse and touch events? How do `pointerId`, `setPointerCapture`, and `touch-action` work?",
+      "shortAnswer": "Pointer Events unify mouse, pen, and touch input under one set of events (`pointerdown`, `pointermove`, `pointerup`) with `pointerId` and `pointerType`. With `setPointerCapture`, an element keeps receiving pointer events outside its bounds, while `touch-action` in CSS tells the browser which gestures to handle natively and which to leave to the app.",
+      "answer": "### One API instead of three\n\n`pointerdown` → `pointermove` → `pointerup`/`pointercancel` work for mouse, pen, and finger. `event.pointerType` holds `'mouse' | 'pen' | 'touch'`, and `event.pointerId` identifies the pointer (multiple fingers get different ids). `pointerdown` bubbles, while `pointerenter`/`pointerleave` do not.\n\n```js\nboard.addEventListener('pointerdown', (e) => {\n  if (e.button !== 0) return;\n  board.setPointerCapture(e.pointerId);\n  drawStart(e);\n});\nboard.addEventListener('pointermove', (e) => {\n  if (board.hasPointerCapture(e.pointerId)) drawTo(e);\n});\nboard.addEventListener('pointerup', (e) => {\n  board.releasePointerCapture(e.pointerId);\n});\n```\n\n### Pointer capture\n\nWithout capture, events go to elements under the cursor. `setPointerCapture(pointerId)` redirects `pointermove` and `pointerup` to that element until release — handy for sliders, drawing, and drag. On capture loss `lostpointercapture` fires; on system cancellation, `pointercancel`.\n\n### touch-action and compatibility\n\nThe browser handles scrolling and zoom itself, so for `touch-action: none` on a canvas or `touch-action: pan-y` for a horizontal swipe, explicitly state which gesture you take over. Otherwise the browser cancels `pointermove` via `pointercancel`. Do not mix mouse and pointer handlers: on touch devices the handler will run twice.",
+      "pitfalls": [
+        "Attaching both `mousedown` and `pointerdown` to the same element: on a touch device the handler runs twice.",
+        "Forgetting `touch-action` for gestures and getting `pointercancel` mid-drag.",
+        "Not calling `releasePointerCapture` when the gesture ends or the pointer is lost."
+      ],
+      "followUps": [
+        {
+          "q": "How does `pointercancel` differ from `pointerup`?",
+          "a": "`pointercancel` means the browser or system interrupted the interaction (the gesture became a scroll, a phone call, the pen was disconnected); `pointerup` is a normal completion."
+        },
+        {
+          "q": "How do you handle multiple simultaneous touches?",
+          "a": "Store active pointers in a `Map` keyed by `event.pointerId` and update each one independently."
+        }
+      ],
+      "topic": "Pointer Events and input handling",
+      "tags": [
+        "events",
+        "pointer",
+        "touch",
+        "dom"
+      ]
+    }
   },
   {
     "id": "web-events-keyboard-ime",
@@ -231,7 +338,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/code"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does `KeyboardEvent.key` differ from `code`? Why use `beforeinput`/`input` for text input and check `isComposing` for IME?",
+      "shortAnswer": "`key` is the logical key value respecting layout and modifiers (`'a'`, `'A'` with Shift, `'q'` on AZERTY), while `code` is the physical key (`'KeyA'`, `'Enter'`). Tracking text is better done via `beforeinput`/`input`, and during IME composition (Chinese, Japanese, Korean input) check `event.isComposing` or `compositionstart`/`compositionend`, otherwise the handler fires on intermediate characters.",
+      "answer": "### key or code\n\n`event.key` describes the result of the press: `'a'`, `'A'` with Shift, `'q'` on an AZERTY keyboard, `'Enter'`, `'ArrowLeft'`. `event.code` is the physical position: `'KeyA'` at the Latin A position, `'Enter'`. Check shortcuts by `key` and modifiers (`ctrlKey`, `metaKey`, `altKey`), and position-based controls by `code`; `keyCode` is deprecated.\n\n```js\ndocument.addEventListener('keydown', (e) => {\n  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {\n    e.preventDefault();\n    openSearch();\n  }\n});\n```\n\n### Text and IME\n\n`keydown` is not suitable for determining entered text: the character may not appear due to autocorrect or composition, and `keypress` is deprecated. Listen to `beforeinput` for validation and interception and `input` to read the new value. During IME composition (`compositionstart`/`compositionend`), `isComposing === true`, and `keydown` may report `key === 'Process'`. Shortcuts should ignore such events, otherwise Enter while picking a character submits the form.\n\n```js\ninput.addEventListener('keydown', (e) => {\n  if (e.key === 'Enter' && !e.isComposing) submit();\n});\n```\n\n### Focus and keyboard\n\n`focus` and `blur` do not bubble — for delegation use `focusin`/`focusout` or the capture phase. In custom widgets handle `Enter`, `Space`, and arrow keys, but do not hijack Tab.",
+      "pitfalls": [
+        "Comparing `event.key` with a Latin letter and breaking shortcuts on non-Latin layouts, or confusing `key` with `code`.",
+        "Handling Enter in `keydown` without checking `isComposing` and submitting the form while confirming an IME candidate.",
+        "Building entered text from `keydown` instead of `input`/`beforeinput`."
+      ],
+      "followUps": [
+        {
+          "q": "When is `event.code` more convenient?",
+          "a": "When the physical key matters regardless of layout: WASD controls, game combinations, or position-based bindings."
+        },
+        {
+          "q": "Why do we need `beforeinput`?",
+          "a": "It fires before the value changes and lets you cancel unwanted input via `preventDefault()`, for example in a phone number mask."
+        }
+      ],
+      "topic": "Keyboard, input, and IME",
+      "tags": [
+        "events",
+        "keyboard",
+        "input",
+        "ime"
+      ]
+    }
   },
   {
     "id": "web-events-history-navigation",
@@ -278,7 +412,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/popstate_event"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do `history.pushState`, `popstate`, and `hashchange` work? Why doesn't `pushState` fire `popstate`, and how should a SPA handle navigation?",
+      "shortAnswer": "`pushState` and `replaceState` change the URL and history entry without a reload and do not fire `popstate`. `popstate` fires on history traversal (back/forward) and carries `state`; `hashchange` fires only when the `#...` fragment changes. A SPA router renders on programmatic navigation itself and listens to `popstate` for browser buttons.",
+      "answer": "### API and events\n\n- `history.pushState(state, '', '/users/42')` adds a history entry and updates the address bar; `replaceState` replaces the current one. No network request or reload happens, and `state` is cloned with structured clone (no functions or DOM nodes).\n- `popstate` fires on `window` when the user goes back or forward through history. `event.state` holds the entry's state. It does not fire after `pushState`/`replaceState`: the code that called them already knows about the navigation.\n- `hashchange` fires when `location.hash` changes, but not on `pushState`.\n\n```js\nfunction navigate(path, state = null) {\n  history.pushState(state, '', path);\n  render(location.pathname, state); // programmatic navigation\n}\n\nwindow.addEventListener('popstate', (e) => {\n  render(location.pathname, e.state); // Back/Forward\n});\n\ndocument.addEventListener('click', (e) => {\n  const link = e.target.closest('a[href^=\"/\"]');\n  if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;\n  e.preventDefault();\n  navigate(link.pathname);\n});\n```\n\n### Traps\n\nSet the initial state of the current entry with `replaceState`, not `pushState`. After a reload `state` may be `null`, so rendering must work from the URL. `popstate` does not distinguish Back from Forward without your own index in `state`. Hash navigation also needs `hashchange`.",
+      "pitfalls": [
+        "Waiting for `popstate` after `history.pushState()` and not rendering on programmatic navigation.",
+        "Storing functions or DOM nodes in `history.state`: structured clone throws an error.",
+        "Intercepting all link clicks, including Ctrl/Cmd-click and middle-click, breaking opening in a new tab."
+      ],
+      "followUps": [
+        {
+          "q": "How does `popstate` differ from `hashchange`?",
+          "a": "`popstate` fires on any history traversal and carries `state`, while `hashchange` fires only when the URL fragment changes; a hash-only navigation can fire both."
+        },
+        {
+          "q": "Why can `history.state` be `null` after a page reload?",
+          "a": "A fresh load does not have to carry saved state; the router must restore itself from the URL and write state via `replaceState` if needed."
+        }
+      ],
+      "topic": "History API and navigation events",
+      "tags": [
+        "events",
+        "history",
+        "spa",
+        "navigation"
+      ]
+    }
   },
   {
     "id": "web-events-capture-once-output",
@@ -333,7 +494,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/removeEventListener"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will the console output after two `btn.click()` calls?",
+      "shortAnswer": "`clicked` is printed three times: the first call runs the capture listener and the `once` listener, the second runs only the capture listener. `removeEventListener` without `capture` did not remove the listener registered with `capture: true`: the phase flag is part of a subscription's identity.",
+      "answer": "### Walkthrough\n\n1. `addEventListener('click', handler, true)` means `capture: true`; the listener is registered for the capture phase.\n2. `removeEventListener('click', handler)` with no third argument means `capture: false`. The listener with `capture: true` is not removed: removal matches on type, function reference, and the `capture` flag.\n3. `addEventListener('click', handler, { once: true })` adds a second listener — on bubbling, automatically removed after its first call.\n4. The first `btn.click()` dispatches the event synchronously: both the capture and the `once` listener fire → two `clicked` lines. The `once` listener is removed.\n5. The second `btn.click()` invokes only the remaining capture listener → one more `clicked`.\n\n```js\n// console output:\n// clicked\n// clicked\n// clicked\n```\n\n### What to remember\n\n`removeEventListener` must receive the same function and the same `capture` as `addEventListener`; `passive` does not affect subscription identity. If the same function is added twice with the same type and `capture`, the duplicate registration is ignored — but here `capture` differs, so there are two separate subscriptions. `once` removes only its own registration.",
+      "pitfalls": [
+        "Thinking `removeEventListener('click', handler)` removes a listener added with `capture: true`.",
+        "Thinking two `click()` calls produce two outputs: the `once` subscription disappears after the first invocation.",
+        "Expecting `once` to remove the capture listener too: they are two different registrations of the same function."
+      ],
+      "followUps": [
+        {
+          "q": "How do you remove both listeners with a single call?",
+          "a": "Pass the same `AbortController` via the `signal` option to both subscriptions and call `controller.abort()`; or remove the capture listener with `removeEventListener('click', handler, true)`."
+        },
+        {
+          "q": "What happens if you add the same function twice with the same `type` and `capture`?",
+          "a": "The duplicate registration is ignored: the list keeps one listener, so it is called once."
+        }
+      ],
+      "topic": "removeEventListener, capture, and once",
+      "options": [
+        "clicked, clicked, clicked",
+        "clicked, clicked",
+        "clicked",
+        "Nothing: removeEventListener removed the handler"
+      ],
+      "tags": [
+        "events",
+        "addeventlistener",
+        "removelistener",
+        "output"
+      ]
+    }
   },
   {
     "id": "web-events-memory-leaks",
@@ -380,7 +574,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do event handlers cause memory leaks in a SPA, and how do you organize cleanup on unmount?",
+      "shortAnswer": "A listener on `window`, `document`, a long-lived parent, or an external object keeps its closure and, through it, DOM nodes alive as long as the subscription exists; removed DOM elements will not be collected if handlers still reference them. Clean up by removing listeners, using an `AbortController` with `{ signal }`, `once`, delegating to a container, and unsubscribing from external sources.",
+      "answer": "### Why it is a leak\n\n`addEventListener` creates a strong reference from the `EventTarget` to the handler, and the closure keeps variables from its scope alive. If a listener lives on `window`, `document`, or a root container while the component has been removed from the DOM, the garbage collector still sees the chain `window → handler → closure → DOM`. A listener on the element being removed is usually safe, but global subscriptions, timers, WebSockets, and observers outlive unmounting.\n\n```js\nfunction mount(panel) {\n  const controller = new AbortController();\n  const { signal } = controller;\n  window.addEventListener('resize', () => updateLayout(panel), { signal });\n  document.addEventListener('keydown', onKey, { signal });\n  observer.observe(panel);\n  return () => {\n    controller.abort();\n    observer.disconnect();\n  };\n}\n```\n\n### Strategies\n\n- **`AbortController` + `signal`** — remove a group of listeners with a single call; the signal can also be passed to `fetch`.\n- **`once: true`** — for one-off events (`transitionend`, the first click).\n- **Delegation** — one listener on a stable container instead of subscriptions on every row.\n- **Explicit cleanup** — `removeEventListener` with the same `capture`, `disconnect()` on observers, closing sockets and timers; in React, return a cleanup function from `useEffect`.\n\nLook for leaks in DevTools → Memory → Heap snapshot and Detached elements.",
+      "pitfalls": [
+        "Subscribing to `window` or `document` without removing the listener and assuming removing the element from the DOM is enough.",
+        "Forgetting `disconnect()` on observers and `clearInterval`/`close()` on timers and sockets.",
+        "Keeping large arrays or components in closures and not unsubscribing on every remount."
+      ],
+      "followUps": [
+        {
+          "q": "Why is one listener on a container more reliable than a thousand listeners on rows?",
+          "a": "Fewer references and less memory, and when the container's content is replaced you do not need to remove handlers from removed elements; the listener lives as long as the container."
+        },
+        {
+          "q": "How does `AbortSignal` simplify cleanup?",
+          "a": "Pass `{ signal }` to `addEventListener`; `abort()` removes all associated listeners, and the same signal can be used for `fetch` and other APIs."
+        }
+      ],
+      "topic": "Memory leaks from event listeners",
+      "tags": [
+        "events",
+        "memory",
+        "performance",
+        "spa"
+      ]
+    }
   },
   {
     "id": "web-events-postmessage-channels",
@@ -427,7 +648,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/MessageChannel"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "When should you use `postMessage`, `MessageChannel`, and `BroadcastChannel`? What security rules and structured clone details matter?",
+      "shortAnswer": "`postMessage` sends messages between windows, iframes, and workers and requires an explicit `targetOrigin` on send and checks of `event.origin`/`event.source` on receive. `MessageChannel` gives two linked ports for addressed exchange and ownership transfer, while `BroadcastChannel` broadcasts between contexts of the same origin. Data is cloned with structured clone, so functions and DOM nodes cannot be sent, and `Transferable` objects move without copying.",
+      "answer": "### postMessage: boundaries and verification\n\n`window.postMessage(message, targetOrigin)` works between windows, iframes, and workers. `targetOrigin` restricts the recipient; `'*'` is acceptable only for public data. On receive, check `event.origin` and `event.source`: anyone who embeds the window can send a message.\n\n```js\niframe.contentWindow.postMessage({ type: 'init' }, 'https://widget.example');\nwindow.addEventListener('message', (e) => {\n  if (e.origin !== 'https://widget.example' || e.data?.type !== 'init') return;\n  render(e.data);\n});\n```\n\n### Channels\n\n`MessageChannel` creates a pair of ports `port1`/`port2`: keep one and pass the other via `postMessage(..., [port2])` as a transferable — after transfer the sending side must no longer use it. `BroadcastChannel('name')` broadcasts between tabs, iframes, and workers of the **same origin** (`message`, `messageerror`, `close()`).\n\n### structured clone\n\nData is cloned via structured clone: objects, arrays, Map/Set, Date, ArrayBuffer, Blob are supported, but not functions or DOM nodes; class instances lose their prototype. `ArrayBuffer`, `MessagePort`, and `ReadableStream` can be passed in a transfer list without copying — the original buffer becomes detached. `SharedArrayBuffer` is available only in cross-origin isolated contexts. `postMessage` does not authenticate the sender — verify origin and permissions.",
+      "pitfalls": [
+        "Accepting `message` without checking `event.origin` and `event.source` and executing the data as commands.",
+        "Passing a `MessagePort` to `postMessage` without a transfer list, or continuing to use the port after transferring it.",
+        "Sending sensitive data with `targetOrigin: '*'` or expecting to pass a function or DOM node via `postMessage`."
+      ],
+      "followUps": [
+        {
+          "q": "How does `MessageChannel` differ from `BroadcastChannel`?",
+          "a": "`MessageChannel` is an addressed one-to-one port pair with ownership transfer, while `BroadcastChannel` broadcasts by name to all contexts of the same origin."
+        },
+        {
+          "q": "What happens to an `ArrayBuffer` after it is passed in a transfer list?",
+          "a": "It moves to the receiver without copying, and the original buffer becomes detached: its `byteLength` is 0 and it cannot be used."
+        }
+      ],
+      "topic": "postMessage, MessageChannel, and BroadcastChannel",
+      "tags": [
+        "events",
+        "postmessage",
+        "structured-clone",
+        "security"
+      ]
+    }
   },
   {
     "id": "web-events-coalesced-pointer",
@@ -474,6 +722,33 @@
         "url": "https://www.w3.org/TR/pointerevents3/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why can't high-frequency `pointermove` events be processed per frame, and how do you draw or drag without losing smoothness?",
+      "shortAnswer": "The browser delivers some `pointermove` events with a delay and merges several hardware samples into one event to avoid overloading the main thread. `event.getCoalescedEvents()` returns all intermediate points, `getPredictedEvents()` gives a prediction; drawing from the last point without `rAF` drops frames, and heavy work per event worsens INP.",
+      "answer": "### What happens to the event stream\n\nA touchscreen or mouse can generate events more often than the browser paints frames. The browser queues `pointermove` and may merge several raw moves into one: `event` keeps the latest point, while intermediate ones are available via `getCoalescedEvents()`. `pointerrawupdate` delivers every raw sample, but drawing directly in it without throttling is a bad idea.\n\n```js\nlet pending = null;\ncanvas.addEventListener('pointermove', (e) => { pending = e; });\nfunction frame() {\n  if (pending) {\n    for (const ev of pending.getCoalescedEvents?.() ?? [pending]) {\n      addPoint(ev.clientX, ev.clientY);\n    }\n    pending = null;\n    drawInCanvas();\n  }\n  requestAnimationFrame(frame);\n}\nrequestAnimationFrame(frame);\n```\n\n### How to keep it smooth\n\n- Do not do heavy work in `pointermove`: accumulate points and update the DOM or Canvas once per `requestAnimationFrame`.\n- Do not read `offsetWidth` or `getBoundingClientRect()` after style writes — that forces layout.\n- For DOM dragging, move `transform` rather than `left`/`top`.\n- Do not call `preventDefault()` unnecessarily: for scrolling, use `touch-action` and `{ passive: true }`.\n- Put heavy calculations in a Web Worker; keep an eye on INP.\n\n### Prediction and accuracy\n\n`getPredictedEvents()` predicts the continuation points of the movement to smooth the pen stroke, but it is only a prediction.",
+      "pitfalls": [
+        "Drawing directly in `pointermove` and triggering layout reads on every event.",
+        "Using only `event.clientX/Y` and ignoring `getCoalescedEvents()`, losing part of the path on fast strokes.",
+        "Treating `getPredictedEvents()` as guaranteed future input points: it is only a prediction."
+      ],
+      "followUps": [
+        {
+          "q": "Why does the browser coalesce events?",
+          "a": "To limit main-thread load and avoid queuing hundreds of events that could never be painted between frames anyway."
+        },
+        {
+          "q": "When is `pointerrawupdate` justified?",
+          "a": "When every raw pen or high-precision pointer sample matters and the handler is very light; usually `getCoalescedEvents()` in `pointermove` is enough."
+        }
+      ],
+      "topic": "Pointer event coalescing",
+      "tags": [
+        "events",
+        "pointer",
+        "performance",
+        "inp"
+      ]
+    }
   }
 ]
