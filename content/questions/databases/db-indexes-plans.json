@@ -45,7 +45,34 @@
         "url": "https://www.postgresql.org/docs/current/indexes.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is a database index, why do you create one, and why can't you index every column?",
+      "shortAnswer": "An index is an auxiliary structure like an alphabetical lookup table that lets the DBMS find rows by a column value quickly without scanning the whole table. It speeds up lookups, joins, and sorting, but takes space and slows down writes, so you create indexes for specific queries.",
+      "answer": "### The essence\nAn index is a separate structure (most often a B-tree) where column values are ordered and point to table rows. Without an index, a search by condition requires a Seq Scan — reading the entire table sequentially.\n\n```sql\nCREATE INDEX idx_orders_customer_id ON orders (customer_id);\n\nSELECT * FROM orders WHERE customer_id = 42;\n```\n\nWith an index, PostgreSQL descends the tree to the right keys and reads only matching rows. On tables with millions of rows the gain is huge, while on small tables the planner may deliberately choose Seq Scan — that is normal.\n\n### The cost of an index\n| What it gives | What it costs |\n|---|---|\n| Fast lookup by `=` and ranges | Disk space |\n| Faster JOIN and `ORDER BY` | Slower INSERT/UPDATE/DELETE |\n| Support for `UNIQUE` | Maintenance on every write |\n\nEvery insert into the table updates all its indexes, and updating an indexed column creates a new index entry. That is why indexes are built for real queries: on columns used for filtering, sorting, or joining tables, not \"just in case\" on every column.",
+      "pitfalls": [
+        "Assuming an index speeds up any query: when reading a large share of the table or on a small table, Seq Scan may be cheaper.",
+        "Creating an index on every column — extra disk usage and slower writes.",
+        "Expecting an index on a column to help a query that uses an expression on it in WHERE, such as lower(email), without a matching expression index."
+      ],
+      "followUps": [
+        {
+          "q": "Why might an index not be used on a small table?",
+          "a": "Seq Scan reads several pages in a row and is often cheaper than descending the tree and fetching rows from the table."
+        },
+        {
+          "q": "Does an index speed up SELECT * FROM orders with no WHERE?",
+          "a": "No: it is not needed to read the whole table. For sorting by an indexed column it can help avoid a separate Sort."
+        }
+      ],
+      "topic": "Indexes: purpose",
+      "tags": [
+        "indexes",
+        "postgresql",
+        "query-optimization",
+        "basics"
+      ]
+    }
   },
   {
     "id": "db-index-explain-basics",
@@ -93,7 +120,34 @@
         "url": "https://www.postgresql.org/docs/current/indexes-intro.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What does the EXPLAIN command show, and how does EXPLAIN ANALYZE differ from it? How do you tell whether a query uses an index?",
+      "shortAnswer": "EXPLAIN shows the query execution plan and cost estimates without running the query. EXPLAIN ANALYZE actually executes the query and adds actual timing, row counts, and loop counts; if the plan contains an Index Scan or Index Only Scan, an index is being used.",
+      "answer": "### What EXPLAIN shows\n`EXPLAIN` builds a plan tree: how the DBMS reads tables, joins them, and sorts. Values like `cost=0.00..12.50` are abstract cost units, not milliseconds.\n\n```sql\nEXPLAIN\nSELECT * FROM orders WHERE customer_id = 42;\n-- Index Scan using idx_orders_customer_id on orders\n--   Index Cond: (customer_id = 42)\n```\n\n`EXPLAIN ANALYZE` executes the query and adds real metrics:\n\n```sql\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT * FROM orders WHERE customer_id = 42;\n```\n\n### How to read a basic plan\n- **Seq Scan** — sequential read of the whole table. Normal for small tables or when selecting a large share of rows.\n- **Index Scan** — searches the index and reads the found rows from the table.\n- **Index Only Scan** — the answer comes entirely from the index, without reading the table.\n- **Filter** — a condition checked after rows are read; a large `Rows Removed by Filter` is a reason to investigate.\n\n`EXPLAIN` does not execute the query and is safe for UPDATE/DELETE. Run `ANALYZE` for them inside a transaction with `ROLLBACK` or on a copy of the data. Rely on real plans and `actual rows` on representative data.",
+      "pitfalls": [
+        "Mistaking cost for milliseconds: these are conditional units of the planner's estimate.",
+        "Running EXPLAIN ANALYZE on UPDATE/DELETE without a transaction with ROLLBACK and changing real data.",
+        "Treating any Seq Scan as a mistake: on a small table or when selecting a large share of rows it is the optimal plan."
+      ],
+      "followUps": [
+        {
+          "q": "How does actual rows differ from rows in EXPLAIN ANALYZE?",
+          "a": "rows is the estimate per node call, while actual rows is the actual average number of rows per loop (loops)."
+        },
+        {
+          "q": "What do Buffers: shared hit and read mean?",
+          "a": "hit is pages taken from the shared cache, read is pages read from disk or from the OS cache."
+        }
+      ],
+      "topic": "EXPLAIN: basics",
+      "tags": [
+        "explain",
+        "postgresql",
+        "query-plan",
+        "basics"
+      ]
+    }
   },
   {
     "id": "db-index-selectivity-cardinality",
@@ -141,7 +195,34 @@
         "url": "https://www.postgresql.org/docs/current/indexes-partial.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What are column cardinality and selectivity, and how do they affect the usefulness of an index? Why is an index on gender or status often useless?",
+      "shortAnswer": "Cardinality is the number of unique values in a column, and selectivity is the share of rows filtered by a condition. An index is useful when a condition selects a small fraction of rows; if the filter leaves most of the table, the planner will prefer Seq Scan.",
+      "answer": "### Definitions\n- **Cardinality** — the number of distinct values in a column: for `id` it equals the row count, for `is_active` it is two.\n- **Selectivity** — the fraction of table rows selected by a condition. `WHERE id = 42` is almost perfectly selective, while `WHERE is_active = true` with 95% active rows is not.\n\n```sql\n-- planner statistics for the column\nSELECT attname, n_distinct, most_common_vals\nFROM pg_stats\nWHERE tablename = 'users' AND attname = 'status';\n```\n\n### Why low selectivity hurts\nAn index lookup means tree traversal plus reading scattered pages. When 90% of rows must be returned, reading the table sequentially with one Seq Scan is cheaper than jumping between the index and the heap many times. The planner compares estimates and often ignores the index.\n\n| Column | Cardinality | Index |\n|---|---|---|\n| `email` | almost equal to row count | very useful, often `UNIQUE` |\n| `status` (3 values) | low | usually unnecessary |\n| `created_at` | high | useful for ranges and sorting |\n\n### What to do\n- For rare slices of a low-selectivity column, use a **partial index**: `CREATE INDEX ... ON orders (created_at) WHERE status = 'pending'`.\n- In a composite index, a low-selectivity column can come first if it is always used together with a selective one: `(tenant_id, created_at)`.\n- Check selectivity with `EXPLAIN ANALYZE`.",
+      "pitfalls": [
+        "Judging index usefulness only by cardinality, without considering the share of rows the query actually selects.",
+        "Expecting an index on a low-selectivity column to speed up a query that returns most of the table.",
+        "Forgetting that data distribution changes and statistics need ANALYZE after bulk changes."
+      ],
+      "followUps": [
+        {
+          "q": "How does a partial index solve the low selectivity of status?",
+          "a": "It stores only rows with the needed status (for example pending), so it stays small and highly selective within its scope."
+        },
+        {
+          "q": "What does n_distinct mean in pg_stats?",
+          "a": "An estimate of the number of unique values: a positive value is an absolute count, a negative value is a fraction of the table rows."
+        }
+      ],
+      "topic": "Selectivity and cardinality",
+      "tags": [
+        "selectivity",
+        "cardinality",
+        "indexes",
+        "query-planner"
+      ]
+    }
   },
   {
     "id": "db-index-order-by-sorting",
@@ -189,7 +270,34 @@
         "url": "https://www.postgresql.org/docs/current/indexes-multicolumn.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does a B-tree index help execute ORDER BY without a separate sort, and why does sorting by multiple columns still require Sort sometimes?",
+      "shortAnswer": "B-tree leaves are already ordered, so reading the index in the right direction yields ORDER BY without a Sort step. For a composite ORDER BY, the index must match the leading columns and sort directions: an index on (a, b) will not eliminate sorting for (b, a) or (a, c).",
+      "answer": "### How an index removes Sort\nA B-tree stores keys in order, so the planner can read the index forward or backward and get the required order directly:\n\n```sql\nCREATE INDEX idx_orders_created ON orders (created_at DESC);\n\nSELECT id, total\nFROM orders\nORDER BY created_at DESC\nLIMIT 20;\n```\n\nThe plan will have an Index Scan (or Index Only Scan) without a Sort node. For `ORDER BY ... LIMIT` this is especially valuable: only the first 20 rows need to be read.\n\n### When Sort remains\n- **Directions do not match**: with an index `(a ASC, b DESC)`, the query `ORDER BY a DESC, b DESC` may require Sort. Declare the index with explicit directions and `NULLS FIRST/LAST` to match the query.\n- **Different column order**: an index `(created_at, user_id)` does not provide order for `ORDER BY user_id, created_at`; an index `(user_id, created_at)` is needed.\n- **Sorting by an expression**: `ORDER BY lower(email)` needs an index on `lower(email)`.\n- **Many rows or little `work_mem`**: a large result set will get a Sort, up to `Sort Method: external merge Disk`.\n\n```sql\n-- verify that no Sort appeared\nEXPLAIN SELECT id FROM orders ORDER BY created_at DESC LIMIT 20;\n```\n\nAn index does not eliminate joins and filters, but it provides order for `ORDER BY`, `DISTINCT`, and merge joins.",
+      "pitfalls": [
+        "Thinking an index on (a, b) gives sorting by (b, a) or removes Sort for ORDER BY b.",
+        "Forgetting column directions and NULLS FIRST/LAST: a DESC index will not match ASC sorting on the same column.",
+        "Expecting a fast ORDER BY via an index without LIMIT when reading a large share of the table: Seq Scan + Sort may be cheaper."
+      ],
+      "followUps": [
+        {
+          "q": "Does an index on (a, b) help with ORDER BY a, b, c?",
+          "a": "A full order by the third column requires an extra sort step; the index only orders by b within equal a values."
+        },
+        {
+          "q": "Does an index on created_at ASC work for ORDER BY created_at DESC?",
+          "a": "Yes, PostgreSQL can read a B-tree backward (Backward Index Scan)."
+        }
+      ],
+      "topic": "Indexes and sorting",
+      "tags": [
+        "order-by",
+        "indexes",
+        "sorting",
+        "postgresql"
+      ]
+    }
   },
   {
     "id": "db-index-join-algorithms",
@@ -237,7 +345,34 @@
         "url": "https://www.postgresql.org/docs/current/performance-tips.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Which three main JOIN algorithms does PostgreSQL use, and how does having an index affect the choice between Nested Loop, Hash Join, and Merge Join?",
+      "shortAnswer": "Nested Loop looks up matches in the inner input for each outer row (good with an index on a small outer set). Hash Join builds a hash table on one side and suits large joins without a useful index. Merge Join merges two sorted inputs and relies on indexes or Sort.",
+      "answer": "### The three algorithms\n| Algorithm | How it works | When it is good |\n|---|---|---|\n| Nested Loop | for each outer row, looks up matches in the inner input | small outer result and an index on the join key |\n| Hash Join | builds a hash table on one input and scans the other | large result sets, equality joins, no index |\n| Merge Join | merges two inputs sorted by the join key | both inputs are already ordered by indexes or Sort |\n\n### Example\n```sql\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT o.id, c.name\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nWHERE o.created_at >= now() - interval '1 day';\n```\n\nIf there are only 200 orders in a day and `customers(id)` has a primary key, the likely plan is an Index Scan on orders and a Nested Loop with an Index Scan on customers: 200 fast lookups. When joining millions of rows without filtering, reading both tables and building a Hash Join is cheaper.\n\n### What matters\n- An index on the foreign key (`orders.customer_id`) is especially useful for Nested Loop when customers is the outer side.\n- Hash Join needs memory within `work_mem`; when it does not fit, the plan shows `Batches > 1` and spills to disk.\n- Merge Join likes indexes with the same key order and does not need hashing.\n- The plan depends on statistics and parameters, so check `EXPLAIN ANALYZE` on real data.",
+      "pitfalls": [
+        "Thinking Hash Join is always better than Nested Loop: on a small result set with a good index, Nested Loop is much cheaper.",
+        "Forgetting that Hash Join is sensitive to work_mem and becomes slow when memory is insufficient.",
+        "Ignoring that Nested Loop is beneficial when an index exists on the inner side of the join."
+      ],
+      "followUps": [
+        {
+          "q": "Why can Nested Loop be fast even on millions of rows?",
+          "a": "If the outer input yields dozens of rows after filtering, the index lookup on the inner table runs dozens of times, not millions."
+        },
+        {
+          "q": "What does a Hash Join with Batches: 8 indicate?",
+          "a": "The hash table did not fit in work_mem and was split into 8 batches with writes to disk."
+        }
+      ],
+      "topic": "Join algorithms",
+      "tags": [
+        "joins",
+        "nested-loop",
+        "hash-join",
+        "query-planner"
+      ]
+    }
   },
   {
     "id": "db-index-join-plan-quiz",
@@ -293,7 +428,40 @@
         "url": "https://www.postgresql.org/docs/current/indexes-ordering.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "The orders table has 5 million rows and customers has 500. There are indexes orders(created_at DESC) and orders(customer_id), and customers has a primary key on id. Which join plan is most likely for the query?",
+      "shortAnswer": "Most likely a Nested Loop: the index on created_at with ORDER BY and LIMIT yields about 100 orders, and for each order the primary key on customers finds exactly one customer. Hash Join and Merge Join would have to read and process millions of rows.",
+      "answer": "### Analysis\n```sql\nSELECT o.id, c.name\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nWHERE o.created_at >= now() - interval '1 hour'\nORDER BY o.created_at DESC\nLIMIT 100;\n```\n\n`ORDER BY created_at DESC LIMIT 100` together with the `orders(created_at DESC)` index lets PostgreSQL read only the first 100 matching rows without touching the other millions of orders and without a full sort. For each of those 100 rows, the planner looks up the customer by the primary key `customers(id)` — a Nested Loop with an Index Scan on the inner table.\n\n### Why not the other options\n- **Hash Join** would build a hash table on customers and read orders in full, or at least far more rows than needed after LIMIT.\n- **Merge Join** would require inputs sorted by the join key and does not allow early stopping after 100 rows.\n- **Seq Scan on orders** would read millions of rows although only the latest 100 are needed.\n\nVerify with `EXPLAIN (ANALYZE, BUFFERS)`: the plan should have no Seq Scan on orders and no Sort on created_at. If statistics are stale or there is very little data for the hour, the plan may differ.",
+      "pitfalls": [
+        "Choosing Hash Join just because one table is small, ignoring LIMIT and the index on the sort column.",
+        "Forgetting that LIMIT lets a Nested Loop stop after the first 100 rows.",
+        "Expecting ORDER BY to always require Sort: an index in the right order can remove it."
+      ],
+      "followUps": [
+        {
+          "q": "What changes if LIMIT 100 is removed?",
+          "a": "The planner may choose Hash Join or another plan depending on the selectivity of the time filter and statistics."
+        },
+        {
+          "q": "Why would Nested Loop get worse without an index on customers(id)?",
+          "a": "Looking up a customer for each order would become a Seq Scan on customers; with 500 rows that is tolerable, but Hash Join would be more natural."
+        }
+      ],
+      "options": [
+        "Hash Join: PostgreSQL hashes the small customers table by default and reads orders in full",
+        "Merge Join: both tables are sorted by id and merged in a single pass",
+        "Nested Loop: the index on created_at and LIMIT yield about 100 orders, and one customer is looked up per order by the customers primary key",
+        "Seq Scan on orders + Hash Join: having ORDER BY always disables the index on created_at"
+      ],
+      "topic": "Choosing a join plan",
+      "tags": [
+        "joins",
+        "nested-loop",
+        "explain",
+        "quiz"
+      ]
+    }
   },
   {
     "id": "db-index-write-amplification",
@@ -341,6 +509,33 @@
         "url": "https://www.postgresql.org/docs/current/routine-vacuuming.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do indexes affect write performance in PostgreSQL? What are HOT updates, fillfactor, and write amplification, and when is an index worth dropping?",
+      "shortAnswer": "Every INSERT and UPDATE of indexed columns updates all affected indexes: WAL, write volume, and bloat grow. HOT updates modify a row without touching indexes when indexed columns do not change and there is free space on the page; fillfactor reserves that space, while unused and bloated indexes are found via statistics and dropped.",
+      "answer": "### The cost of writes\nAn index is not a free copy: every INSERT or UPDATE of indexed columns adds an entry to the affected index and to WAL. The more indexes there are, the slower writes become and the more bloat accumulates.\n\n```sql\nCREATE INDEX idx_orders_status ON orders (status);\nCREATE INDEX idx_orders_created ON orders (created_at);\n-- UPDATE of these columns updates the corresponding index\n```\n\n### HOT and fillfactor\n**HOT (Heap-Only Tuple)** lets an UPDATE avoid touching indexes under two conditions:\n1. none of the indexed columns changed;\n2. there is room for the new row version on the same page.\n\nSpace is reserved via `fillfactor`: `ALTER TABLE orders SET (fillfactor = 80);` for tables with frequent updates; for monotonically growing B-trees use `fillfactor = 90`. If HOT does not apply, the old version stays in indexes until VACUUM.\n\n### Finding redundant indexes\n```sql\nSELECT indexrelname, idx_scan,\n       pg_size_pretty(pg_relation_size(indexrelid)) AS size\nFROM pg_stat_user_indexes\nWHERE schemaname = 'public'\nORDER BY idx_scan ASC;\n```\n\nIndexes with `idx_scan = 0` that do not back `UNIQUE`, `PRIMARY KEY`, or constraints are candidates for removal via `DROP INDEX CONCURRENTLY`. Bloated ones are rebuilt with `REINDEX CONCURRENTLY` or `pg_repack`. The trade-off: indexes speed up reads, but every write pays WAL, I/O, and disk space.",
+      "pitfalls": [
+        "Thinking HOT applies to any UPDATE: changing an indexed column always requires updating indexes.",
+        "Setting fillfactor = 100 or too low a value without understanding the update profile: it either kills HOT or bloats the table.",
+        "Dropping indexes based only on idx_scan = 0 without checking whether they back UNIQUE, PRIMARY KEY, or foreign keys."
+      ],
+      "followUps": [
+        {
+          "q": "Why does fillfactor help HOT only on tables with frequent UPDATEs?",
+          "a": "It leaves free space on the page so the new row version fits next to the old one; for append-only tables it only adds volume."
+        },
+        {
+          "q": "What happens to old row versions after an UPDATE without HOT?",
+          "a": "They remain in the heap and indexes until VACUUM considers them dead for all remaining snapshots."
+        }
+      ],
+      "topic": "Index cost and HOT",
+      "tags": [
+        "hot",
+        "fillfactor",
+        "write-amplification",
+        "postgresql"
+      ]
+    }
   }
 ]

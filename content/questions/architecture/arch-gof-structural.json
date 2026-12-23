@@ -39,7 +39,33 @@
         "url": "https://refactoring.guru/design-patterns/adapter"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is the Adapter pattern and what problem does it solve? Give a simple TypeScript example.",
+      "shortAnswer": "Adapter wraps a class with an incompatible interface and adapts it to the one the client expects. The client keeps working against its own interface, while the conversion details stay inside the adapter.",
+      "answer": "### Essence\n\nAdapter solves interface incompatibility: the client expects `pay(amount)`, while a third-party library exposes `charge({ cents, currency })`. The adapter implements the expected interface and translates the call inside.\n\n```ts\ninterface PaymentGateway {\n  pay(amount: number): Promise<void>;\n}\n\nclass LegacyPayments {\n  charge(req: { cents: number; currency: string }): Promise<boolean> {\n    return Promise.resolve(true);\n  }\n}\n\nclass LegacyPaymentsAdapter implements PaymentGateway {\n  constructor(private legacy: LegacyPayments) {}\n  async pay(amount: number) {\n    const ok = await this.legacy.charge({ cents: amount * 100, currency: \"RUB\" });\n    if (!ok) throw new Error(\"Payment failed\");\n  }\n}\n```\n\nThe client depends on `PaymentGateway` and knows nothing about `LegacyPayments`.\n\n### When to use\n\n- You integrate a third-party SDK, legacy code, or an external API with a foreign contract.\n- You need to use a class that cannot be modified.\n- You want to isolate library details from the domain.\n\n### Trade-off\n\nAn adapter adds a layer and a class; if the interface already matches, it is not needed. It is not a Facade: a Facade simplifies access to a whole subsystem, while an Adapter converts one interface into another.",
+      "topic": "Adapter: adapting an incompatible interface",
+      "pitfalls": [
+        "Confusing Adapter with Facade: an adapter changes an incompatible interface, while a facade simplifies access to a subsystem.",
+        "Leaking third-party SDK types into client code: the adapter should return domain types.",
+        "Creating an adapter when the class already implements the required interface."
+      ],
+      "followUps": [
+        {
+          "q": "Adapter can be object-based or class-based — what is the difference?",
+          "a": "An object adapter holds a reference to the adaptee and delegates calls, so it works with any implementation. A class adapter inherits from the adaptee and implements the target interface itself, but it couples the classes more tightly and composes worse."
+        },
+        {
+          "q": "How does Adapter differ from Proxy?",
+          "a": "Adapter changes the interface for compatibility, while Proxy preserves the same interface and controls access to the object: lazy loading, permissions, caching, or logging."
+        }
+      ],
+      "tags": [
+        "gof",
+        "adapter",
+        "structural"
+      ]
+    }
   },
   {
     "id": "arch-gof-structural-facade-basics",
@@ -81,7 +107,33 @@
         "url": "https://refactoring.guru/design-patterns/facade"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is a Facade and why is it needed if the subsystem already has public classes?",
+      "shortAnswer": "A Facade is a single simple interface to a complex subsystem of several classes. It hides the call order and dependencies, but does not forbid accessing the subsystem directly when that is genuinely needed.",
+      "answer": "### Essence\n\nA Facade does not change subsystem behavior; it gives the client one entry point for a typical scenario. The client does not need to know that before charging money you must validate the cart, reserve stock, create an order, and call the payment gateway.\n\n```ts\nclass CheckoutFacade {\n  constructor(\n    private cart: CartService,\n    private stock: StockService,\n    private orders: OrderService,\n    private payments: PaymentGateway,\n  ) {}\n\n  async placeOrder(userId: string): Promise<string> {\n    const items = await this.cart.items(userId);\n    await this.stock.reserve(items);\n    const order = await this.orders.create(userId, items);\n    await this.payments.pay(order.total);\n    return order.id;\n  }\n}\n```\n\nThe controller calls `checkout.placeOrder(userId)` and knows none of the details.\n\n### When to use\n\n- A complex multi-step scenario repeats in several places.\n- You need to shield the client from internal classes and call order.\n- You are wrapping a third-party subsystem with an inconvenient API.\n\n### Trade-off\n\nA Facade reduces coupling between the client and the subsystem, but it can turn into a god object if you put every operation into it. Keep it thin and do not forbid direct subsystem access where flexibility is needed.",
+      "topic": "Facade: a simple entry point to a complex subsystem",
+      "pitfalls": [
+        "Treating Facade as a mandatory layer for every service.",
+        "Putting all business logic into the facade until it becomes a god object.",
+        "Confusing Facade with Adapter: a facade does not adapt one incompatible interface, it simplifies access to a group of classes."
+      ],
+      "followUps": [
+        {
+          "q": "Does a Facade have to hide all subsystem classes?",
+          "a": "No. A facade provides a convenient entry point for typical scenarios, but the subsystem may remain accessible for advanced cases. Hiding everything is a common reason for extra wrappers."
+        },
+        {
+          "q": "When does a Facade become a god object?",
+          "a": "When every subsystem operation is collected in it: it grows faster than the services and becomes a conflict point on every change. Splitting facades by scenario or by client helps."
+        }
+      ],
+      "tags": [
+        "gof",
+        "facade",
+        "structural"
+      ]
+    }
   },
   {
     "id": "arch-gof-structural-decorator-basics",
@@ -123,7 +175,33 @@
         "url": "https://refactoring.guru/design-patterns/decorator"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does Decorator work and why doesn't it need to inherit from the original class? Show a minimal example.",
+      "shortAnswer": "Decorator implements the same interface as the object it wraps and keeps a reference to it. It adds behavior before or after delegation, so wrappers can be composed and applied at runtime.",
+      "answer": "### Essence\n\nA decorator wraps an object while preserving its interface and adds a responsibility without changing the class. The client works with `Notifier` without suspecting there is a chain of wrappers behind it.\n\n```ts\ninterface Notifier {\n  send(message: string): string;\n}\n\nclass EmailNotifier implements Notifier {\n  send(message: string) { return `email:${message}`; }\n}\n\nclass SlackDecorator implements Notifier {\n  constructor(private inner: Notifier) {}\n  send(message: string) {\n    return `${this.inner.send(message)}|slack:${message}`;\n  }\n}\n\nconst notifier: Notifier = new SlackDecorator(new EmailNotifier());\nnotifier.send(\"deploy\");\n// email:deploy|slack:deploy\n```\n\nSlackDecorator does not inherit from EmailNotifier: it holds a reference and calls `inner.send`. That is how logging, retries, and metrics can be stacked in any order.\n\n### Why it matters\n\n- Inheritance is static: combining \"email + slack + retry\" would require dedicated subclasses.\n- Decorators are independent and can be tested one by one.\n- The same object can be wrapped differently in different scenarios.\n\n### Trade-off\n\nWrappers add classes and indirection: the call stack gets deeper and debugging harder. Do not turn a decorator into a way to hide mandatory dependencies — a regular constructor is better for that.",
+      "topic": "Decorator: adding behavior by wrapping",
+      "pitfalls": [
+        "Inheriting the decorator from the wrapped class instead of implementing a common interface: this breaks composition.",
+        "Expecting wrappers to run in creation order: nesting order is what matters.",
+        "Creating a decorator to change the API: if the interface changes, it is an Adapter."
+      ],
+      "followUps": [
+        {
+          "q": "Why does the order of decorators matter?",
+          "a": "Each wrapper decides what to do before and after calling the inner object, so retry(log(email)) and log(retry(email)) behave differently on errors and produce different log entries."
+        },
+        {
+          "q": "How does Decorator differ from inheritance?",
+          "a": "Inheritance fixes behavior when the class is declared and composes only statically, while a decorator assembles behavior from objects at runtime and lets you change the chain without editing the base class."
+        }
+      ],
+      "tags": [
+        "gof",
+        "decorator",
+        "structural"
+      ]
+    }
   },
   {
     "id": "arch-gof-structural-proxy-quiz",
@@ -177,7 +255,40 @@
       "Adapter: он приводит несовместимый интерфейс к ожидаемому.",
       "Facade: он объединяет несколько классов подсистемы одним входом."
     ],
-    "correctOption": 1
+    "correctOption": 1,
+    "en": {
+      "question": "A class implements the same interface as the wrapped object, but checks the user's role before a call and caches the result. Which pattern is used?",
+      "shortAnswer": "This is Proxy: a wrapper with the same interface controls access to the real object — checks permissions, caches results, or defers creation. Decorator also preserves the interface, but its goal is to add behavior rather than manage access.",
+      "answer": "### Why Proxy\n\nProxy and Decorator share the same structure: a class implements a common interface and holds a reference to an inner object. The difference is intent. Proxy **controls access** to the subject: checks permissions, caches responses, creates a heavy object only on first access.\n\n```ts\ninterface ReportReader {\n  read(id: string): Promise<string>;\n}\n\nclass ProtectedReportReader implements ReportReader {\n  constructor(private user: User, private real: ReportReader) {}\n  async read(id: string) {\n    if (!this.user.can(\"reports:read\")) throw new Error(\"Forbidden\");\n    return this.real.read(id);\n  }\n}\n```\n\nThe client sees the same `ReportReader`, but the call goes through a permission check.\n\n### Proxy vs Decorator\n\n| Pattern | Purpose |\n| --- | --- |\n| Proxy | control access, laziness, caching |\n| Decorator | add a responsibility: logs, retry, formatting |\n\nIn practice the boundary is blurry, so in an interview it is the intent, not just the shape, that matters.\n\n### Trade-off\n\nA transparent wrapper adds a call and can hide problems: a stale cache serves outdated data, and a permission check gets forgotten on a new path. Proxy is useful at an access boundary, not as a universal wrapper for everything.",
+      "topic": "Proxy: controlling access to an object",
+      "pitfalls": [
+        "Choosing Decorator only because the class structure matches.",
+        "Failing to state the intent of Proxy: access control, lazy initialization, caching.",
+        "Treating Proxy and Decorator as mutually exclusive: an access check can wrap a chain of decorators."
+      ],
+      "followUps": [
+        {
+          "q": "Give another example of Proxy.",
+          "a": "A virtual proxy for a heavy object: an image or report is loaded only on first access, while before that the proxy holds a placeholder and creates the real object on demand."
+        },
+        {
+          "q": "Can Proxy change the result of a call?",
+          "a": "Yes, a caching proxy returns a stored result, and a protection proxy may throw an error. What matters is that the client understands the wrapper's contract."
+        }
+      ],
+      "tags": [
+        "gof",
+        "proxy",
+        "structural",
+        "quiz"
+      ],
+      "options": [
+        "Decorator: it adds new behavior to the result of a call.",
+        "Proxy: it preserves the interface and controls access to the object.",
+        "Adapter: it adapts an incompatible interface to the expected one.",
+        "Facade: it combines several subsystem classes behind a single entry point."
+      ]
+    }
   },
   {
     "id": "arch-gof-structural-bridge",
@@ -219,7 +330,33 @@
         "url": "https://refactoring.guru/design-patterns/bridge"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "The notification hierarchy started to grow: 3 message types × 4 delivery channels yield 12 classes. How does Bridge solve this and what does it change in the design?",
+      "shortAnswer": "Bridge moves the delivery channel into a separate hierarchy of implementations and gives the message abstraction a reference to it. Instead of a combinatorial class explosion we get two independent axes — message type and channel — combined at runtime.",
+      "answer": "### Problem\n\nIf you subclass every combination, you get `UrgentSmsNotification`, `DigestEmailNotification`, and so on: `m × n` classes for two independent dimensions of change. A new axis of variation breaks the whole hierarchy.\n\n### Solution\n\nBridge splits the abstraction (what we do) and the implementation (how we deliver) into two hierarchies and links them by composition:\n\n```ts\ninterface Channel { send(text: string): void }\nclass EmailChannel implements Channel { send(text: string) { /* ... */ } }\nclass SmsChannel implements Channel { send(text: string) { /* ... */ } }\n\nabstract class Notification {\n  constructor(protected channel: Channel) {}\n  abstract send(): void;\n}\nclass UrgentNotification extends Notification {\n  constructor(channel: Channel, private text: string) { super(channel); }\n  send() { this.channel.send(`[Urgent] ${this.text}`); }\n}\n```\n\nNow `2 × 2 = 4` classes instead of combinations, and a new channel does not require editing notification types.\n\n### When to use\n\n- There are two or more independent axes of variation that combine.\n- The class hierarchy grows faster than real scenarios appear.\n\n### Trade-off\n\nBridge adds an abstraction, but it does not replace plain parameter injection. If there is only one axis of variation, an interface and a function are enough. Do not confuse Bridge with Strategy: Strategy is about one interchangeable algorithm, while Bridge is about two evolving hierarchies.",
+      "topic": "Bridge: separating abstraction and implementation",
+      "pitfalls": [
+        "Applying Bridge where only one parameter varies, producing extra classes.",
+        "Failing to separate implementation from abstraction and keeping both dimensions in one hierarchy.",
+        "Mixing up Bridge and Strategy: name the two axes of variation."
+      ],
+      "followUps": [
+        {
+          "q": "How do you know it is time for Bridge?",
+          "a": "When a class has two independent reasons to change that combine (type and channel, platform and theme, brand and format), and the number of subclasses starts multiplying."
+        },
+        {
+          "q": "How does Bridge differ from Adapter?",
+          "a": "Adapter is applied after incompatible classes appear, to make their interfaces fit together. Bridge is designed up front so two hierarchies can evolve independently without generating combinations."
+        }
+      ],
+      "tags": [
+        "gof",
+        "bridge",
+        "structural"
+      ]
+    }
   },
   {
     "id": "arch-gof-structural-composite",
@@ -261,7 +398,33 @@
         "url": "https://refactoring.guru/design-patterns/composite"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How can Composite be used to calculate the size of files and folders, and which operations require care when traversing the tree?",
+      "shortAnswer": "File and folder implement a common node interface, so the client calls totalSize() recursively without distinguishing a file from a group. Care is needed with cycles, traversal depth, and operations like remove that make no sense for a leaf.",
+      "answer": "### Idea\n\nComposite builds a part–whole tree: a file and a folder share a common interface, and traversal happens without type checks on nodes.\n\n```ts\ninterface FsNode {\n  size(): number;\n}\n\nclass FileNode implements FsNode {\n  constructor(private bytes: number) {}\n  size() { return this.bytes; }\n}\n\nclass FolderNode implements FsNode {\n  private children: FsNode[] = [];\n  add(node: FsNode) { this.children.push(node); }\n  size(): number {\n    return this.children.reduce((sum, node) => sum + node.size(), 0);\n  }\n}\n\nconst root = new FolderNode();\nroot.add(new FileNode(100));\nconst docs = new FolderNode();\ndocs.add(new FileNode(50));\nroot.add(docs);\nconsole.log(root.size()); // 150\n```\n\n### What it gives\n\n- Client code does not do `if (node instanceof Folder)`.\n- A single operation works at any depth.\n\n### Pitfalls\n\n- **Cycles**: `add(parent)` into a descendant causes infinite recursion; forbid or validate them.\n- **Depth**: a deep tree can overflow the stack — traverse iteratively.\n- **Operations not for everyone**: `add`/`remove` are meaningless for a leaf; put them on the container interface or throw an error.\n- **The common interface must not be bloated**: otherwise leaves depend on methods they do not have.\n\n### Trade-off\n\nComposite simplifies traversal but hides the difference between a leaf and a container. For a shallow tree with a couple of types, explicit traversal functions may be simpler.",
+      "topic": "Composite: a part–whole tree",
+      "pitfalls": [
+        "Putting add/remove on the common interface and forcing FileNode to throw.",
+        "Forgetting about cycles and deep recursion.",
+        "Confusing Composite with Chain of Responsibility: here the part–whole hierarchy is what matters."
+      ],
+      "followUps": [
+        {
+          "q": "How do you prevent cycles in a Composite tree?",
+          "a": "Keep a parent reference on each node and reject adding an ancestor, or build the tree as an immutable structure that cannot be reparented. Cycle checks protect against infinite recursion."
+        },
+        {
+          "q": "Why is Composite related to the interface segregation principle?",
+          "a": "A common interface makes leaves and containers interchangeable, but it must not include child management: otherwise a leaf depends on operations it does not have. A narrow interface plus a separate container interface helps."
+        }
+      ],
+      "tags": [
+        "gof",
+        "composite",
+        "structural"
+      ]
+    }
   },
   {
     "id": "arch-gof-structural-flyweight-output",
@@ -316,7 +479,40 @@
       "true true 3",
       "false true 2"
     ],
-    "correctOption": 0
+    "correctOption": 0,
+    "en": {
+      "question": "What will the code output, and which pattern is used here?",
+      "shortAnswer": "The code outputs `true false 2`: identical combinations return the same object from the Map, while different ones return different objects. This is Flyweight: heavy shared state lives in a common cache, and per-tree coordinates must be stored separately.",
+      "answer": "### Walkthrough\n\n`getTreeType` caches objects by the `name:color` key. The first call creates `oak:green`, the second returns the same object, and the third creates `oak:red`. So `a === b` is `true`, `a === c` is `false`, and the Map holds two entries.\n\n### This is Flyweight\n\nFlyweight splits state into two kinds:\n\n- **Intrinsic** — shared and immutable: the tree species name and color.\n- **Extrinsic** — unique per instance: the coordinates of a specific tree, passed into the method.\n\n```ts\nfunction draw(type: TreeType, x: number, y: number) {\n  console.log(`${type.name}/${type.color} at ${x},${y}`);\n}\n```\n\nA forest has thousands of trees but only a handful of `TreeType` objects. The savings are noticeable with heavy data: fonts, tiles, sprites, icons.\n\n### When to use\n\n- There are very many objects and most of their state repeats.\n- Objects are immutable or the shared state can be made immutable.\n- Memory usage has actually been measured and is a problem.\n\n### Trade-off\n\nFlyweight complicates code: state is split in two, and you need a cache and immutability discipline. If there are few objects or state changes, the benefit does not pay off. The cache also needs bounds or cleanup, otherwise it becomes a leak itself.",
+      "topic": "Flyweight: shared state and caching",
+      "pitfalls": [
+        "Expecting the code to print false for a === b: the cache returns one instance.",
+        "Putting mutable extrinsic state into the shared object: then all trees start moving together.",
+        "Applying Flyweight without memory measurements and complicating code for the sake of savings."
+      ],
+      "followUps": [
+        {
+          "q": "How does Flyweight differ from a regular cache?",
+          "a": "A cache speeds up access to a computed result, while Flyweight shares the same state across many objects to reduce memory consumption. The two are often used together."
+        },
+        {
+          "q": "Why isn't extrinsic state stored in the flyweight?",
+          "a": "If coordinates or an owner were stored in the shared object, all instances would share someone else's state and changes to one would affect the others. Extrinsic state is passed to a method or stored alongside the reference."
+        }
+      ],
+      "tags": [
+        "gof",
+        "flyweight",
+        "structural",
+        "output"
+      ],
+      "options": [
+        "true false 2",
+        "false false 3",
+        "true true 3",
+        "false true 2"
+      ]
+    }
   },
   {
     "id": "arch-gof-structural-adapter-practical",
@@ -362,7 +558,33 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "You need to connect a legacy payment SDK with a callback API and string errors to async/await code. How should you design the adapter so SDK details do not leak across the application?",
+      "shortAnswer": "Define a narrow port in domain terms, implement an adapter on top of the SDK, and translate errors into your own types. The domain depends only on the port, while the SDK is imported in a single adapter file and is easy to replace in tests.",
+      "answer": "### Port and adapter\n\nFirst describe what the application needs, not what the SDK can do:\n\n```ts\nexport interface PaymentGateway {\n  charge(orderId: string, amountKopecks: number): Promise<void>;\n}\nexport class PaymentDeclinedError extends Error {}\n```\n\nThen an adapter on top of the callback API:\n\n```ts\nimport { LegacySdk } from \"legacy-sdk\";\n\nexport class LegacySdkAdapter implements PaymentGateway {\n  constructor(private readonly sdk: LegacySdk) {}\n\n  charge(orderId: string, amountKopecks: number): Promise<void> {\n    return new Promise((resolve, reject) => {\n      this.sdk.charge({ orderId, amount: amountKopecks }, (err) => {\n        if (!err) return resolve();\n        if (err === \"card_declined\") return reject(new PaymentDeclinedError(err));\n        reject(new Error(`Payment error: ${err}`));\n      });\n    });\n  }\n}\n```\n\n### What matters here\n\n- **One file knows about the SDK**: the rest of the code imports only `PaymentGateway`.\n- **Domain units and errors**: do not leak `err: string` or SDK types outward.\n- **Asynchrony**: convert the callback to a Promise once, at the boundary.\n\n### Trade-off\n\nThe adapter adds code and a translation layer, but it isolates the external dependency. Do not write an adapter for your own class that already has a matching interface: that is extra indirection. If SDK errors are undocumented, keep a mapping table and cover it with tests.",
+      "topic": "Adapter in third-party SDK integration",
+      "pitfalls": [
+        "Importing SDK types throughout the project and losing the boundary.",
+        "Passing raw error strings and unknown units of measure into the domain.",
+        "Forgetting errors that the callback may return synchronously or more than once."
+      ],
+      "followUps": [
+        {
+          "q": "Where should the port interface live?",
+          "a": "In the module that needs it (the domain or application layer), while the adapter implementation lives in an infrastructure package. That way dependencies point from infrastructure to the domain, not the other way around."
+        },
+        {
+          "q": "What if the SDK changes its interface in an update?",
+          "a": "Changes are localized in the adapter while the port tests stay the same. That is the main value of the boundary: the SDK can be updated or replaced without touching business logic."
+        }
+      ],
+      "tags": [
+        "gof",
+        "adapter",
+        "integration"
+      ]
+    }
   },
   {
     "id": "arch-gof-structural-patterns-evolution",
@@ -409,7 +631,34 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "GoF patterns were designed for C++ and Java. Which structural patterns dissolve into TypeScript and JavaScript language features, and which remain independent architectural decisions?",
+      "shortAnswer": "Some patterns become functions, composition, and types: Decorator is a higher-order function, Adapter is often a mapper function, Composite is a recursive data structure. They remain where boundaries, access control, and infrastructure replacement matter: Facade, Proxy, Bridge — but they should not be an end in themselves.",
+      "answer": "### What dissolves into the language\n\n- **Decorator** in JS/TS is often not a class but a higher-order function: `withRetry(withLog(send))`. A wrapper class is needed when the behavior must be an object with a lifecycle and DI.\n- **Adapter** at an API boundary often reduces to a mapper function `toDomain(dto)` plus a validation schema. A class is needed when there is state, a port, and a replaceable implementation.\n- **Composite** is a recursive sum type: `type Node = { type: \"file\"; ... } | { type: \"folder\"; children: Node[] }`. A discriminated union in TS enables exhaustive traversal without a class hierarchy.\n- **Flyweight** often becomes a `Map` cache with immutable values.\n\n### What remains\n\n- **Facade** — an explicit boundary of a module or subsystem, especially for third-party libraries.\n- **Proxy** — access control, lazy loading, caching; JS has a built-in `Proxy`, but its cost and invariant pitfalls make it unsuitable everywhere.\n- **Bridge** — a deliberate separation of two axes of variation when `m × n` classes already hurt.\n\n### How to choose\n\nAsk what cost of change the pattern reduces. One class with an `if` is cheaper than five abstractions while there are only two variants. When a pattern hides a boundary (SDK, payment gateway, access rights) or eliminates combinatorial growth, it is justified. When it merely repeats GoF shape, it is ceremony that complicates navigation and debugging.",
+      "topic": "Structural patterns in modern TypeScript",
+      "pitfalls": [
+        "Mechanically reproducing GoF class hierarchies in TypeScript.",
+        "Believing functions and types cancel out patterns: boundaries and access control remain.",
+        "Not naming the selection criterion: cost of change and combinatorial growth."
+      ],
+      "followUps": [
+        {
+          "q": "When is a class decorator better than a wrapper function?",
+          "a": "When the wrapper must be an object with DI dependencies, participate in a lifecycle, expose several interface methods, or be serializable. For a single function, a HOF is simpler."
+        },
+        {
+          "q": "Why doesn't a discriminated union always replace Composite?",
+          "a": "A union works well for a closed set of types in one module; if plugins extend the types or a polymorphic operation is needed over arbitrary nodes, an interface and classes may be more appropriate."
+        }
+      ],
+      "tags": [
+        "gof",
+        "structural",
+        "typescript",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "arch-gof-structural-proxy-cost",
@@ -456,6 +705,33 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A proxy makes access to an object \"transparent\", but in production wrappers often become a source of problems. What does a team pay for Proxy, and how do you tell a useful proxy from an unnecessary layer?",
+      "shortAnswer": "Proxy pays with latency, debugging complexity, the risk of stale cache, and violated invariants or object identity. It is justified at an access or expensive-resource boundary, but bad as a universal wrapper around every service without measurements and an explicit contract.",
+      "answer": "### Three meanings of the word \"Proxy\"\n\n- **GoF pattern** — a surrogate with the same interface: protective, virtual, caching.\n- **ES `Proxy`** — a built-in operation interceptor (`get`, `set`, `ownKeys`): more expensive than a plain property and full of invariants.\n- **Network reverse proxy** — a load balancer and TLS terminator; that is infrastructure, not an in-code pattern.\n\n### The cost in code\n\n```js\nconst target = { name: \"Ada\", secret: \"42\" };\nconst proxy = new Proxy(target, {\n  get(obj, key, receiver) {\n    if (key === \"secret\") return \"***\";\n    return Reflect.get(obj, key, receiver);\n  },\n});\n```\n\n- **Latency**: in a hot loop every `get` is a trap call.\n- **Invariants**: you cannot return a different value for a non-configurable property or hide it from `ownKeys`.\n- **Identity**: `proxy !== target`; WeakMap, `===`, and `instanceof` may behave differently.\n\n### How to decide\n\n- Keep Proxy at the boundary: permissions, an expensive resource, a remote call, a cache with explicit invalidation.\n- Bound the cache by TTL and size, otherwise it becomes a leak.\n- For adding behavior use Decorator or a function; measure ES `Proxy` on hot paths.\n\n### Trade-off\n\nTransparency is both the strength and the weakness: the client does not know about the extra behavior, so the contract (cache, permissions, errors, lifetime) must be explicit and covered by tests.",
+      "topic": "Proxy: the cost of a transparent wrapper",
+      "pitfalls": [
+        "Assuming ES Proxy is free: traps are noticeable in hot code.",
+        "Forgetting invariants and identity: proxy !== target, and WeakMap behaves differently.",
+        "Hiding a cache behind a proxy without invalidation or monitoring."
+      ],
+      "followUps": [
+        {
+          "q": "Why does proxy !== target matter in practice?",
+          "a": "Code that compares objects by reference, stores them in a WeakMap, or checks instanceof may behave unexpectedly: the proxy becomes the key instead of the original object, and the entry is not found when the original is passed."
+        },
+        {
+          "q": "When is a caching Proxy harmful?",
+          "a": "When data changes and invalidation is not thought through, or when the cache grows without bounds. Then an explicit cache layer with TTL, metrics, and clear reset rules is better."
+        }
+      ],
+      "tags": [
+        "gof",
+        "proxy",
+        "performance",
+        "architecture"
+      ]
+    }
   }
 ]

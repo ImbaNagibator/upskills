@@ -49,7 +49,34 @@
     "topics": [
       "sql-databases",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How does a B-tree index work in PostgreSQL, and why does column order matter in a composite index?",
+      "shortAnswer": "A B-tree stores keys in sorted order and gives O(log n) lookups, range scans, and sorting. A composite index is usable by its leftmost prefix: equality columns go first, range columns go last.",
+      "answer": "### How a B-tree works\nIn PostgreSQL, a B-tree is a balanced tree whose leaf pages are linked in a doubly linked list and sorted by key. The index stores keys and references to row versions (ctid); it speeds up `=`, ranges, `ORDER BY`, and prefix `LIKE 'foo%'`. Every change to indexed columns writes to the index (except HOT updates).\n\n### Column order\nFor an index on `(tenant_id, created_at)`, conditions `tenant_id = ?` and `tenant_id = ? AND created_at > ?` work, but `created_at > ?` without the first column does not. Rule: equality columns first, then range or sort columns. The most selective columns usually go first, but it is not a dogma — it depends on the queries.\n\n```sql\nCREATE INDEX idx_orders_tenant_created\n  ON orders (tenant_id, created_at DESC);\n\n-- index can be used\nSELECT * FROM orders\nWHERE tenant_id = 42 AND created_at >= now() - interval '7 days';\n```\n\n### Covering index\n`INCLUDE (status)` adds non-key columns to get an Index Only Scan without reading the heap (the visibility map must be current). It saves I/O but increases index size and write cost.",
+      "pitfalls": [
+        "Assuming a composite index works for any of its columns: without the leading columns the planner usually cannot use it.",
+        "Confusing INCLUDE columns with key columns: included columns do not participate in ordering or prefix search.",
+        "Adding a covering index for a couple of queries while forgetting the higher INSERT/UPDATE cost and bloat."
+      ],
+      "followUps": [
+        {
+          "q": "Why does an Index Only Scan sometimes still read the heap?",
+          "a": "If pages are not marked as all-visible in the visibility map, Postgres checks row visibility in the heap."
+        },
+        {
+          "q": "When is an index on (tenant_id, created_at) worse than one on (created_at)?",
+          "a": "When queries filter only by created_at without tenant_id: the index with leading tenant_id is unusable for them."
+        }
+      ],
+      "topic": "Indexes",
+      "tags": [
+        "postgresql",
+        "indexes",
+        "btree",
+        "composite-index"
+      ]
+    }
   },
   {
     "id": "db-partial-expression-indexes",
@@ -97,7 +124,34 @@
     "topics": [
       "sql-databases",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "When do you need partial and expression indexes, and why must the query match the expression?",
+      "shortAnswer": "A partial index indexes only rows matching a WHERE predicate, while an expression index indexes the result of an expression over columns. Both reduce size and write cost, but the planner uses them only if the query condition logically follows from the predicate or matches the expression.",
+      "answer": "### Partial indexes\n`CREATE INDEX ... WHERE status = 'active'` indexes only active rows. It is smaller, faster to write, and often used for a hot subset of data or uniqueness among \"live\" records:\n\n```sql\nCREATE INDEX idx_orders_active ON orders (created_at)\nWHERE status = 'active';\n\nCREATE UNIQUE INDEX uq_users_email_alive ON users (email)\nWHERE deleted_at IS NULL;\n```\n\nThe planner uses the index only if it can prove the query condition implies the index predicate (for example, the query also has `status = 'active'`). With parameters and a generic plan, this may not work.\n\n### Expression indexes\nThe index stores the result of an expression, not the raw column. The query must use the same expression, and the function must be `IMMUTABLE`:\n\n```sql\nCREATE INDEX idx_users_lower_email ON users (lower(email));\nSELECT * FROM users WHERE lower(email) = 'ann@example.com';\n\nCREATE INDEX idx_payload_status ON events ((payload->>'status'));\n```\n\n`WHERE email = lower($1)` will not use this index. Partial and expression indexes can be combined. The price is more specialized indexes: every write maintains all of them, and changing the expression needs a separate migration.",
+      "pitfalls": [
+        "Expecting an index on lower(email) to speed up WHERE email ILIKE ...: the expression in the query must match.",
+        "Creating an index on now() or random(): non-IMMUTABLE functions are not allowed in indexes.",
+        "Forgetting that a partial index with a parameter may not be chosen in a generic plan; check EXPLAIN."
+      ],
+      "followUps": [
+        {
+          "q": "Why use a partial unique index instead of a regular UNIQUE?",
+          "a": "It allows, for example, email uniqueness only among non-deleted users without preventing history with soft delete."
+        },
+        {
+          "q": "Can the expression from an expression index be used in a JOIN?",
+          "a": "Yes, if the JOIN condition uses exactly the same expression and it is IMMUTABLE."
+        }
+      ],
+      "topic": "Indexes",
+      "tags": [
+        "postgresql",
+        "indexes",
+        "partial-index",
+        "expression-index"
+      ]
+    }
   },
   {
     "id": "db-index-not-used",
@@ -145,7 +199,34 @@
     "topics": [
       "sql-databases",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "Why does the planner not use an index even when one exists, and what should you check first?",
+      "shortAnswer": "Most often the condition does not match the index: a function on the column, implicit type casting, a leading wildcard, or a broken leftmost prefix. Low selectivity, a small table, and stale statistics also matter — check EXPLAIN ANALYZE and ANALYZE.",
+      "answer": "### Common reasons\n1. **Non-sargable condition**: `WHERE created_at::date = '2026-01-01'`, `WHERE lower(email) = ...`, `WHERE id + 0 = 5` — a function on the column prevents using a regular B-tree.\n2. **Leading wildcard**: `LIKE '%foo'` needs a trigram GIN/GiST index.\n3. **Type mismatch**: comparing `varchar` with another type may add a cast that kills the index.\n4. **Broken leftmost prefix** of a composite index.\n5. **Low selectivity or a small table**: a Seq Scan is cheaper than random page reads.\n6. **Stale statistics** after a bulk load — run `ANALYZE`; for correlated columns, use extended statistics.\n7. **Bloated or invalid index** (`indisvalid = false` after a failed `CREATE INDEX CONCURRENTLY`).\n\n### What to do\n```sql\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT * FROM orders WHERE created_at >= $1;\nANALYZE orders;\n```\nLook at `Index Cond` vs `Filter`, `Rows Removed by Filter`, the `rows` estimate, and buffers. Rewrite the condition to fit the index (a range instead of a function on the column) or create an expression/partial index. Use `enable_seqscan = off` for diagnostics only, not in production.",
+      "pitfalls": [
+        "Unconditionally setting enable_seqscan = off in production: it does not speed things up, it breaks cost estimation.",
+        "Running ANALYZE manually once a month: after bulk loads statistics quickly become stale.",
+        "Treating a Seq Scan as a problem: on a small table or when reading a large share of rows it is a normal and cheaper plan."
+      ],
+      "followUps": [
+        {
+          "q": "How do you speed up LIKE '%abc%'?",
+          "a": "With the pg_trgm extension and a GIN/GiST index using the gin_trgm_ops operator class, or a full-text search engine."
+        },
+        {
+          "q": "Why might an index not help when filtering a column after OR?",
+          "a": "The planner has to combine conditions; sometimes it needs a BitmapOr or a rewrite via UNION ALL."
+        }
+      ],
+      "topic": "Indexes",
+      "tags": [
+        "postgresql",
+        "indexes",
+        "query-planner",
+        "explain"
+      ]
+    }
   },
   {
     "id": "db-index-types-vector",
@@ -193,7 +274,34 @@
     "topics": [
       "sql-databases",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "What index types does PostgreSQL have, and how do GIN, GiST, BRIN, and vector HNSW/IVFFlat differ from B-tree?",
+      "shortAnswer": "B-tree is the general-purpose choice for scalar comparisons and sorting. GIN is an inverted index for arrays, JSONB, and tsvector; GiST is for geometry and ranges; BRIN stores compact min/max per block; pgvector adds HNSW and IVFFlat for approximate nearest-neighbor search.",
+      "answer": "### Specialized PostgreSQL indexes\n- **B-tree** — the default: `=`, `<`, `>`, `BETWEEN`, sorting, prefix `LIKE`.\n- **Hash** — only `=`, usually loses to B-tree in versatility.\n- **GIN** — an inverted index over composite values: arrays, `jsonb`, `tsvector`, `pg_trgm`. Fast reads, but expensive writes and larger size.\n- **GiST** — a generalized search tree: geometry, ranges, full-text search; the index can be lossy and require rechecks.\n- **SP-GiST** — for unbalanced spatial splits (points, `inet`).\n- **BRIN** — stores min/max for block ranges; tiny, but useful only on large tables with natural correlation (append-only by time).\n\n```sql\nCREATE INDEX idx_doc_tags ON documents USING gin (tags);\nCREATE INDEX idx_events_time ON events USING brin (created_at);\n```\n\n### Vector search and pgvector\nThe `pgvector` extension adds the `vector` type and approximate nearest-neighbor search (ANN):\n- **HNSW** — a graph of links: fast queries and high recall, but more memory and build time; tunable via `m`, `ef_construction`, `ef_search`.\n- **IVFFlat** — clusters vectors into lists: less memory, but build it after loading data and tune probes.\n\n```sql\nCREATE INDEX idx_embedding ON items\n  USING hnsw (embedding vector_cosine_ops);\n```\n\nWithout an index, pgvector computes exact distances — fine for small volumes. A dedicated vector database (Qdrant, Milvus) makes sense at large scale, with strict latency and complex filtering; pgvector wins on transactional consistency with other tables.",
+      "pitfalls": [
+        "Putting GIN on a write-heavy column and being surprised by INSERT/UPDATE degradation.",
+        "Expecting BRIN to help on randomly inserted data: correlation with physical order is required.",
+        "Treating HNSW as exact search: ANN can miss the nearest neighbor if parameters are tuned too aggressively."
+      ],
+      "followUps": [
+        {
+          "q": "When is BRIN better than B-tree?",
+          "a": "On very large tables where values grow monotonically and are physically ordered, and you need range queries with minimal index size."
+        },
+        {
+          "q": "How does GIN differ from GiST for full-text search?",
+          "a": "GIN is usually more precise and faster for reads but slower to update; GiST is more compact and allows lossy search with rechecks."
+        }
+      ],
+      "topic": "Indexes",
+      "tags": [
+        "postgresql",
+        "indexes",
+        "gin",
+        "pgvector"
+      ]
+    }
   },
   {
     "id": "db-explain-analyze-plan",
@@ -241,7 +349,34 @@
     "topics": [
       "sql-databases",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How do you read EXPLAIN (ANALYZE, BUFFERS), and what should you look at first?",
+      "shortAnswer": "Read the plan from the inside out and compare estimated rows with actual rows times loops: a large discrepancy points to a statistics or estimation problem. Then look at the most expensive nodes by actual time × loops, rows removed by Filter, and Buffers hit/read.",
+      "answer": "### What ANALYZE and BUFFERS add\n`EXPLAIN` shows only an estimated cost in arbitrary units (not milliseconds). `ANALYZE` actually runs the query and adds `actual time`, `actual rows`, `loops`; `BUFFERS` shows how many pages came from cache (`hit`) and were read from disk (`read`). For UPDATE/DELETE, wrap it in a transaction with ROLLBACK.\n\n```sql\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT * FROM orders WHERE customer_id = 42;\n```\n\n### How to read it\n- **Order**: tree leaves run first; the total is at the top, but read real timings per node.\n- **rows vs actual rows**: the estimate is per node invocation; `actual rows` is an average per loop, so the total is roughly `actual rows × loops`. A large discrepancy signals stale statistics, correlated columns, or a non-sargable condition.\n- **Nodes**: Seq Scan reads the whole table; Index Scan reads the index plus the heap; Index Only Scan avoids the heap if the visibility map is current; Bitmap Heap Scan fetches pages in batches; Nested Loop/Hash Join show where time is spent.\n- **Filter vs Index Cond**: a large `Rows Removed by Filter` means the index selected many extra rows.\n- **Buffers**: `shared read` with a cold cache explains a slow run; `hit` means memory.\n- **Expensive operations**: `Sort Method: external merge Disk: ...` and Hash Batches > 1 mean insufficient `work_mem`.\n\n### Statistics\nAfter bulk changes, run `ANALYZE`; for correlated columns use `CREATE STATISTICS`; for overall load, `pg_stat_statements`.",
+      "pitfalls": [
+        "Comparing actual rows with the estimate without accounting for loops — for a Nested Loop inner node the estimate often differs several times because it is per iteration.",
+        "Treating the cost field as milliseconds: these are abstract units.",
+        "Running EXPLAIN ANALYZE for INSERT/UPDATE/DELETE without a rollback transaction and mutating production data."
+      ],
+      "followUps": [
+        {
+          "q": "What does Index Only Scan with Heap Fetches: 10000 mean?",
+          "a": "Some rows were not marked visible in the visibility map, so Postgres went to the heap to check visibility — after VACUUM the number may drop."
+        },
+        {
+          "q": "Why does the same query produce different plans?",
+          "a": "Because of parameters (custom vs generic plan), statistics freshness, and concurrency/cache; compare EXPLAIN ANALYZE on representative values."
+        }
+      ],
+      "topic": "EXPLAIN and statistics",
+      "tags": [
+        "postgresql",
+        "explain-analyze",
+        "query-planner",
+        "performance"
+      ]
+    }
   },
   {
     "id": "db-quiz-plan-reading",
@@ -292,7 +427,35 @@
     "topics": [
       "sql-databases",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "In a query plan the planner expected 100 rows but actually got 50,000, and Seq Scan removed another 500,000 rows with a filter. What is the most reasonable conclusion?",
+      "shortAnswer": "The selectivity estimate is off by roughly 500×: statistics are stale or do not reflect the status distribution. First run ANALYZE and check for a suitable index/condition rather than blindly disabling Seq Scan.",
+      "answer": "### Analysis\nThe plan expected 100 rows, got 50,000 (`actual rows`), and filtered out almost 500,000 rows. The selectivity estimate was wrong by hundreds of times, so the planner may have underestimated the cost of Seq Scan and not chosen an index (if a suitable one even exists).\n\nTypical causes:\n- `ANALYZE` was not run after a bulk load or update, and autovacuum had not caught up;\n- the value `status = 'paid'` is far more common than the histogram assumes;\n- the condition is non-sargable (a function on the column, a type cast);\n- columns are correlated, so per-column statistics are not enough — extended statistics are needed;\n- there is no index, or it does not fit the leftmost prefix.\n\n### What to do\n```sql\nANALYZE orders;\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT * FROM orders WHERE status = 'paid';\n```\nIf the estimate becomes accurate after `ANALYZE` but Seq Scan remains, compare the real cost with the alternative (you can temporarily test with `enable_seqscan = off` in the session only). Add an index on `status` (or a partial/composite one) and compare `hit/read` and timing. The estimate mismatch alone does not condemn the plan, but it is the first signal that statistics or conditions need attention.",
+      "pitfalls": [
+        "Fixing only the plan without rechecking statistics and the data distribution.",
+        "Reading Buffers hit as disk reads: hit actually means shared cache hits."
+      ],
+      "followUps": [
+        {
+          "q": "Why can actual rows in a Nested Loop be lower than the estimate?",
+          "a": "The rows estimate is the expectation per node invocation, while actual rows depend on the rows actually arriving from the outer side; look at loops and the product."
+        }
+      ],
+      "topic": "EXPLAIN and statistics",
+      "tags": [
+        "postgresql",
+        "explain-analyze",
+        "statistics",
+        "query-planner"
+      ],
+      "options": [
+        "Statistics or selectivity are estimated incorrectly; run ANALYZE, check for a suitable index, and rewrite the condition if needed",
+        "Seq Scan always means the index is physically corrupted and must be recreated",
+        "The actual rows field is an average per loop, while rows is the total over all loops, so there is actually no discrepancy",
+        "Buffers: shared hit=4425 means the table is entirely on disk and an index will not help"
+      ]
+    }
   },
   {
     "id": "db-quiz-isolation-anomalies",
@@ -347,7 +510,40 @@
     "section": "db-transactions",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Session A in PostgreSQL at READ COMMITTED reads an account balance twice. Between the reads, session B updates the balance and commits. What will A see on the second SELECT, and what is it called?",
+      "shortAnswer": "A will see 200: under READ COMMITTED each statement takes a fresh snapshot. This is a non-repeatable read — a classic anomaly that READ COMMITTED permits.",
+      "answer": "### Analysis\nIn PostgreSQL, `READ COMMITTED` gives each individual statement a snapshot taken at the start of that statement. The second `SELECT` starts after B commits, so it sees `200`. This is a **non-repeatable read**: re-reading the same row returned a different value.\n\nDoes `READ COMMITTED` also allow dirty reads? No — dirty reads are impossible in PostgreSQL at any isolation level. But under `READ COMMITTED`, lost updates are possible (two UPDATEs read one value and overwrite each other), as is non-deterministic UPDATE behavior where `WHERE` is rechecked against the new row version.\n\n### Other levels\n- **REPEATABLE READ** — the snapshot is fixed on the first query of the transaction: the second read returns `100`; phantom reads are also excluded in PostgreSQL. Trying to modify a row changed and committed by another transaction fails with `serialization_failure`.\n- **SERIALIZABLE** — adds SSI (serializable snapshot isolation), ruling out serialization anomalies including **write skew** (for example, two doctors go off call at once while neither rule is violated individually). It also requires retries on serialization errors.\n\n```sql\nBEGIN ISOLATION LEVEL REPEATABLE READ;\n```\n\n### ACID\nIsolation levels are part of the letter I (Isolation); A is atomicity, C is invariant consistency, D is durability after commit (via WAL in PostgreSQL).",
+      "pitfalls": [
+        "Calling the committed value a dirty read: a dirty read means reading uncommitted data.",
+        "Thinking REPEATABLE READ in PostgreSQL does not protect against phantom reads: it does, but not against write skew.",
+        "Forgetting to retry transactions under REPEATABLE READ/SERIALIZABLE in the application."
+      ],
+      "followUps": [
+        {
+          "q": "Which isolation level is needed for write skew?",
+          "a": "SERIALIZABLE: in PostgreSQL it uses SSI and can abort one of the conflicting transactions with serialization_failure."
+        },
+        {
+          "q": "How do you avoid a lost update without SERIALIZABLE?",
+          "a": "With an atomic UPDATE doing arithmetic in SQL, an optimistic row version, SELECT FOR UPDATE, or a rowCount check."
+        }
+      ],
+      "topic": "Transactions and isolation",
+      "tags": [
+        "postgresql",
+        "transactions",
+        "isolation-levels",
+        "mvcc"
+      ],
+      "options": [
+        "200; this is a non-repeatable read, and this behavior is expected under READ COMMITTED",
+        "100, because the snapshot is fixed for the entire transaction",
+        "200; this is a dirty read, since A sees uncommitted data",
+        "A serialization_failure error: transaction A will be aborted on the second SELECT"
+      ]
+    }
   },
   {
     "id": "db-mvcc-vacuum-bloat",
@@ -394,7 +590,34 @@
     "section": "db-transactions",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How does MVCC work in PostgreSQL, and why do tables and indexes bloat without VACUUM?",
+      "shortAnswer": "Each row version is tagged with xmin/xmax: an UPDATE creates a new version while the old one remains visible to older snapshots. VACUUM removes dead versions; if it cannot keep up or transactions stay open too long, files grow (bloat).",
+      "answer": "### MVCC at the row-version level\nEvery row version header stores `xmin` (who created it) and `xmax` (who deleted/updated it). A transaction snapshot determines which transactions are considered complete. That is why readers do not block writers: `UPDATE` does not modify a row in place but inserts a new version and marks the old one with `xmax`; `DELETE` marks the row as deleted.\n\n```sql\nSELECT xmin, xmax, ctid, * FROM accounts WHERE id = 1;\n```\n\n### VACUUM and bloat\nOld versions are no longer needed once no snapshot can see them. `VACUUM` marks their space as reusable and updates the visibility map and free space map. If dead versions accumulate faster than autovacuum removes them, the table file and indexes grow faster than the useful data — this is **bloat**: Seq Scans read more pages and the cache is wasted.\n\n**HOT updates** (changing non-indexed columns when the page has free space) do not create index entries and are cheaper, but they depend on free space.\n\n### What blocks VACUUM\n- long-running open transactions, especially `idle in transaction`, hold back the `xmin` horizon;\n- forgotten replication slots retain WAL and old snapshots;\n- disabled autovacuum or thresholds that are too infrequent.\n\nMonitor `pg_stat_user_tables` (`n_dead_tup`, `last_autovacuum`), `pg_stat_activity`, and `age(datfrozenxid)` to control wraparound (32-bit XIDs). `VACUUM FULL` and `REINDEX` rewrite files and block access; in production prefer `pg_repack` or `REINDEX CONCURRENTLY`.",
+      "pitfalls": [
+        "Leaving a transaction open during an external HTTP call: it blocks cleanup of old versions and increases bloat.",
+        "Treating VACUUM FULL as routine maintenance: it locks the table and requires free disk space.",
+        "Ignoring wraparound warnings: exhausting XIDs risks stopping writes."
+      ],
+      "followUps": [
+        {
+          "q": "Why does an UPDATE sometimes fail to be HOT?",
+          "a": "If an indexed column changes or the page has no free space, a new index entry is created."
+        },
+        {
+          "q": "How does index bloat differ from table bloat?",
+          "a": "An index accumulates references to deleted/updated versions; it is fixed with REINDEX CONCURRENTLY or a rebuild via pg_repack."
+        }
+      ],
+      "topic": "Transactions and MVCC",
+      "tags": [
+        "postgresql",
+        "mvcc",
+        "vacuum",
+        "bloat"
+      ]
+    }
   },
   {
     "id": "db-row-locks-optimistic-pessimistic",
@@ -441,7 +664,34 @@
     "section": "db-transactions",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Pessimistic vs optimistic locking: how do you choose, and what do SELECT FOR UPDATE, SKIP LOCKED, and advisory locks do in PostgreSQL?",
+      "shortAnswer": "Pessimistic locking grabs a row up front and holds it until the transaction ends; optimistic locking checks a version on write and asks to retry on conflict. FOR UPDATE locks rows, SKIP LOCKED takes only free ones (queues), and advisory locks are application-level locks on a numeric key.",
+      "answer": "### Pessimistic locking\n`SELECT ... FOR UPDATE` locks the selected row versions until the end of the transaction: other writers wait or get an error with `NOWAIT`. Variants: `FOR NO KEY UPDATE` (weaker, does not block FK references), `FOR SHARE` (shared). This protects invariants under high contention but reduces concurrency and raises deadlock risk.\n\n```sql\nBEGIN;\nSELECT * FROM jobs\nWHERE status = 'new'\nORDER BY id\nLIMIT 10\nFOR UPDATE SKIP LOCKED;\n-- processed and updated status\nCOMMIT;\n```\n`SKIP LOCKED` lets several workers drain a queue without waiting on each other.\n\n### Optimistic locking\nDo not lock up front; add a `version` column instead:\n\n```sql\nUPDATE accounts\nSET balance = balance - 100, version = version + 1\nWHERE id = 1 AND version = 7;\n-- rowCount = 0 -> someone changed the row: retry or 409\n```\n\nThis fits low conflict probability and long user \"thinking\" time. Alternatives: atomic `UPDATE ... SET balance = balance - 100`, DB constraints, UPSERT. Under REPEATABLE READ/SERIALIZABLE a conflicting write fails with a serialization error by itself.\n\n### Advisory locks\n`pg_advisory_lock(key)` is a session-level application lock, `pg_advisory_xact_lock(key)` is transactional (released automatically on commit/rollback), `pg_try_advisory_lock` does not wait. They are handy for coordinating migrations, singleton jobs, and protecting an external resource; they do not replace row locks and are invisible to other DBMSs.",
+      "pitfalls": [
+        "Holding a transaction with FOR UPDATE during an external API call: the lock lives until commit.",
+        "Using optimistic locking without retries: an UPDATE with rowCount = 0 silently loses the user's update.",
+        "Using a session-level advisory lock with transaction pooling: the next query may go to a different connection and not see the lock."
+      ],
+      "followUps": [
+        {
+          "q": "How does FOR UPDATE differ from FOR NO KEY UPDATE?",
+          "a": "FOR NO KEY UPDATE does not block inserting child rows via a foreign key, so it constrains concurrency less."
+        },
+        {
+          "q": "When is SKIP LOCKED dangerous?",
+          "a": "When every row must be processed: skipped rows will not appear in the result, which is acceptable only for queues."
+        }
+      ],
+      "topic": "Locks",
+      "tags": [
+        "postgresql",
+        "locks",
+        "optimistic-locking",
+        "advisory-locks"
+      ]
+    }
   },
   {
     "id": "db-deadlocks-avoidance",
@@ -488,7 +738,34 @@
     "section": "db-transactions",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "What is a deadlock in PostgreSQL, how does the DBMS handle it, and how do you reduce the chance of deadlocks?",
+      "shortAnswer": "A deadlock is a cycle of transactions each waiting for a lock held by another. PostgreSQL periodically runs a detector and aborts one transaction with error 40P01; the application must retry such transactions, and a consistent lock-acquisition order helps in code.",
+      "answer": "### How it happens\nThe classic case: T1 locks row A and then wants B; T2 simultaneously locks B and wants A. Both would wait forever, so after `deadlock_timeout` (1 second by default) PostgreSQL checks the wait graph, finds a cycle, and rolls back one transaction with SQLSTATE `40P01` (`deadlock_detected`). The other continues. This does not mean the DBMS \"broke\": a deadlock is a normal concurrency situation.\n\n### How to reduce the chance\n- **Consistent acquisition order**: lock rows in sorted key order.\n```sql\n-- safer than locking one by one in arbitrary order\nSELECT id FROM accounts\nWHERE id IN (1, 2)\nORDER BY id\nFOR UPDATE;\n```\n- Keep transactions short, do not hold locks during network calls, and do not lock rows in a loop.\n- Use `SKIP LOCKED` for queues and `NOWAIT` when you can return an error immediately.\n- Set `lock_timeout` and `statement_timeout` so stuck transactions do not pile up.\n- Use a suitable isolation level; under SERIALIZABLE, serialization errors (`40001`) also require a retry.\n\n### Retry\nHandle `40P01` and `40001` by retrying the whole transaction with backoff (and a retry limit). The transaction must be idempotent. For diagnosis, inspect `pg_locks`, `pg_stat_activity`, and PostgreSQL logs.",
+      "pitfalls": [
+        "Catching the deadlock error inside the transaction and continuing: after the error the transaction is already aborted, so you must roll back and retry the whole thing.",
+        "Thinking deadlocks can be eliminated completely: it is a matter of probability, not a guarantee.",
+        "Acquiring locks in a different order in different services or code paths."
+      ],
+      "followUps": [
+        {
+          "q": "How does a deadlock differ from an ordinary lock wait?",
+          "a": "An ordinary wait ends when the lock owner commits or rolls back; a deadlock is a cycle of waits that will never resolve on its own, so the DBMS detects and breaks it."
+        },
+        {
+          "q": "Does REPEATABLE READ help avoid deadlocks?",
+          "a": "No, serialization anomalies and locks remain; the level affects the set of conflicts but does not remove the need for lock ordering and retries."
+        }
+      ],
+      "topic": "Locks",
+      "tags": [
+        "postgresql",
+        "locks",
+        "deadlocks",
+        "transactions"
+      ]
+    }
   },
   {
     "id": "db-orm-n-plus-one-strategies",
@@ -536,7 +813,35 @@
     "section": "db-scale-distributed",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Why does N+1 happen in ORMs with lazy loading, and which fixes should you choose: eager loading, batching, or DataLoader?",
+      "shortAnswer": "It is one query for the list of entities plus N more queries for related data, one per entity. Fix it with JOINs/aggregation, batched WHERE IN queries, eager loading, and batchers like DataLoader — not row-by-row caching.",
+      "answer": "### What the problem looks like\n```ts\nconst users = await db.user.findMany();\nfor (const user of users) {\n  const posts = await db.post.findMany({\n    where: { userId: user.id },\n  });\n}\n```\nThat is 1 query for users and N queries for posts: a page with 100 users makes 101 round-trips. Symptoms: many similar queries in the logs, response time growing linearly with row count, and the database loaded with tiny queries.\n\n### How to fix it\n1. **JOIN + aggregation**: one query with `LEFT JOIN` and `json_agg`/`array_agg` or row mapping. Downside: a Cartesian product with several collections.\n2. **Batched loading**: two queries — the list, then `WHERE user_id = ANY($1)`.\n```ts\nconst users = await db.user.findMany();\nconst posts = await db.post.findMany({\n  where: { userId: { in: users.map((u) => u.id) } },\n});\n```\n3. **Eager loading** via the ORM (`include`/`relations`/`joinGraph` depending on the ORM) — but verify it does not still generate N+1 or one huge JOIN.\n4. **DataLoader** for GraphQL/RPC: batching and caching scoped to a single request, not globally.\n5. **Denormalization/materialized views** for heavy reads.\n\nAlways check the query count in a realistic scenario, not just on dev with three rows. One big JOIN is not always better than two batched queries: with several relations, multiple batches are better.",
+      "pitfalls": [
+        "Assuming that enabling lazy/eager loading in the ORM solves the problem automatically: eager loading across multiple collections explodes the row count.",
+        "Caching DataLoader results globally across requests — stale data and memory leaks.",
+        "Fixing N+1 only by reducing rows per page instead of batching."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a JOIN across two one-to-many collections be worse than two queries?",
+          "a": "It produces a Cartesian product of rows, duplicated data, and a large transfer volume; batched queries are often cheaper."
+        },
+        {
+          "q": "How do you find N+1 in production?",
+          "a": "Through query logs, pg_stat_statements (many calls of one template), and APM traces; logging queries per HTTP request helps."
+        }
+      ],
+      "topic": "ORMs and N+1",
+      "tags": [
+        "orm",
+        "n-plus-one",
+        "sql",
+        "performance",
+        "eager-loading"
+      ]
+    }
   },
   {
     "id": "db-connection-pooling-pgbouncer",
@@ -583,7 +888,34 @@
     "section": "db-scale-distributed",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Why do you need PgBouncer, and how does transaction pooling differ from session pooling?",
+      "shortAnswer": "Each PostgreSQL connection is a separate process with its own memory, so thousands of app and serverless connections are expensive. PgBouncer multiplexes clients onto a small server pool; in transaction mode a server connection returns to the pool after each transaction, so you cannot rely on session state.",
+      "answer": "### Why a pooler\nPostgreSQL serves each connection with a separate backend process, costing memory and CPU and hitting `max_connections`; serverless adds hundreds of short-lived connections. PgBouncer multiplexes lightweight client connections onto a small pool of real DB connections.\n\n```ini\n[pgbouncer]\npool_mode = transaction\nmax_client_conn = 1000\ndefault_pool_size = 20\n```\n\n### Modes\n- **session**: the server connection is pinned to a client for the whole session. Supports prepared statements, temporary tables, `SET SESSION`, `LISTEN/NOTIFY`, session advisory locks; concurrency is limited by server connections.\n- **transaction**: the connection returns to the pool after `COMMIT`/`ROLLBACK`. Great for OLTP, but you cannot rely on state between transactions: `SET SESSION`, `LISTEN`, `WITH HOLD` cursors, temporary tables, and session advisory locks are out. Use `SET LOCAL`, transactional advisory locks, and prepared statements if supported by your PgBouncer version and `max_prepared_statements` (depends on version and driver).\n- **statement**: the connection is released after each statement, only for autocommit workloads without multi-statement transactions.\n\n### In practice\nDo not make the pool huge: dozens to hundreds of active DB connections beat thousands. Set timeouts (`idle_in_transaction_session_timeout`, `query_wait_timeout`) and monitor the queue and `server_login_retry`. The app should also keep its own pool, with PgBouncer in front as a shared database layer.",
+      "pitfalls": [
+        "Using session advisory locks or LISTEN/NOTIFY through transaction pooling: queries land on different server connections.",
+        "Leaving a transaction open during an external call: the connection stays busy and the pool is exhausted.",
+        "Setting default_pool_size to thousands and overloading the database with context switches."
+      ],
+      "followUps": [
+        {
+          "q": "Why can PgBouncer in transaction mode break prepared statements?",
+          "a": "A prepared statement is bound to a server connection; moving between connections requires protocol support in the pooler or disabling server-side prepared statements."
+        },
+        {
+          "q": "Why does the app need a connection pool if PgBouncer is already there?",
+          "a": "A client pool reduces the overhead of opening connections to the pooler and limits contention inside the process."
+        }
+      ],
+      "topic": "Connection pooling",
+      "tags": [
+        "postgresql",
+        "pgbouncer",
+        "connection-pool",
+        "performance"
+      ]
+    }
   },
   {
     "id": "db-replication-lag",
@@ -630,7 +962,34 @@
     "section": "db-scale-distributed",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Synchronous vs asynchronous replication: where does replication lag come from, and how do you guarantee read-your-writes?",
+      "shortAnswer": "Async replication acknowledges commit without waiting for the standby, so lag and loss of recent transactions on failover are possible. Sync replication waits for a standby at the cost of latency; read-your-writes is solved by routing reads to the primary or waiting for the required LSN.",
+      "answer": "### How streaming replication works\nThe primary writes WAL and ships it via WAL sender; the standby receives it via WAL receiver, writes it, and replays it. Lag is how far the standby trails the primary in apply/flush.\n\n- **Asynchronous**: `COMMIT` does not wait for the standby. Pros: low latency and availability when a replica is lost; cons: a primary failure can lose the latest transactions, and replica reads may be stale.\n- **Synchronous**: `synchronous_standby_names` sets how many replicas must confirm the write; `synchronous_commit` controls the level (`on` — flush, `remote_write`, `remote_apply` — apply). `COMMIT` waits for the replica: more durability, but higher latency and the risk of blocking if the replica disappears (depending on configuration).\n\n### Causes of lag\nNetwork, slow replica disk/CPU, a large write stream, long queries on the standby (recovery conflicts), and replication slots on the primary.\n\n### How to measure and fix it\n```sql\n-- on primary\nSELECT client_addr, state, write_lag, flush_lag, replay_lag\nFROM pg_stat_replication;\n-- on standby\nSELECT pg_last_wal_replay_lsn();\n```\nFor read-your-writes: read from the primary after a write (sticky session), wait until the replica applies the required LSN, or enable synchronous `remote_apply` for critical operations. Replicas scale reads, not writes; an async replica is not a backup replacement.",
+      "pitfalls": [
+        "Treating a replica as a backup: the same mistakes can corrupt it, and losing the primary with async replication loses data.",
+        "Reading from a random replica right after a write and complaining about 'missing' data.",
+        "Forgetting about a replication slot that accumulates WAL when a replica lags and fills the disk."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a replication slot fill up the disk?",
+          "a": "It retains WAL needed by a lagging replica; if the replica never comes back, WAL is not removed."
+        },
+        {
+          "q": "What should you read from replicas?",
+          "a": "Only queries tolerant of slight staleness; for read-your-writes, route to the primary or wait for the LSN."
+        }
+      ],
+      "topic": "Replication",
+      "tags": [
+        "postgresql",
+        "replication",
+        "high-availability",
+        "consistency"
+      ]
+    }
   },
   {
     "id": "db-sharding-partitioning-cap",
@@ -681,7 +1040,34 @@
     "section": "db-scale-distributed",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How does sharding differ from partitioning, and how do CAP/PACELC help when choosing a database?",
+      "shortAnswer": "Partitioning splits a table into sections within one instance — it helps maintenance and pruning but does not scale writes horizontally. Sharding spreads data across nodes and requires choosing a key and handling cross-shard queries; CAP/PACELC remind you of the consistency, availability, and latency trade-offs.",
+      "answer": "### Partitioning\nPostgreSQL declarative partitioning (RANGE/LIST/HASH) splits a table into physical partitions in one instance; the planner prunes partitions when the filter includes the key. Pros: easy archiving via `DROP`/`DETACH`, smaller indexes. Limits: keys and unique indexes must include the partition key, no global indexes, too many partitions slow planning. **It does not scale writes across nodes.**\n\n```sql\nCREATE TABLE events (id bigint, created_at timestamptz)\nPARTITION BY RANGE (created_at);\nCREATE TABLE events_2026_12 PARTITION OF events\nFOR VALUES FROM ('2026-12-01') TO ('2027-01-01');\n```\n\n### Sharding\nHorizontal distribution across independent nodes, each shard with its own replication. Key questions: shard key (tenant_id, user_id), routing, cross-shard JOINs/transactions (costly), rebalancing, IDs, backups, migrations. Shard when one node is exhausted and a clear access key exists; premature sharding adds complexity. Options: Citus/distributed Postgres, MongoDB sharding, app routing.\n\n### CAP and PACELC\n**CAP**: during a partition a system chooses consistency (C) or availability (A); P is just the network. **PACELC** adds: without a partition (Else), the trade-off is latency (L) vs consistency (C).\n\nAvoid labels: single-node PostgreSQL is strictly consistent, async replicas are not; MongoDB writes via the primary while secondary reads may be stale; Cassandra/DynamoDB tune quorums. Choose by data model, invariants, access patterns, latency, and team maturity.",
+      "pitfalls": [
+        "Expecting PostgreSQL partitioning to speed up writes across multiple servers.",
+        "Choosing a shard key that nearly all queries use but that creates a hot shard (for example, date without tenant).",
+        "Calling MongoDB or Cassandra 'AP' without specifying the read/write level and quorum consistency."
+      ],
+      "followUps": [
+        {
+          "q": "What is partition pruning?",
+          "a": "Skipping partitions that cannot contain matching rows at planning or execution time."
+        },
+        {
+          "q": "Why are cross-shard transactions hard?",
+          "a": "They need distributed coordination (2PC/saga), which adds latency and failure points; so data is often designed so a transaction lives within one shard."
+        }
+      ],
+      "topic": "Scaling and distributed data",
+      "tags": [
+        "partitioning",
+        "sharding",
+        "cap-theorem",
+        "distributed-systems"
+      ]
+    }
   },
   {
     "id": "db-zero-downtime-migrations",
@@ -732,7 +1118,34 @@
     "section": "db-scale-distributed",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How do you run schema migrations without downtime: what is expand-contract, online DDL, and REINDEX CONCURRENTLY?",
+      "shortAnswer": "Most ALTER TABLE statements take strong locks, so schema changes are done in several backward-compatible steps: expand adds the new structure, the app dual-writes, backfill runs in batches, then contract switches reads and removes the old. Heavy operations use CREATE/REINDEX CONCURRENTLY and NOT VALID checks.",
+      "answer": "### Why naive ALTER is risky\nMany `ALTER TABLE` statements take `ACCESS EXCLUSIVE` and wait for old queries while new queries queue behind them. Long schema changes and index rebuilds on large tables should be done online.\n\n### Expand-contract\n1. **Expand**: add a nullable column/table/index without breaking the old app.\n2. **Dual write/backfill**: the app writes both old and new (or a trigger does); backfill runs in batches with pauses to avoid long transactions and replication overload.\n3. **Switch**: point reads to the new structure, deploy, and verify.\n4. **Contract**: once the old app is gone, drop the old column/table.\n\nFor `NOT NULL`, use a validated CHECK:\n\n```sql\nALTER TABLE users ADD CONSTRAINT users_phone_not_null\n  CHECK (phone IS NOT NULL) NOT VALID;\nALTER TABLE users VALIDATE CONSTRAINT users_phone_not_null;\nALTER TABLE users ALTER COLUMN phone SET NOT NULL;\n```\n\n### Online DDL in PostgreSQL\n```sql\nCREATE INDEX CONCURRENTLY idx_orders_status ON orders (status);\nREINDEX INDEX CONCURRENTLY idx_orders_status;\nDROP INDEX CONCURRENTLY idx_orders_status;\n```\n`CREATE INDEX CONCURRENTLY` does not block writes and cannot run inside a transaction; on failure it leaves an invalid index (`indisvalid = false`). `ADD COLUMN` with a constant DEFAULT is metadata-only and fast; a volatile DEFAULT rewrites the table. `VALIDATE CONSTRAINT` takes a weaker lock. Set `lock_timeout` so migrations do not build a lock queue, and verify the app works with both schema versions.",
+      "pitfalls": [
+        "Running CREATE INDEX CONCURRENTLY inside the migration framework's transaction — it fails or leaves an invalid index.",
+        "Adding a NOT NULL column without a DEFAULT to a large table in one step.",
+        "Dropping the old column before every application instance has stopped reading it."
+      ],
+      "followUps": [
+        {
+          "q": "What should you do with an invalid index after a failed CREATE INDEX CONCURRENTLY?",
+          "a": "The planner ignores it; drop it with DROP INDEX CONCURRENTLY and recreate it, or use REINDEX CONCURRENTLY."
+        },
+        {
+          "q": "Why is lock_timeout important for migrations?",
+          "a": "It prevents a migration from waiting forever and blocking the query queue; it is better to back off and retry later."
+        }
+      ],
+      "topic": "Migrations",
+      "tags": [
+        "postgresql",
+        "migrations",
+        "zero-downtime",
+        "online-ddl"
+      ]
+    }
   },
   {
     "id": "db-fulltext-search",
@@ -780,7 +1193,34 @@
     "topics": [
       "sql-databases",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How does full-text search work in PostgreSQL, and when is it time to move to an external search engine?",
+      "shortAnswer": "PostgreSQL converts text into a tsvector with lexemes and stop words, indexes it with GIN, and searches via tsquery with ranking. That is enough for basic search and highlighting, but facets, typos, large volumes, and distribution usually call for Elasticsearch/OpenSearch/Meilisearch.",
+      "answer": "### Basic full-text search\n`to_tsvector('russian', ...)` normalizes text (lexemes, stemming, stop words), while `websearch_to_tsquery` or `plainto_tsquery` parses the query. The `@@` operator checks a match.\n\n```sql\nALTER TABLE articles\n  ADD COLUMN search tsvector\n  GENERATED ALWAYS AS (\n    to_tsvector('russian', title || ' ' || body)\n  ) STORED;\n\nCREATE INDEX idx_articles_search ON articles USING gin (search);\n\nSELECT id, ts_rank(search, q) AS rank\nFROM articles, websearch_to_tsquery('russian', 'postgres indexes') AS q\nWHERE search @@ q\nORDER BY rank DESC\nLIMIT 20;\n```\n\nYou can assign weights (`setweight`) to title and body, use `ts_headline` for highlighting, and `ts_rank_cd` for cover-density ranking. Dictionaries are configured per language.\n\n### Typos and substrings\nThe `pg_trgm` extension and GIN/GiST indexes with `gin_trgm_ops` speed up `ILIKE '%...%'`, fuzzy search, and similarity; for typos this is combined with trigram distance.\n\n### When PostgreSQL is not enough\n- you need facets, complex relevance models, synonyms, and morphology for many languages;\n- millions of documents and horizontal search scaling;\n- frequent complex aggregations per query and geo search over text;\n- typo tolerance and \"Google-like\" ranking requirements.\n\nThen you add a dedicated engine (Elasticsearch/OpenSearch/Meilisearch), but keeping data in sync becomes its own challenge. For a moderate blog or catalog, built-in PostgreSQL search is simpler and transactionally consistent.",
+      "pitfalls": [
+        "Indexing a raw concatenation without a shared dictionary configuration: queries and documents must use the same regconfig.",
+        "Expecting a GIN index to speed up writes: on busy tables it slows down INSERT/UPDATE.",
+        "Forgetting pg_trgm for typos and substrings: a plain tsvector does not search for 'abc' inside a word."
+      ],
+      "followUps": [
+        {
+          "q": "Why does the generated column need a constant regconfig?",
+          "a": "The two-argument to_tsvector(regconfig, text) with a fixed configuration is IMMUTABLE, so it can be used in a generated column and an index."
+        },
+        {
+          "q": "Can you update tsvector with a trigger instead of a generated column?",
+          "a": "Yes, if the text is assembled from several tables or needs more complex logic; a generated column is simpler for one table."
+        }
+      ],
+      "topic": "Search",
+      "tags": [
+        "postgresql",
+        "full-text-search",
+        "gin",
+        "pg-trgm"
+      ]
+    }
   },
   {
     "id": "db-output-jsonb",
@@ -835,7 +1275,40 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "What will this PostgreSQL SQL query return?",
+      "shortAnswer": "The query returns Ann, \"a\", and b: `->` and `#>` return jsonb (strings stay quoted), while `->>` and `#>>` return text without quotes. Array indexes here are 0 and 1, as in JSON.",
+      "answer": "### Operator breakdown\n- `-> 'user'` extracts a jsonb object, then `->> 'name'` extracts **text** `Ann` from it — without quotes.\n- `-> 'tags'` returns a jsonb array, and `-> 0` returns its first element as **jsonb**, so the string is printed as `\"a\"` (with quotes).\n- `#>> '{tags,1}'` follows the path `tags` → index 1 and returns **text**, so it is `b`.\n\nResult: `Ann | \"a\" | b`.\n\n### Why\n`jsonb` is a binary representation of JSON: on insert it removes whitespace and duplicate keys and sorts keys. The operators `->`, `#>`, `->`, `#>` return `jsonb`; their double-arrow counterparts (`->>`, `#>>`) unwrap a scalar into `text`. To get text from a jsonb string without quotes, use `->>` or `#>>`, not `->`.\n\n### JSONB in real tasks\nJSONB is good for dynamic/sparse attributes, external payloads, settings, and logs; GIN indexes work on it (`jsonb_path_ops` for `@>`), and there are `jsonb_path_query` and expressions. When **not** to use JSONB: for core entities with frequently changing fields, foreign keys, strict constraints, and analytics — normal columns and tables are better. JSONB does not enforce types or replace a schema; document size is limited (TOAST), and complex queries over it optimize less well. Hot fields often get separate columns or expression indexes.",
+      "pitfalls": [
+        "Expecting text without quotes from ->: -> returns jsonb, use ->> for text.",
+        "Treating JSONB as a replacement for a normalized schema that needs FKs, CHECK constraints, and frequent updates of individual fields.",
+        "Forgetting that jsonb reorders keys and removes duplicates on save."
+      ],
+      "followUps": [
+        {
+          "q": "How does jsonb differ from json?",
+          "a": "json stores the original text and does not support GIN indexing; jsonb stores a parsed binary representation, more compact for queries but more expensive to insert."
+        },
+        {
+          "q": "How do you index lookups by a nested JSONB key?",
+          "a": "GIN with jsonb_path_ops for @> / jsonb_path_query operators, or an expression B-tree index on a specific expression."
+        }
+      ],
+      "topic": "PostgreSQL JSONB",
+      "tags": [
+        "postgresql",
+        "jsonb",
+        "sql",
+        "query"
+      ],
+      "options": [
+        "Ann | \"a\" | b",
+        "Ann | a | \"b\"",
+        "\"Ann\" | \"a\" | \"b\"",
+        "NULL | \"a\" | b"
+      ]
+    }
   },
   {
     "id": "db-output-redis-command",
@@ -894,7 +1367,40 @@
     "section": "db-redis-mongo",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "What will the TTL counter and GET counter commands return after this script runs in Redis?",
+      "shortAnswer": "TTL returns -1 and GET returns \"5\". A plain SET overwrites the key and resets its TTL, so the earlier EXPIRE is lost; -1 means the key exists with no expiration.",
+      "answer": "### Step by step\n1. `SET counter 10` — string `10`, no TTL.\n2. `INCR counter` — atomically increments to `11`.\n3. `EXPIRE counter 60` — sets a 60-second TTL.\n4. `SET counter 5` — **overwrites the key and removes the TTL** (SET resets the time to live by default).\n5. `TTL counter` — the key exists but has no expiration, so `-1` (`-2` would mean the key does not exist).\n6. `GET counter` — string `\"5\"`.\n\n### How to set TTL correctly\n```\nSET counter 5 EX 60      # value and TTL in one command\nSET counter 5 KEEPTTL    # keep the current TTL\nEXPIRE counter 60        # update the TTL on an existing key\n```\nDoes TTL get refreshed by commands like `GET`? No — in Redis, by default only some commands affect it (`GET` does not extend TTL; `GETEX` can). Expiration is lazy on access plus active in the background, so a key can be logically expired but not yet physically removed; `DBSIZE` and memory do not reflect the deletion instantly.\n\n### Structures and limits\nRedis is a key-value store with types: string, hash, list, set, sorted set, stream, plus bitmap/HLL/geospatial. Commands are atomic, but a single Redis instance is bounded by memory and can lose the latest data on crash without AOF and replication; it is not suitable as a system of record. TTL and eviction are different mechanisms: TTL removes a key by time, eviction frees memory according to `maxmemory-policy`.",
+      "pitfalls": [
+        "Thinking SET preserves the previous TTL: without KEEPTTL/EX it is reset.",
+        "Confusing -1 (key has no TTL) and -2 (key does not exist).",
+        "Treating Redis as reliable storage without configuring persistence and replication."
+      ],
+      "followUps": [
+        {
+          "q": "How do you set a value with a TTL in one command?",
+          "a": "SET key value EX seconds (or PX milliseconds), optionally with NX/XX."
+        },
+        {
+          "q": "Does GET extend a key's lifetime?",
+          "a": "A plain GET does not; use GETEX with EX/PERSIST options for that."
+        }
+      ],
+      "topic": "Redis",
+      "tags": [
+        "redis",
+        "ttl",
+        "commands",
+        "cache"
+      ],
+      "options": [
+        "-1 and \"5\"",
+        "60 and \"5\"",
+        "-2 and \"5\"",
+        "-1 and \"11\""
+      ]
+    }
   },
   {
     "id": "db-quiz-redis-eviction",
@@ -948,7 +1454,40 @@
     "section": "db-redis-mongo",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Redis runs with maxmemory 2gb and maxmemory-policy allkeys-lru. What happens when memory reaches the limit?",
+      "shortAnswer": "Redis starts evicting the least recently used keys among all keys, including those without a TTL. That is the allkeys-lru policy, not noeviction and not deletion of only expired keys.",
+      "answer": "### Eviction policies\nWhen `maxmemory` is reached, Redis applies `maxmemory-policy` on every command that needs memory:\n- `noeviction` — does not evict, but returns an error for memory-consuming writes; reads and deletes still work.\n- `allkeys-lru` / `allkeys-lfu` / `allkeys-random` — pick a victim among **all** keys, including keys without a TTL. Redis LRU is approximate: it stores last-access time and samples candidates rather than keeping an exact list; LFU tracks frequency.\n- `volatile-lru` / `volatile-lfu` / `volatile-ttl` / `volatile-random` — evict only keys with a TTL. With `volatile-ttl`, keys with the least remaining time go first. If no keys have a TTL, such a mode eventually returns OOM on writes.\n\n### TTL vs eviction\nTTL is a key's lifetime: expired keys are removed lazily on access and by an active background cycle. Eviction frees memory according to policy when the limit is reached. A key without a TTL can still be evicted under `allkeys-lru`. That is usually fine for a cache, but a cache cannot be used as reliable storage without consciously choosing `noeviction` and persistence.\n\n### Observability\n`INFO memory` (used_memory, maxmemory), `INFO stats` (evicted_keys, keyspace_hits/misses), `MONITOR`/SLOWLOG are the baseline to see whether the cache is turning into constant misses due to overly aggressive eviction.",
+      "pitfalls": [
+        "Thinking allkeys-lru touches only keys with a TTL: that requires volatile-* policies.",
+        "Treating Redis LRU as exact: it is an approximate, sampling-based algorithm.",
+        "Expecting keys expired by TTL to disappear at the exact moment of expiration."
+      ],
+      "followUps": [
+        {
+          "q": "What should you choose for a cache where losing 'warm' keys is unacceptable?",
+          "a": "Usually volatile-lru/volatile-ttl with a mandatory TTL on every cached key; noeviction fits storage, but then you must watch memory and write errors."
+        },
+        {
+          "q": "How is key expiration related to latency?",
+          "a": "Expiration is lazy (on access) and active (sampling in the background); freeing many keys at once can cause latency spikes."
+        }
+      ],
+      "topic": "Redis",
+      "tags": [
+        "redis",
+        "eviction",
+        "ttl",
+        "caching"
+      ],
+      "options": [
+        "Redis will start returning OOM errors on writes until keys are deleted manually",
+        "Redis will start evicting the least recently used keys among all keys, including keys without a TTL",
+        "Redis will delete only keys with an expired TTL, then start returning OOM",
+        "Redis will reject new connections, but reads and writes will keep working"
+      ]
+    }
   },
   {
     "id": "db-redis-persistence-delivery",
@@ -999,7 +1538,34 @@
     "section": "db-redis-mongo",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How does Redis persist data (RDB and AOF), and how do pub/sub, Streams, and PostgreSQL LISTEN/NOTIFY differ for event delivery?",
+      "shortAnswer": "RDB is a compact point-in-time snapshot that can lose recent writes; AOF is a command log with fsync policies, more durable and heavier. Pub/sub delivers immediately without storage or acknowledgements, Streams is a log with consumer groups and replay, and LISTEN/NOTIFY gives transactional notifications without a queue.",
+      "answer": "### Redis persistence\n- **RDB**: periodic snapshot of the dataset (`BGSAVE`, fork). Compact, fast to load, good for backups. A crash between snapshots loses recent changes; forking large datasets causes memory/CPU spikes.\n- **AOF**: command log with `appendfsync` (`always` — safer and slower, `everysec` — a compromise, `no` — faster, but more can be lost). Rewritten periodically (`BGREWRITEAOF`); a hybrid RDB-preamble format exists.\n\nReplication is asynchronous; persistence helps recovery but is not a substitute for replication and backups.\n\n```\nCONFIG SET appendonly yes\nBGREWRITEAOF\n```\n\n### Event delivery\n- **Pub/Sub** (`PUBLISH`/`SUBSCRIBE`): fire-and-forget, no storage, no acknowledgements or replay. If a subscriber disconnects or lags, messages are lost. Fine for notifications and cache invalidation.\n- **Streams** (`XADD`, `XREADGROUP`, `XACK`): an event log with consumer groups, a pending entries list, and reprocessing via `XAUTOCLAIM`; supports replay and at-least-once, but needs trimming (`MAXLEN`), idempotency, and dead-letter handling.\n- **PostgreSQL LISTEN/NOTIFY**: `NOTIFY` is delivered after commit (transactional), payload is limited (around 8000 bytes), with no delivery guarantee for disconnected listeners and no queue or retries. Great for \"data changed / invalidate cache\", not a task queue.\n\nFor background jobs and cross-service events, Kafka/RabbitMQ/Redis Streams are more reliable; for simple in-DB notifications, use LISTEN/NOTIFY or an outbox + worker.",
+      "pitfalls": [
+        "Using pub/sub as a task queue: without a subscriber, messages disappear forever.",
+        "Treating LISTEN/NOTIFY as a durable queue: notifications are not stored for disconnected sessions and have no acknowledgements.",
+        "Relying on everysec as a zero-loss guarantee on server crash."
+      ],
+      "followUps": [
+        {
+          "q": "Why do Redis Streams require consumer idempotency?",
+          "a": "Delivery is at-least-once: after a failure and rereading from the pending list, a handler may receive the same message twice."
+        },
+        {
+          "q": "What does LISTEN/NOTIFY gain from being transactional?",
+          "a": "A notification is sent only after a successful COMMIT; on rollback it never fires — handy for cache invalidation."
+        }
+      ],
+      "topic": "Redis",
+      "tags": [
+        "redis",
+        "persistence",
+        "streams",
+        "postgresql"
+      ]
+    }
   },
   {
     "id": "db-cache-patterns",
@@ -1046,7 +1612,34 @@
     "section": "db-scale-distributed",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Cache-aside vs write-through: what is the difference, and how do you protect the database from cache stampede and cache penetration?",
+      "shortAnswer": "Cache-aside reads the cache on demand and falls back to the DB on a miss; write-through writes to the DB and cache together, while write-behind defers the DB write. Stampede is mitigated by coalescing/single-flight and TTL jitter; penetration by negative caching, validation, and a bloom filter.",
+      "answer": "### Patterns\n- **Cache-aside (lazy)**: the app reads the cache; on a miss it reads the DB and caches with a TTL. Simple, resilient to Redis outages, but invalidation races and stale reads are possible.\n- **Write-through**: write DB and cache together (via the app or cache layer). Reads are always fresh, but every write pays for the cache and its failures.\n- **Write-behind (write-back)**: write to cache first, then DB asynchronously. Fast, but a node crash can lose data.\n- **Read-through**: the cache library handles loading on a miss.\n\n```ts\nconst cached = await redis.get(key);\nif (cached !== null) return JSON.parse(cached);\nconst lock = await redis.set(lockKey, token, \"PX\", 5000, \"NX\");\n// on lock success — read DB, cache the value, release by token\n```\n\n### Cache penetration\nRequests for missing keys (often malicious) always miss and hit the DB. Fixes: validation, rate limiting, negative caching (`null`/marker with short TTL), a bloom filter, existence checks.\n\n### Cache stampede\nHot-key expiry triggers a burst of identical recomputations. Fixes: one recomputer per key (Redis lock/`SET NX`, in-process single-flight), early probabilistic refresh, TTL jitter, stale-while-revalidate. Related: cache avalanche — many keys expiring at once; jitter helps.\n\n### Consistency\nInvalidate after the DB commit (delete rather than update to reduce races), use a version/ETag in the key or value; the cache may evict entries at any time. It is an acceleration layer, not the source of truth.",
+      "pitfalls": [
+        "Treating the cache as the source of truth and storing the only copy of data there.",
+        "Updating the cache before the DB commit: a reader may cache the old value after a rollback.",
+        "Giving every key the same TTL: mass expiration sends a wave of queries to the DB."
+      ],
+      "followUps": [
+        {
+          "q": "Why do you often delete a key on invalidation instead of updating it?",
+          "a": "Deleting is simpler and reduces races: the next reader loads fresh data from the DB, though an extra miss is possible."
+        },
+        {
+          "q": "How do you protect against stampede without a distributed lock?",
+          "a": "In-process single-flight; early refresh and jitter for TTL; serve stale data while one worker refreshes the cache."
+        }
+      ],
+      "topic": "Caching",
+      "tags": [
+        "redis",
+        "caching",
+        "cache-aside",
+        "performance"
+      ]
+    }
   },
   {
     "id": "db-quiz-redlock",
@@ -1100,7 +1693,40 @@
     "section": "db-redis-mongo",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Why does a Redis-based distributed lock (including Redlock) not give an absolute mutual exclusion guarantee, and what should be used for critical operations?",
+      "shortAnswer": "Safety depends on timeouts, clocks, and network assumptions: a process pause longer than the TTL or a network delay can let a second client acquire the lock. Critical operations need fencing tokens and idempotency, and sometimes a DB transaction/lock or a consensus-based coordinator.",
+      "answer": "### How a Redis lock works\nSingle instance: `SET lock:resource <token> NX PX 30000`, released by a token-checking Lua script. The TTL prevents a stuck lock, but the owner must finish before expiry.\n\n**Redlock** uses several masters: the client gets the lock on a majority (N/2+1) within a time bound. It tolerates losing one node, not timing and pause issues.\n\n### Limitations (Kleppmann's critique)\n- **Process pause**: a GC or container stop longer than the TTL expires the lock; another client takes it, while the old owner resumes believing it holds the lock.\n- **Network delays and clock drift**: \"acquired in time\" relies on local time and latency estimates; clock jumps blur ownership.\n- **Split-brain**: masters may independently grant a lock during a partition if the client lacks a quorum or misjudges time.\n- **Stuck locks**: the TTL can expire while work is still running; releasing by token does not prove completion.\n\n### What to do\n- Make operations **idempotent** and verify results at the storage layer: unique constraints, `UPDATE ... WHERE version = ?`, conditional writes.\n- Use a **fencing token** — a monotonically increasing ownership number checked by the resource, which rejects older ones.\n- For a PostgreSQL row, `SELECT FOR UPDATE`/`pg_advisory_xact_lock` in a local transaction is often more reliable.\n- For critical coordination, use etcd/ZooKeeper/Consul with consensus.\n\nA Redis lock is an optimization (avoid duplicate work), not a safety guarantee.",
+      "pitfalls": [
+        "Treating Redlock as a strict mutual exclusion guarantee without validating the result on the resource side.",
+        "Not checking the owner token when deleting a lock — you can remove someone else's lock after the TTL expires.",
+        "Using a session lock in an environment with process pauses without idempotency."
+      ],
+      "followUps": [
+        {
+          "q": "What is a fencing token?",
+          "a": "A monotonically increasing number the client receives with the lock and passes in each request; the resource rejects requests whose token is lower than the highest one it has seen."
+        },
+        {
+          "q": "When is a simple Redis lock sufficient?",
+          "a": "When the operation is idempotent or repeating the work is harmless, and the lock only reduces extra load."
+        }
+      ],
+      "topic": "Distributed locking",
+      "tags": [
+        "redis",
+        "redlock",
+        "distributed-locking",
+        "fencing-token"
+      ],
+      "options": [
+        "Redlock guarantees strict safety under any network delays and process pauses; there are no limitations",
+        "Safety depends on timeouts and network assumptions: a pause longer than the TTL can let another client acquire the lock; critical operations need fencing tokens and idempotency",
+        "Redlock works only on a single Redis instance and does not support TTL",
+        "Redlock cannot release a lock automatically; it must always be deleted manually"
+      ]
+    }
   },
   {
     "id": "db-mongodb-embedding-vs-referencing",
@@ -1147,7 +1773,34 @@
     "section": "db-redis-mongo",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "MongoDB: when should you embed documents and when should you reference other collections? What are the limits of the document model?",
+      "shortAnswer": "Embed bounded one-to-few relationships that are read together and updated atomically in one document. Reference for unbounded arrays, many-to-many relations, and independent entities; a document is limited to 16 MB, and deep nesting or unbounded array growth should be avoided.",
+      "answer": "### Embedding\nIf child data is always read with its parent, is small, and does not grow unbounded — embed it. For example, a shipping address in an order or order line items within a reasonable size:\n\n```json\n{\n  \"_id\": \"ord_42\",\n  \"customerId\": \"usr_7\",\n  \"items\": [\n    { \"sku\": \"A-1\", \"qty\": 2, \"price\": 990 },\n    { \"sku\": \"B-2\", \"qty\": 1, \"price\": 1490 }\n  ],\n  \"status\": \"paid\"\n}\n```\n\nPros: one read, atomic update in one document (no transactions), fewer JOINs. Cons: duplication, unbounded array growth risk, whole-document rewrites.\n\n### Referencing\nFor unbounded relationships (comments, logs, user orders), many-to-many (products and categories), large or independently used data — store IDs and a separate collection. MongoDB has no strict foreign keys, so integrity is handled by the application, transactions, or schema validation. Aggregation provides `$lookup`, but complex relational JOINs and multi-collection transactions are not MongoDB's strength.\n\n### Limits and practice\n- The maximum BSON document size is **16 MB**; large files go to GridFS.\n- Avoid deep nesting and unbounded arrays (e.g. event feeds): use a collection with a reference.\n- Index nested fields with dot notation (`items.sku`) — this is a multikey index; verify queries actually use it.\n- `$jsonSchema` validation enforces required fields and types while MongoDB stays schema-flexible.\n- Choose MongoDB for the document model, flexible schema, and horizontal sharding — not \"just because NoSQL\".",
+      "pitfalls": [
+        "Embedding unbounded arrays (events, messages), so a document grows toward 16 MB and is constantly rewritten.",
+        "Forgetting that MongoDB does not enforce referential integrity: broken references must be handled in the application.",
+        "Creating deeply nested documents that are hard to index and update in place."
+      ],
+      "followUps": [
+        {
+          "q": "How does $lookup differ from a SQL JOIN?",
+          "a": "It is an aggregation stage that pulls documents from another collection; it does not replace every relational scenario and can be expensive at scale."
+        },
+        {
+          "q": "Why use MongoDB schema validation if it is schemaless?",
+          "a": "It defines rules for new/changed documents, reducing dirty data while remaining flexible for schema evolution."
+        }
+      ],
+      "topic": "MongoDB",
+      "tags": [
+        "mongodb",
+        "data-modeling",
+        "embedding",
+        "documents"
+      ]
+    }
   },
   {
     "id": "db-quiz-mongodb-query-model",
@@ -1205,6 +1858,39 @@
     "section": "db-redis-mongo",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "In the MongoDB orders collection, items is an array and the app regularly queries orders by items.sku. Which index is appropriate and what should you remember?",
+      "shortAnswer": "An index on the items.sku path is a multikey index: MongoDB indexes the array elements and can use it for lookups. Remember the limits on parallel arrays and that aggregations and transactions have their own nuances.",
+      "answer": "### Indexing an array\n```javascript\ndb.orders.createIndex({ \"items.sku\": 1 })\ndb.orders.find({ \"items.sku\": \"A-1\" }).explain(\"executionStats\")\n```\nMongoDB automatically makes the index **multikey** when the indexed field is an array: one index entry is created per element. This is the main way to speed up lookups of nested elements.\n\nMultikey limits:\n- you cannot create a composite index with more than one array field (parallel arrays);\n- an index on an array of objects indexes values along the given path, not the whole document;\n- `$elemMatch` is needed when conditions must match **the same** array element.\n\n### Aggregations\n`$match` early in the pipeline can use the index; then `$unwind` flattens the array, `$lookup` pulls data from other collections (a LEFT JOIN analogue), `$group` aggregates, and `$project`/`$facet` shape the result. Do not run `$lookup` on large data without an index on the foreign key.\n\n### Transactions and validation\nMulti-document transactions in MongoDB are supported through sessions on replica sets and sharded clusters, but require replication (not standalone) and are limited in time/resources. `$jsonSchema` validation enforces required fields and types.\n\n### When to choose MongoDB\nThe document model wins when data is naturally read as a document, the schema changes often, and you need flexibility and horizontal sharding. Heavy JOINs, strict relational integrity, and complex multi-entity transactions are a signal in favor of PostgreSQL.",
+      "pitfalls": [
+        "Thinking an index on items.sku indexes the document as a whole — no, it is a multikey index.",
+        "Creating a composite index over two arrays: MongoDB does not support parallel arrays in one index key.",
+        "Expecting $lookup to perform like a JOIN without an index on the foreign key."
+      ],
+      "followUps": [
+        {
+          "q": "When do you need $elemMatch rather than two conditions on an array?",
+          "a": "When both conditions must apply to the same array element, not to different elements."
+        },
+        {
+          "q": "Why do MongoDB transactions require a replica set?",
+          "a": "Multi-document transactions need an operations log (oplog) and replication to provide atomicity and recovery."
+        }
+      ],
+      "topic": "MongoDB",
+      "tags": [
+        "mongodb",
+        "indexes",
+        "aggregation",
+        "transactions"
+      ],
+      "options": [
+        "An index on items.sku (a multikey index over the array) — MongoDB indexes the array elements",
+        "An index on items as a whole is unsupported, so only a $lookup to a separate collection works",
+        "A composite index { _id: 1, items.sku: 1 } — otherwise searching by array is impossible",
+        "Array indexes work only with $elemMatch and only inside an aggregation pipeline"
+      ]
+    }
   }
 ]

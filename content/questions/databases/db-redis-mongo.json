@@ -44,7 +44,34 @@
         "url": "https://redis.io/docs/latest/develop/whats-new/8-0"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What core data structures does Redis have, and which one would you pick for a counter, an object cache, a queue, and a leaderboard?",
+      "shortAnswer": "Strings for simple values and counters (INCR), hashes for multi-field objects, lists for simple queues and stacks, sets for unique elements, sorted sets for leaderboards, and streams for an event log. Redis 8 also moved JSON, time series, probabilistic structures, and vector sets into the core.",
+      "answer": "### Core types\n| Type | Example commands | Typical use |\n|---|---|---|\n| string | `SET`, `GET`, `INCR`, `SETEX` | cache, counters, locks |\n| hash | `HSET`, `HGET`, `HINCRBY` | an object or session as fields |\n| list | `LPUSH`, `RPOP`, `BRPOP` | simple queue, stack |\n| set | `SADD`, `SISMEMBER`, `SINTER` | unique values, tags |\n| sorted set | `ZADD`, `ZINCRBY`, `ZRANGE` | leaderboards, priorities |\n| stream | `XADD`, `XREADGROUP` | event log for consumer groups |\n\n```redis\nSET page:42 \"<html>...\" EX 300   # cache with TTL\nINCR rate:user:7:minute          # atomic counter\nHSET user:7 name \"Ann\" plan \"pro\"\nZADD board 1200 \"ann\" 950 \"bob\"  # leaderboard\n```\n\n### What to keep in mind\n- Keys are flat strings with prefixes; in a cluster, keys of one multi-key command must live in the same slot.\n- Set TTLs deliberately: without them memory grows until eviction by `maxmemory-policy`.\n- Redis 8.0 (Redis Open Source) integrated former Stack modules into the core: JSON, time series, probabilistic structures, Query Engine, and vector sets.\n- Big keys stress network and processing — split them or keep them in the primary database.",
+      "topic": "Redis",
+      "pitfalls": [
+        "Storing a whole object as a string and rewriting it for a single field instead of using a hash or JSON.",
+        "Forgetting TTLs on a cache, leading to memory growth and eviction of useful keys.",
+        "Treating a list as a reliable queue without acknowledgements and thought about message loss."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a sorted set handy for leaderboards and rate limits?",
+          "a": "Elements are ordered by score: ZINCRBY updates the score, and ZRANGE/ZRANGEBYSCORE return rankings and ranges in O(log N)."
+        },
+        {
+          "q": "When should you use a hash and when JSON?",
+          "a": "A hash for simple fields and atomic HINCRBY; JSON when you need nesting and path queries (JSON.SET/JSON.GET in Redis 8)."
+        }
+      ],
+      "tags": [
+        "redis",
+        "data-structures",
+        "caching",
+        "ttl"
+      ]
+    }
   },
   {
     "id": "db-mongodb-document-basics",
@@ -91,7 +118,34 @@
         "url": "https://www.mongodb.com/docs/manual/reference/sql-comparison/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What are a document and a collection in MongoDB, how does the basic model differ from a table and a row in SQL, and why does the _id field have a unique index by default?",
+      "shortAnswer": "A collection is a set of BSON documents (like a table), and a document is a set of field-value pairs (like a row) with a flexible schema. The _id field is mandatory and unique: if you do not provide it, the driver generates an ObjectId, and a unique index on _id is created automatically. The maximum document size is 16 MB.",
+      "answer": "### Basic concepts\n| SQL | MongoDB |\n|---|---|\n| table | collection |\n| row | document (BSON) |\n| column | document field |\n| PRIMARY KEY | `_id` field + unique index |\n| JOIN | embedding or `$lookup` in aggregation |\n\n```javascript\n// mongosh\ndb.users.insertOne({\n  name: \"Ann\",\n  email: \"ann@example.com\",\n  addresses: [{ city: \"Berlin\", zip: \"10115\" }],\n  createdAt: new Date()\n});\ndb.users.find({ \"addresses.city\": \"Berlin\" });\n```\n\n### What matters\n- **Flexible schema**: documents in one collection may have different fields; discipline is enforced via `$jsonSchema` validation.\n- **`_id` is unique and indexed by default**: if you do not pass it, the driver generates a 12-byte `ObjectId` (creation time + random bytes + counter).\n- **The document limit is 16 MB**: large data is split across documents or stored in GridFS.\n- Model data around reads: embed related parts in a document or reference them by `_id`.",
+      "topic": "MongoDB",
+      "pitfalls": [
+        "Expecting MongoDB to impose no schema limits at all: validation is optional, but a document is BSON with a 16 MB limit.",
+        "Keeping a constantly growing array (e.g., all user events) in a single document.",
+        "Assuming MongoDB has JOINs by default: relationships are done via embedding or $lookup."
+      ],
+      "followUps": [
+        {
+          "q": "Why is ObjectId roughly sorted by creation time?",
+          "a": "The first 4 bytes are a Unix timestamp, so sorting by _id is close to the order in which documents were added."
+        },
+        {
+          "q": "What replaces JOIN in MongoDB?",
+          "a": "Embedding documents or a $lookup stage in the aggregation pipeline, often with an index on the foreign field."
+        }
+      ],
+      "tags": [
+        "mongodb",
+        "documents",
+        "bson",
+        "data-modeling"
+      ]
+    }
   },
   {
     "id": "db-redis-transactions-lua",
@@ -138,7 +192,34 @@
         "url": "https://redis.io/docs/latest/develop/programmability/eval-intro"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you make several operations in Redis atomic: how do MULTI/EXEC, WATCH, and Lua scripts differ, and which should you choose?",
+      "shortAnswer": "MULTI/EXEC runs commands as a batch without other clients interleaving, but it does not roll back commands already executed on a runtime error. WATCH provides optimistic locking (CAS with retry), and a Lua script or Redis Function reads, checks, and modifies data atomically in one call.",
+      "answer": "### MULTI/EXEC\n```redis\nMULTI\nSET balance:1 100\nINCRBY balance:1 -30\nEXEC\n```\nCommands between `MULTI` and `EXEC` run in sequence without other clients. This is not an SQL transaction with rollback:\n- a queueing error (unknown command, wrong arguments) cancels the whole `EXEC`;\n- a runtime error (e.g., `INCR` on a string) is returned in the reply, while the other commands still execute.\n\n### WATCH — optimistic locking\n```redis\nWATCH stock:sku42\nGET stock:sku42\nMULTI\nDECR stock:sku42\nEXEC   -- nil if the key was modified after WATCH\n```\nIf the key changed, `EXEC` returns `nil` and the client retries the scenario; under load this causes many retries.\n\n### Lua and Functions\n`EVAL` runs a script atomically: other commands wait for it to finish. This is needed for compare-and-set, releasing a lock by token, and rate limits.\n```lua\n-- KEYS[1] = key, ARGV[1] = expected token\nif redis.call('GET', KEYS[1]) == ARGV[1] then\n  return redis.call('DEL', KEYS[1])\nend\nreturn 0\n```\nList keys in `KEYS` — in a cluster they must be in the same slot. A long script blocks the shard: `SCRIPT KILL` only works if the script has not written anything yet.\n\n### What to choose\nIndependent commands — `MULTI/EXEC`; rare conflicts on read-modify-write — `WATCH` with a retry loop; check-and-modify logic — Lua or Redis Functions (`FUNCTION LOAD`/`FCALL`, since Redis 7).",
+      "topic": "Redis",
+      "pitfalls": [
+        "Expecting MULTI/EXEC to roll back already executed commands on a runtime error.",
+        "Using WATCH without a retry loop: if the key changes, EXEC returns nil and the change is not applied.",
+        "Accessing keys in Lua that are not listed in KEYS: in a cluster this breaks routing."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a Lua script dangerous for latency?",
+          "a": "It runs atomically and blocks other commands on the shard; a long loop or heavy logic causes latency for all clients."
+        },
+        {
+          "q": "How do Redis Functions differ from EVAL?",
+          "a": "Functions are loaded into the server once (FUNCTION LOAD) and invoked by name (FCALL), instead of being sent in full with every request."
+        }
+      ],
+      "tags": [
+        "redis",
+        "transactions",
+        "lua",
+        "atomicity"
+      ]
+    }
   },
   {
     "id": "db-redis-cluster-hash-tags",
@@ -185,7 +266,34 @@
         "url": "https://redis.io/docs/latest/operate/oss_and_stack/management/scaling"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "In Redis Cluster the keys user:42:profile and user:42:cart landed in different slots and MGET returns CROSSSLOT. Why does that happen and how do hash tags help?",
+      "shortAnswer": "Redis Cluster splits keys into 16384 slots using CRC16(key) mod 16384, so two different strings almost certainly land in different slots. MGET, transactions, and Lua require a single slot: wrap the shared part of the key in {...}, e.g. user:{42}:profile and user:{42}:cart, so only 42 is hashed.",
+      "answer": "### How the slot is computed\n```text\nHASH_SLOT = CRC16(key) mod 16384\n```\nRedis Cluster has exactly 16384 slots; each is owned by one primary and replicated by its replicas. On `MOVED` the client refreshes the slot map; `ASK` temporarily redirects to the node the slot is migrating to.\n\n### Why CROSSSLOT\n`user:42:profile` and `user:42:cart` are different strings, so they hash differently and almost certainly map to different slots. Multi-key commands (`MGET`, `MSET`, `SUNION`, `MULTI/EXEC`, Lua) in a cluster must see all keys on one node, otherwise you get a `CROSSSLOT` error.\n\n### Hash tags\nIf a key contains `{...}`, only the content of the braces is hashed:\n```redis\nSET user:{42}:profile \"...\"\nSET user:{42}:cart \"...\"\nMGET user:{42}:profile user:{42}:cart\nCLUSTER KEYSLOT user:{42}:profile\n```\nBoth keys land in the same slot. Locks and multi-key Lua scripts work the same way.\n\n### Trade-offs\n- All keys with a tag live on one shard: a large tag like `{global}` creates a hot slot and imbalance.\n- The tag should be meaningful and not too coarse (`user_id`, `tenant_id`), otherwise sharding stops helping.\n- In Lua and Functions, all keys in `KEYS` must belong to the same slot.\n\n### Also note\n`KEYS`, `SCAN`, and `DBSIZE` run on each node separately; `SELECT` and multiple logical databases are not supported in Cluster.",
+      "topic": "Redis Cluster",
+      "pitfalls": [
+        "Using a broad prefix like {orders} as a hash tag and funneling all traffic into one slot.",
+        "Using multi-key commands and Lua without a shared hash tag, hitting CROSSSLOT.",
+        "Expecting SELECT and multiple logical databases to work in Redis Cluster."
+      ],
+      "followUps": [
+        {
+          "q": "How does MOVED differ from ASK?",
+          "a": "MOVED says the slot permanently belongs to another node and the map should be refreshed; ASK is a temporary redirect to the node the slot is migrating to."
+        },
+        {
+          "q": "Why are there exactly 16384 slots?",
+          "a": "It is the size of the slot bitmap in cluster gossip messages: 16384 bits = 2 KB, while 65536 would make the exchange too heavy."
+        }
+      ],
+      "tags": [
+        "redis",
+        "cluster",
+        "sharding",
+        "hash-tags"
+      ]
+    }
   },
   {
     "id": "db-output-redis-hash",
@@ -240,7 +348,40 @@
         "url": "https://redis.io/docs/latest/commands/hdel/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will HSET, HINCRBY, HSET, and HDEL return after this script runs in redis-cli?",
+      "shortAnswer": "The commands return 1, 5, 1, and 2: HSET returns the number of new fields, HINCRBY returns the new field value, and HDEL returns the number of fields actually removed (bananas is not in the hash).",
+      "answer": "### Step by step\n1. `HSET cart:42 apples 2` — the hash does not exist yet, field `apples` is new → **1**.\n2. `HINCRBY cart:42 apples 3` — `2 + 3 = 5`, the new value is returned → **5**.\n3. `HSET cart:42 pears 1` — new field `pears` → **1**.\n4. `HDEL cart:42 apples pears bananas` — `apples` and `pears` exist, `bananas` does not → two fields deleted → **2**.\n\n```redis\n127.0.0.1:6379> HGETALL cart:42\n1) \"apples\"\n2) \"5\"\n3) \"pears\"\n4) \"1\"\n```\n\n### Why this matters\n- `HSET` returns the number of **new** fields, not the total number of fields in the hash; updating an existing field returns `0`.\n- `HINCRBY` creates a field with value `0` if it was missing and increments atomically; a non-numeric value returns an error.\n- `HDEL` returns the number of deleted fields, not a boolean; deleting a nonexistent field returns `0`.\n- Values in Redis are byte strings: `HGET cart:42 apples` returns the string `\"5\"`, not a number.\n\n### Practice\nA hash is handy for an object with few fields: updating one field does not rewrite the whole object. Do not put an unbounded number of fields into one hash (Redis 7.4+ has per-field TTL — `HEXPIRE`), otherwise you get a big key.",
+      "topic": "Redis",
+      "pitfalls": [
+        "Assuming HSET returns the total number of fields in the hash rather than only new ones.",
+        "Expecting an error when deleting a nonexistent field: HDEL simply does not count it in the result.",
+        "Forgetting that HGET returns the string \"5\", not a number."
+      ],
+      "followUps": [
+        {
+          "q": "What will HSET cart:42 apples 7 return for an existing field?",
+          "a": "0: the field value is updated, but no new fields were added."
+        },
+        {
+          "q": "Why do hashes in Redis 7.4+ support per-field TTL?",
+          "a": "HEXPIRE lets individual fields expire without creating a separate key for each counter or attribute."
+        }
+      ],
+      "options": [
+        "1, 5, 1, 2",
+        "0, 5, 0, 1",
+        "1, \"5\", 1, 2",
+        "1, 5, 1, 3"
+      ],
+      "tags": [
+        "redis",
+        "hashes",
+        "commands",
+        "output"
+      ]
+    }
   },
   {
     "id": "db-mongodb-esr-compound-index",
@@ -287,7 +428,34 @@
         "url": "https://www.mongodb.com/docs/manual/core/query-optimization/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "In MongoDB a query finds orders by status and a createdAt range, sorted by createdAt DESC. How do you build a compound index following the ESR rule, and what do you check in explain()?",
+      "shortAnswer": "Put equality fields first, then the sort field, then the range field: {status: 1, createdAt: -1}. Then MongoDB uses the index for both the filter and the sort without an in-memory SORT. In explain(\"executionStats\"), check for IXSCAN instead of COLLSCAN, totalKeysExamined/totalDocsExamined relative to nReturned, and no SORT stage.",
+      "answer": "### The ESR rule\nFor a compound index: **Equality → Sort → Range**.\n\n```javascript\ndb.orders.createIndex({ status: 1, createdAt: -1 });\ndb.orders.find({ status: \"paid\", createdAt: { $gte: ISODate(\"2026-12-01\") } })\n         .sort({ createdAt: -1 })\n         .explain(\"executionStats\");\n```\n- `status` is equality, so it comes first and fixes a single point in the index.\n- `createdAt: -1` is both the range and the sort, so the index returns documents already in the desired order.\n- With the fields reversed (`{createdAt: 1, status: 1}`), an in-memory `SORT` appears.\n\n### What to check in explain\n- `winningPlan`: `IXSCAN`, not `COLLSCAN`.\n- `totalKeysExamined` and `totalDocsExamined` should not be orders of magnitude larger than `nReturned`.\n- No `SORT` stage; otherwise sorting happens in memory and the query fails when exceeding the limit with `allowDiskUse` disabled.\n- A `SORT` + `IXSCAN` combination with reversed direction is normal: the sort is index-backed.\n\n### Nuances\n- ESR is a guideline: with a very selective range it can be better to place it before the sort and accept `SORT`.\n- Covered query: if the projection takes only index fields and `{_id: 0}`, MongoDB answers from the index (`PROJECTION_COVERED`, `totalDocsExamined: 0`).\n- An index works by prefix: `{status: 1, createdAt: -1}` speeds up queries on `status`, but it does not provide ordering by `createdAt` alone without `status`.",
+      "topic": "MongoDB",
+      "pitfalls": [
+        "Placing the sort field after the range field and getting an in-memory SORT.",
+        "Thinking the index {status: 1, createdAt: -1} speeds up a query without the leading status field.",
+        "Treating ESR as an absolute law: with a very selective range the field order may differ."
+      ],
+      "followUps": [
+        {
+          "q": "What is a covered query?",
+          "a": "A query that MongoDB resolves entirely from the index without reading documents; explain shows this as totalDocsExamined = 0."
+        },
+        {
+          "q": "Why does the index {status: 1, createdAt: -1} not remove sorting by createdAt without a status filter?",
+          "a": "Without equality on the leading field the index is not globally ordered by createdAt, so a blocking SORT is required."
+        }
+      ],
+      "tags": [
+        "mongodb",
+        "indexes",
+        "esr",
+        "query-optimization"
+      ]
+    }
   },
   {
     "id": "db-mongodb-write-read-concern",
@@ -334,7 +502,34 @@
         "url": "https://www.mongodb.com/docs/manual/reference/read-concern/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you set consistency guarantees in MongoDB: how do writeConcern w:1 and w:\"majority\" differ, what do readConcern and readPreference provide, and how do you achieve read-your-writes from a secondary?",
+      "shortAnswer": "Since MongoDB 5.0 the default writeConcern is majority: a write is acknowledged by a majority of voting data-bearing nodes and will not roll back on failover, whereas w:1 is acknowledged only by the primary and can roll back. readConcern local reads the node's latest data (which may roll back), majority reads only majority-committed data; readPreference only selects a node, while read-your-writes comes from reading the primary or a causally consistent session.",
+      "answer": "### Write concern\n```javascript\ndb.orders.insertOne(doc, { writeConcern: { w: \"majority\", j: true, wtimeout: 5000 } });\n```\n- `w: 1` — acknowledgement from the primary; on stepdown or crash the write may **roll back**.\n- `w: \"majority\"` — acknowledgement from a majority of voting data-bearing members; survives a primary change. Since MongoDB 5.0 it is the **default** for replica sets (including MongoDB 8).\n- `j: true` — wait for the journal; `w: 0` — no acknowledgement.\n\n### Read concern and read preference\n- `readConcern: \"local\"` (default) — the node's latest data; on a secondary it may roll back.\n- `\"majority\"` — data acknowledged by a majority (majority-commit point), will not roll back.\n- `\"snapshot\"` — a consistent snapshot for multi-document transactions.\n- `\"linearizable\"` — a single read from the primary (with `writeConcern: \"majority\"` and a timeout): sees all acknowledged writes.\n- `readPreference` (`primary`, `secondary`, `nearest`) only selects a node: a secondary may lag.\n\n### Read-your-writes\n- Read from the primary after a write or use a causally consistent session (`readConcern: \"majority\"` + `afterClusterTime`): the secondary waits for the oplog timestamp.\n- In transactions, `snapshot` + `majority` gives a consistent snapshot and a durable commit.\n- `majority` increases latency and depends on quorum: without a majority, writes wait or fail — use `wtimeout`.",
+      "topic": "MongoDB",
+      "pitfalls": [
+        "Thinking w:1 guarantees durability on failover: such a write can roll back.",
+        "Treating readPreference: secondary as a consistency guarantee: it only selects a node, lag remains.",
+        "Reading from a secondary with readConcern local right after a write and expecting up-to-date data."
+      ],
+      "followUps": [
+        {
+          "q": "How does MongoDB determine majority for writeConcern?",
+          "a": "It takes the smaller of the majority of all voting members and the number of all data-bearing voting members; arbiters store no data."
+        },
+        {
+          "q": "Why use readConcern majority if writeConcern is already majority?",
+          "a": "It guarantees that reads do not see data that may still roll back, including on a lagging secondary or inside a transaction."
+        }
+      ],
+      "tags": [
+        "mongodb",
+        "consistency",
+        "write-concern",
+        "read-concern"
+      ]
+    }
   },
   {
     "id": "db-storage-choice-tradeoffs",
@@ -381,6 +576,33 @@
         "url": "https://www.mongodb.com/docs/manual/reference/sql-comparison/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you choose between PostgreSQL, Redis, and MongoDB for a new system: by what criteria should you compare stores, and what mistakes are most common when choosing?",
+      "shortAnswer": "Compare the data model and access patterns, transactions and consistency, write scaling, and operational maturity. PostgreSQL is a system of record with ACID and complex queries, Redis is a speed layer with TTLs and data structures, MongoDB is a document database with a flexible schema and sharding; usually they are combined rather than choosing one.",
+      "answer": "### Criteria\n| Criterion | PostgreSQL 18 | Redis 8 | MongoDB 8 |\n|---|---|---|---|\n| Model | relational, JSONB | key-value, data structures, JSON, vector sets | BSON documents |\n| Transactions | ACID, MVCC | MULTI/Lua without rollback | multi-document in replica set/sharded clusters |\n| Consistency | strict on the primary | single node, asynchronous replication | majority write/read concern |\n| Data lives | on disk | in RAM | on disk + WiredTiger cache |\n\n### How to choose\n- **PostgreSQL** — the system of record: integrity, JOINs, complex transactions, reporting. JSONB covers semi-structured fields, and pgvector adds vector search alongside.\n- **Redis** (Open Source 8.x) — the speed layer: cache, counters, rate limits, sessions, leaderboards, queues, locks (with a fencing token for critical ones). Poor as the sole source of truth: expensive memory, eviction, write loss on failure.\n- **MongoDB** — when a document is the natural unit of read/write, the schema changes often, and you need sharding and predictable write concern. Not for heavy JOINs and complex invariants.\n\n### Common mistakes\n- \"NoSQL is faster\" without considering access patterns: consistency has to be built in the application.\n- Redis as the only store with no backups and no recovery plan.\n- MongoDB for a relational model and JOINs via `$lookup`.\n- Ignoring operations: backups/PITR, migrations, and monitoring matter more than a benchmark.",
+      "topic": "Choosing a storage engine",
+      "pitfalls": [
+        "Using Redis as the sole source of truth without backups and an eviction plan.",
+        "Choosing MongoDB for strictly relational invariants and complex JOINs.",
+        "Comparing stores by benchmarks without considering access patterns, consistency, and operational cost."
+      ],
+      "followUps": [
+        {
+          "q": "When does it make sense to run PostgreSQL and Redis together?",
+          "a": "Hot read cache, counters, rate limiting, and ephemeral data go in Redis; business data and transactions in PostgreSQL; invalidate after commit."
+        },
+        {
+          "q": "What does JSONB in PostgreSQL offer compared to MongoDB?",
+          "a": "Flexible JSON fields without giving up relational JOINs, transactions, and strict constraints."
+        }
+      ],
+      "tags": [
+        "postgresql",
+        "redis",
+        "mongodb",
+        "architecture"
+      ]
+    }
   }
 ]

@@ -39,7 +39,33 @@
         "url": "https://refactoring.guru/design-patterns/strategy"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is the Strategy pattern and why move an algorithm into a separate object? Give a simple TypeScript example.",
+      "shortAnswer": "Strategy encapsulates interchangeable algorithms behind a common interface, and the client selects the needed one at runtime. This removes growing if/switch chains and lets you add new variants without changing the context.",
+      "answer": "### Essence\n\nStrategy moves a changing algorithm into a separate class or function with a common contract. The context holds a reference to the strategy and calls it without knowing which implementation is inside.\n\n```ts\ninterface DiscountStrategy {\n  apply(total: number): number;\n}\n\nclass NoDiscount implements DiscountStrategy {\n  apply(total: number) { return total; }\n}\nclass PercentDiscount implements DiscountStrategy {\n  constructor(private percent: number) {}\n  apply(total: number) { return total * (1 - this.percent / 100); }\n}\n\nclass Checkout {\n  constructor(private discount: DiscountStrategy) {}\n  total(amount: number) { return this.discount.apply(amount); }\n}\n\nnew Checkout(new PercentDiscount(10)).total(1000); // 900\n```\n\n### What it gives\n\n- A new discount type is a new class or function, and `Checkout` does not change.\n- The strategy can be chosen from config, user role, or a promo code.\n- The strategy is easy to swap in a test.\n\n### Strategy vs if/switch\n\nIf there are two variants and they are stable, a plain `if` or a `switch` over a union type reads more simply. Strategy is justified when algorithms are complex, numerous, change independently, or are selected externally.\n\n### Trade-off\n\nAn extra interface and objects appear, and logic gets spread across files. In TypeScript the strategy is often just a function `(total: number) => number` passed into the constructor.",
+      "topic": "Strategy: interchangeable algorithms",
+      "pitfalls": [
+        "Confusing Strategy with State: in Strategy the client chooses the algorithm, while in State the object itself drives transitions.",
+        "Creating an interface and classes for two stable if branches.",
+        "Forgetting that in TypeScript a strategy can simply be a function."
+      ],
+      "followUps": [
+        {
+          "q": "How does Strategy differ from State?",
+          "a": "In Strategy the choice of implementation is usually made by the client or configuration, and strategies know nothing about each other. In State the object switches states on events, and each state decides which transition is allowed."
+        },
+        {
+          "q": "How do you select a strategy by key without a long switch?",
+          "a": "Keep a registry like Record<Key, Strategy> or a Map, and use the type to check key completeness. Adding a variant then means adding an entry rather than a switch branch."
+        }
+      ],
+      "tags": [
+        "gof",
+        "strategy",
+        "behavioral"
+      ]
+    }
   },
   {
     "id": "arch-gof-behavioral-mediator-middle",
@@ -81,7 +107,33 @@
         "url": "https://refactoring.guru/design-patterns/mediator"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "In a settings dialog, five fields and three buttons start enabling and disabling each other directly. How does Mediator simplify this scheme, and where does it become a problem itself?",
+      "shortAnswer": "Mediator replaces many-to-many links with a single intermediary: components report events to it, and it decides whom to notify and what to change. This reduces coupling, but as logic grows the mediator risks becoming a god object.",
+      "answer": "### Problem\n\nIf five fields and three buttons know about each other, you get a network of `N × (N − 1)` dependencies. Changing one field requires edits in several places, and a component is hard to test in isolation.\n\n### Solution\n\nMediator is the only one that knows all participants: components talk only to it.\n\n```ts\ninterface DialogMediator {\n  notify(sender: string, event: string): void;\n}\n\nclass SettingsForm implements DialogMediator {\n  constructor(private ui: { advanced: Checkbox; apiKey: Input; save: Button }) {}\n\n  notify(sender: string, event: string) {\n    if (sender === \"advanced\" && event === \"change\") {\n      this.ui.apiKey.setVisible(this.ui.advanced.checked);\n      this.ui.save.setEnabled(!this.ui.advanced.checked || this.ui.apiKey.valid);\n    }\n  }\n}\n```\n\n### Benefits\n\n- Links go from `N²` to `N`: components become reusable.\n- Dialog rules are collected in one place and visible as a whole.\n\n### Where the trap is\n\nMediator concentrates logic and easily becomes a **god object**: methods grow, conditions branch, tests get harder. Signs are a `notify` of hundreds of lines and dozens of state flags. Split it into several mediators by scenario, or move rules into a model or a state machine.\n\n### Trade-off\n\nMediator removes direct links at the cost of a central point of complexity. For two components, a direct call is enough.",
+      "topic": "Mediator: centralizing interaction",
+      "pitfalls": [
+        "Failing to show how N² links become N links via the mediator.",
+        "Not naming the god object risk and how to avoid it.",
+        "Turning Mediator into a global event bus with no boundaries or owner."
+      ],
+      "followUps": [
+        {
+          "q": "How does Mediator differ from Observer?",
+          "a": "Observer is a notification mechanism (publisher to many subscribers), while Mediator is a coordinator role that knows the participants and decides how they interact. Inside, Mediator may use Observer for notifications."
+        },
+        {
+          "q": "When is Mediator unnecessary?",
+          "a": "When there are two or three participants with linear interaction: a direct call or callback is simpler and adds no layer. Mediator pays off with many links and shared coordination rules."
+        }
+      ],
+      "tags": [
+        "gof",
+        "mediator",
+        "behavioral"
+      ]
+    }
   },
   {
     "id": "arch-gof-behavioral-memento-middle",
@@ -123,7 +175,33 @@
         "url": "https://refactoring.guru/design-patterns/memento"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you implement action undo in an editor with Memento without exposing the object's state?",
+      "shortAnswer": "Memento saves a state snapshot inside the object without exposing its fields: the editor hands out an opaque snapshot that only it can restore. The snapshot history lives in a separate caretaker that does not know what is inside.",
+      "answer": "### Essence\n\nMemento captures an object's state without breaking encapsulation: the originator creates an opaque snapshot and can restore from it, while the caretaker (History) only stores the sequence.\n\n```ts\ntype Snapshot = { text: string };\n\nclass Editor {\n  constructor(private text = \"\") {}\n  type(chars: string) { this.text += chars; }\n  save(): Snapshot { return { text: this.text } as const; }\n  restore(s: Snapshot) { this.text = s.text; }\n}\n\nclass History {\n  private stack: Snapshot[] = [];\n  push(s: Snapshot) { this.stack.push(s); }\n  pop() { return this.stack.pop(); }\n}\n```\n\nThe fields of `Editor` stay `private`: History never reads or modifies a snapshot, only stores it.\n\n### What it gives\n\n- Undo/redo without exposing internal fields.\n- Simple for small states: text, forms, settings.\n\n### Pitfalls\n\n- **Memory**: a full snapshot per action is expensive; cap the history or store deltas.\n- **External resources**: files, network, DB, timers are not rolled back with fields — undo them separately.\n- **References**: a shallow snapshot shares nested mutable objects with the original; copy them.\n- **Frequency**: a snapshot per keystroke is heavy; take them on meaningful actions or debounce.\n\n### Trade-off\n\nMemento is simple but memory-hungry. For complex operations with side effects, Command with an explicit `undo` is better; use Memento for compact snapshots.",
+      "topic": "Memento: state snapshots for Undo",
+      "pitfalls": [
+        "Keeping history inside Editor itself and exposing fields through public methods.",
+        "Forgetting about mutable nested objects when copying a snapshot.",
+        "Expecting Memento to roll back network calls and sent emails."
+      ],
+      "followUps": [
+        {
+          "q": "How does Memento differ from Command for Undo?",
+          "a": "Memento remembers the full state and restores it; Command remembers the operation and can perform the inverse. Command is more flexible for complex actions, while Memento is simpler when state is compact."
+        },
+        {
+          "q": "How do you limit snapshot history memory?",
+          "a": "Use a fixed-size ring buffer, store deltas, or keep checkpoints with periodic full snapshots. The limit must be explicit and covered by a test."
+        }
+      ],
+      "tags": [
+        "gof",
+        "memento",
+        "behavioral"
+      ]
+    }
   },
   {
     "id": "arch-gof-behavioral-chain-output",
@@ -178,7 +256,40 @@
       "allow\ndone\nblocked",
       "blocked\nallow\nallow\ndone"
     ],
-    "correctOption": 0
+    "correctOption": 0,
+    "en": {
+      "question": "What will the code output, and how would behavior change if the handlers did not return boolean?",
+      "shortAnswer": "The code outputs `blocked`, then `allow` and `done`: `every` stops the chain at the first false, so `allow` is not called for a user without rights. This is Chain of Responsibility with short-circuiting: each handler decides whether to pass the request on or stop it.",
+      "answer": "### Walkthrough\n\n`chain.every(...)` calls handlers in order until it gets `false`.\n\n1. First request: `auth` returns `true`, `admin` returns `false` (`role: \"user\"`), the chain stops, `allow` is not called, and `blocked` is printed.\n2. Second request: `auth` returns `true`, `admin` returns `true`, `allow` prints `allow` and returns `true`, then `done` is printed.\n\n### This is Chain of Responsibility\n\nEach handler receives the request and decides for itself: handle it and stop the chain, or pass it to the next handler. A receiver knows neither who comes before nor after it, and the sender knows only the first handler.\n\n```ts\n// Variant that passes the request further\nfunction handle(req: Req, next: () => void) {\n  if (!req.user) return deny(req);\n  next();\n}\n```\n\n### Without boolean\n\nThe chain would stop short-circuiting: you would have to call `next()` explicitly or return a result command (`stop | next | response`). That is the core contract of Chain — the rule for when the flow stops; without it you can easily run several handlers, including `allow` after a denial.\n\n### Trade-off\n\nA chain removes the sender's hard coupling to receivers and enables middleware pipelines. But handler order and short-circuiting become part of behavior: reordering breaks logic. The handler list and order tests are mandatory.",
+      "topic": "Chain of Responsibility: passing along a chain",
+      "pitfalls": [
+        "Forgetting that every/some short-circuits and expecting allow to be called.",
+        "Not naming the chain contract: when a handler passes the request on.",
+        "Treating handler order as unimportant."
+      ],
+      "followUps": [
+        {
+          "q": "How does Chain of Responsibility differ from middleware?",
+          "a": "Middleware is a practical implementation of the same idea: functions receive a context and next, and decide whether to call the next one or finish the request. Chain in GoF is a more general description; middleware adds a concrete pipeline interface."
+        },
+        {
+          "q": "How do you test a chain?",
+          "a": "Test each handler in isolation with a fake next, and separately test order and short-circuiting on the assembled chain. The test should assert whether the next handler is called on denial."
+        }
+      ],
+      "tags": [
+        "gof",
+        "chain-of-responsibility",
+        "behavioral",
+        "output"
+      ],
+      "options": [
+        "blocked\nallow\ndone",
+        "blocked\ndone",
+        "allow\ndone\nblocked",
+        "blocked\nallow\nallow\ndone"
+      ]
+    }
   },
   {
     "id": "arch-gof-behavioral-observer-notify-output",
@@ -233,7 +344,40 @@
       "A,C",
       "A,B,C,D"
     ],
-    "correctOption": 1
+    "correctOption": 1,
+    "en": {
+      "question": "What will the code output, and which two listener behaviors does it demonstrate?",
+      "shortAnswer": "The code outputs `A,C,D`: listener `B`, removed before it is visited, is skipped, while `D`, added during iteration, is called. This shows that Observer must not mutate the listener list during notification and that subscribe/unsubscribe need a snapshot or deferred handling.",
+      "answer": "### Walkthrough\n\n`Set` iterates elements in insertion order and follows iterator rules:\n\n- `A` deletes `B` before the iteration reaches `B`, so `B` is skipped.\n- `C` adds a new listener `D` right during iteration, so the iterator visits it.\n\nResult: `A,C,D`.\n\n### What this says about Observer\n\nThe Observer pattern lets a publisher notify subscribers without knowing them. But two classic problems are visible here:\n\n1. **Mutation during iteration** produces a non-obvious order: a new subscriber may receive an event that an old one missed. Instead of iterating directly, take a snapshot `[...listeners]` or defer changes until notification ends.\n2. **Leaks and unsubscription**: a subscriber that forgets to unsubscribe lives as long as the publisher. You need `unsubscribe`, cleanup in a lifecycle, and, where appropriate, `WeakRef` or `AbortSignal`.\n\n### How to make it safer\n\n- Notify over a copy of the list: `for (const l of [...listeners]) l()`.\n- Isolate errors: one failing subscriber must not break the others.\n- In UI, unsubscribe in effect cleanup; in services, on shutdown.\n\n### Trade-off\n\nThe simplicity of in-process Observer is deceptive: synchronous subscriber calls tie their execution time to the publisher. A queue or asynchronous delivery decouples them but adds latency, retries, and an idempotency requirement.",
+      "topic": "Observer: iterating listeners and leaks",
+      "pitfalls": [
+        "Expecting B to be called after it was deleted.",
+        "Assuming a new subscriber will not receive the current notification.",
+        "Not proposing a snapshot or deferred mutation, nor unsubscription."
+      ],
+      "followUps": [
+        {
+          "q": "How do you avoid leaks in Observer?",
+          "a": "Give each subscriber an explicit unsubscribe function and call it when the owner is destroyed or closed; in UI, tie it to effect cleanup, and for long-lived publishers make sure subscribers do not hold references to removed objects."
+        },
+        {
+          "q": "Why doesn't Set guarantee predictability when mutated during iteration?",
+          "a": "The Set iterator reflects collection changes: elements deleted before being visited are skipped, and added ones are visited. So the outcome depends on who deleted or added what during the process."
+        }
+      ],
+      "tags": [
+        "gof",
+        "observer",
+        "behavioral",
+        "output"
+      ],
+      "options": [
+        "A,B,C",
+        "A,C,D",
+        "A,C",
+        "A,B,C,D"
+      ]
+    }
   },
   {
     "id": "arch-gof-behavioral-undo-tradeoffs",
@@ -280,7 +424,34 @@
         "url": "https://refactoring.guru/design-patterns/memento"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "An application needs change history and action undo. When is Memento enough, when Command, and when an event log, and what pitfalls appear when moving Undo to the server?",
+      "shortAnswer": "Memento stores state snapshots and is simple for local forms, but expensive in memory. Command stores operations with execute/undo and fits queues and macro-commands better, but requires reversible operations. An event log enables audit and recovery, but brings versioning, idempotency, and an append-only past.",
+      "answer": "### Three approaches\n\n| Approach | Stores | Drawback |\n| --- | --- | --- |\n| Memento | a state snapshot | memory, copying |\n| Command | an operation and its inverse | needs a reversible `undo` |\n| Event log | a stream of facts | versioning, complexity |\n\n### Command\n\n```ts\ninterface Command {\n  execute(): Promise<void>;\n  undo(): Promise<void>;\n}\nclass MoveCard implements Command {\n  private prev?: string;\n  constructor(private board: Board, private id: string, private to: string) {}\n  async execute() {\n    this.prev = this.board.positionOf(this.id);\n    await this.board.move(this.id, this.to);\n  }\n  async undo() { if (this.prev) await this.board.move(this.id, this.prev); }\n}\n```\n\nCommands are pushed onto a stack, grouped into macro-commands, and serialized for queues. Undo requires a reversible operation or a compensation.\n\n### Where things break\n\n- **Side effects**: an email, a charge, or a webhook cannot be undone locally — you need compensation and idempotency.\n- **Concurrency**: while the user clicks Undo, another user has already changed the object; you need a version or optimistic locking.\n- **Memory**: history does not grow forever — use limits, checkpoints, TTL.\n\n### Choosing\n\nA local editor needs Memento or Command with a cap. A process with audit and recovery needs an event log with idempotent handlers. User Undo and database transaction rollback are different boundaries with different timing and guarantees.",
+      "topic": "Undo at scale: Command, Memento, and event log",
+      "pitfalls": [
+        "Assuming Command automatically undoes external side effects.",
+        "Not mentioning concurrency and versioning for server-side Undo.",
+        "Keeping unbounded snapshot history without limits or migrations."
+      ],
+      "followUps": [
+        {
+          "q": "Why isn't Command always better than Memento?",
+          "a": "Command requires every action to be reversible, and writing a correct undo for complex composite changes is hard. Memento simply restores a snapshot, but spends memory proportional to the number of steps."
+        },
+        {
+          "q": "What is a compensating operation?",
+          "a": "An action that cancels the effect of a completed step in a saga: refund a payment, release a reservation, notify a partner. It does not erase the past; it appends a new event."
+        }
+      ],
+      "tags": [
+        "gof",
+        "command",
+        "memento",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "arch-gof-behavioral-patterns-evolution",
@@ -327,6 +498,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Which GoF behavioral patterns in modern TypeScript and React are increasingly replaced by functions, types, and platform mechanisms, and what remains irreplaceable?",
+      "shortAnswer": "Strategy and Template Method often become functions and composition, State and Visitor become discriminated unions and state machines, Iterator is the for...of protocol, Chain is middleware, Observer is events and signals. They remain where explicit contracts and boundaries matter: Command for queues and Undo, Mediator for coordination, Memento for snapshots.",
+      "answer": "### What the language and functions replaced\n\n- **Strategy** → a function parameter `(total: number) => number` or a registry `Record<Key, Handler>`.\n- **Template Method** → a higher-order function that takes step callbacks, avoiding fragile inheritance.\n- **Command** → in simple cases a reducer or action; a full object is needed for queues, Undo, and serializable tasks.\n- **Iterator** → the `Symbol.iterator` protocol and generators: `for...of`, spread, and destructuring work with any collection.\n- **Chain** → a middleware pipeline and functions `(ctx, next)`.\n- **State** → a discriminated union and switch for a few states, or a state machine for complex transitions.\n- **Visitor** → a switch over a union with `never` exhaustiveness checks when the types are closed and live in one module.\n\n### What remains\n\n- **Observer** as an idea: events, EventTarget, RxJS, signals. It needs explicit unsubscription and ordering rules.\n- **Mediator** for coordinating many components: chat, an event bus with an owner.\n- **Command and Memento** for Undo/Redo, task queues, audit, and history.\n\n### Criterion\n\nA pattern is needed when it lowers the cost of change: removes combinatorial growth, encapsulates an evolving axis, or defines an explicit boundary. If it only adds classes around a simple `if`, it is ceremony: you pay in navigation, debugging, and tests. Pick the simplest solution that survives change.",
+      "topic": "Behavioral patterns in modern TypeScript",
+      "pitfalls": [
+        "Transplanting GoF class hierarchies verbatim into TypeScript and React.",
+        "Believing functions and types fully abolish patterns: Observer and Command remain as ideas.",
+        "Not naming the criterion: lowering the cost of change and an explicit boundary."
+      ],
+      "followUps": [
+        {
+          "q": "When is State better than a discriminated union?",
+          "a": "For a small number of states with simple transitions, a union and switch are clearer and type-safe. When transitions are numerous, with guards, actions, and forbidden states, a state machine or transition table reduces errors."
+        },
+        {
+          "q": "Why is inheritance-based Template Method often worse than a function in TS?",
+          "a": "Inheritance couples a subclass to the base implementation and composes poorly; a function that accepts steps lets you assemble the algorithm from independent parts and easily replace a step in a test."
+        }
+      ],
+      "tags": [
+        "gof",
+        "behavioral",
+        "typescript",
+        "evolution"
+      ]
+    }
   }
 ]

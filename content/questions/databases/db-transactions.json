@@ -44,7 +44,34 @@
         "url": "https://www.postgresql.org/docs/current/transaction-iso.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is a database transaction, and what do the ACID properties mean?",
+      "shortAnswer": "A transaction is a group of database operations executed as a single unit: either all changes are committed or all are rolled back. ACID stands for atomicity, consistency, isolation, and durability.",
+      "answer": "### Transaction\nA transaction combines several statements into an indivisible unit of work. The classic example is transferring money between accounts: the debit and the credit must happen together.\n\n```sql\nBEGIN;\nUPDATE accounts SET balance = balance - 100 WHERE id = 1;\nUPDATE accounts SET balance = balance + 100 WHERE id = 2;\nCOMMIT;\n```\n\nIf an error occurs after the debit or `ROLLBACK` is issued, the changes are undone entirely.\n\n### ACID\n| Property | What it guarantees |\n|---|---|\n| **Atomicity** | \"All or nothing\": an incomplete transaction is rolled back |\n| **Consistency** | After commit, schema constraints and invariants hold |\n| **Isolation** | Concurrent transactions do not see each other's intermediate states |\n| **Durability** | After a successful `COMMIT`, changes survive a restart |\n\nIn PostgreSQL, atomicity and durability are provided by the WAL, and isolation is configured by the isolation level. \"Consistency\" in ACID means preserving declared constraints and invariants, not automatically checking business rules that are not expressed in the schema.",
+      "pitfalls": [
+        "Confusing atomicity with isolation: atomicity is about all-or-nothing, isolation is about hiding intermediate states from others.",
+        "Thinking ACID validates any business logic: the database only guarantees declared constraints and transactional behavior.",
+        "Thinking a COMMIT can be undone: after it changes are fixed and only compensating actions remain."
+      ],
+      "followUps": [
+        {
+          "q": "Which isolation level corresponds to the I in ACID?",
+          "a": "Any chosen level: ACID requires isolation, while the specific level determines which anomalies are allowed."
+        },
+        {
+          "q": "What happens to a transaction if the connection drops before COMMIT?",
+          "a": "The server rolls back the unfinished transaction, and its changes never reach the tables."
+        }
+      ],
+      "topic": "Transactions and ACID",
+      "tags": [
+        "acid",
+        "transactions",
+        "postgresql",
+        "basics"
+      ]
+    }
   },
   {
     "id": "db-tx-begin-commit-rollback",
@@ -91,7 +118,34 @@
         "url": "https://www.postgresql.org/docs/current/sql-begin.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do BEGIN, COMMIT, and ROLLBACK work? What is autocommit, and what happens if you leave a transaction open?",
+      "shortAnswer": "BEGIN starts a transaction, COMMIT makes its changes permanent, and ROLLBACK undoes everything done since the transaction began. Without an explicit BEGIN, PostgreSQL runs each statement in its own implicit transaction (autocommit), while an open transaction holds locks and a snapshot until it ends.",
+      "answer": "### Transaction control\n```sql\nBEGIN;\nUPDATE accounts SET balance = balance - 100 WHERE id = 1;\nUPDATE accounts SET balance = balance + 100 WHERE id = 2;\nCOMMIT;\n```\n\n`BEGIN` opens a block, `COMMIT` commits all changes and releases locks, and `ROLLBACK` undoes the whole block. PostgreSQL also supports `BEGIN TRANSACTION`, `START TRANSACTION`, and `END` as a synonym for `COMMIT`.\n\n### Autocommit\nWithout `BEGIN`, each statement runs in its own implicit transaction and is committed immediately. This mode is called autocommit: it does not make a sequence of queries atomic.\n\n| State | What happens |\n|---|---|\n| No active transaction | each statement is a separate transaction |\n| After `BEGIN` | statements accumulate until `COMMIT`/`ROLLBACK` |\n| Error inside a transaction | the transaction becomes aborted and needs `ROLLBACK` |\n\n### An open transaction\nIf a client never calls `COMMIT` and keeps the connection open, the transaction stays open: row locks are not released, and a long-lived snapshot prevents VACUUM. In `pg_stat_activity` this state is `idle in transaction`. Keep transactions short, and use `idle_in_transaction_session_timeout` to limit idle time.\n\n```sql\n-- roll back a stuck transaction\nROLLBACK;\n```",
+      "pitfalls": [
+        "Thinking several statements without BEGIN run atomically: in autocommit each is committed separately.",
+        "Leaving a transaction open during a slow HTTP request: locks and the snapshot live until COMMIT or ROLLBACK.",
+        "Thinking ROLLBACK is possible after COMMIT: committed changes are not undone that way."
+      ],
+      "followUps": [
+        {
+          "q": "How do COMMIT and ROLLBACK differ in terms of locks?",
+          "a": "Both end the transaction and release locks, but COMMIT keeps changes while ROLLBACK undoes them."
+        },
+        {
+          "q": "What is START TRANSACTION?",
+          "a": "A synonym for BEGIN to explicitly start a transaction; PostgreSQL supports both."
+        }
+      ],
+      "topic": "BEGIN, COMMIT, ROLLBACK",
+      "tags": [
+        "begin",
+        "commit",
+        "rollback",
+        "autocommit"
+      ]
+    }
   },
   {
     "id": "db-tx-aborted-state-quiz",
@@ -146,7 +200,40 @@
         "url": "https://www.postgresql.org/docs/current/sql-rollback.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "The second INSERT inside a PostgreSQL transaction failed with unique_violation. What happens when the following INSERT runs before ROLLBACK?",
+      "shortAnswer": "The third INSERT will fail with error 25P02: after an error the transaction enters the aborted state and rejects all commands except ROLLBACK or ROLLBACK TO SAVEPOINT. The row id = 2 will not be inserted until the transaction is rolled back or rolled back to a savepoint.",
+      "answer": "### Analysis\n```sql\nBEGIN;\nCREATE TABLE t (id int PRIMARY KEY);\nINSERT INTO t VALUES (1);\nINSERT INTO t VALUES (1); -- ERROR: duplicate key value violates unique constraint\nINSERT INTO t VALUES (2); -- ERROR: current transaction is aborted\nCOMMIT;\n```\n\nAfter `unique_violation`, PostgreSQL marks the transaction as aborted. In this state the server rejects any command except ending the transaction or rolling back to a savepoint, with error `25P02`. The third `INSERT` does not execute, and `COMMIT` in this state effectively rolls back the transaction: the row with `id = 1` is not saved either.\n\n### How to continue\n1. **Roll back the whole transaction**: `ROLLBACK;`\n2. **Roll back to a savepoint** if part of the work should be kept:\n\n```sql\nBEGIN;\nINSERT INTO t VALUES (1);\nSAVEPOINT sp;\nINSERT INTO t VALUES (1); -- error\nROLLBACK TO SAVEPOINT sp;\nINSERT INTO t VALUES (2); -- executes\nCOMMIT;\n```\n\nA savepoint returns the transaction to a working state and undoes only changes made after the point. In application error handling, explicitly call `ROLLBACK` or `ROLLBACK TO SAVEPOINT`, otherwise the connection stays with an aborted transaction.\n\n| Situation | Result |\n|---|---|\n| `COMMIT` after an error | rollback, data not saved |\n| `ROLLBACK` | rollback and transaction closed |\n| `ROLLBACK TO SAVEPOINT` | partial rollback and continue |",
+      "pitfalls": [
+        "Continuing to run queries after an error in a transaction: PostgreSQL rejects them until ROLLBACK or ROLLBACK TO SAVEPOINT.",
+        "Expecting COMMIT to keep successful INSERTs before the error: in PostgreSQL it rolls back the whole transaction.",
+        "Forgetting that partial rollback requires a savepoint created before the failing statement."
+      ],
+      "followUps": [
+        {
+          "q": "How do you tell a transaction is in the aborted state?",
+          "a": "Subsequent commands return SQLSTATE 25P02 with the message current transaction is aborted, commands ignored until end of transaction block."
+        },
+        {
+          "q": "How does ROLLBACK TO SAVEPOINT differ from ROLLBACK?",
+          "a": "The former undoes changes after the savepoint and leaves the transaction open; the latter ends and rolls back the whole transaction."
+        }
+      ],
+      "options": [
+        "The row with id = 2 is inserted and the error is ignored",
+        "The transaction automatically rolls back only the second INSERT and continues with id = 2",
+        "The third INSERT fails with error 25P02: current transaction is aborted, commands ignored until end of transaction block",
+        "The third INSERT executes, but COMMIT then rolls back only the failed INSERT"
+      ],
+      "topic": "Error inside a transaction",
+      "tags": [
+        "transactions",
+        "savepoint",
+        "errors",
+        "postgresql"
+      ]
+    }
   },
   {
     "id": "db-tx-autocommit-ddl",
@@ -193,7 +280,34 @@
         "url": "https://www.postgresql.org/docs/current/sql-createindex.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Can you roll back CREATE TABLE or ALTER TABLE in PostgreSQL? How does transactional DDL relate to this, and how is PostgreSQL different from MySQL?",
+      "shortAnswer": "Yes, PostgreSQL supports transactional DDL: CREATE TABLE, ALTER TABLE, and DROP TABLE can run inside BEGIN and be rolled back with ROLLBACK. Unlike MySQL, where DDL implicitly commits the transaction, PostgreSQL changes the schema atomically together with the data.",
+      "answer": "### Transactional DDL in PostgreSQL\nIn PostgreSQL, DDL commands fully participate in transactions:\n\n```sql\nBEGIN;\nCREATE TABLE temp_report (id bigint PRIMARY KEY, payload jsonb);\nINSERT INTO temp_report VALUES (1, '{\"ok\": true}');\nALTER TABLE temp_report ADD COLUMN created_at timestamptz DEFAULT now();\nROLLBACK;\n\nSELECT to_regclass('temp_report'); -- NULL: the table does not exist\n```\n\nAfter `ROLLBACK`, the table, the inserted row, and the added column all disappear. This is convenient for migrations: a failed migration does not leave the schema half-changed.\n\n### Difference from MySQL\nIn MySQL (InnoDB), many DDL statements cause an implicit `COMMIT` before and after execution, so `CREATE TABLE` cannot be rolled back as part of the surrounding transaction. PostgreSQL has no such implicit commit.\n\n### Practical nuances\n- Transactional DDL does not remove locks: `ALTER TABLE` takes a heavy lock and may wait for other transactions to finish.\n- Not everything can run inside a transaction block: for example, `CREATE DATABASE` and `CREATE INDEX CONCURRENTLY` are forbidden there.\n- For safe migrations on large tables, still use `lock_timeout` and incremental steps, not just a transaction.",
+      "pitfalls": [
+        "Thinking DDL is always committed immediately as in MySQL: in PostgreSQL CREATE/ALTER TABLE roll back with the transaction.",
+        "Trying to run CREATE INDEX CONCURRENTLY inside BEGIN: it must run outside a transaction block.",
+        "Thinking a transaction removes DDL locks: ALTER TABLE still locks the table for the duration of the operation."
+      ],
+      "followUps": [
+        {
+          "q": "Can you roll back DROP TABLE in PostgreSQL?",
+          "a": "Yes, if it runs inside a transaction: ROLLBACK brings back the table along with its data and indexes."
+        },
+        {
+          "q": "Why can't CREATE INDEX CONCURRENTLY run inside a transaction?",
+          "a": "It is built in several phases and waits for old transactions to finish, so it cannot be part of a single atomic block."
+        }
+      ],
+      "topic": "Transactional DDL",
+      "tags": [
+        "ddl",
+        "transactions",
+        "postgresql",
+        "migrations"
+      ]
+    }
   },
   {
     "id": "db-tx-isolation-levels",
@@ -240,7 +354,34 @@
         "url": "https://www.postgresql.org/docs/current/tutorial-transactions.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "List the transaction isolation levels and which anomalies they allow. What is special about READ UNCOMMITTED and REPEATABLE READ in PostgreSQL?",
+      "shortAnswer": "The standard levels are READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ, and SERIALIZABLE. In PostgreSQL READ UNCOMMITTED behaves like READ COMMITTED (no dirty reads), and REPEATABLE READ on an MVCC snapshot prevents phantom reads but may produce serialization failures that require a retry.",
+      "answer": "### Levels and anomalies\n| Level | Dirty read | Non-repeatable read | Phantom read | Write skew |\n|---|---|---|---|---|\n| READ UNCOMMITTED | possible* | possible | possible | possible |\n| READ COMMITTED | no | possible | possible | possible |\n| REPEATABLE READ | no | no | no** | possible |\n| SERIALIZABLE | no | no | no | no |\n\n\\* In PostgreSQL `READ UNCOMMITTED` is accepted but works as `READ COMMITTED`.\n\\** In PostgreSQL `REPEATABLE READ` on an MVCC snapshot also prevents phantom reads.\n\n### Setting the level\n```sql\nBEGIN ISOLATION LEVEL REPEATABLE READ;\n-- or for the session\nSET SESSION CHARACTERISTICS\n  AS TRANSACTION ISOLATION LEVEL SERIALIZABLE;\n```\n\nPostgreSQL uses `READ COMMITTED` by default.\n\n### What this means in practice\n- `READ COMMITTED`: each statement sees a fresh snapshot. A repeated `SELECT` may return different rows, and `UPDATE` rechecks the condition on the new row version.\n- `REPEATABLE READ`: the snapshot is fixed at the first statement of the transaction. If it tries to change a row already changed and committed by another transaction, PostgreSQL returns `serialization_failure` (`40001`).\n- `SERIALIZABLE`: additionally uses SSI and prevents write skew, but also requires retries on serialization failures.\n\nThe stricter the level, the more conflicts and retries: choose the minimum level sufficient for your invariants.",
+      "pitfalls": [
+        "Expecting READ UNCOMMITTED in PostgreSQL to allow dirty reads: it behaves like READ COMMITTED.",
+        "Thinking REPEATABLE READ in PostgreSQL allows phantom reads: the MVCC snapshot prevents them.",
+        "Forgetting to handle serialization_failure with REPEATABLE READ and SERIALIZABLE: the whole transaction must be retried."
+      ],
+      "followUps": [
+        {
+          "q": "Why isn't SERIALIZABLE free?",
+          "a": "SSI tracks read/write dependencies and may abort conflicting transactions, requiring retries in the application."
+        },
+        {
+          "q": "What is the default isolation level in PostgreSQL?",
+          "a": "READ COMMITTED."
+        }
+      ],
+      "topic": "Isolation levels",
+      "tags": [
+        "isolation-levels",
+        "transactions",
+        "mvcc",
+        "postgresql"
+      ]
+    }
   },
   {
     "id": "db-tx-concurrent-updates",
@@ -287,7 +428,34 @@
         "url": "https://www.postgresql.org/docs/current/explicit-locking.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What happens when two transactions update the same row simultaneously in PostgreSQL? How does a lost update occur, and how do you avoid it at READ COMMITTED?",
+      "shortAnswer": "The second UPDATE waits for the transaction holding the row lock to finish. At READ COMMITTED, after the first commits, PostgreSQL rereads the new row version and rechecks the WHERE condition; at REPEATABLE READ, updating an already changed row raises a serialization error. A lost update happens when a decision is made from an old value read by the application.",
+      "answer": "### How PostgreSQL behaves\n`UPDATE` takes an exclusive row lock. The second transaction waits for the first to commit, then:\n- at **READ COMMITTED**, takes the new row version and reapplies `WHERE`;\n- at **REPEATABLE READ / SERIALIZABLE**, gets `serialization_failure` if the row was changed after its snapshot.\n\n```sql\n-- T1 and T2 both debit 100 at the same time\nUPDATE accounts SET balance = balance - 100\nWHERE id = 1 AND balance >= 100;\n```\n\nWith an atomic `balance = balance - 100` and the `balance >= 100` check in `WHERE`, the second transaction sees the already updated value and cannot go negative: the check runs on the current version.\n\n### Where a lost update occurs\nA lost update appears when the application reads a value with a separate `SELECT`, computes the new value in code, and writes it back:\n\n```sql\n-- bad: the value can change between SELECT and UPDATE\nSELECT balance FROM accounts WHERE id = 1; -- 100 in both T1 and T2\nUPDATE accounts SET balance = 50 WHERE id = 1; -- T2 overwrites T1's result\n```\n\n### How to avoid it\n- Make the change **atomic relative to the current value**: `balance = balance - 100` with a condition in `WHERE`.\n- Use `SELECT ... FOR UPDATE` or optimistic locking with a `version` column.\n- Check the number of affected rows and handle the `0` case.\n- At stricter isolation levels, add retries on `40001` and `40P01`.",
+      "pitfalls": [
+        "Doing SELECT, computing a new value in the application, and writing an UPDATE without a version or lock — a classic lost update.",
+        "Expecting the second UPDATE to silently overwrite the row at REPEATABLE READ: it gets serialization_failure.",
+        "Forgetting WHERE rechecking at READ COMMITTED: the condition is evaluated on the new row version, not the old one."
+      ],
+      "followUps": [
+        {
+          "q": "Why is UPDATE ... SET balance = balance - 100 safer than a read-modify-write loop in the application?",
+          "a": "The arithmetic runs in the database on the current row version under a lock, so updates are not lost."
+        },
+        {
+          "q": "When do you need SELECT FOR UPDATE?",
+          "a": "When a decision depends on the data read and must be made before writing, without relying only on an atomic UPDATE."
+        }
+      ],
+      "topic": "Concurrent UPDATEs and lost updates",
+      "tags": [
+        "lost-update",
+        "concurrency",
+        "transactions",
+        "postgresql"
+      ]
+    }
   },
   {
     "id": "db-tx-ddl-locks",
@@ -334,7 +502,34 @@
         "url": "https://www.postgresql.org/docs/current/sql-createindex.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Which locks do ALTER TABLE, CREATE INDEX, and VACUUM FULL take, and how do you run migrations without blocking a table for a long time?",
+      "shortAnswer": "ALTER TABLE usually takes ACCESS EXCLUSIVE and conflicts with all reads and writes; it waits and blocks the query queue. A regular CREATE INDEX takes SHARE and blocks writes, while CREATE INDEX CONCURRENTLY works without blocking writes. VACUUM FULL and CLUSTER rewrite the table under ACCESS EXCLUSIVE.",
+      "answer": "### DDL lock levels\n| Operation | Lock | What it blocks |\n|---|---|---|\n| `ALTER TABLE` | `ACCESS EXCLUSIVE` | all reads and writes |\n| `CREATE INDEX` | `SHARE` | writes to the table while building |\n| `CREATE INDEX CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` | does not block reads or writes |\n| `VACUUM FULL` / `CLUSTER` | `ACCESS EXCLUSIVE` | rewrites the whole table |\n\n`ALTER TABLE` conflicts even with `SELECT`, and a waiting `ACCESS EXCLUSIVE` request queues up and blocks all new queries. So one heavy migration can silently stop the application.\n\n### Safe migration practice\n```sql\nSET lock_timeout = '3s';\nALTER TABLE orders ADD COLUMN status text;\n```\n\n- Set `lock_timeout`: if the lock cannot be acquired within 3 seconds, the migration fails instead of building a queue.\n- For large tables, avoid rewriting the table: in PostgreSQL 11+ `ADD COLUMN` with a constant `DEFAULT` is fast, but `ALTER COLUMN TYPE` may rewrite everything.\n- Create indexes with `CREATE INDEX CONCURRENTLY` outside a transaction; on failure it may leave an invalid index — check `pg_index.indisvalid`.\n- Replace `VACUUM FULL` with `pg_repack`, and use `REINDEX CONCURRENTLY` for indexes.\n\n```sql\nCREATE INDEX CONCURRENTLY idx_orders_status ON orders (status);\n```",
+      "pitfalls": [
+        "Forgetting lock_timeout: a waiting ACCESS EXCLUSIVE ALTER TABLE blocks all new queries on the table.",
+        "Running CREATE INDEX CONCURRENTLY inside a transaction: it cannot run inside a BEGIN/COMMIT block.",
+        "Treating VACUUM FULL as safe maintenance: it takes ACCESS EXCLUSIVE and requires space for a copy of the table."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a queued ALTER TABLE block SELECT even before it runs?",
+          "a": "New queries queue behind a waiting ACCESS EXCLUSIVE request so they cannot jump ahead of it; that is why lock_timeout is critical."
+        },
+        {
+          "q": "What should you do if CREATE INDEX CONCURRENTLY fails and leaves an invalid index?",
+          "a": "Find the index with indisvalid = false, drop it with DROP INDEX CONCURRENTLY, and run the build again."
+        }
+      ],
+      "topic": "DDL locks",
+      "tags": [
+        "ddl",
+        "locks",
+        "migrations",
+        "postgresql"
+      ]
+    }
   },
   {
     "id": "db-tx-write-skew-ssi",
@@ -381,7 +576,34 @@
         "url": "https://www.postgresql.org/docs/current/mvcc.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is write skew, and how does SERIALIZABLE in PostgreSQL protect against it via SSI? Why is REPEATABLE READ alone not enough for invariants?",
+      "shortAnswer": "Write skew is an anomaly where two transactions read overlapping data, make decisions from a snapshot, and write to different rows, violating a shared invariant. REPEATABLE READ does not catch it, whereas SERIALIZABLE in PostgreSQL uses SSI: it tracks rw-dependencies between snapshots and aborts one of the conflicting transactions with serialization_failure.",
+      "answer": "### A write skew example\nAt least two doctors must be on call. Currently there are two — Ann and Boris; both go off call at the same time:\n\n```sql\nBEGIN ISOLATION LEVEL REPEATABLE READ;\nSELECT count(*) FROM doctors WHERE on_call = true; -- both see 2\nUPDATE doctors SET on_call = false WHERE name = 'Ann';\nCOMMIT; -- the other session does the same for 'Boris'\n```\n\nBoth read `count(*) = 2`, each updates its own row, and both commit. There is no lock conflict on a single row, the snapshot allows it — and no doctors remain on call.\n\n### How SERIALIZABLE (SSI) works\nPostgreSQL layers Serializable Snapshot Isolation (SSI) on top of MVCC: it tracks dangerous read-write dependencies (`rw-antidependency`) and looks for cycles. Instead of locking all reads, SSI detects the conflict and aborts one of the transactions:\n\n```sql\nBEGIN ISOLATION LEVEL SERIALIZABLE;\n-- one transaction gets ERROR:\n-- could not serialize access due to read/write dependencies\nCOMMIT;\n```\n\nCode `40001` (`serialization_failure`) means the transaction must be retried in full. False conflicts are the price of automatic protection.\n\n### What to do in the application\n- Use `SERIALIZABLE` for invariants that cannot be expressed as a single-row constraint.\n- Wrap the transaction in a retry loop with backoff on `40001` and `40P01`.\n- Alternatively, materialize the invariant in a row and lock it with `SELECT ... FOR UPDATE`.",
+      "pitfalls": [
+        "Thinking REPEATABLE READ protects against write skew: it gives a stable snapshot but does not cut cycles of rw-dependencies.",
+        "Forgetting retries: SERIALIZABLE in PostgreSQL may abort a transaction with error 40001, and that is expected behavior.",
+        "Trying to fix write skew by locking your own rows: the transactions write to different rows and do not block each other."
+      ],
+      "followUps": [
+        {
+          "q": "How does write skew differ from a lost update?",
+          "a": "A lost update is a lost change to one row during read-modify-write; write skew is an invariant violation from writing different rows after reading a shared condition."
+        },
+        {
+          "q": "Which transactions can SSI abort?",
+          "a": "Any transaction in the dangerous cycle; the application must not rely on a particular transaction surviving."
+        }
+      ],
+      "topic": "Write skew and Serializable Snapshot Isolation",
+      "tags": [
+        "serializable",
+        "ssi",
+        "write-skew",
+        "postgresql"
+      ]
+    }
   },
   {
     "id": "db-tx-wal-durability",
@@ -428,6 +650,33 @@
         "url": "https://www.postgresql.org/docs/current/runtime-config-wal.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does PostgreSQL guarantee transaction durability through WAL? What do synchronous_commit, fsync, and synchronous replication change, and what trade-offs would you accept for performance?",
+      "shortAnswer": "Before a COMMIT is confirmed, PostgreSQL writes changes to the WAL log and, with synchronous_commit = on, waits for WAL to be flushed to disk (fsync) before acknowledging to the client. Disabling synchronous writes or synchronous_commit (for example off) speeds up commits, but a crash can lose the most recent committed transactions.",
+      "answer": "### WAL and the COMMIT path\nPostgreSQL uses write-ahead logging: data page changes go to the WAL first, and only later (at checkpoint or eviction) to table files. After a crash the DBMS recovers a consistent state by replaying the WAL from the last checkpoint.\n\nOn `COMMIT` with `synchronous_commit = on` (the default), the server:\n1. writes the commit record to the WAL;\n2. waits for `fsync` of the WAL file to disk;\n3. only then confirms the commit to the client.\n\n```sql\nSHOW synchronous_commit;\nSET synchronous_commit = off;\n```\n\n### Parameter trade-offs\n| Setting | Guarantee | Cost |\n|---|---|---|\n| `synchronous_commit = on` | a confirmed commit survives a crash | fsync latency |\n| `synchronous_commit = off` | recent transactions may be lost on a crash | lower latency, but the latest commits lack Durability |\n| synchronous replication | a commit waits for the replica to apply it | higher latency, dependency on the network and replica |\n| `fsync = off` | — | **never** use in production: risk of database corruption after a crash |\n\n`synchronous_commit = off` does not break atomicity: the database stays consistent but can lose the latest confirmed commits on a crash. For critical payments keep `on` and synchronous replication; for non-critical logs and metrics relax it for throughput.",
+      "pitfalls": [
+        "Disabling fsync for speed: this risks database corruption after a crash, not just losing the latest transactions.",
+        "Thinking synchronous_commit = off breaks atomicity: the transaction stays atomic, but recently confirmed commits may be lost.",
+        "Forgetting that synchronous replication adds commit latency and depends on replica availability."
+      ],
+      "followUps": [
+        {
+          "q": "How does synchronous_commit = off differ from fsync = off?",
+          "a": "off delays the WAL flush and sacrifices some durability, but the database stays consistent after a crash; fsync = off can physically corrupt files."
+        },
+        {
+          "q": "Why is WAL needed for replication?",
+          "a": "Replicas receive and apply a stream of WAL records, which makes WAL the basis of physical replication and point-in-time recovery."
+        }
+      ],
+      "topic": "WAL and durability",
+      "tags": [
+        "wal",
+        "durability",
+        "synchronous-commit",
+        "postgresql"
+      ]
+    }
   }
 ]

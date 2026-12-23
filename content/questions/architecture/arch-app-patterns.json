@@ -43,7 +43,33 @@
         "url": "https://martinfowler.com/books/eaa.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Service Layer",
+      "question": "What is the Service Layer pattern, and what responsibilities does it take on in an application?",
+      "shortAnswer": "Service Layer is a layer of application services that defines the application boundary and orchestrates use cases: it takes a request from the UI/API, calls the domain and repositories, and manages the transaction. Controllers and transport stay thin, and business rules are not spread across handlers.",
+      "answer": "### Essence\nService Layer (Martin Fowler, PoEAA) defines the boundaries of the application and implements use cases on top of the domain model. It separates transport (HTTP, CLI, queue) from business logic and coordinates calls to repositories and domain objects.\n\n```ts\nclass OrderService {\n  constructor(\n    private readonly orders: OrderRepository,\n    private readonly uow: UnitOfWork,\n  ) {}\n\n  async cancel(orderId: string, reason: string) {\n    await this.uow.transaction(async () => {\n      const order = await this.orders.get(orderId);\n      if (!order) throw new NotFoundError(\"order\");\n      order.cancel(reason);\n      await this.orders.save(order);\n    });\n  }\n}\n```\n\n### What matters\n- The service owns the **use case and transaction**, while invariants belong to domain objects.\n- Transport (`controller`, `handler`) only parses input, calls the service, and maps results/errors.\n- One service covers one group of related operations, not a \"class for everything\".\n\n### When it is not needed\nIn a simple CRUD application the layer may be a thin wrapper over a repository. But once a use case has multiple steps, external calls, or a shared transaction, a service makes testing and reuse easier.",
+      "pitfalls": [
+        "Mix HTTP details (req/res) and business rules in the service.",
+        "Turn Service Layer into a god object with every application dependency.",
+        "Leave invariants in the service instead of the domain model."
+      ],
+      "followUps": [
+        {
+          "q": "How does Service Layer differ from Repository?",
+          "a": "Repository provides access to a collection of aggregates and hides storage, while Service Layer orchestrates a use case: loads aggregates, invokes their behavior, manages the transaction and external calls."
+        },
+        {
+          "q": "Where should input validation live?",
+          "a": "Format and types are validated at the boundary (request schema), business invariants in the domain; the service can check permissions and resource existence before calling the domain."
+        }
+      ],
+      "tags": [
+        "service-layer",
+        "application-layer",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "arch-bff-basics",
@@ -89,7 +115,33 @@
         "url": "https://samnewman.io/patterns/architectural/bff/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Backend for Frontend (BFF)",
+      "question": "What is the BFF (Backend for Frontend) pattern and what problem does it solve?",
+      "shortAnswer": "A BFF is a separate backend layer for a specific client (web, mobile, TV) that aggregates data from services and returns it in a shape convenient for that client. It avoids bending one shared API to every interface and reduces coupling between clients and internal services.",
+      "answer": "### Essence\nBackend for Frontend is a dedicated backend for one type of client. Instead of one shared API for web, mobile, and partners, each interface gets its own facade: it knows what data a screen needs, how to assemble it, and how to reduce the number of network requests.\n\n```ts\n// BFF for the mobile catalog: one request instead of three\napp.get(\"/mobile/products/:id\", async (req, res) => {\n  const id = req.params.id;\n  const [product, stock, reviews] = await Promise.all([\n    catalog.getProduct(id),\n    inventory.getStock(id),\n    reviews.getSummary(id),\n  ]);\n  res.json({\n    id: product.id,\n    title: product.title,\n    price: product.price,\n    inStock: stock.available > 0,\n    rating: reviews.average,\n  });\n});\n```\n\n### Benefits\n- **Client-shaped response**: mobile does not receive heavy desktop fields.\n- **Aggregation and fewer requests**: one BFF call instead of several internal service calls.\n- **Isolation of change**: changing a UI modifies its own BFF, not the shared API.\n\n### Important\nA BFF is not the place for domain rules: it orchestrates and transforms data, while business logic lives in services. Usually the same team that builds the client owns the BFF; otherwise it becomes one more coordination point.",
+      "pitfalls": [
+        "Treat a BFF as a shared API gateway for all clients.",
+        "Move business logic into the BFF and duplicate it across clients.",
+        "Ignore partial failures: one failing service must not break the whole response."
+      ],
+      "followUps": [
+        {
+          "q": "Are a BFF and an API Gateway the same thing?",
+          "a": "No: a gateway is a shared entry point with routing, authentication, and rate limits; a BFF is a client-specific layer for aggregation and transformation that can sit behind the gateway."
+        },
+        {
+          "q": "When is a BFF unnecessary?",
+          "a": "When there is only one client or all clients share the same contract: the extra layer would add deployment and latency without benefit."
+        }
+      ],
+      "tags": [
+        "bff",
+        "api",
+        "architecture-patterns"
+      ]
+    }
   },
   {
     "id": "arch-di-lifetimes-output",
@@ -143,7 +195,39 @@
         "url": "https://martinfowler.com/articles/injection.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Dependency lifetimes (DI lifetimes)",
+      "question": "What will the code output, and what dependency lifetime problem does it demonstrate?",
+      "options": [
+        "1 2 3 4",
+        "1 2 1 1",
+        "1 1 1 1",
+        "1 2 1 2"
+      ],
+      "shortAnswer": "The code prints `1 2 1 1`: `shared` holds a single counter instance, so its state accumulates, while each `makeRequestHandler()` call creates a new counter. This illustrates the difference between singleton and per-request/per-call dependency lifetimes.",
+      "answer": "### Output\n`1 2 1 1`.\n\n### Walkthrough\n`singletonCounter` is created once and `shared` closes over it: the first call returns `1` and the second returns `2`, because state lives with the instance. `makeRequestHandler()` creates a `new Counter()` every time, so a new handler returns `1` on its first call, and the previous instance is no longer used.\n\n### Relation to DI\nIn DI containers this is the dependency lifetime:\n- **Singleton** — one instance per application: connection pool, configuration, stateless services.\n- **Scoped / per-request** — one per request: user context, transaction, Unit of Work.\n- **Transient** — new on every injection: lightweight stateless objects.\n\nThe trap is a **captive dependency**: a singleton captures a scoped/transient dependency and holds it longer than intended. Request-scoped data (the current user) then leaks between requests, and the counter state becomes shared.\n\n```ts\n// Anti-pattern: a singleton holds a request context\nclass AppCache {\n  constructor(private readonly ctx: RequestContext) {}\n}\n```\n\n### Takeaway\nChoose the lifetime based on state ownership: request data must live as long as the request. Validate the dependency graph in the composition root or container and enable scope validation at startup.",
+      "pitfalls": [
+        "Conclude that `shared()` creates a new counter on every call.",
+        "Fail to connect the output to singleton/scoped lifetimes and the captive dependency problem.",
+        "Make the request context a singleton \"for convenience\"."
+      ],
+      "followUps": [
+        {
+          "q": "What is a captive dependency?",
+          "a": "A long-lived dependency (singleton) receives a shorter-lived one (scoped/transient) and holds it after its scope ends; containers catch this with scope validation."
+        },
+        {
+          "q": "Why is a connection pool usually a singleton while a transaction is scoped?",
+          "a": "A pool is expensive to create and shared by the whole application, while a transaction and Unit of Work belong to one request and must not be shared across users."
+        }
+      ],
+      "tags": [
+        "di",
+        "lifetimes",
+        "output"
+      ]
+    }
   },
   {
     "id": "arch-service-layer-quiz",
@@ -197,7 +281,40 @@
         "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/saga"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Service Layer and transaction boundaries",
+      "question": "A checkout controller needs to check stock, charge the payment, and save the order. Where should this use case and transaction boundary live?",
+      "options": [
+        "In the controller: it already knows the HTTP request and can open a transaction and call repositories itself.",
+        "In the Order domain entity: it should call the payment gateway and the database itself.",
+        "In an application service/use case: it orchestrates the domain and repositories, manages the transaction, and the controller only accepts the request and returns the response.",
+        "In the order repository: it will combine payment, inventory, and persistence so the controller makes a single call."
+      ],
+      "shortAnswer": "The use case and transaction belong in an application service (use case): it coordinates domain objects, repositories, and external ports, while the controller stays a thin adapter. A domain entity should not know about the payment gateway or the database, and a repository should not orchestrate other aggregates or payments.",
+      "answer": "### Correct choice\nAn application service (Service Layer / use case). It expresses the \"place an order\" scenario: loads aggregates, calls domain behavior, invokes the payment port, and commits changes in a transaction.\n\n```ts\nclass CheckoutService {\n  constructor(\n    private readonly orders: OrderRepository,\n    private readonly inventory: InventoryPort,\n    private readonly payments: PaymentPort,\n    private readonly uow: UnitOfWork,\n  ) {}\n\n  async checkout(cmd: CheckoutCommand) {\n    return this.uow.transaction(async () => {\n      const order = await this.orders.get(cmd.orderId);\n      if (!order) throw new NotFoundError(\"order\");\n      await this.inventory.reserve(order.items);\n      await this.payments.charge(order.total, cmd.idempotencyKey);\n      order.markPaid();\n      await this.orders.save(order);\n      return order.id;\n    });\n  }\n}\n```\n\n### Why not the others\n- **Controller** is a transport adapter; it can be replaced by a CLI or queue handler and must not know about transactions or business steps.\n- **Domain entity** does not call a payment gateway or work with the database.\n- **Repository** persists and loads its own aggregate; it does not orchestrate other services.\n\n### Nuance\nA slow external HTTP call inside a database transaction holds a connection and locks. In practice, payment and reservation are often moved to a Saga/outbox, and the database transaction is kept short.",
+      "pitfalls": [
+        "Hand the transaction and orchestration to the controller.",
+        "Put database and payment gateway calls inside a domain entity.",
+        "Miss that an external call inside a database transaction holds locks."
+      ],
+      "followUps": [
+        {
+          "q": "How does a use case differ from a domain service?",
+          "a": "A use case/application service coordinates scenario steps and transactions, while a domain service holds a business rule that does not belong to a single aggregate."
+        },
+        {
+          "q": "Should an external payment call run inside a database transaction?",
+          "a": "Usually not: prefer a short transaction plus a Saga/outbox, otherwise a failure or timeout of the external API holds locks and connections."
+        }
+      ],
+      "tags": [
+        "service-layer",
+        "use-case",
+        "transactions",
+        "quiz"
+      ]
+    }
   },
   {
     "id": "arch-saga-choreography-orchestration",
@@ -244,7 +361,34 @@
         "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/saga"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Saga: choreography and orchestration",
+      "question": "How does a choreographed Saga differ from an orchestrated Saga, and how do you choose between them?",
+      "shortAnswer": "In choreography, services react to each other's events without a central coordinator; in orchestration, a coordinator explicitly drives steps and compensations. Choreography is simpler for short scenarios, while orchestration suits long-running flows with branches, timeouts, and a clear process owner.",
+      "answer": "### Two approaches\n**Choreography.** Participants publish events and subscribe to them; whoever receives an event triggers the next step.\n\n```ts\norders.on(\"OrderCreated\", (e) => payments.reserve(e.orderId, e.total));\npayments.on(\"PaymentReserved\", (e) => inventory.reserve(e.orderId, e.items));\n// on PaymentFailed the order itself triggers compensations\n```\n\n**Orchestration.** A coordinator (orchestrator or state machine) invokes steps and knows the order, timeouts, and compensations.\n\n```ts\nasync function placeOrder(cmd: PlaceOrderCommand) {\n  const payment = await payments.authorize(cmd);\n  try {\n    await inventory.reserve(cmd.items);\n    await shipping.create(cmd);\n  } catch (e) {\n    await inventory.release(cmd.items);\n    await payments.void(payment);\n    throw e;\n  }\n}\n```\n\n### How to choose\n- **Choreography** is cheaper to start and couples services more loosely, but the control flow is scattered across events: it is hard to see where an order is stuck and who owns what. It works well for 2-3 steps.\n- **Orchestration** gives an explicit view of the process, easier debugging, timeouts, and compensations; the cost is a central component that must be scaled and versioned.\n\n### What stays the same\nCompensations must be idempotent and steps retryable: with at-least-once delivery an event may arrive twice. The orchestrator stores its state as data, not in process memory.",
+      "pitfalls": [
+        "Assume choreography needs no coordination: events still form an implicit contract.",
+        "Forget idempotency of steps and compensations.",
+        "Keep the orchestrator state only in process memory."
+      ],
+      "followUps": [
+        {
+          "q": "Who owns the Saga state during orchestration?",
+          "a": "The orchestrator: it stores the current step and result in durable storage or a durable state machine so it can survive a restart and continue or compensate the process."
+        },
+        {
+          "q": "Can the two approaches be mixed?",
+          "a": "Yes: orchestrate the main scenario while reacting to events inside individual steps; the key is not to end up with two competing owners of the same process."
+        }
+      ],
+      "tags": [
+        "saga",
+        "choreography",
+        "orchestration",
+        "distributed-transactions"
+      ]
+    }
   },
   {
     "id": "arch-cqrs-projection-sync",
@@ -291,7 +435,34 @@
         "url": "https://martinfowler.com/bliki/CQRS.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "CQRS: read-model synchronization",
+      "question": "In CQRS the read model lags behind writes. How do you synchronize projections, and how do you handle lag and event reprocessing?",
+      "shortAnswer": "A projection can be updated synchronously in the same transaction (simpler, but couples the models) or asynchronously from events/outbox (more scalable, but eventually consistent). The asynchronous option requires idempotent handlers, a position/checkpoint, and a clear UX for stale data.",
+      "answer": "### Why lag appears\nIn CQRS, writes go to the normalized model while reads come from a separate projection. If the projection is updated through a broker, there is a window between the commit and the read-model update during which reads see the old value.\n\n### Two approaches\n**1. Synchronously, in one transaction.**\n```sql\nBEGIN;\nUPDATE orders SET status = 'paid' WHERE id = $1;\nUPDATE order_read_model SET status = 'paid' WHERE order_id = $1;\nCOMMIT;\n```\nThere is no lag, but the models are coupled again, and complex projections make the write transaction longer.\n\n**2. Asynchronously, via outbox and events.**\n```ts\nasync function onOrderPaid(event: OrderPaid) {\n  if (await checkpoint.has(event.id)) return;\n  await readDb.upsertOrder({ id: event.orderId, status: \"paid\" });\n  await checkpoint.save(event.id);\n}\n```\nWrites stay fast, and the projection can be rebuilt and scaled independently. The price is eventual consistency, duplicates, and event ordering.\n\n### Practices\n- Write the event to the **outbox** in the same transaction as the state change, and publish it with a separate relay.\n- Keep a **checkpoint** and make projections idempotent (`upsert`, deduplication by event id).\n- Preserve per-aggregate event ordering with a partition key such as `orderId`.\n- The projection must be **rebuildable from scratch** from events — the main correctness test for CQRS.",
+      "pitfalls": [
+        "Update the projection in the background without idempotency or a checkpoint.",
+        "Expect strong consistency from an asynchronous read model.",
+        "Publish the event to the broker before the transaction commits."
+      ],
+      "followUps": [
+        {
+          "q": "Why does a projection need a checkpoint?",
+          "a": "It records up to which event/offset the projection has been processed, so after a restart it can resume without gaps and report how far behind it is."
+        },
+        {
+          "q": "How do you rebuild a read model without downtime?",
+          "a": "Build a new projection/table from scratch from events or a snapshot, then switch reads to it; keep the old one as a fallback until it is verified."
+        }
+      ],
+      "tags": [
+        "cqrs",
+        "projections",
+        "eventual-consistency",
+        "idempotency"
+      ]
+    }
   },
   {
     "id": "arch-event-sourcing-versioning",
@@ -338,7 +509,34 @@
         "url": "https://martinfowler.com/eaaDev/EventSourcing.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Event Sourcing: versioning and snapshots",
+      "question": "Event Sourcing lives for years: how do you evolve the event schema without breaking replay, and when are snapshots needed?",
+      "shortAnswer": "Events in Event Sourcing are immutable, so schema changes are handled by versioning and upcasting old events on read rather than rewriting history. Snapshots shorten replay of long streams, but they must be versioned alongside the logic and remain rebuildable from events.",
+      "answer": "### The evolution problem\nEvents are the source of truth and are stored forever. You cannot simply rename a field or change the meaning of an event: old records remain in the old format, and reading must still work.\n\n### Versioning and upcasting\n- **Do not change the meaning of an old event.** A new rule means a new event or a versioned type (`OrderPlacedV2`).\n- **Upcast on read:** convert the old version into the current one at the stream-loading boundary.\n\n```ts\nfunction upcast(e: StoredEvent): DomainEvent {\n  if (e.type === \"OrderPlaced\" && e.version === 1) {\n    const v1 = e.payload as { orderId: string; total: number };\n    return { type: \"OrderPlaced\", version: 2,\n      payload: { orderId: v1.orderId, totalCents: v1.total * 100 } };\n  }\n  return e as DomainEvent;\n}\n```\n\n- **Tolerant reader:** fill missing fields with defaults and log unknown types instead of failing silently.\n\n### Snapshots\nReplaying thousands of events is expensive. A snapshot is the state at position N: load it and replay the tail.\n- A snapshot is **derived** state and can be recreated from events; it is not the source of truth.\n- Version snapshots: after logic changes, old ones must be upcast or ignored.\n- Store the position of the last included event, otherwise you get duplicates or gaps on append.\n\n### Trade-off\nYou need versions, replay tests, and a plan to rebuild projections.",
+      "pitfalls": [
+        "Rewrite old events during a schema migration.",
+        "Treat a snapshot as the source of truth.",
+        "Store no event/snapshot version and break replay."
+      ],
+      "followUps": [
+        {
+          "q": "What is upcasting?",
+          "a": "Converting an event from an old version to the current schema on read, so handlers work with one current model while history stays immutable."
+        },
+        {
+          "q": "Why is a snapshot not the source of truth?",
+          "a": "It can become stale or be recreated when logic changes; the stream of events is the truth, so a snapshot must always be rebuildable and include its stream position."
+        }
+      ],
+      "tags": [
+        "event-sourcing",
+        "versioning",
+        "snapshots",
+        "replay"
+      ]
+    }
   },
   {
     "id": "arch-service-layer-migration",
@@ -385,6 +583,33 @@
         "url": "https://martinfowler.com/bliki/StranglerFigApplication.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Evolving the application layer",
+      "question": "How do you gradually migrate an application from fat controllers with SQL in them to Service Layer and Repository without a big-bang refactor?",
+      "shortAnswer": "Move one use case at a time: wrap existing behavior in a thin application service, move SQL behind a repository, and switch the controller to the new path while keeping the old call as a fallback. Start with the most frequently changed use cases, lock behavior with tests, and do not mix migration with changing business rules.",
+      "answer": "### Principle: vertical slices\nBig-bang rewrites are risky: releases stall, behavior diverges, and old and new code coexist worse than necessary. It is safer to migrate **one use case at a time**, not layer by layer across the whole project.\n\n### Steps for one use case\n1. **Lock the contract.** Write an integration test for the current HTTP use case: input, response, side effects, errors.\n2. **Introduce a seam.** Keep request parsing and response formatting in the controller, and move the body into a service:\n```ts\napp.post(\"/orders/:id/cancel\", async (req, res) => {\n  await cancelOrderService.cancel(req.params.id, req.body.reason);\n  res.status(204).end();\n});\n```\n3. **Extract data access.** The repository can initially be a thin wrapper over the existing SQL queries. Do not rewrite the queries at the same time — preserve behavior.\n4. **Invert dependencies.** The service accepts ports (`OrderRepository`, `Clock`), infrastructure implements them, and wiring happens in the composition root.\n5. **Switch callers.** Keep the old path behind a feature flag for one or two releases, then delete it: you can roll back without a redeploy.\n\n### What not to do\n- Do not move code without tests, and do not mix refactoring with rule changes.\n\n### Result\nControllers are thin, SQL lives in adapters, and the use case is covered by a test without HTTP. Dual paths and extra adapters are temporary, but every step is reversible.",
+      "pitfalls": [
+        "Perform a big-bang rewrite of the whole application.",
+        "Mix moving code with changing business logic.",
+        "Create generic repositories and god services for the sake of the pattern."
+      ],
+      "followUps": [
+        {
+          "q": "Where do you start the migration if there are no tests?",
+          "a": "With one use case: first write a characterization integration test for the current behavior through the public entry point, then move it into a service behind a feature flag."
+        },
+        {
+          "q": "Why keep the old path behind a feature flag?",
+          "a": "To compare behavior and roll back instantly if they diverge without making a release; once stable, the old code is deleted."
+        }
+      ],
+      "tags": [
+        "service-layer",
+        "repository",
+        "migration",
+        "refactoring"
+      ]
+    }
   }
 ]

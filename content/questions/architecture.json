@@ -39,7 +39,29 @@
     "section": "arch-principles",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "What is the Single Responsibility Principle, and how do you tell in practice that a class or module violates it?",
+      "shortAnswer": "A module should have one reason to change — one actor or group of stakeholders it serves. A violation shows up not in the number of lines, but in different people and subsystems forcing the same class to change.",
+      "answer": "### Essence\nRobert Martin's SRP is not \"a class does one thing\" or \"a class has one method\"; it is **one actor — one reason to change**. A class that changes at the request of accounting, marketing, and DevOps at the same time violates SRP: changes conflict, tests are fragile, and responsibility is blurred.\n\n### TypeScript example\n```ts\nclass OrderService {\n  async create(dto: CreateOrderDto) {\n    const order = await this.db.insert(\"orders\", dto); // persistence\n    await sendEmail(order.email, \"Thanks for your order\"); // notification\n    await renderPdfInvoice(order);                      // document\n    return order;\n  }\n}\n```\nThere are three reasons to change here: the DB schema, the email template, and the invoice format. Split them along the axes of change:\n```ts\nclass OrderService {\n  constructor(\n    private orders: OrderRepository,\n    private notifier: OrderNotifier,\n    private invoices: InvoiceRenderer,\n  ) {}\n  async create(cmd: CreateOrderCommand) {\n    const order = Order.create(cmd);\n    await this.orders.save(order);\n    await this.notifier.orderCreated(order);\n    return order;\n  }\n}\n```\nNow the service changes only when the business rules of an order change.\n\n### Overuse\n- **Splitting for the sake of splitting**: `OrderValidator`, `OrderMapper`, `OrderSaver` with one method each make navigation worse while they all still share the same reason to change.\n- SRP matters at module level too: mixing domains in one package is worse than several methods in one class.\n- Line and method counts are a heuristic, not a law. A \"fat\" class with one reason to change is fine.\n\n### Trade-off\nSeparating by actor reduces change conflicts and simplifies tests, but adds classes and wiring. Let the change history be your guide: if a file is constantly edited for different reasons, it is time to reconsider the boundary.",
+      "topic": "SOLID: Single Responsibility",
+      "pitfalls": [
+        "Reduce SRP to 'a class does one thing' and judge violations by the number of methods.",
+        "Fail to name the criterion — the actor or the reason to change.",
+        "Split everything into one-method classes without checking whether it actually got simpler."
+      ],
+      "followUps": [
+        {
+          "q": "How is SRP related to cohesion?",
+          "a": "SRP is about the axis of change, while cohesion is about how closely a module's contents belong to a single role; high cohesion usually yields one reason to change. Q: Can you deliberately violate SRP in a small project? A: Yes, if the cost of splitting outweighs the benefit. But mixing the database, emails, and business rules quickly stops being cheap."
+        }
+      ],
+      "tags": [
+        "solid",
+        "srp",
+        "design-principles"
+      ]
+    }
   },
   {
     "id": "arch-solid-ocp",
@@ -81,7 +103,29 @@
     "section": "arch-principles",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Open/Closed Principle: how do you extend behavior without modifying existing code, and where does this go too far?",
+      "shortAnswer": "Code should be open for extension and closed for modification: a new variation is added as a new module or strategy without touching stable code. In practice this is done with polymorphism and extension points, but making everything extensible up front is just as much a mistake as a rigid switch over everything.",
+      "answer": "### Essence\nOCP means that to add new behavior we add new code instead of editing old code. It is achieved with polymorphism, strategies, factories, and sometimes plugins. But \"closed\" is not absolute: bugs and changing requirements still lead to code edits.\n\n### TypeScript example\n```ts\n// Before: a new customer type requires editing the function\nfunction discount(c: Customer): number {\n  if (c.kind === \"vip\") return c.total * 0.1;\n  if (c.kind === \"b2b\") return c.total * 0.2;\n  return 0;\n}\n\n// After: add a new class/entry and leave the stable Checkout untouched\ninterface DiscountPolicy {\n  discountFor(total: number): number;\n}\nclass VipPolicy implements DiscountPolicy {\n  discountFor(total: number) { return total * 0.1; }\n}\n```\nThe policies can be collected in a `Record<CustomerKind, DiscountPolicy>` registry — then adding `b2b` does not touch `Checkout`.\n\n### Where it goes too far\n- **An abstraction for every if branch**: when there are two variants and they change together, a readable `switch` over a union type is simpler and safer.\n- **A plugin architecture \"for future growth\"**: unnecessary interfaces and factories are hard to remove and complicate debugging and navigation.\n- OCP applies to a **genuinely expected** axis of change: for example, payment providers really do multiply, while a button's color does not.\n\n### Trade-off\nAn extension point lowers the cost of future changes but adds indirection and code. A practical rule: edit the code by hand a few times, spot the third variation, and only then extract an abstraction.",
+      "topic": "SOLID: Open/Closed",
+      "pitfalls": [
+        "Think OCP requires an interface for every class.",
+        "Not show the boundary: which changes are actually likely.",
+        "Treat 'closed for modification' as an absolute ban on editing code."
+      ],
+      "followUps": [
+        {
+          "q": "How does OCP differ from simply replacing an if with a strategy?",
+          "a": "The mechanics are the same, but OCP requires a real axis of variation: a new strategy is added without touching the client, and the client depends on the abstraction. Q: What is the rule of three? A: A heuristic: do not extract an abstraction until three real use cases exist; before that, duplication or a simple switch is usually cheaper."
+        }
+      ],
+      "tags": [
+        "solid",
+        "ocp",
+        "design-principles"
+      ]
+    }
   },
   {
     "id": "arch-lsp-violation",
@@ -131,7 +175,35 @@
     "section": "arch-principles",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Look at the code. What is wrong from a SOLID perspective and how would you fix it?",
+      "shortAnswer": "The code compiles but fails at runtime: Penguin implements Bird, promising it can fly, and throws. This violates LSP — a subtype cannot be used where the base type is expected; the contract must be split.",
+      "answer": "### What happens\n`migrate` accepts `Bird[]` and calls `fly()`. For `Penguin` this throws `Error`, even though the `Bird` type promises a string result. TypeScript checks only the shape of methods and lets the code through, because the compiler does not verify the contract (what the method must do).\n\n### Which principle is violated\n**Liskov Substitution Principle**: an object of a subtype must be usable in place of an object of the base type without breaking program correctness. `Penguin` weakens the contract — it strengthens preconditions (requires \"being able to fly\" where the base type did not) and fails to deliver the promised result. The classic example is `Square extends Rectangle`, where `setWidth` breaks `Rectangle`'s expectations.\n\n### How to fix it\n```ts\ninterface Bird { move(): string }\ninterface FlyingBird extends Bird { fly(): string }\n\nclass Sparrow implements FlyingBird {\n  move() { return \"move\"; }\n  fly() { return \"fly\"; }\n}\nclass Penguin implements Bird {\n  move() { return \"swim\"; }\n}\nfunction migrate(birds: FlyingBird[]) {\n  return birds.map((b) => b.fly());\n}\n```\nIf in this domain all birds fly, then `Penguin` is not a `Bird`: the model should follow behavior, not biological classification.\n\n### Trade-off\nSplitting interfaces makes contracts honest and safer, but adds types and can complicate the API. Not every hierarchy needs splitting — if the incompatible variant is not needed, do not design for it up front.",
+      "topic": "SOLID: Liskov Substitution (code review)",
+      "pitfalls": [
+        "Think an exception in an overridden method is an acceptable extension of the contract.",
+        "Blame SRP or DIP instead of a substitution violation.",
+        "Not suggest how to fix the contract or the model."
+      ],
+      "followUps": [
+        {
+          "q": "Give a classic example of an LSP violation.",
+          "a": "A square as a subclass of a rectangle: if a rectangle's setWidth does not change height but a square's does, a client that sets width and expects height to stay gets a wrong result. Q: Does TypeScript check LSP compliance? A: No, it checks type compatibility by method shape, not contracts: an exception instead of a result or changed semantics will not be caught by the compiler."
+        }
+      ],
+      "tags": [
+        "solid",
+        "lsp",
+        "output"
+      ],
+      "options": [
+        "Everything is fine: the Bird interface describes common bird behavior, and throwing is a valid implementation.",
+        "SRP is violated: Sparrow and Penguin should live in separate files.",
+        "LSP is violated: Penguin promises the Bird contract but throws, breaking clients that work with Bird. You need a separate contract for flying birds, such as FlyingBird, or a shared method that does not promise flight.",
+        "DIP is violated: the migrate function depends on concrete classes."
+      ]
+    }
   },
   {
     "id": "arch-solid-isp",
@@ -173,7 +245,29 @@
     "section": "arch-principles",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Interface Segregation Principle: why is a fat interface bad, and how do you know it is time to split an interface?",
+      "shortAnswer": "A client must not depend on methods it does not use. A fat interface forces implementations to add stubs or throw errors and couples clients to unrelated changes — split interfaces by client roles, not by method count.",
+      "answer": "### Essence\nISP says: do not force clients to depend on methods they do not use. A \"fat\" interface forces implementations to write no-ops or `throw`, and changes to methods needed by another group of clients force everyone to rebuild and retest.\n\n### TypeScript example\n```ts\n// Bad: a robot is forced to implement eating and sleeping\ninterface Worker {\n  work(): void;\n  eat(): void;\n  sleep(): void;\n}\nclass Robot implements Worker {\n  work() {}\n  eat() { throw new Error(\"not supported\"); }\n  sleep() { throw new Error(\"not supported\"); }\n}\n\n// Better: interfaces by client role\ninterface Workable { work(): void }\ninterface Feedable { eat(): void }\ninterface Sleeper { sleep(): void }\nclass Human implements Workable, Feedable, Sleeper {\n  work() {}\n  eat() {}\n  sleep() {}\n}\nclass Robot2 implements Workable {\n  work() {}\n}\n```\nIn TypeScript `implements` requires implementing every member, so stubs are the main sign of a violation. Another example is a repository with 20 methods where a particular use case needs only `findById`.\n\n### How to know it is time to split\n- An implementation is forced to write empty methods or throw `UnsupportedOperation`.\n- Different clients use disjoint sets of methods.\n- Changing a method for one client breaks another client's build or tests.\n\n### Overuse\nSplitting down to one method per interface (\"an interface per call\") bloats the code and hurts navigation. Group by **client role**, not mechanically. Small internal interfaces with 3–4 related methods are fine. Trade-off: narrow contracts reduce client coupling but increase the number of types.",
+      "topic": "SOLID: Interface Segregation",
+      "pitfalls": [
+        "Split interfaces mechanically one method at a time.",
+        "Not mention stubs and throw as signs of a violation.",
+        "Forget that the reason to split is client roles, not the size of the interface itself."
+      ],
+      "followUps": [
+        {
+          "q": "How is ISP related to hexagonal architecture?",
+          "a": "Ports describe exactly the narrow needs of the core: different clients (use cases) depend only on the methods they need, and adapters implement those contracts. Q: How does ISP relate to LSP? A: ISP reduces 'extra' obligations in a contract, while LSP requires implementations to honor the semantics of those obligations; together they make substitution safe."
+        }
+      ],
+      "tags": [
+        "solid",
+        "isp",
+        "design-principles"
+      ]
+    }
   },
   {
     "id": "arch-solid-dip",
@@ -215,7 +309,29 @@
     "section": "arch-principles",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Dependency Inversion Principle: what exactly gets inverted, and what does it look like in TypeScript?",
+      "shortAnswer": "High-level policy and low-level details both depend on abstractions, not on each other; abstractions do not depend on details. In TypeScript this is a port interface owned by the domain and an adapter in infrastructure that implements the port.",
+      "answer": "### Essence\nWhat gets inverted is the **direction of dependencies in source code** (and ownership of the abstraction), not the flow of control: at runtime the call still goes from business logic to the database. Business rules must not import the DB driver, HTTP client, or ORM; they declare what they need in their own terms.\n\n### TypeScript example\n```ts\n// Bad: the domain knows about Postgres\nclass OrderService {\n  private repo = new PostgresOrderRepository();\n  async pay(id: string) {\n    const order = await this.repo.findById(id);\n    order.markPaid();\n    await this.repo.save(order);\n  }\n}\n\n// Good: the port is declared next to the domain\nexport interface OrderRepository {\n  findById(id: string): Promise<Order | undefined>;\n  save(order: Order): Promise<void>;\n}\n\nclass OrderService {\n  constructor(private readonly orders: OrderRepository) {}\n  async pay(id: string) {\n    const order = await this.orders.findById(id);\n    if (!order) throw new Error(\"Order not found\");\n    order.markPaid();\n    await this.orders.save(order);\n  }\n}\n```\nThe adapter `PostgresOrderRepository implements OrderRepository` lives in infrastructure and depends on the domain, not the other way around. Graph assembly happens in the composition root.\n\n### What it buys you\n- The domain can be tested with an in-memory fake and no database.\n- You can swap Postgres for another adapter or add caching without changing the service.\n- Import direction can be enforced by architecture tests.\n\n### Trade-off and overuse\nDIP does not require an interface for every class: if there is a single implementation, no planned substitution, and no need for isolation, a direct dependency is simpler. Do not confuse DIP with Dependency Injection: DI is a technique for passing dependencies, DIP is a principle about dependency direction; DI helps implement DIP but does not replace it.",
+      "topic": "SOLID: Dependency Inversion",
+      "pitfalls": [
+        "Say that DI and DIP are the same thing.",
+        "Not mention that the abstraction belongs to the high-level module.",
+        "Wrap every class in an interface without a reason."
+      ],
+      "followUps": [
+        {
+          "q": "Where should dependencies be wired in an application?",
+          "a": "In the composition root — the process entry point: concrete adapters are created there and passed into services; the domain and application layer know nothing about assembly. Q: Does DIP mean the domain must own every interface, including the logger? A: No. Cross-cutting concerns like a logger can stay pervasive; DIP is applied where a dependency on a detail gets in the way of rules, tests, or replacement."
+        }
+      ],
+      "tags": [
+        "solid",
+        "dip",
+        "design-principles"
+      ]
+    }
   },
   {
     "id": "arch-dry-kiss-yagni",
@@ -269,7 +385,36 @@
     "section": "arch-principles",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "The team found the same discount calculation in three services and wants to extract it into a shared library. Which answer best matches DRY, KISS, and YAGNI?",
+      "shortAnswer": "DRY is about duplicating knowledge, not lines: if the rules change for the same reason, a shared module makes sense; if services have different reasons to change and the rules already diverge, local versions are better. KISS and YAGNI remind you not to build a shared framework before there is real need.",
+      "answer": "### DRY is about knowledge, not lines\nEvery piece of **knowledge** in a system should have one authoritative representation. Two identical functions that change for different reasons are not duplicated knowledge but two distinct business policies:\n```ts\n// Retail and partner discounts are calculated the same way,\n// but different owners change them for different reasons\nconst retailDiscount = (total: number) => total * 0.05;\nconst partnerDiscount = (total: number) => total * 0.05;\n\n// Only the arithmetic is shared — that is what can be extracted\nconst percentOff = (total: number, pct: number) => total * pct;\n```\nA `DiscountEngine` with configs and plugins that \"just in case\" merges both policies is premature abstraction: changing one policy starts breaking the other.\n\n### KISS and YAGNI\nKISS means choosing the simplest solution that meets the requirements. YAGNI means not implementing what is not needed today: universal fields, extra layers, \"for the future\". Together they say: do not build a shared discount framework until there are several real policies and a single owner.\n\n### Trade-off\nDuplication is cheaper than a wrong abstraction: duplicated code is easy to fix in two places, while a wrong abstraction is expensive. Wait for the second or third occurrence and check whether the copies change together. KISS is not an argument against tests and boundaries, and YAGNI is not an excuse for having no design.",
+      "topic": "DRY, KISS, and YAGNI",
+      "pitfalls": [
+        "Understand DRY literally: 'there must be no identical lines of code'.",
+        "Confuse KISS with 'not thinking' or YAGNI with giving up tests and boundaries.",
+        "Not explain how to check whether this is one piece of knowledge or a coincidence."
+      ],
+      "followUps": [
+        {
+          "q": "How do you tell that you are looking at duplicated knowledge?",
+          "a": "Ask who changes both copies and why: if the reason is the same, it is one piece of knowledge; if the reasons differ, it is a coincidence. Q: When is a shared library justified? A: When there is a stable contract, several real consumers, and a clear owner; then versioning, tests, and releases pay off."
+        }
+      ],
+      "tags": [
+        "dry",
+        "kiss",
+        "yagni",
+        "design-principles"
+      ],
+      "options": [
+        "DRY is about duplicating knowledge, not lines: if the discount rules change for one reason, a shared module is appropriate; if services have different reasons and the rules diverge, it is better to keep local versions until a shared model emerges. KISS and YAGNI mean not overcomplicating and not building a shared framework just in case.",
+        "Any duplication violates DRY, so the code must be extracted into a shared package immediately, even if the rules already diverge.",
+        "DRY, KISS, and YAGNI contradict each other, so DRY does not apply in microservices.",
+        "KISS requires never extracting code into abstractions, and YAGNI forbids writing tests for a shared library."
+      ]
+    }
   },
   {
     "id": "arch-coupling-cohesion",
@@ -311,7 +456,29 @@
     "section": "arch-principles",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "How do you evaluate module cohesion and coupling, and why does this matter more than the number of layers?",
+      "shortAnswer": "Cohesion is how closely a module's contents serve one responsibility; coupling is how much modules depend on each other's details. Good design aims for high cohesion and low coupling, but the direction and nature of dependencies matter more than the number of folders and layers.",
+      "answer": "### What they are\n- **Cohesion** — the degree to which a module's elements work toward one task. A class that calculates a discount, sends emails, and renders PDFs has low cohesion.\n- **Coupling** — the degree to which modules depend on each other. The worst coupling is to implementation details and volatile details: when one module knows another's internal fields and tables.\n\n### TypeScript example\n```ts\n// Bad: tight coupling to details, low cohesion\nclass OrderService {\n  async pay(id: string) {\n    const row = await this.pg.query(\"SELECT * FROM orders WHERE id = $1\", [id]);\n    const order = mapRow(row);\n    order.status = \"paid\";\n    await this.smtp.send(order.email, \"Paid\");\n    await this.pg.query(\"UPDATE orders SET status = 'paid' WHERE id = $1\", [id]);\n  }\n}\n```\nThe service knows SQL, the schema, SMTP, and status rules. Cohesion is higher in an `orders` module that exports a narrow public API (`payOrder`) and connects the database, email, and HTTP through ports.\n\n### How to measure in practice\n- **Locality of change**: a feature edit touches one folder/module, not five.\n- **Import direction**: the domain does not import infrastructure, features do not import each other's internals; cycles are a red flag.\n- **Public API**: a module exports few entities and hides the rest.\n- Architecture tests (for example dependency-cruiser) enforce import rules.\n\n### Not a dogma\nCoupling cannot be eliminated completely: modules have to call each other. You need a balance: tight coupling inside a module and a narrow contract outward. Between bounded contexts, duplicating a model is sometimes cheaper than a shared abstraction. Microservices reduce deployment coupling but add network coupling and data consistency problems. Metrics like `I = Ce / (Ca + Ce)` are useful hints, not goals.",
+      "topic": "Cohesion and coupling",
+      "pitfalls": [
+        "Reduce everything to 'fewer imports is better'.",
+        "Not give a way to see coupling/cohesion in real code.",
+        "Assume microservices are automatically loosely coupled."
+      ],
+      "followUps": [
+        {
+          "q": "What is feature envy?",
+          "a": "A code smell where a method of one class works too closely with another class's data — a signal that the behavior should move to where the data lives. Q: How do architecture tests help control coupling? A: They forbid imports between layers and modules (for example, `domain` cannot import `infrastructure`) and fail CI when dependency direction is violated."
+        }
+      ],
+      "tags": [
+        "coupling",
+        "cohesion",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "arch-composition-vs-inheritance",
@@ -354,7 +521,30 @@
     "section": "arch-principles",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Why is composition preferred over inheritance, and when is inheritance still appropriate?",
+      "shortAnswer": "Composition assembles behavior from parts that can be swapped at runtime and tested in isolation, without creating fragile hierarchies. Inheritance is justified for a genuine is-a relationship with a stable contract, not for code reuse.",
+      "answer": "### Why inheritance breaks down\nInheritance couples a subclass to the base class implementation: changing a protected method or call order in the base breaks subclasses (the fragile base class problem). A subclass cannot be combined with other behavior, and a deep hierarchy turns understanding one method into a tour of five files.\n\n### TypeScript example\n```ts\n// Bad: reusing code through inheritance\nclass BaseService {\n  protected async retry<T>(fn: () => Promise<T>) { /* ... */ }\n  protected log(msg: string) { /* ... */ }\n}\nclass ReportService extends BaseService {\n  async build(id: string) { /* ... */ }\n}\n\n// Better: composition and explicit dependencies\nclass ReportService {\n  constructor(\n    private readonly repo: ReportRepository,\n    private readonly renderer: ReportRenderer,\n    private readonly logger: Logger,\n  ) {}\n  async build(id: string) { /* ... */ }\n}\n```\nRetry behavior can be wrapped in a decorator, the logger passed in from outside, and the renderer swapped in a test. There is no hierarchy.\n\n### When inheritance is appropriate\n- A genuine **is-a** relationship with a shared contract, where the subtype truly substitutes for the base (LSP).\n- A framework provides an extension point (for example, a base class with a template method and protected hooks).\n- A small closed hierarchy whose base rarely changes; `extends Error` for custom errors.\nNote that implementing an interface (`implements`) is not implementation inheritance: it defines a contract without tying you to code.\n\n### Trade-off\nComposition adds objects and wiring but gives flexibility and testability. Do not turn it into dogma: replacing a simple `extends` with a factory of five objects for the sake of principle is not worth it. \"Favor composition over inheritance\" is a default rule, not a ban.",
+      "topic": "Composition vs inheritance",
+      "pitfalls": [
+        "Answer with a slogan and no example of a fragile base class.",
+        "Confuse implementing an interface with implementation inheritance.",
+        "Switch to composition where a simple function or parameter is enough."
+      ],
+      "followUps": [
+        {
+          "q": "What is the fragile base class problem?",
+          "a": "A situation where a change to a base class unexpectedly breaks subclass behavior because subclasses rely on implementation details of the base. Q: How is a mixin different from composition? A: A mixin injects methods into a class through inheritance or copying, coupling the implementation again; composition holds a part object and lets you replace it at runtime."
+        }
+      ],
+      "tags": [
+        "oop",
+        "composition",
+        "inheritance",
+        "design-principles"
+      ]
+    }
   },
   {
     "id": "arch-factory-method-abstract-factory",
@@ -396,7 +586,29 @@
     "section": "arch-gof-creational",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Factory Method vs Abstract Factory: what is the difference, and when is a factory an unnecessary layer?",
+      "shortAnswer": "Factory Method creates an object through an overridable method or function so the client does not depend on a concrete class; Abstract Factory is an interface for creating a consistent family of objects. The difference is scale: one product versus a family.",
+      "answer": "### Essence\n**Factory Method** (GoF) moves product creation into a separate method that subclasses override for their own type; the client works against an abstraction. **Abstract Factory** creates a whole family of consistent products so you do not mix, for example, a dark-theme button with a light-theme checkbox.\n```ts\ninterface Button { render(): string }\ninterface Checkbox { check(): void }\ninterface UiFactory {\n  button(): Button;\n  checkbox(): Checkbox;\n}\nclass DarkFactory implements UiFactory {\n  button() { return { render: () => \"dark-button\" }; }\n  checkbox() { return { check: () => {} }; }\n}\n```\nBut in TypeScript a simple factory function and a union type are often enough:\n```ts\ntype Channel = \"email\" | \"sms\";\nfunction createNotifier(channel: Channel): Notifier {\n  switch (channel) {\n    case \"email\": return new EmailNotifier();\n    case \"sms\": return new SmsNotifier();\n  }\n}\n```\nThe `switch` over a union is exhaustive: add a channel and forget a branch, and the compiler points it out.\n\n### When a factory is an unnecessary layer\n- One product and one implementation: an interface, factory, and creation logic just because \"that's how it's done\".\n- The implementation is known at compile time and does not change.\n- Abstract Factory spawns a class per product even though the products are unrelated.\nA factory is useful when the choice depends on configuration or environment, when object creation is complex and should be hidden from the domain, or when the implementation needs to be swapped in tests. Trade-off: flexibility and isolated creation versus indirection; a DI container or a factory function often solves the problem more simply.",
+      "topic": "Factory Method and Abstract Factory",
+      "pitfalls": [
+        "Think Abstract Factory creates a single object and Factory Method only creates classes.",
+        "Not mention the simple factory function and union types in TypeScript.",
+        "Not say when a factory becomes overengineering."
+      ],
+      "followUps": [
+        {
+          "q": "How does a simple factory differ from the GoF Factory Method?",
+          "a": "A simple factory is one function or class branching on a parameter; Factory Method is a virtual method overridden by subclasses so the client does not depend on a concrete product. Q: How do you type a keyed factory? A: With a registry like `Record<Key, () => Product>` or an object using `satisfies`, so the compiler checks key completeness."
+        }
+      ],
+      "tags": [
+        "gof",
+        "factory",
+        "creational"
+      ]
+    }
   },
   {
     "id": "arch-builder",
@@ -438,7 +650,29 @@
     "section": "arch-gof-creational",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "The Builder pattern: what problem does it solve, why is it sometimes replaced by an options object in TypeScript, and where is it genuinely useful?",
+      "shortAnswer": "Builder constructs a complex object step by step and separates construction from representation, eliminating telescoping constructors. In TypeScript it is useful for long optional configurations, query builders, and validation before construction, but an options object or named functions are often cheaper.",
+      "answer": "### The problem\nA constructor with ten optional parameters becomes \"telescoping\": `new HttpClient(url, true, false, 5000, undefined, \"gzip\")` — easy to mix up the order, and some combinations are invalid. Builder assembles the object step by step and validates invariants at the end.\n```ts\nclass RequestBuilder {\n  private url = \"\";\n  private headers: Record<string, string> = {};\n  private timeoutMs = 3000;\n\n  to(url: string): this { this.url = url; return this; }\n  header(k: string, v: string): this { this.headers[k] = v; return this; }\n  timeout(ms: number): this { this.timeoutMs = ms; return this; }\n\n  build(): Request {\n    if (!this.url) throw new Error(\"url is required\");\n    return { url: this.url, headers: this.headers, timeoutMs: this.timeoutMs };\n  }\n}\nconst req = new RequestBuilder().to(\"/orders\").header(\"Accept\", \"application/json\").build();\n```\n### Where Builder is genuinely useful\n- Many optional parts and compatibility rules between them.\n- Step-by-step assembly with validation at each step or in `build()`.\n- Query builders (Kysely and similar), test data builders, client configuration.\n\n### Why TypeScript often makes it simpler\n```ts\ntype RequestOptions = { url: string; headers?: Record<string, string>; timeoutMs?: number };\nconst req2: RequestOptions = { url: \"/orders\", timeoutMs: 3000 };\n```\nAn options object with defaults is type-safe, needs no mutable state, and reads better. Fluent chains are appropriate when the sequence of steps or a DSL matters, not for a plain set of fields.\n\n### Trade-off\nBuilder hides construction complexity but adds a class and mutability: a single instance is easy to misuse. You do not need the GoF Director if you have no multiple assembly scenarios. Validate invariants in `build()` and make the builder single-use.",
+      "topic": "Builder",
+      "pitfalls": [
+        "Not distinguish Builder from Factory: Builder's goal is step-by-step assembly, not choosing a class.",
+        "Not mention invariant validation in build().",
+        "Not suggest a simpler alternative in TypeScript."
+      ],
+      "followUps": [
+        {
+          "q": "What is the Director in the GoF Builder, and is it needed?",
+          "a": "The Director defines the order of builder calls for a typical scenario. Application code rarely needs it: a helper function usually fills that role. Q: How do you make a builder immutable? A: Each step returns a new instance with updated state (copy-on-write), or a constructor function with parameters is used instead; then the builder can be reused safely."
+        }
+      ],
+      "tags": [
+        "gof",
+        "builder",
+        "creational"
+      ]
+    }
   },
   {
     "id": "arch-prototype",
@@ -480,7 +714,29 @@
     "section": "arch-gof-creational",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Prototype: when is cloning an object better than creating a new one, and what are the pitfalls of shallow copying in TypeScript?",
+      "shortAnswer": "Prototype creates objects by copying an existing instance, which helps when construction from scratch is expensive, complex, or state-dependent. In TypeScript this is an explicit clone() or structuredClone for data, and the main risk is shallow copying of nested objects and hidden references.",
+      "answer": "### Essence\nPrototype produces a new object as a copy of an existing one without knowing its concrete class or repeating complex initialization. Classic cases: document templates, preloaded configurations, expensive objects with caches, and state copies for undo or simulation.\n```ts\ninterface Shape {\n  clone(): Shape;\n  area(): number;\n}\nclass Circle implements Shape {\n  constructor(private radius: number) {}\n  clone(): Shape { return new Circle(this.radius); }\n  area() { return Math.PI * this.radius ** 2; }\n}\nconst originals: Shape[] = [new Circle(10), new Circle(25)];\nconst copies = originals.map((s) => s.clone());\n```\nIn TypeScript, `structuredClone` is enough for plain data:\n```ts\ntype Template = { name: string; items: Array<{ sku: string; qty: number }> };\nconst draft: Template = structuredClone(template);\n```\n### Pitfalls\n- **Shallow copying.** `{ ...obj }` and `Object.assign` copy only the top level: `draft.items.push(...)` mutates the template as well.\n- `structuredClone` does not clone functions or DOM nodes and drops the class prototype; methods and private fields are not carried over.\n- `Map`, `Set`, and `Date` need attention: `structuredClone` supports them, spread does not.\n- Cloning an entity with an identifier can be a bug: a copy needs a new identity, otherwise it is the same order.\n\n### When not to use it\nIf an object is cheap to create with a factory or constructor, cloning adds hidden coupling and risk. Deep-cloning large graphs is expensive; for immutable structures, persistent or copy-on-write updates are better. Trade-off: speed and state reuse versus implicit references and invariant complexity.",
+      "topic": "Prototype",
+      "pitfalls": [
+        "Treat spread or Object.assign as deep copying.",
+        "Not say that structuredClone loses prototypes and does not copy functions.",
+        "Clone a domain entity while keeping the same identifier."
+      ],
+      "followUps": [
+        {
+          "q": "How is shallow copying different from deep copying?",
+          "a": "Shallow copying copies only references to nested objects, so changes to nested data show up in both copies; deep copying recursively copies the entire tree. Q: When is copying a domain entity a mistake? A: When the entity has identity: a copy must become a new object with a new id, otherwise it is the same order, and cloning masks that fact."
+        }
+      ],
+      "tags": [
+        "gof",
+        "prototype",
+        "creational"
+      ]
+    }
   },
   {
     "id": "arch-singleton",
@@ -522,7 +778,29 @@
     "section": "arch-gof-creational",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Singleton: why is the pattern criticized, and what should you use instead in server-side TypeScript?",
+      "shortAnswer": "Singleton guarantees a single instance and a global access point, but hides dependencies, leaks state across tests and requests, and gets in the way of scaling. In server code you usually want one instance per application via DI or a module, not a global getInstance().",
+      "answer": "### The problem\n```ts\nclass Database {\n  private static instance: Database;\n  static getInstance() {\n    if (!Database.instance) Database.instance = new Database();\n    return Database.instance;\n  }\n}\n```\nThe classic Singleton looks convenient, but its problems are architectural:\n- **Hidden dependencies.** From the signature `new OrderService()` you cannot see that the service talks to a global database, email, and config. Tests need to know the initialization order.\n- **Shared mutable state.** State leaks across tests and requests; tests become order-dependent.\n- **False uniqueness.** In Node, the module cache and a \"single instance\" exist only within one process. In a cluster or multiple pods there are many of them; a \"single\" in-memory counter or lock does not work.\n- **Lifecycle.** Request-scoped data (user, transaction) placed in a singleton leaks between requests.\n\n### What to use instead\n- **Composition root + DI**: create one instance at startup and pass it via the constructor; in a DI container set the lifetime explicitly (`singleton`/`scoped`/`transient`).\n- **A module constant** for genuinely global, stateless things: connection pool, logger, metrics. This is a pragmatic \"singleton\" without `getInstance()`.\n- **Request context** for per-request state: a `ctx` object or `AsyncLocalStorage`.\n- **Distributed uniqueness** through an external coordinator: a unique index in the database, a PostgreSQL advisory lock, Redis lock/leader election, not a static field.\n\n### When it is acceptable\nImmutable configuration, a logger, a metrics registry, a connection pool per process. Trade-off: global access is convenient, but the price is implicit coupling and testing problems; a DI \"singleton\" keeps one instance while making the dependency explicit.",
+      "topic": "Singleton",
+      "pitfalls": [
+        "Answer only 'it's an anti-pattern' without explaining why.",
+        "Confuse uniqueness within a process with uniqueness in a distributed system.",
+        "Not suggest a replacement: composition root, DI lifetime, uniqueness in the database."
+      ],
+      "followUps": [
+        {
+          "q": "How does a singleton in a DI container differ from the GoF Singleton?",
+          "a": "With a DI container, the container manages the lifecycle and passes the instance explicitly; the GoF Singleton hides creation behind a static method and makes the dependency implicit. Q: How do you test code that uses a Singleton? A: Prefer making the dependency explicit and injecting a fake; otherwise you have to reset global state between tests, and parallel tests will conflict."
+        }
+      ],
+      "tags": [
+        "gof",
+        "singleton",
+        "anti-pattern"
+      ]
+    }
   },
   {
     "id": "arch-adapter-facade",
@@ -565,7 +843,30 @@
     "section": "arch-gof-structural",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Adapter and Facade: both wrap a foreign interface — what is the difference, and how do you avoid confusing them?",
+      "shortAnswer": "Adapter converts an existing interface to the one the client expects, usually adapting a single class for compatibility. Facade provides a simple entry point to a complex subsystem of several classes for convenience; the intent differs — 'make it work with my code' versus 'hide the internals'.",
+      "answer": "### Adapter — compatibility\nAn adapter is needed when a ready-made class has an inconvenient interface (vendor, legacy, third-party library) and our code expects its own port.\n```ts\ninterface PaymentGateway {\n  charge(amountCents: number, token: string): Promise<{ id: string }>;\n}\n\n// Third-party SDK with its own API\nclass StripeSdk {\n  async createPaymentIntent(p: { amount: number; currency: string }) {\n    return { id: \"pi_123\", amount: p.amount };\n  }\n}\n\nclass StripeAdapter implements PaymentGateway {\n  constructor(private readonly sdk: StripeSdk) {}\n  async charge(amountCents: number, token: string) {\n    const intent = await this.sdk.createPaymentIntent({ amount: amountCents, currency: \"usd\" });\n    return { id: intent.id };\n  }\n}\n```\nThe adapter translates data and calls in both directions. It often also serves as an anti-corruption layer: the domain never sees Stripe types.\n\n### Facade — simplification\nA facade combines several subsystems behind one call:\n```ts\nclass CheckoutFacade {\n  constructor(\n    private inventory: Inventory,\n    private payments: PaymentGateway,\n    private shipping: Shipping,\n    private notifier: Notifier,\n  ) {}\n  async placeOrder(cmd: PlaceOrderCommand) {\n    await this.inventory.reserve(cmd.items);\n    const payment = await this.payments.charge(cmd.totalCents, cmd.token);\n    const shipment = await this.shipping.create(cmd.address);\n    await this.notifier.orderPlaced(cmd.email, shipment.id);\n    return { paymentId: payment.id, shipmentId: shipment.id };\n  }\n}\n```\nA facade does not change subsystem interfaces and does not hide them forever — subsystems remain accessible directly when needed.\n\n### The difference and the risks\nAdapter is about incompatible interfaces and one adapted object; Facade is about complexity, many objects, and a scenario. Both add a layer. A facade easily turns into a god object if you dump business logic into it; an adapter for your own code with a single call is unnecessary ceremony. A facade is usually thinner: orchestration and translation, no rules of its own.",
+      "topic": "Adapter and Facade",
+      "pitfalls": [
+        "Treat Adapter and Facade as interchangeable.",
+        "Turn Facade into a dumping ground for business logic.",
+        "Not show how an adapter isolates a third-party library."
+      ],
+      "followUps": [
+        {
+          "q": "How is Facade different from Mediator?",
+          "a": "A facade is a one-way simplified entry point to a subsystem, and subsystems do not know about it; a mediator is a two-way intermediary through which components communicate and which they know about. Q: How is Adapter related to Anti-Corruption Layer? A: ACL is a set of adapters and translators at a context boundary; Adapter is the basic mechanism, and ACL adds protection of the model and language."
+        }
+      ],
+      "tags": [
+        "gof",
+        "adapter",
+        "facade",
+        "structural"
+      ]
+    }
   },
   {
     "id": "arch-decorator-proxy",
@@ -616,7 +917,36 @@
     "section": "arch-gof-structural",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "What will the code output, and how does Decorator differ from Proxy here?",
+      "shortAnswer": "The code prints `retry:deploy, slack:deploy, email:deploy`: decorators call the inner object after their own logic, so order goes from outside in. This is Decorator — it adds behavior while preserving the interface; Proxy also implements the same interface but controls access to a subject.",
+      "answer": "### What happens\nThe wrappers are nested like Russian dolls: `RetryDecorator` → `SlackDecorator` → `EmailNotifier`. Each decorator first logs, then delegates to `inner.send(msg)`. So logging goes from the outer layer to the inner one: `retry:deploy, slack:deploy, email:deploy`.\n\n### Decorator\nA decorator implements the same interface as the object it wraps, takes it in the constructor, and adds behavior before or after delegation. Layers can be combined and added without modifying the base class (OCP). In TypeScript they are often functions:\n```ts\ntype Handler = (msg: string) => Promise<void>;\nconst withRetry = (next: Handler, attempts = 3): Handler => async (msg) => {\n  for (let i = 0; ; i++) {\n    try { return await next(msg); }\n    catch (e) { if (i + 1 >= attempts) throw e; }\n  }\n};\nconst withLogging = (next: Handler, log: string[]): Handler => async (msg) => {\n  log.push(`send:${msg}`);\n  await next(msg);\n};\n```\nThe order of wrappers is part of the behavior: logging before `next` versus after `next` yields different results.\n\n### Proxy\nProxy also implements the same interface, but its purpose is **access control** to the subject: lazy initialization (virtual proxy), permission checks (protection), caching, remote calls, logging. A proxy typically creates or holds the real subject itself and decides whether to let a call through, rather than just stacking behavior. Clients rarely build a chain of proxies. Do not confuse this with JavaScript's built-in `Proxy` — that is a meta-object for intercepting operations on an object, a different concept.\n\n### Risks\nDecorator: a deep stack is harder to debug, layer order is not obvious, and retry around a non-idempotent call creates duplicates. A proxy cache needs keys and invalidation. Trade-off: composability versus debugging complexity and implicit ordering.",
+      "topic": "Decorator and Proxy (code review)",
+      "pitfalls": [
+        "Miss the wrapper order: calls go from the outside in.",
+        "Think Proxy and Decorator are the same because they share an interface.",
+        "Confuse the GoF Proxy with the global JavaScript Proxy object."
+      ],
+      "followUps": [
+        {
+          "q": "When is Decorator better than inheritance?",
+          "a": "When you need to combine optional behaviors in different orders and change them at runtime; inheritance would require a class for every combination. Q: What kinds of Proxy exist? A: Virtual (lazy loading), protection (access rights), caching, remote (network representative), logging/smart reference."
+        }
+      ],
+      "tags": [
+        "gof",
+        "decorator",
+        "proxy",
+        "output"
+      ],
+      "options": [
+        "email:deploy, slack:deploy, retry:deploy",
+        "slack:deploy, retry:deploy, email:deploy",
+        "retry:deploy, email:deploy, slack:deploy",
+        "retry:deploy, slack:deploy, email:deploy"
+      ]
+    }
   },
   {
     "id": "arch-composite",
@@ -658,7 +988,29 @@
     "section": "arch-gof-structural",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Composite: how do you treat a leaf and a group of objects uniformly, and where is the trap?",
+      "shortAnswer": "Composite represents a part–whole hierarchy: a leaf and a container implement the same interface, and the client traverses the tree without distinguishing nodes from groups. The trap is operations that make no sense for a leaf, plus traversal cost and depth.",
+      "answer": "### Essence\nComposite lets a client treat an individual object and a group the same way. Classics: files and folders, menus and submenus, UI component trees, composite orders, and discount bundles.\n```ts\ninterface PriceItem {\n  total(): number;\n}\nclass Product implements PriceItem {\n  constructor(private readonly price: number) {}\n  total() { return this.price; }\n}\nclass Bundle implements PriceItem {\n  constructor(private readonly children: PriceItem[]) {}\n  add(item: PriceItem) { this.children.push(item); }\n  total() { return this.children.reduce((sum, c) => sum + c.total(), 0); }\n}\nconst cart = new Bundle([\n  new Product(500),\n  new Bundle([new Product(200), new Product(300)]),\n]);\ncart.total(); // 1000\n```\nThe client calls `total()` on the root and knows nothing about the structure. Recursion naturally walks the nesting.\n\n### The transparency trap\nTo make the interface uniform, people add `add/remove` to it. For a leaf like `Product` those methods are meaningless: you end up with either a no-op or `throw`, and a client expecting a uniform contract has to check the type again. In TypeScript it is sometimes more honest to give up full transparency:\n```ts\ntype Node = { kind: \"item\"; price: number } | { kind: \"group\"; children: Node[] };\nfunction total(n: Node): number {\n  return n.kind === \"item\" ? n.price : n.children.reduce((s, c) => s + total(c), 0);\n}\n```\nHere operations live in functions rather than being spread across classes, and the union is checked by the compiler. For complex structures with distinct node behavior, GoF classes are more convenient.\n\n### Other risks\n- Tree mutation and cached aggregates: after `add`, a cached `total` must be invalidated or you get a stale value.\n- Cycles and shared child references (a node in two places) break naive traversal.\n- A very deep tree risks stack overflow; use an iterative traversal.\n\n### Trade-off\nA uniform interface simplifies client code but can blur leaf and container roles. If there is no hierarchy or nodes have different operations, Composite is unnecessary.",
+      "topic": "Composite",
+      "pitfalls": [
+        "Not explain why a leaf and a container share an interface.",
+        "Not mention the problem of extra operations on leaves and the union alternative.",
+        "Forget to invalidate cached aggregates when the tree mutates."
+      ],
+      "followUps": [
+        {
+          "q": "How is Composite different from Decorator?",
+          "a": "Decorator wraps a single object of the same type to add behavior; Composite holds a collection of child objects and aggregates results over the tree. Q: When is a discriminated union better than a shared interface in TypeScript? A: When the set of node types is stable but operations differ; a union with `switch` and a `never` check gives type safety without dummy methods."
+        }
+      ],
+      "tags": [
+        "gof",
+        "composite",
+        "structural"
+      ]
+    }
   },
   {
     "id": "arch-bridge-strategy",
@@ -702,7 +1054,31 @@
     "section": "arch-gof-structural",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Bridge and Strategy often look alike: an abstraction holds a reference to an interface. How do they differ, and when should you choose each?",
+      "shortAnswer": "Strategy is a swappable algorithm along a single axis of variation, selected at runtime and replaceable. Bridge separates two independent hierarchies up front — abstraction and implementation — so both can evolve and combine without a class explosion.",
+      "answer": "### Strategy — choosing an algorithm\n```ts\ninterface ShippingCost { calc(weightKg: number): number }\nclass PickupCost implements ShippingCost { calc() { return 0; } }\nclass CourierCost implements ShippingCost {\n  calc(weightKg: number) { return 300 + weightKg * 20; }\n}\nclass Checkout {\n  constructor(private readonly shipping: ShippingCost) {}\n  total(weightKg: number, goods: number) { return goods + this.shipping.calc(weightKg); }\n}\n```\nThe client picks one strategy from several interchangeable ones and can replace it at runtime. There is a single axis of variation: how shipping cost is calculated. Strategy is easily replaced by a policy function or configuration.\n\n### Bridge — separating two axes\n```ts\n// Axis 1 — delivery channel; axis 2 — notification type\ninterface Sender { send(to: string, text: string): Promise<void> }\nabstract class Notification {\n  constructor(protected readonly sender: Sender) {}\n  abstract notify(to: string, data: unknown): Promise<void>;\n}\nclass UrgentNotification extends Notification {\n  notify(to: string, data: unknown) { return this.sender.send(to, `URGENT: ${String(data)}`); }\n}\nclass DigestNotification extends Notification {\n  notify(to: string, data: unknown) { return this.sender.send(to, `Digest: ${String(data)}`); }\n}\n```\nNow `EmailSender`, `SmsSender`, and `PushSender` combine with `UrgentNotification` and `DigestNotification` without classes like `UrgentEmailNotification`. Bridge is introduced deliberately when both sides genuinely have variations.\n\n### How to tell them apart\n- Strategy: \"which algorithm should be applied\", one interface, the client passes a concrete strategy; there is usually one owning abstraction.\n- Bridge: \"separate abstraction from platform/implementation\", both sides can have subtypes, and the abstraction delegates low-level operations to the implementation. Strategy is a special case of Bridge with one fixed abstraction.\n\n### Trade-offs\nBoth patterns replace inheritance with composition and add an interface. Bridge is justified when combinations create M×N classes and both axes will grow; if there is only one axis, Strategy or a plain function is enough. Do not name patterns for their own sake: what matters is which axes of change you are separating.",
+      "topic": "Bridge and Strategy",
+      "pitfalls": [
+        "Say 'they are the same' and stop at UML.",
+        "Not give an example of two axes of variation for Bridge.",
+        "Not mention the risk of premature complexity."
+      ],
+      "followUps": [
+        {
+          "q": "How is Bridge different from Adapter?",
+          "a": "Adapter makes an incompatible existing interface compatible after the fact; Bridge separates abstraction and implementation up front by designing two hierarchies. Q: How is Bridge related to the Open/Closed principle? A: A new channel or a new notification type is added as a separate class, and combinations require no changes to existing classes."
+        }
+      ],
+      "tags": [
+        "gof",
+        "bridge",
+        "strategy",
+        "structural",
+        "behavioral"
+      ]
+    }
   },
   {
     "id": "arch-state-machine",
@@ -745,7 +1121,30 @@
     "section": "arch-gof-behavioral",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "GoF State and an applied finite state machine: why turn an order status into a state machine, and how is that better than scattered if/switch checks?",
+      "shortAnswer": "State encapsulates state-dependent behavior into separate state objects, while a finite state machine explicitly defines states, events, and allowed transitions. For orders, payments, and approvals this eliminates invalid transitions and makes the rules visible; for just two states a state machine is unnecessary ceremony.",
+      "answer": "### The problem\nWhen status is just a string and the rules are scattered across `if`/`switch` in services, it is easy to get \"paying a cancelled order\" or \"shipping an unpaid order\". A new command adds a branch in five places, and nobody can list the allowed transitions.\n\n### An applied state machine in TypeScript\n```ts\ntype State = \"created\" | \"paid\" | \"shipped\" | \"cancelled\";\ntype Event = \"pay\" | \"ship\" | \"cancel\";\nconst transitions: Record<State, Partial<Record<Event, State>>> = {\n  created: { pay: \"paid\", cancel: \"cancelled\" },\n  paid: { ship: \"shipped\", cancel: \"cancelled\" },\n  shipped: {},\n  cancelled: {},\n};\nfunction next(state: State, event: Event): State {\n  const to = transitions[state][event];\n  if (!to) throw new Error(`Transition ${event} is not allowed from ${state}`);\n  return to;\n}\n```\nThe transition table is documentation and an executable rule in one place. In the database, apply the transition atomically by checking the current state:\n```sql\nUPDATE orders SET status = 'shipped'\nWHERE id = $1 AND status = 'paid'; -- 0 rows = transition is no longer possible\n```\nRun side effects (emails, events) after a successful transition, preferably through an outbox.\n\n### GoF State vs a table\nState classes (`CreatedState`, `PaidState` with `pay/ship/cancel` methods) are justified when each state has rich behavior of its own and you need polymorphism. For an ordinary workflow, a table or a discriminated union is simpler, serializes to the database, and is easier to test. XState is handy for complex scenarios with guards, nested states, and parallel regions, but pulling in a heavy library for two statuses is not worth it.\n\n### Trade-off\nA state machine makes invalid transitions explicit and rejects them by default, but adds code and requires discipline: guard conditions, migrating stored values, handling concurrent updates. Do not model every UI state as a state machine — only a real lifecycle with rules.",
+      "topic": "State and finite state machine",
+      "pitfalls": [
+        "Store status as a string and check transitions in scattered places across the code.",
+        "Update status without a condition on the current state — races and repeated transitions.",
+        "Pull in a heavy library for two or three statuses."
+      ],
+      "followUps": [
+        {
+          "q": "How do you ensure an atomic transition under concurrent requests?",
+          "a": "With a conditional UPDATE on the current status (check the affected row count), an optimistic version column, or a row lock; if 0 rows are updated, the transition is rejected. Q: Where should side effects run after a state change? A: After the transition commits successfully: through a transactional outbox or by enqueuing a task; do not send emails or call external APIs inside the transaction."
+        }
+      ],
+      "tags": [
+        "gof",
+        "state",
+        "state-machine",
+        "workflow"
+      ]
+    }
   },
   {
     "id": "arch-observer",
@@ -787,7 +1186,29 @@
     "section": "arch-gof-behavioral",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Observer: how do you implement notifications without leaks and unexpected call orders, and why do backend systems often use a queue or broker instead of in-process subscribers?",
+      "shortAnswer": "Observer gives a publisher loose coupling with subscribers: they subscribe to events and get notified when state changes. In a single process it is a set of listeners with an unsubscribe function; in a distributed system a broker provides the same decoupling but adds delivery, ordering, and idempotency concerns.",
+      "answer": "### Essence\nThe publisher does not know who is subscribed; subscribers react to an event. Classics: domain events, UI events, Node.js `EventEmitter`.\n```ts\ntype Listener<T> = (event: T) => void | Promise<void>;\n\nclass OrderEvents {\n  private listeners = new Set<Listener<{ orderId: string }>>();\n  subscribe(fn: Listener<{ orderId: string }>) {\n    this.listeners.add(fn);\n    return () => { this.listeners.delete(fn); }; // unsubscribe\n  }\n  async emit(event: { orderId: string }) {\n    for (const fn of [...this.listeners]) {\n      try { await fn(event); }\n      catch (err) { console.error(\"listener failed\", err); }\n    }\n  }\n}\n```\nThe `[...this.listeners]` copy protects iteration from mutation during a call, and the returned unsubscribe function is a mandatory part of the contract.\n\n### Common problems\n- **Leaks.** A long-lived publisher holds references to subscribers; forget to unsubscribe and objects never get garbage collected. In React the equivalent is cleanup in `useEffect`.\n- **Synchronous calls slow down the publisher** and couple it to subscriber failures. You need a policy: isolate errors, run asynchronously, or enqueue.\n- **Ordering and reentrancy.** Subscribers are called in registration order, but with asynchronous delivery order is not guaranteed; a reentrant `emit` inside a handler can loop.\n- **Reliability.** `EventEmitter` lives in process memory: events are lost if the process crashes, and with multiple instances each has its own subscribers.\n\n### In backend systems\nIn-process Observer is convenient for domain events within a single transaction or operation. Between services or when guaranteed delivery is required, you need a broker (Kafka, RabbitMQ, SQS): it provides persistence and replay, but requires an outbox, idempotent consumers, and ordering by key. Trade-off: loose coupling and extensibility versus non-obvious control flow and harder debugging; overusing events turns code into \"event soup\".",
+      "topic": "Observer",
+      "pitfalls": [
+        "Not mention unsubscribing and memory leaks.",
+        "Treat EventEmitter as a reliable message queue.",
+        "Not discuss subscriber errors, ordering, and reentrancy."
+      ],
+      "followUps": [
+        {
+          "q": "How is Observer different from Pub/Sub?",
+          "a": "Classic Observer usually knows the publisher and subscribes directly; Pub/Sub introduces a broker or channel, and publishers and subscribers do not know about each other, which lets them run in different processes. Q: How do you test event-driven code? A: Subscribe to events in the test and assert the fact and payload, or replace the publisher with a spy; wait for asynchronous events with a controlled promise or queue, not a fixed sleep."
+        }
+      ],
+      "tags": [
+        "gof",
+        "observer",
+        "events"
+      ]
+    }
   },
   {
     "id": "arch-command",
@@ -829,7 +1250,29 @@
     "section": "arch-gof-behavioral",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Command: why turn an operation into an object, and how does that relate to CQRS and task queues?",
+      "shortAnswer": "Command encapsulates a request as an object: parameters, receiver, and execution, which lets you queue, log, retry, and undo operations. In application code this is usually a command object with an execute method or a serializable DTO for a handler, not a class with undo.",
+      "answer": "### Essence\nCommand turns an action into a value: it can be passed around, stored, queued, wrapped in a transaction, and retried. The invoker (a button, an HTTP controller, a scheduler) does not know who will perform the operation or how.\n```ts\ninterface Command<R = void> {\n  execute(): Promise<R>;\n}\n\nclass PayOrder implements Command<void> {\n  constructor(\n    private readonly orders: OrderRepository,\n    private readonly payments: PaymentGateway,\n    private readonly orderId: string,\n    private readonly idempotencyKey: string,\n  ) {}\n  async execute() {\n    const order = await this.orders.get(this.orderId);\n    if (!order) throw new Error(\"Order not found\");\n    await this.payments.charge(order.totalCents, this.idempotencyKey);\n    order.markPaid();\n    await this.orders.save(order);\n  }\n}\n```\nAn invoker can execute the command immediately, enqueue it (BullMQ, SQS), record it for audit, or rerun it on failure without changing the command itself. Decorators add logging, retries, or transactions.\n\n### Command and CQRS\nIn CQRS a \"command\" is more often a serializable intent DTO (`{ type: \"PayOrder\", orderId, idempotencyKey }`) rather than an object with dependencies; a handler (`PayOrderHandler`) looks up the command by type. Such commands can be sent through a broker and executed in another process. Do not confuse a command with an event: a command asks for something to be done (and can be rejected), while an event is a fact that has already happened.\n\n### Undo and queues\nIn GoF Command, `undo()` works by storing the reverse action — useful in editors (edit history). In backend systems, cancellation is usually a new compensating command, not a \"rollback\" of an email already sent. With queue delivery a command may execute more than once, so it needs an idempotency key.\n\n### Trade-off\nA uniform command interface gives you middleware, auditing, and queues \"for free\", but adds a class per operation and can lead to anemic wrapper handlers. If there are no queues, undo, or shared pipeline, a plain function or use case is simpler. Do not mix up GoF Command, a CQRS command, and a worker task — clarify the context.",
+      "topic": "Command",
+      "pitfalls": [
+        "Not distinguish Command from an event or a plain DTO.",
+        "Not mention idempotency under repeated delivery.",
+        "Get stuck on GoF undo when the question is about backend integrations."
+      ],
+      "followUps": [
+        {
+          "q": "How is a command different from an event?",
+          "a": "A command expresses intent and is addressed to a handler, and it can be rejected; an event is a fact that has already happened and is published to anyone interested. Q: How do you implement operation cancellation in a backend? A: As a separate compensating command (refund, cancel reservation), idempotent and with explicit state; not as a magic rollback."
+        }
+      ],
+      "tags": [
+        "gof",
+        "command",
+        "cqrs"
+      ]
+    }
   },
   {
     "id": "arch-chain-middleware",
@@ -871,7 +1314,29 @@
     "section": "arch-gof-behavioral",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Chain of Responsibility and middleware: how does chain-based request processing work, and how do you keep it from becoming an unpredictable pipeline?",
+      "shortAnswer": "A handler receives a request and either processes it or passes it to the next handler; in middleware this is a function (ctx, next) wrapping the request. This decouples sender and receiver, but ordering, short-circuiting, and error handling become part of the contract.",
+      "answer": "### Essence\nChain of Responsibility decouples the sender from receivers: a request travels along the chain until someone handles it or the chain ends. In web apps this is middleware: authorization, logging, tracing, rate limiting, body parsing.\n```ts\ntype Ctx = { user?: { id: string }; body?: unknown };\ntype Middleware = (ctx: Ctx, next: () => Promise<void>) => Promise<void>;\n\nconst auth: Middleware = async (ctx, next) => {\n  if (!ctx.user) throw new Error(\"Unauthorized\");\n  await next(); // pass it on\n};\n\nconst timing: Middleware = async (ctx, next) => {\n  const started = performance.now();\n  try { await next(); }\n  finally { console.log(\"ms\", Math.round(performance.now() - started)); }\n};\n\nfunction compose(mws: Middleware[]) {\n  return (ctx: Ctx) =>\n    mws.reduceRight((next, mw) => () => mw(ctx, next), async () => {})();\n}\n```\n`timing` wraps everything deeper: before `next` is pre-logic, after `next` is post-logic. The order in the array determines behavior: auth before rate limiting or the other way around are different systems.\n\n### Pitfalls\n- **Forgetting `await next()`** — subsequent handlers do not run and errors can be lost; calling `next()` twice runs the handler twice.\n- **Errors.** You need a policy: rethrow, handle centrally, or turn into a response. A `try/finally` around `next` is needed for correct timing and resource cleanup.\n- **Short-circuiting.** A handler may skip calling `next` (for example, a 401 or a cached response) — that is valid, but should be deliberate.\n- **Hidden ordering.** Behavior depends on registration order, which is easy to mix up during refactoring; a chain of 15 middleware in a large app is unreadable.\n- **God middleware.** If a layer does authorization, business logic, and report generation, it is no longer middleware but a service.\n\n### Classic GoF and the distributed variant\nIn GoF, handlers are objects with a `next` reference and a `handle` method; middleware is the same idea in functional form. In distributed systems the chain continues through a broker (consumer → handler → DLQ), but there is no synchronous `next` anymore, and you need idempotency and retries. Trade-off: reused cross-cutting concerns and flexibility versus implicit control flow; keep the chain short and test the order.",
+      "topic": "Chain of Responsibility and Middleware",
+      "pitfalls": [
+        "Forget await next() or call next twice.",
+        "Not discuss middleware ordering and error handling.",
+        "Dump business logic into middleware and end up with an opaque pipeline."
+      ],
+      "followUps": [
+        {
+          "q": "How is middleware different from a decorator?",
+          "a": "A decorator wraps a single object and adds behavior while preserving the interface; middleware is a step in a request pipeline that decides whether to pass control on and can end the chain. Q: How do you test middleware? A: Call it with a fake ctx and a next spy, assert whether next was called, changes to ctx, and error propagation; test order with an integration test on compose."
+        }
+      ],
+      "tags": [
+        "gof",
+        "chain-of-responsibility",
+        "middleware"
+      ]
+    }
   },
   {
     "id": "arch-template-method",
@@ -909,7 +1374,29 @@
     "section": "arch-gof-behavioral",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Template Method: what does the base class fix and what does it leave to subclasses, and why is it often replaced by higher-order functions in modern TypeScript?",
+      "shortAnswer": "Template Method defines the skeleton of an algorithm in a base method and delegates individual steps to overridable methods in subclasses. It enforces the invariant step order, but inheritance tightly couples subclasses to the base, so passing steps as functions or strategies is often better.",
+      "answer": "### Essence\nThe base class describes the fixed order of steps, and subclasses fill in the variable steps. This is the \"Hollywood principle\": \"don't call us, we'll call you\" — the framework calls your code at the right moment.\n```ts\ntype Row = Record<string, string>;\n\nabstract class CsvImporter {\n  async run(source: string): Promise<void> {\n    const rows = this.parse(source);                    // step\n    const valid = rows.filter((r) => this.isValid(r));  // step\n    await this.save(valid);                             // can be overridden\n  }\n  protected abstract parse(source: string): Row[];\n  protected abstract isValid(row: Row): boolean;\n  protected async save(rows: Row[]) {\n    console.log(\"saved\", rows.length);\n  }\n}\n\nclass UserImporter extends CsvImporter {\n  protected parse(source: string) { /* ... */ return []; }\n  protected isValid(row: Row) { return Boolean(row.email); }\n}\n```\nThe base class holds the invariant: parsing always precedes validation, and validation precedes saving. A subclass cannot accidentally change the order.\n\n### Where it fits\nFrameworks and libraries with a lifecycle (hooks called by the base), importers/exporters with a shared skeleton, test base classes. A good variant is thin hooks with default no-ops and few `abstract` methods.\n\n### Problems with inheritance\n- **Fragile base class**: changing step order or a protected method signature breaks all subclasses.\n- **One axis of variation**: you cannot combine two independent behaviors through inheritance.\n- Subclasses depend on base implementation details and are harder to test in isolation.\n\n### The TypeScript alternative\n```ts\nasync function importCsv(source: string, steps: {\n  parse: (s: string) => Row[];\n  validate: (r: Row) => boolean;\n  save: (rows: Row[]) => Promise<void>;\n}) {\n  const rows = steps.parse(source);\n  await steps.save(rows.filter(steps.validate));\n}\n\nawait importCsv(text, {\n  parse: parseUsers,\n  validate: (r) => Boolean(r.email),\n  save: (rows) => repo.insertMany(rows),\n});\n```\nFunction composition lets you assemble steps at runtime and replace any of them. Trade-off: functions are more flexible and easier to test, while inheritance is more compact to write and natural for frameworks. Template Method vs Strategy: subclasses are fixed at compile time, while a strategy is plugged in at runtime; the two can be combined.",
+      "topic": "Template Method",
+      "pitfalls": [
+        "Not show the difference between a fixed skeleton and variable steps.",
+        "Not mention the fragility of inheritance.",
+        "Not offer an alternative via composition or functions."
+      ],
+      "followUps": [
+        {
+          "q": "How does Template Method differ from Strategy?",
+          "a": "Template Method uses inheritance: steps are overridden in subclasses; Strategy uses composition: the algorithm is passed as an object and can change at runtime. Q: What is the Hollywood principle? A: 'Don't call us, we'll call you': high-level code (a framework or base class) controls the flow and calls user hooks, not the other way around."
+        }
+      ],
+      "tags": [
+        "gof",
+        "template-method",
+        "behavioral"
+      ]
+    }
   },
   {
     "id": "arch-iterator",
@@ -951,7 +1438,29 @@
     "section": "arch-gof-behavioral",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Iterator: why hide how a collection is traversed, and how is it implemented in TypeScript and JavaScript?",
+      "shortAnswer": "Iterator provides sequential access to a collection's elements without exposing its internal representation, and lets multiple traversals proceed independently. In JavaScript this is the Iterable/Iterator protocol — [Symbol.iterator] and next() — used by for...of, spread, destructuring, and generators.",
+      "answer": "### Essence and the protocol\nIterator hides the collection's structure (array, tree, linked list, API pages) and provides one way to walk its elements. JavaScript has a built-in protocol:\n```ts\nclass Range {\n  constructor(private start: number, private end: number) {}\n  [Symbol.iterator](): Iterator<number> {\n    let current = this.start;\n    const end = this.end;\n    return {\n      next: () => current < end\n        ? { value: current++, done: false }\n        : { value: undefined, done: true },\n    };\n  }\n}\nfor (const n of new Range(1, 4)) console.log(n); // 1, 2, 3\n```\n`[Symbol.iterator]` returns a *new* iterator on each call, so nested and parallel traversals do not interfere with each other. `next()` returns `{ value, done }`; `return()` (optional) is called on early `break` to release resources.\n\n### Generators and asynchronous laziness\n```ts\nasync function* fetchAll<T>(\n  fetchPage: (cursor?: string) => Promise<{ items: T[]; next?: string }>,\n) {\n  let cursor: string | undefined;\n  do {\n    const page = await fetchPage(cursor);\n    yield* page.items;\n    cursor = page.next;\n  } while (cursor);\n}\nfor await (const user of fetchAll(fetchUsersPage)) { /* ... */ }\n```\nA generator implements the iterator automatically, and `for await...of` works with async iterables — handy for pagination and streaming when you cannot load everything into memory. For Node streams it also provides backpressure.\n\n### Pitfalls\n- **Invalidation on mutation.** If the collection changes during traversal, the result is not guaranteed; with arrays, do not mutate while iterating.\n- **An iterator is itself iterable.** `[Symbol.iterator]() { return this; }` means an exhausted iterator cannot be traversed again.\n- **Not everything needs wrapping.** For an array of 10 elements a custom iterator class is overengineering; use `map/filter` or a generator.\n- **Infinite iterators** require `take`/`break`, or the loop never ends.\n\nTrade-off: laziness and a uniform traversal interface versus hidden state and harder debugging; an external iterator gives manual `next()` and multiple traversals, while an internal one (`forEach`) is shorter but less flexible.",
+      "topic": "Iterator",
+      "pitfalls": [
+        "Not know the [Symbol.iterator] protocol and generators.",
+        "Not distinguish an internal iterator (forEach) from an external one (next()).",
+        "Not mention laziness, async iterators, and invalidation on mutation."
+      ],
+      "followUps": [
+        {
+          "q": "What is an async iterator and for await...of?",
+          "a": "An async iterator returns a promise of { value, done } from next(); for await...of awaits each element in turn and works with async iterables — for example, network pagination or streams. Q: How does an internal iterator differ from an external one? A: An internal iterator controls traversal itself and calls a passed function for each element (forEach); an external iterator hands control to the client via next(), letting it step manually and stop traversal."
+        }
+      ],
+      "tags": [
+        "gof",
+        "iterator",
+        "javascript"
+      ]
+    }
   },
   {
     "id": "arch-visitor",
@@ -993,7 +1502,29 @@
     "section": "arch-gof-behavioral",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Visitor: what problem does it solve, why is it considered controversial, and when is a discriminated union with switch better in TypeScript?",
+      "shortAnswer": "Visitor lets you add new operations over a fixed hierarchy of types without modifying the types themselves: an element accepts a visitor and calls its method for its own type. It is useful with stable types and many operations, but pays with double dispatch and fragility when new types are added.",
+      "answer": "### Essence and double dispatch\nVisitor moves operations on objects into a separate visitor class. An element implements `accept(visitor)`, which calls `visitor.visitX(this)` — the choice of operation depends on both the element type and the visitor type.\n```ts\ntype Expr =\n  | { kind: \"num\"; value: number }\n  | { kind: \"add\"; left: Expr; right: Expr };\n\ninterface ExprVisitor<R> {\n  num(value: number): R;\n  add(left: R, right: R): R;\n}\nfunction evaluate(e: Expr): number {\n  return fold(e, {\n    num: (value) => value,\n    add: (left, right) => left + right,\n  });\n}\nfunction fold<R>(e: Expr, v: ExprVisitor<R>): R {\n  switch (e.kind) {\n    case \"num\": return v.num(e.value);\n    case \"add\": return v.add(fold(e.left, v), fold(e.right, v));\n    default: { const _: never = e; return _; }\n  }\n}\n```\nIn classic GoF, `accept` lives in each class, and `Evaluator`/`Printer` implement `Visitor`. Add an operation and you add a visitor; the types stay untouched.\n\n### Why it is controversial\n- **Adding a new type** requires changing every visitor (a new `visitNewType`) — Visitor is \"open for operations but closed for types\". This is the expression problem: adding a type means editing everywhere; without Visitor, adding an operation instead edits every `switch`.\n- **Encapsulation breaks**: for a visitor to work with element state, you have to expose getters/internals or a wide API.\n- Classic Visitor with `accept` is verbose: a visitor interface plus `visitX` methods in every class.\n\n### TypeScript alternatives\nA discriminated union plus `switch` with a `never` check (as above), or plain functions over the union, give the same extensibility along operations without double dispatch and narrow better in the compiler. Visitor in TS is justified when types are truly stable (a language AST, a fixed set of shapes, document export formats), there are many operations split across modules, or the element itself must control which data it exposes to the visitor.\n\n### Trade-off\nVisitor is operation-oriented design for a stable hierarchy; a union plus functions is the type-safe default alternative in TS. Do not bring in the pattern to show off OOP; choose based on what changes more often: types or operations.",
+      "topic": "Visitor",
+      "pitfalls": [
+        "Not explain double dispatch.",
+        "Not mention the expression problem: which is easier to add — types or operations.",
+        "Not compare with discriminated unions and exhaustive switch in TypeScript."
+      ],
+      "followUps": [
+        {
+          "q": "When does Visitor violate OCP?",
+          "a": "When a new element type is added: you have to change the visitor interface and all its implementations, that is, edit existing code. Q: How do you make a switch exhaustive in TypeScript? A: In `default`, assign the value to a `never` variable (`const _: never = e`) — the compiler reports an error if any union variant is unhandled."
+        }
+      ],
+      "tags": [
+        "gof",
+        "visitor",
+        "typescript"
+      ]
+    }
   },
   {
     "id": "arch-repository-unit-of-work",
@@ -1040,7 +1571,30 @@
     "section": "arch-app-patterns",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Repository and Unit of Work: where is the boundary between them, and when does Repository become an anti-pattern?",
+      "shortAnswer": "Repository gives the domain collection-like access to aggregates and hides storage, while Unit of Work tracks changes and commits them in a single transaction. Repository is worth it for domain aggregates, not as a generic wrapper over every table: otherwise you lose database capabilities and accumulate meaningless methods.",
+      "answer": "### Roles\n**Repository** is a collection of domain aggregates (`get`, `save`, sometimes domain-criteria queries): it hides SQL/ORM and returns an aggregate ready for business operations. **Unit of Work** is the transaction boundary and change tracker: it opens a transaction, provides repositories on the same connection/identity map, and commits or rolls back.\n```ts\ninterface OrderRepository {\n  get(id: OrderId): Promise<Order | undefined>;\n  save(order: Order): Promise<void>;\n}\n\nclass PayOrder {\n  constructor(private readonly uow: UnitOfWork) {}\n  async execute(orderId: OrderId) {\n    await this.uow.run(async (tx) => {\n      const order = await tx.orders.get(orderId);\n      if (!order) throw new NotFound(\"order\");\n      order.pay();\n      await tx.orders.save(order);              // save the whole aggregate\n      await tx.outbox.add(order.pullEvents());  // events in the same transaction\n    });\n  }\n}\n```\n`tx` is a scoped context: repositories inside work through the same transaction. In Node/TypeScript with `pg` or Kysely, Unit of Work is often just `db.transaction(...)`, and repositories simply take `tx`; there is no need to build classes around it. An ORM may have its own Unit of Work/identity map, but do not rely on \"magic\" saving.\n\n### Where Repository becomes an anti-pattern\n- **Generic BaseRepository** with CRUD for every table: the domain becomes anemic and complex queries turn into dozens of `findByStatusAndDate` methods.\n- **A repository that returns ORM entities or a query builder** — the domain depends on persistence again.\n- **A repository per screen or report**: complex reads are better handled by a query service returning DTOs (the CQRS read side) than by `OrderRepository.findDashboardSummary`.\n- **Object references between aggregates and cascading `save`**: one transaction modifies one aggregate; others are referenced by ID and updated through separate steps or events.\n- **A transaction inside the repository**: then you cannot combine multiple repositories; the use case or Unit of Work should own the boundary.\n\n### Trade-off\nA repository isolates the domain, simplifies tests, and makes storage replaceable, but adds mapping and risks losing database capabilities (set-based operations, batching). For a simple CRUD admin panel, a repository over every table is unnecessary ceremony. A repository of one bounded context should not expose another context's tables.",
+      "topic": "Repository and Unit of Work",
+      "pitfalls": [
+        "Build a Generic Repository<T> with query methods for every occasion.",
+        "Not know who opens and closes the transaction and how repositories join it.",
+        "Return ORM entities or a query builder into the domain layer."
+      ],
+      "followUps": [
+        {
+          "q": "How does Repository differ from DAO?",
+          "a": "A DAO is usually closer to data/tables, while a Repository is closer to the domain: it behaves like a collection of aggregates and returns objects ready for business operations, hiding the storage mechanism. Q: When should you use a CQRS read model instead of a repository? A: In complex screens, search, and reports with joins and projections: a separate query service returns DTOs and does not bloat the domain repository with a method per query."
+        }
+      ],
+      "tags": [
+        "repository",
+        "unit-of-work",
+        "ddd",
+        "persistence"
+      ]
+    }
   },
   {
     "id": "arch-dependency-injection",
@@ -1082,7 +1636,29 @@
     "section": "arch-app-patterns",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Dependency Injection: what is it really, what kinds exist, and when does a DI container do more harm than good?",
+      "shortAnswer": "DI is passing dependencies in from outside via the constructor, parameters, or context, not using a particular container; the goal is explicit dependencies and easy substitution. A container helps wire a large application, but auto-wiring, service locators, and lifetime mistakes complicate debugging.",
+      "answer": "### Essence\nDependency Injection means passing dependencies in from outside. A class does not `new PostgresRepo()` or grab a global singleton; it receives the implementation through the constructor or parameters. Dependencies become explicit, and tests can plug in fakes.\n```ts\nclass Checkout {\n  constructor(\n    private readonly payments: PaymentGateway,\n    private readonly clock: Clock,\n  ) {}\n  async pay(order: Order) {\n    if (!order.canPay(this.clock.now())) throw new Error(\"expired\");\n    return this.payments.charge(order.totalCents, order.token);\n  }\n}\n// composition root: the dependency graph is assembled once\nconst checkout = new Checkout(new StripeAdapter(sdk), systemClock);\n```\n### Kinds\n- **Constructor injection** — the main approach for classes: dependencies are visible in the signature.\n- **Parameter injection** — passing dependencies to a function or use case.\n- **Setter/interface injection** — for frameworks with a lifecycle, rarely needed in application code.\n- **DI container** (NestJS, tsyringe, Awilix, Inversify) builds the graph automatically and manages lifetimes: singleton per process, scoped per request/transaction, transient per injection.\n- In functional TypeScript, DI is just function arguments or curried factories; a container is optional.\n\n### Service locator and the container\nThe main anti-pattern is a **service locator**: `container.get(\"db\")` inside a class hides the dependency, tests have to configure the container, and errors surface at runtime. That is not injection, even if a DI library is used. A second source of trouble is implicit auto-wiring: the graph is hard to read and circular dependencies appear at startup.\n\n### Lifetime mistakes\nA request-scoped object (user, transaction) must not end up in a singleton, or state leaks between requests. A transient dependency inside a singleton is created once and stops being transient. Check scopes in the container configuration and cover concurrent requests with tests.\n\n### Practice and trade-off\nFor a small or medium project, a manual composition root in `main.ts`/`app.ts` is explicit, readable, and free of magic. A container is justified with dozens of layers and scoped context, in a mature framework (NestJS), or in a plugin architecture. Distinguish DI (a technique for passing dependencies), DIP (dependency direction toward abstractions), and IoC (inverting control flow/lifecycle): DI helps implement DIP but does not replace it. The cost of DI is wiring and extra interfaces; the benefit is testability and explicitness.",
+      "topic": "Dependency Injection",
+      "pitfalls": [
+        "Treat DI as a synonym for a DI container.",
+        "Use a service locator instead of constructor injection.",
+        "Not discuss dependency lifetimes and circular dependencies."
+      ],
+      "followUps": [
+        {
+          "q": "How does DI differ from DIP?",
+          "a": "DI is a technique: dependencies are passed in from outside; DIP is a principle: high-level code depends on abstractions, not details. DI is one way to implement DIP, but DI is possible without inverting dependencies. Q: How do you avoid circular dependencies? A: Break the cycle with an interface, an event, or by moving the shared part into a separate module; if A and B call each other directly, that signals a wrong boundary."
+        }
+      ],
+      "tags": [
+        "di",
+        "ioc",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "arch-retry-circuit-breaker",
@@ -1136,7 +1712,36 @@
     "section": "arch-app-patterns",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "A service calls an external payment API that periodically responds with 5xx and timeouts. The team wants to 'just add retries'. Which set of measures is more reliable and why?",
+      "shortAnswer": "Retry only transient errors, with exponential backoff and jitter, capped attempts, and an overall deadline; add per-attempt timeouts and a circuit breaker so you stop hammering a failing dependency. For payments an idempotency key is mandatory, otherwise a retry causes a double charge.",
+      "answer": "### What is wrong with \"just retry\"\nUncontrolled retries amplify load on an already degraded dependency (retry storm), and retrying a non-idempotent payment causes a double charge. Distinguish transient errors (timeout, 5xx, 429 with `Retry-After`) from business declines (insufficient funds, invalid token, 4xx): retrying the latter is pointless and harmful.\n\n### How to build it properly\n```ts\nasync function chargeWithResilience(key: string, amountCents: number) {\n  const breaker = breakers.get(\"payments\");\n  for (let attempt = 0; attempt < 4; attempt++) {\n    try {\n      return await breaker.fire(() =>\n        withTimeout(() => payments.charge({ key, amountCents }), 2000),\n      );\n    } catch (e) {\n      if (!isTransient(e) || attempt === 3) throw e;\n      const backoff = Math.min(2000, 100 * 2 ** attempt);\n      await sleep(Math.random() * backoff); // full jitter\n    }\n  }\n  throw new Error(\"unreachable\");\n}\n```\n- **A timeout** on each attempt: a hung call must not hold a connection and a worker.\n- **Backoff + jitter**: exponential delay reduces load, and random spread desynchronizes clients and prevents synchronized waves.\n- **Attempt cap and overall deadline**: retries must not exceed the request budget; background jobs get their own limit.\n- **Idempotency key**: the payment provider must return the same result on a retry; the key is generated before the first attempt and stored.\n- **Circuit breaker**: after a run of failures it opens and fails fast, giving the dependency room to recover; after a cooldown it lets a probe request through (half-open). It needs metrics and an alert on the open state.\n\n### Trade-off\nRetries improve success rates for transient failures but increase tail latency and load; a breaker and timeouts protect the system but need tuning and can produce false positives with overly sensitive thresholds. For non-critical operations, a single retry and graceful degradation (showing \"try again later\") are sometimes enough.",
+      "topic": "Retry with Backoff and Circuit Breaker",
+      "pitfalls": [
+        "Retry without idempotency and without capping attempts.",
+        "Not distinguish transient errors from business errors.",
+        "Not mention jitter, the overall deadline, and load on the dependency."
+      ],
+      "followUps": [
+        {
+          "q": "Why is retry without backoff dangerous?",
+          "a": "Clients retry simultaneously and at the same rate, creating a traffic spike on an already overloaded service; exponential delay with jitter spreads retries over time and reduces pressure. Q: What states does a circuit breaker have? A: Closed — calls pass through; Open — calls fail fast; Half-open — a limited number of probe calls are allowed, and based on their results the breaker returns to Closed or goes back to Open."
+        }
+      ],
+      "tags": [
+        "resilience",
+        "retry",
+        "circuit-breaker",
+        "quiz"
+      ],
+      "options": [
+        "Retry any failed request with no delay until it succeeds, so no payments are lost.",
+        "Retry only idempotent or safe operations with exponential backoff and jitter, capped attempts; add a per-attempt timeout and a circuit breaker to stop hammering a failing service, plus an idempotency key for payments.",
+        "Add a circuit breaker without timeouts or retries — it will handle all errors by itself.",
+        "Increase the timeout to a minute and retry the request 10 times in a row: that guarantees an answer."
+      ]
+    }
   },
   {
     "id": "arch-outbox-idempotency",
@@ -1183,7 +1788,30 @@
     "section": "arch-app-patterns",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Transactional Outbox and idempotency: why is 'exactly once' an illusion, and how do you build reliable event delivery from a database?",
+      "shortAnswer": "'Exactly once' is unattainable in a distributed system: on failure you cannot guarantee both delivery and no duplicates, so you use at-least-once delivery with idempotent processing. Transactional Outbox atomically writes the business change and the event in one database transaction, and a separate relay publishes the event and may retry.",
+      "answer": "### The dual-write problem\nWriting an order to the database and publishing an event to a broker involves two systems. Publish before commit and a failed transaction leaves a phantom event; publish after commit and a crash in between loses the event. There is no atomic \"database + broker\" transaction by default.\n\n### Transactional Outbox\nThe event is written to an `outbox` table **in the same transaction** as the business change:\n```ts\nawait db.tx(async (tx) => {\n  const res = await tx.query(\n    \"UPDATE orders SET status = 'paid' WHERE id = $1 AND status = 'created'\",\n    [orderId],\n  );\n  if (res.rowCount !== 1) throw new Error(\"order not in created state\");\n  await tx.query(\n    \"INSERT INTO outbox (id, type, payload, created_at) VALUES ($1, 'OrderPaid', $2, now())\",\n    [eventId, JSON.stringify({ orderId, eventId })],\n  );\n});\n```\nA separate **relay** (a polling worker using `SELECT ... FOR UPDATE SKIP LOCKED`, or CDC via Debezium/WAL) reads new rows, publishes them to the broker, and marks them as sent. If the process crashes after publishing but before marking, the event is sent again — that is normal, and delivery is **at-least-once**.\n\n### Idempotent consumer\nDuplicates make processing idempotent. In the same transaction as the side effect, the consumer records `eventId` in a processed-events table:\n```sql\nBEGIN;\nINSERT INTO processed_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING;\n-- if no row was inserted, the event was already handled: exit with no effect\nUPDATE payments SET status = 'captured' WHERE order_id = $2 AND status = 'pending';\nCOMMIT;\n```\nThe deduplication store must live in the same database as the effect, otherwise you have dual write again. An alternative is natural idempotency (state transitions, upsert by business key).\n\n### Why exactly once is an illusion\nBetween \"delivered\" and \"processed\" there is a failure window; the choice between loss and duplication is made on the system side. Kafka transactions/idempotent producer give exactly-once within a Kafka pipeline, but external effects (HTTP, email, payment) still require idempotency. In practice people say **effectively once**: at-least-once + idempotency.\n\n### Trade-offs\nOutbox adds a table and a relay (publishing latency, lag monitoring, purging old rows), but preserves consistency and survives failures. Do not put large payloads in events — reference the data instead (claim check). For non-critical notifications without outbox, accepting loss or duplicates is sometimes simpler.",
+      "topic": "Transactional Outbox and idempotency",
+      "pitfalls": [
+        "Promise exactly-once without caveats and without idempotency.",
+        "Publish the event before or after commit without outbox/CDC.",
+        "Not say how and where the consumer deduplicates events."
+      ],
+      "followUps": [
+        {
+          "q": "How does a polling relay differ from CDC?",
+          "a": "Polling periodically reads the outbox table and needs an index and locks such as SKIP LOCKED; CDC reads the database change log (for example via Debezium) and delivers changes in near real time, but adds an infrastructure dependency. Q: Should processed ids be stored forever? A: No: an idempotency window larger than the maximum redelivery/retry period is enough; older records can be purged by a background job, otherwise the table grows without bound."
+        }
+      ],
+      "tags": [
+        "outbox",
+        "idempotency",
+        "exactly-once",
+        "events"
+      ]
+    }
   },
   {
     "id": "arch-saga-consistency",
@@ -1237,7 +1865,36 @@
     "section": "arch-app-patterns",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Placing an order touches orders, payments, and inventory in different services. Which statement about consistency and Saga is the most accurate?",
+      "shortAnswer": "Strong consistency across services is expensive: 2PC holds locks and depends on a coordinator. Saga runs local transactions in sequence and on failure triggers compensating actions, giving eventual consistency but not an atomic rollback: intermediate states are visible, and compensations must be idempotent.",
+      "answer": "### Strong vs eventual\n**Strong consistency** (in the distributed sense — linearizability/serializability) means that after an acknowledged write, all subsequent reads see the new value. That is expensive: 2PC (two-phase commit) holds locks until every participant votes, depends on a coordinator, and fails with it, increasing latency and reducing availability. **Eventual consistency** guarantees that absent new updates, replicas/services converge; in between there is an uncertainty window, and the UI should show an \"in progress\" state.\n\n### Saga\nSaga breaks a business transaction into a chain of local ACID transactions, each publishing an event or sending a command to the next step. On failure it runs **compensating actions** — semantically opposite operations (refund, release reservation), not a rollback of the originals.\n```ts\n// Orchestration (simplified)\ntry {\n  await payments.charge(orderId, idempotencyKey);\n  await inventory.reserve(orderId);\n  await orders.markPaid(orderId);\n} catch (err) {\n  await inventory.release(orderId).catch(logError); // idempotent\n  await payments.refund(orderId, idempotencyKey).catch(logError);\n  await orders.markFailed(orderId, String(err));\n}\n```\n- **Orchestration**: a central coordinator explicitly drives steps and compensations — the flow is easier to see and debug, but it becomes a point of logic and ownership.\n- **Choreography**: services react to each other's events with no coordinator — less coupling, but the flow is harder to understand and recover after a failure.\nCompensations must be **idempotent and retryable**, with retries and an outbox; the coordinator/participants must survive crashes (saga state is persisted).\n\n### Pitfalls\n- Compensation is not rollback: a refund leaves an audit trail, and a sent email cannot be unsent. Plan which steps are compensable at all and which require reservations/semantic locks.\n- Intermediate states are visible to others: an order \"paid but not reserved\". Design statuses and idempotent reads.\n- There is no ACID isolation: anomalies from reading intermediate data are possible; statuses, reservations, and idempotency help.\n- Saga makes the system more complex: sometimes a modular monolith with one database and local transactions is simpler, or \"create the order in one service first, then do the rest asynchronously\".\n\n### Trade-off\nSaga provides scalability and availability without global locks, but requires designing compensations, idempotency, observability, and crash recovery. 2PC is appropriate for narrow scenarios with short transactions and managed infrastructure, but for microservices in general it is a heavy, fragile choice.",
+      "topic": "Saga, consistency, and distributed transactions",
+      "pitfalls": [
+        "Treat compensation as a full rollback like in ACID.",
+        "Not mention idempotency of compensations and visible intermediate states.",
+        "Not distinguish orchestration and choreography."
+      ],
+      "followUps": [
+        {
+          "q": "How is a compensating transaction different from rollback?",
+          "a": "Rollback undoes uncommitted changes inside a single transaction; compensation is a new committed operation that is semantically opposite (refund, release reservation), does not erase history, and must be idempotent. Q: Saga orchestration or choreography — when to use which? A: Orchestration for complex multi-step processes that need explicit control, timeouts, and compensations; choreography for simple 2–3 step flows and loose event coupling when the team can handle harder debugging."
+        }
+      ],
+      "tags": [
+        "saga",
+        "consistency",
+        "distributed-transactions",
+        "quiz"
+      ],
+      "options": [
+        "You should use a distributed two-phase commit transaction between services: it is the only way to preserve strong consistency.",
+        "Saga guarantees atomicity like ACID: either all steps succeed or the system automatically returns to the initial state without compensations.",
+        "Inside each service there is a local ACID transaction; between them is a Saga of local transactions with compensating actions and eventual consistency. Long locks and a blocking coordinator make 2PC a poor fit for long business processes and highly available services.",
+        "Eventual consistency means data can end up arbitrary, so there is nothing to verify."
+      ]
+    }
   },
   {
     "id": "arch-cqrs-event-sourcing",
@@ -1284,7 +1941,30 @@
     "section": "arch-app-patterns",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "CQRS and Event Sourcing: what is each one separately, why are they often confused, and when do they pay off?",
+      "shortAnswer": "CQRS separates write and read models: commands mutate state and queries read projections. Event Sourcing stores state as a sequence of fact events, and current state is a fold over them. They are independent patterns: you can use CQRS without Event Sourcing and vice versa, though they often appear together.",
+      "answer": "### CQRS\nCQRS (Command Query Responsibility Segregation) separates command handling from queries. In its simplest form it means separate handlers and DTOs for writes and reads within one process and one database; at scale it means separate read models (projections) updated from events.\n- Write side: validation, invariants, aggregates; a command returns a result or an id.\n- Read side: denormalized views shaped for specific screens, fast queries without loading aggregates.\nThe cost: duplicated models, eventually consistent projections, lag, and rebuilds. CQRS does not require microservices or separate databases — start by separating handlers and queries.\n\n### Event Sourcing\nInstead of storing current state in a row, an append-only log of aggregate events is stored (`OrderCreated`, `OrderPaid`, `OrderShipped`). State is a fold over events:\n```ts\ntype OrderEvent =\n  | { type: \"OrderCreated\"; total: number }\n  | { type: \"OrderPaid\" };\ntype State = { status: \"created\" | \"paid\"; total: number };\n\nfunction apply(state: State, e: OrderEvent): State {\n  switch (e.type) {\n    case \"OrderCreated\": return { status: \"created\", total: e.total };\n    case \"OrderPaid\": return { ...state, status: \"paid\" };\n  }\n}\nconst state = events.reduce(apply, { status: \"created\", total: 0 });\n```\nEvents are facts; they are never updated or deleted. Optimistic concurrency: `UNIQUE(stream_id, version)` checks the expected version when appending. For speed you store state snapshots; when rules change, old events are versioned and upgraded (\"upcast\") on read.\n\n### Why people confuse them and when to apply them\nEvent Sourcing often goes with CQRS: events on the write side, projections built from them on the read side. But CQRS can run on ordinary relational tables, and Event Sourcing is possible without separating reads and writes. Event Sourcing gives a full audit trail, the ability to reconstruct state at any point in time, and natural domain events; the price is complexity: projections and their lag, rebuilds, event schema evolution, GDPR deletion, testing, and team learning.\n\n### Trade-off\nDo not apply CQRS/ES to simple CRUD: admin reference data and standard forms do not need it. CQRS-light (separating commands and queries without multiple stores) and plain tables with outbox events deliver most of the benefit without the cost of Event Sourcing. Choose ES when the event log is real value: finance, audit, complex domains with temporal logic, event-based integration.",
+      "topic": "CQRS and Event Sourcing",
+      "pitfalls": [
+        "Think CQRS necessarily means separate microservices and databases.",
+        "Not distinguish Event Sourcing from event-driven architecture and message queues.",
+        "Not mention event versioning, snapshots, and eventual consistency of projections."
+      ],
+      "followUps": [
+        {
+          "q": "How is a domain event different from an integration event?",
+          "a": "A domain event is a fact inside a bounded context, part of its language and model; an integration event is a stable public contract for other contexts, often a separate DTO that should not break when the domain is refactored. Q: How do you scale and rebuild projections? A: Projections are separate subscribers with checkpoints, idempotent and scalable by partition; a rebuild creates a new set of projections from scratch or from a snapshot, then switches reads over without affecting writes."
+        }
+      ],
+      "tags": [
+        "cqrs",
+        "event-sourcing",
+        "events",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "arch-layered-hex-clean",
@@ -1339,7 +2019,37 @@
     "section": "arch-styles",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "In hexagonal/clean architecture, where should the OrderRepository interface live and what should it depend on?",
+      "shortAnswer": "The OrderRepository interface is a port declared in the core (domain or application layer) in domain terms; an adapter in infrastructure implements it and depends on the port. This dependency direction protects business logic from the database, HTTP, and frameworks.",
+      "answer": "### Three styles, one idea\nAll three styles solve the same problem — keeping business logic from depending on the database, HTTP, and framework — but they define the boundary differently.\n- **Layered**: presentation → application/service → domain → data/infrastructure. Simple and familiar, good for CRUD and small services. Risk: the domain depends on the ORM, controllers reach into repositories, and layers \"leak\".\n- **Hexagonal (ports and adapters, Alistair Cockburn)**: the core sits in the center, with adapters outside (HTTP, CLI, queue, database, external APIs). The core declares ports (interfaces), and adapters implement them. The same use case can be invoked from HTTP, cron, or a test.\n- **Clean architecture (Robert Martin)**: concentric layers — entities → use cases → interface adapters → frameworks & drivers; the dependency rule: dependencies point inward only. Essentially the same hexagonal idea with an explicit use-case layer and emphasis on entities.\n\n### Where OrderRepository lives\nThe port is declared where the core uses it:\n```ts\n// modules/orders/application/ports.ts (or domain)\nexport interface OrderRepository {\n  get(id: OrderId): Promise<Order | undefined>;\n  save(order: Order): Promise<void>;\n}\n\n// modules/orders/application/payOrder.ts\nexport class PayOrder {\n  constructor(private readonly orders: OrderRepository) {}\n  async execute(id: OrderId) {\n    const order = await this.orders.get(id);\n    if (!order) throw new NotFound(\"order\");\n    order.pay();\n    await this.orders.save(order);\n  }\n}\n\n// modules/orders/infrastructure/prismaOrderRepository.ts\nexport class PrismaOrderRepository implements OrderRepository {\n  constructor(private readonly prisma: PrismaClient) {}\n  async get(id: OrderId) { /* map row to aggregate */ }\n  async save(order: Order) { /* map aggregate to rows */ }\n}\n```\nThe dependency is `infrastructure → application`, not the other way around. A shared `shared` package with a data model for all services breaks context autonomy and leads to a shared schema everyone is afraid to change.\n\n### How not to turn it into a folder cult\nA minimal module structure: `domain/` (entities, value objects, domain events), `application/` (use cases, ports), `infrastructure/` (database/HTTP/queue adapters), `api/` or `adapters/http` (controllers, DTOs). But if a module is 50 lines and the logic is just `UPDATE status`, then 4 folders and 6 interfaces cost more than they return. Signs of overengineering: `IOrderService` for a single class, mapping for mapping's sake, a port for every function, 10 layers for one entity. Boundaries must be justified by domain complexity, expected changes, and testability requirements; enforce import direction with a linter/architecture tests, or the rules stay on paper.\n\n### Trade-off\nIsolating the core gives testability without a database, the ability to swap storage/transport, and protection from framework changes, but costs wiring, mapping, and discipline. Start with simple layers and introduce ports where substitution or domain protection is genuinely needed; deepen the architecture as complexity grows.",
+      "topic": "Layered, hexagonal, and clean architecture",
+      "pitfalls": [
+        "Not explain the dependency rule: dependencies point toward the core, not away from it.",
+        "Describe the difference only in folder names.",
+        "Not say when layers and ports are overkill."
+      ],
+      "followUps": [
+        {
+          "q": "How is a port different from an ordinary repository interface?",
+          "a": "A port is an interface at the core boundary, owned by the core and formulated in its terms; an adapter outside implements the port. A repository interface is a special case of a port. Q: Where does a transaction live in hexagonal architecture? A: The application layer or Unit of Work manages the transaction boundary through a port; the concrete implementation (SQL BEGIN/COMMIT, ORM transaction) lives in an infrastructure adapter."
+        }
+      ],
+      "tags": [
+        "layered",
+        "hexagonal",
+        "clean-architecture",
+        "ports-and-adapters",
+        "quiz"
+      ],
+      "options": [
+        "In the infrastructure layer next to the Prisma implementation: the interface is only needed to work with the database.",
+        "In the controller: the controller decides which database to use and passes the ready interface down.",
+        "In a shared package for all services, so every part has a single data model.",
+        "In the core (domain or application layer): it is a port describing the core's need in domain terms; an adapter in infrastructure implements the port and depends on it."
+      ]
+    }
   },
   {
     "id": "arch-event-driven-sync-async",
@@ -1386,7 +2096,30 @@
     "section": "arch-styles",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Synchronous vs asynchronous integration: when is an HTTP/gRPC call better, when is an event through a broker better, and what do you pay for each choice?",
+      "shortAnswer": "A synchronous call is simpler when a response is needed now and reports failures immediately, but it couples availability and latency across services. An asynchronous event decouples time and load, but brings eventual consistency, duplicates, ordering concerns, and the need for idempotency; requirements for consistency and UX drive the choice.",
+      "answer": "### Synchronous calls\nREST/gRPC is appropriate for queries and commands where the user needs an immediate result: read data, check permissions, execute a command with a response. Pros: simple tracing, clear error handling, immediate consistency. Cons: **temporal coupling** — if a dependency is slow or down, the caller slows down or fails too; a chain of synchronous calls multiplies latency and failure probability. You need timeouts, capped retries, a circuit breaker, and degradation.\n```ts\n// Synchronous: the client waits, and payment availability affects our request\nconst payment = await payments.charge(orderId, idempotencyKey);\n```\n\n### Asynchronous events and messages\nA publisher sends an event/command to a broker (Kafka, RabbitMQ, SQS) and does not wait; consumers process it when they can. Pros: decoupling in time and load (queues smooth peaks), fan-out (one event — many subscribers), independent scaling and deployment. Cons: eventual consistency, at-least-once delivery and duplicates, ordering only within a partition/key, harder debugging and end-to-end tracing, and the need for DLQs, lag monitoring, and idempotent consumers. The user cannot get an immediate result — you need an \"in progress\" status, polling, or push (SSE/WebSocket).\n```ts\n// Asynchronous: accept the intent, return 202, and process in a worker\nawait outbox.add({ type: \"OrderPaymentRequested\", orderId });\nreturn { status: \"pending\" };\n```\n\n### Hybrid and event-driven style\nA common pattern: a synchronous API accepts and validates a command, while side effects (emails, indexing, billing, integrations) run asynchronously. Event-driven architecture is more than a queue: events are first-class facts, publishers do not know subscribers, and event contracts are versioned. Distinguish a **queue** (a message is consumed by one consumer and deleted after ack) from an **event log** (Kafka: messages are retained, can be replayed, with partitions and ordering within a key).\n\n### Trade-offs\nSynchronous systems are easier to understand and debug but fragile to failures and poor at long-running work; asynchronous systems are more resilient and scalable but demand discipline: idempotency, outbox, DLQ, observability, event versioning. Do not make everything asynchronous \"because it is trendy\": UI queries and commands that need a response usually stay synchronous, while heavy and side-effect work becomes asynchronous.",
+      "topic": "Event-driven, synchronous, and asynchronous integration",
+      "pitfalls": [
+        "Think asynchronous integration is free and always better.",
+        "Not mention duplicates, ordering, idempotency, and DLQs.",
+        "Build long synchronous chains without timeouts and circuit breakers."
+      ],
+      "followUps": [
+        {
+          "q": "How does a message queue differ from an event log (Kafka)?",
+          "a": "A queue delivers a message to one consumer and removes it after acknowledgement; a log stores events on disk, supports multiple independent consumer groups and replay from an offset, and guarantees order within a partition. Q: How do you make synchronous interaction resilient? A: Timeouts on every call, limited retries with backoff only for transient errors, a circuit breaker, bulkheads/concurrency limits, a fallback or degradation, and monitoring."
+        }
+      ],
+      "tags": [
+        "event-driven",
+        "sync",
+        "async",
+        "integration"
+      ]
+    }
   },
   {
     "id": "arch-monolith-microservices",
@@ -1440,7 +2173,36 @@
     "section": "arch-styles",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "A team of 8 developers has a product with one database and modular code, deploying once a week. When does it make sense to split into microservices?",
+      "shortAnswer": "When real boundaries (bounded contexts), teams, and load patterns have emerged that prevent parts from being changed and scaled independently, and there is capacity for automation, observability, and distributed failures. Until then a modular monolith with explicit boundaries is cheaper and faster; microservices are a tool, not a goal.",
+      "answer": "### Monolith\nOne deployable — one process and usually one database. Pros: fast initial development, local transactions and strong consistency \"for free\", simple debugging and deployment, one repository. Cons as it grows: coupled code, \"release everything at once\", teams stepping on each other's toes, and only whole-application scaling.\n\n### Modular monolith\nStill one deployment and one database, but the code is split into modules by bounded context with explicit public APIs and a ban on importing internals (enforced by architecture tests/linters).\n```ts\n// modules/orders/public.ts — the module's only entry point\nexport { createOrder, cancelOrder } from \"./application/useCases\";\nexport type { OrderId } from \"./domain/order\";\n\n// modules/billing does NOT import modules/orders/infrastructure or internal classes\n```\nModules can later be extracted into services when there is a reason: they already have boundaries and contracts. Important: shared tables and shared ORM models between modules erase the boundary — a module must not write to another module's tables. Feature-sliced design on the frontend (`shared → entities → features → pages` with import rules) is a related idea of modular boundaries for UI.\n\n### Microservices\nIndependent deployment, scaling, technology choice, and data ownership; autonomous teams. The price is what the database and function calls used to do: the network (latency, partial failures, timeouts), distributed transactions (Saga, outbox, eventual consistency), contract versioning, service discovery, observability and tracing across boundaries, infrastructure and operations, and local development. Fowler calls this the **microservice premium**: productivity and speed initially drop until the system and team mature enough for distributed complexity.\n\n### When to extract\n- real domain boundaries and different rates of change;\n- part of the system needs independent scaling or deployment;\n- teams block each other in a shared release;\n- automation, monitoring, and mature practices are in place.\n\nStart with a modular monolith; extract the first service along a context boundary, not a technical layer (not a \"database service\" or a \"service per table\"). Migrate using Strangler Fig: run the new implementation alongside and shift traffic gradually. If services are still deployed together or share a database, there is no independence — only extra complexity.\n\n### Trade-off\nA modular monolith offers simple transactions and operations while preserving boundaries; microservices offer organizational and operational independence at the cost of distributed problems. The right interview answer is not \"microservices\" but \"it depends on constraints: team, load, boundaries, operational maturity\".",
+      "topic": "Monolith, modular monolith, and microservices",
+      "pitfalls": [
+        "Not name the cost of distributed systems.",
+        "Extract services by layers or tables rather than by domain boundaries.",
+        "Not mention the modular monolith and gradual migration (Strangler Fig)."
+      ],
+      "followUps": [
+        {
+          "q": "What is the microservice premium?",
+          "a": "The price of microservices: increased operational complexity, distributed failures and transactions, and infrastructure — which makes productivity drop at first, with gains only at sufficient scale. Q: How do you know a module is ready to become a separate service? A: It has an independent lifecycle and load, a dedicated owning team, a clear data boundary, and real pain from shared deployment; if the only reason is 'it's trendy', it is too early."
+        }
+      ],
+      "tags": [
+        "microservices",
+        "monolith",
+        "modular-monolith",
+        "quiz"
+      ],
+      "options": [
+        "When real boundaries (bounded contexts), teams, or load patterns have emerged that the monolith's shared changes and scaling get in the way of, and there are resources for automation, observability, and distributed failures; until then a modular monolith with clear boundaries is cheaper.",
+        "Always: microservices are modern architecture, the monolith is obsolete and does not scale.",
+        "When you need 100 microservices, one per table — that automatically gives loose coupling.",
+        "When the project has more than one frontend — the backend must be split into microservices."
+      ]
+    }
   },
   {
     "id": "arch-ddd-acl",
@@ -1487,7 +2249,30 @@
     "section": "arch-styles",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "DDD in practice: bounded context, ubiquitous language, aggregate, entity and value object, domain events, and anti-corruption layer — how do you apply them without turning it into pseudo-science?",
+      "shortAnswer": "DDD starts with language and boundaries: within a bounded context there is one model and one vocabulary; an aggregate is the unit of invariants and transactions; an entity is defined by identity and a value object by value; domain events record facts; an anti-corruption layer isolates a foreign model. These are tools for a complex domain, not a mandatory set of folders.",
+      "answer": "### Language and boundaries\nA **bounded context** is a boundary within which terms have one meaning. \"Order\" in sales (line items, discounts, payment) and \"order\" in delivery (route, weight, delivery window) are different models. Do not try to build one universal `Order` entity for the whole company: contexts exchange events/commands and translate models at the boundary. **Ubiquitous language** is a shared vocabulary of business and code: if the business says \"reservation\", the code says `Reservation`, not `BookingRecord`. A conflict in terms usually means you found a context boundary or failed to agree with the business.\n\n### Entity, value object, aggregate\n```ts\n// Value Object: no identity, equality by value, invariants in the constructor\nclass Money {\n  private constructor(readonly amount: number, readonly currency: \"USD\" | \"EUR\") {}\n  static of(amountMinor: number, currency: \"USD\" | \"EUR\") {\n    if (!Number.isInteger(amountMinor)) throw new Error(\"minor units only\");\n    return new Money(amountMinor, currency);\n  }\n  add(other: Money): Money {\n    if (other.currency !== this.currency) throw new Error(\"currency mismatch\");\n    return new Money(this.amount + other.amount, this.currency);\n  }\n}\n\n// Entity/Aggregate Root: identity and invariants\nclass Order {\n  private lines: OrderLine[] = [];\n  private status: \"draft\" | \"placed\" | \"paid\" = \"draft\";\n  private readonly events: DomainEvent[] = []; // OrderLine, total() and DomainEvent omitted\n  constructor(readonly id: OrderId) {}\n  addLine(sku: Sku, price: Money, qty: number) {\n    if (this.status !== \"draft\") throw new Error(\"order is locked\");\n    this.lines.push(new OrderLine(sku, price, qty));\n  }\n  place() {\n    if (this.lines.length === 0) throw new Error(\"empty order\");\n    this.status = \"placed\";\n    this.events.push(new OrderPlaced(this.id, this.total()));\n  }\n}\n```\n- An **entity** is defined by identity (even with identical fields, two orders are different).\n- A **value object** is an immutable value (`Money`, `Email`, `Address`): it validates itself on creation, is equal by fields, and can be safely passed and cached. In TS — `readonly` fields plus a private constructor/factory.\n- An **aggregate** is a cluster of entities and value objects with a root through which all changes go. Invariants inside an aggregate are maintained in one transaction; other aggregates reference it by ID only. Keep aggregates small: a huge `Order` containing all payments and deliveries causes conflicts and locks.\n- **Domain events** are past-tense facts (`OrderPaid`), raised when an aggregate changes, published after a successful commit (for integration — via outbox). Do not confuse them with integration event contracts for other services.\n\n### Anti-Corruption Layer\nWhen the domain talks to legacy, a foreign context, or an external API, do not let their terms and structures leak into the model. ACL is a layer of adapters and translators at the boundary:\n```ts\n// The external warehouse sends its own \"StockItem\"; our domain works with Reservation\nclass WarehouseAcl {\n  constructor(private readonly api: LegacyWarehouseClient) {}\n  async reserve(order: Order): Promise<Reservation> {\n    const res = await this.api.createHold({\n      docNo: order.id.value,\n      qty: order.totalQty(),\n    });\n    return new Reservation(res.holdId, res.expiresAt);\n  }\n}\n```\nACL translates names, units, and error codes, protects against vendor changes, and allows testing the domain without the vendor. The cost is an extra layer and mapping to maintain. ACL is unnecessary if you control both sides and the models already match.\n\n### When DDD is not needed\nCRUD applications, reference data, and simple integration services do not need aggregates, value objects, and a rich model. Start with DDD-lite: write down the language and context boundaries, split modules, and do not drag tactical patterns into places where the logic is just saving a form. Conversely, in a complex domain (exchanges, logistics, billing with many rules) an explicit model pays off. Trade-off: clarity and invariant protection versus mapping, ceremony, and onboarding cost.",
+      "topic": "DDD in practice and Anti-Corruption Layer",
+      "pitfalls": [
+        "Think DDD is a set of folders or is mandatory for every project.",
+        "Build one huge aggregate for the whole system and reference aggregates by object.",
+        "Not show ACL and the mixing of languages from different contexts."
+      ],
+      "followUps": [
+        {
+          "q": "How do you choose aggregate boundaries?",
+          "a": "By the invariants that must be consistent in one transaction and by change frequency: everything that changes together and protects a shared rule goes inside; the rest becomes separate aggregates referenced by ID. Q: How is a Value Object different from a DTO? A: A Value Object is part of the domain model with invariants and behavior (Money.add), equal by value; a DTO is a data-transfer structure across a boundary without domain rules."
+        }
+      ],
+      "tags": [
+        "ddd",
+        "bounded-context",
+        "aggregate",
+        "anti-corruption-layer"
+      ]
+    }
   },
   {
     "id": "arch-api-evolution",
@@ -1542,7 +2327,37 @@
     "section": "arch-integrations-decisions",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "A public REST API is used by mobile apps and partners. Which contract change is safer for backward compatibility?",
+      "shortAnswer": "It is safe to add an optional field or a new endpoint, mark the old one as deprecated, and remove it only after a period of parallel support backed by usage metrics. Breaking changes — renaming or removing a field, changing a type or semantics, adding required fields — require a new version or a new contract.",
+      "answer": "### What breaks a contract\nA consumer depends on field names, types, formats, semantics, statuses, and errors. Breaking changes: removing or renaming a field, changing a type/units/format (number → string, cents → dollars), moving a field, a new required parameter or field, stricter validation, changing response codes or the error shape, or changing a field's meaning while keeping its name. Adding an **optional** field and a new endpoint is usually safe if clients ignore unknown fields (lock that down in the contract and tests).\n\n### Evolution strategy\n- **Expand → migrate → contract**: first add the new thing next to the old one, support both, migrate consumers, then remove the old one.\n- **Versioning**: URL (`/v1`, `/v2`) or media type; a new version for breaking changes, with the old one living for a limited time. Versioning does not remove the need for backward compatibility within a major version.\n- **Deprecation with telemetry**: `Deprecation`/`Sunset` headers, documentation, partner emails, and request metrics by version/client. Remove an old field only when it is truly unused.\n- **Contract tests and OpenAPI diff in CI**: consumer-driven contracts (Pact) or schema diffing catch accidental breaking changes before release.\n- **Feature flags and rollout**: a new response shape or behavior is enabled behind a flag for a subset of users (canary), with a kill switch and error monitoring by client version; release and experiment flags are different from operational kill switches and have a limited lifespan — remove them after rollout.\n\n### Database schema evolution\nYou cannot rename a column \"in one step\": old and new code run side by side for a while.\n```sql\nALTER TABLE orders ADD COLUMN total_cents bigint;                -- expand\nUPDATE orders SET total_cents = round(total_price * 100) WHERE total_cents IS NULL;\n-- deploy code that reads total_cents and writes both columns\nALTER TABLE orders ALTER COLUMN total_cents SET NOT NULL;         -- contract\nALTER TABLE orders DROP COLUMN total_price;                       -- only after verification\n```\nLarge tables need batched backfill and care with locks; adding a column with a default and NOT NULL is a separate operation.\n\n### Trade-off\nMaintaining old contracts for a long time is expensive; breaking internal APIs where deployment is coordinated can be simpler. For a public API a mistake means broken partner apps and reputation damage, so you need telemetry, automated contract checks, and gradual rollout rather than \"we warned them in chat\".",
+      "topic": "API contracts, backward compatibility, and schema evolution",
+      "pitfalls": [
+        "Think changing a type or adding a required field is a safe change.",
+        "Not mention expand→contract, usage telemetry, and feature flags.",
+        "Not say how to catch a breaking change before release (contract tests/OpenAPI diff)."
+      ],
+      "followUps": [
+        {
+          "q": "How is a feature flag related to contract migration?",
+          "a": "The flag enables a new format/behavior for part of the clients, allowing rollback and metric comparison; after rollout and retirement of the old contract the flag is removed to avoid flag debt. Q: What is consumer-driven contract testing? A: Consumers encode their expectations of the API as contract tests, and the provider verifies its changes against them in CI without spinning up the whole system."
+        }
+      ],
+      "tags": [
+        "api",
+        "backward-compatibility",
+        "schema-evolution",
+        "feature-flags",
+        "quiz"
+      ],
+      "options": [
+        "Rename the field totalPrice to total in the same API and delete the old field immediately — old clients will update themselves.",
+        "Change the field type from a number to a string and make it required — that is not a breaking change if partners are warned in chat.",
+        "Add a new optional field or endpoint and mark the old one as deprecated; remove or tighten the contract only after a period of parallel support backed by usage metrics and versioning. Breaking changes mean a new version or a new contract.",
+        "Enable the new response schema behind a feature flag for everyone right away and delete the old branch a week later without monitoring."
+      ]
+    }
   },
   {
     "id": "arch-observability-by-design",
@@ -1586,7 +2401,31 @@
     "section": "arch-integrations-decisions",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "Observability by design: what should you build into the architecture up front so you can investigate incidents instead of guessing?",
+      "shortAnswer": "Observability is designed together with the service: structured logs with correlation/trace ids, meaningful SLI metrics, distributed traces across service and queue boundaries, and symptom-based alerts for user impact. It should answer 'what broke, for whom, and what to do', not just collect more data.",
+      "answer": "### Three pillars and why each matters\n- **Logs** — structured JSON with level, timestamp, service, release version, trace/request id, entity id (order, user), and a clear message. Without structure logs cannot be searched; without ids they cannot be correlated with metrics and traces. Never log passwords, tokens, payment data, or PII.\n- **Metrics** — low-cardinality numbers: RED (rate, errors, duration) for services, USE (utilization, saturation, errors) for resources. Histograms matter more than averages: p95/p99 latency reveals the tail. Business metrics are essential (orders per minute, payment failures, queue depth, outbox lag). Do not put `userId`/`orderId` in labels — cardinality will blow up the store.\n- **Traces** — distributed context across HTTP, gRPC, and messages: trace id and parent span id are propagated in headers, and for queues in message/outbox metadata. Without context propagation the trace breaks at the boundary. OpenTelemetry provides vendor-neutral instrumentation (auto-instrumentation for HTTP, pg, Redis plus manual spans for business operations).\n```ts\n// End-to-end context from the very edge\napp.use((req, res, next) => {\n  const traceId = req.headers[\"x-request-id\"] ?? randomUUID();\n  const log = logger.child({ traceId, release: process.env.RELEASE, route: req.path });\n  res.setHeader(\"x-request-id\", traceId);\n  runWithContext({ traceId, log }, next);\n});\n```\n\n### Observability as an architectural property\n- **A correlation id** is born at the edge and travels to the database, queues, and external calls; for asynchronous steps it travels in the message.\n- **Lifecycle events**: DLQ, queue depth, projection/outbox lag, an open circuit breaker, background job failures, feature flag flips, and deployments must all be visible in metrics/logs, otherwise users discover incidents for you.\n- **SLIs/SLOs and symptom-based alerts**: \"successful payment rate below X\", \"p95 checkout latency above Y\", not \"CPU above 80%\". A CPU alert with no user impact creates noise and alert fatigue. Alert on causes only when there is a runbook action.\n- **Health/readiness/liveness are separate**: readiness removes an instance from load balancing, liveness restarts a hung process; the health endpoint should not call heavy dependencies on every check.\n- **Cost and noise**: sample traces (head/tail-based), log levels per environment, retention policies, observability budgets; fewer signals with context and an owner beat a dashboard nobody looks at.\n\n### Trade-off\nInstrumentation takes time, and storage and cardinality cost money; excessive instrumentation slows the service and creates noise. To start, structured logs with a trace id, RED metrics, one distributed tracer, and SLO alerts for key user journeys are enough; expand as the number of services grows. Observability is part of the design, not a \"add Sentry/Grafana at the end\" task.",
+      "topic": "Observability by design",
+      "pitfalls": [
+        "Reduce it to 'install Grafana and Sentry'.",
+        "Not mention propagating trace context through asynchronous steps and queues.",
+        "Alert on causes (CPU) instead of symptoms visible to users."
+      ],
+      "followUps": [
+        {
+          "q": "How do metrics differ from logs and traces?",
+          "a": "Metrics are aggregated numbers for dashboards and alerts; logs are discrete events with details; traces are the path of a single request across services. Together they let you notice a problem, localize it, and investigate a specific case. Q: How do you link logs, metrics, and traces during an incident? A: By a shared trace/request id and exemplars: a metric alert → an example trace → spans with the error → logs with the same trace id and time; release version and flags help correlate with changes."
+        }
+      ],
+      "tags": [
+        "observability",
+        "opentelemetry",
+        "sre",
+        "metrics",
+        "tracing"
+      ]
+    }
   },
   {
     "id": "arch-adr-design-answer",
@@ -1629,6 +2468,29 @@
     "section": "arch-integrations-decisions",
     "topics": [
       "architecture-patterns"
-    ]
+    ],
+    "en": {
+      "question": "How do you answer 'design the architecture of a service' without overengineering the solution? Where do ADRs fit in?",
+      "shortAnswer": "Start with requirements and constraints: users, load, consistency, deadlines, team, existing systems. Then propose the minimal sufficient architecture, explicitly name 2–3 options with trade-offs, and record key decisions in ADRs; add complexity only for a named reason.",
+      "answer": "### How to run an architecture answer\n1. **Clarify requirements and constraints**: who the users are and the main scenarios; expected load (RPS, data volume, growth); latency/availability; whether strong consistency or money/idempotency is required; integrations; team, deadlines, budget, existing systems, and operational maturity. Do not start with \"microservices on Kafka\".\n2. **Draw the minimal architecture**: client → API → service/module → storage; identify context boundaries (for example, orders, payments, delivery), API contracts, sync vs async choices, caching, background workers, resilience, and observability. Walk through the data flow for 1–2 key scenarios.\n3. **Explicitly state trade-offs and rejected options**: \"a modular monolith in one process and one database is simpler for transactions; extracting payments into a service is premature while there is no separate load and team\". The interviewer evaluates reasoning, questions, and your ability to explain \"why\", not the diagram.\n4. **Show evolution**: an MVP on a modular monolith with a managed database and a queue → a real need appears → extract a service along a context boundary via Strangler Fig. This is not \"being afraid of microservices\" but managing complexity.\n5. **Do not overcomplicate**: every component has an operational cost (deployment, monitoring, failures, upgrades, hiring). Do not add a cache, read replica, event sourcing, or service mesh until you can name the problem they solve and the metric that will tell you it worked. \"Simple\" does not mean \"easy\": local transactions and one process remove a whole class of problems.\n\n### Architecture Decision Record\nAn ADR is a short document capturing **why** a decision was made and its consequences. It lives next to the code (`docs/adr/`), is numbered, and is never rewritten after the fact: a new decision gets a new ADR with a status that `supersedes` the old one.\n```md\n# 7. Transactional outbox for order events\nStatus: accepted, 2026-12-01\nContext: order and event live in different systems; dual writes lose events on failure.\nDecision: write the event to outbox in the order transaction, publish via a relay worker.\nAlternatives: publishing from the app (loses events), CDC (heavier at the start).\nConsequences: + reliability, at-least-once; − table, relay, consumers must be idempotent.\n```\nAn ADR should not turn into a 40-page RFC: context, decision, alternatives, consequences. It helps newcomers understand why things are the way they are and avoid breaking deliberate compromises.\n\n### Trade-off\nDocumenting decisions takes time but saves months of repeated debates and explaining \"why not microservices\". An ADR captures significant, hard-to-reverse decisions (storage, service boundaries, sync/async, contracts), not every variable. Architecture is not set in stone; it is an answer to current constraints — revisit decisions when requirements change.",
+      "topic": "ADRs and answering 'design an architecture'",
+      "pitfalls": [
+        "Immediately draw microservices and Kafka without asking about requirements.",
+        "Not name alternatives and their cost.",
+        "Describe only 'how' without 'why' and the consequences of the decision."
+      ],
+      "followUps": [
+        {
+          "q": "What belongs in an ADR and what is redundant?",
+          "a": "Context, decision, alternatives considered, and consequences (pros/cons, risks) are the core; restating code, step-by-step instructions, and details that change more often than the decision itself are redundant. Q: How do you decide when microservices are justified? A: When there are real domain boundaries, independent teams/loads, and pain from shared deployment, plus automation and observability; otherwise a modular monolith is cheaper."
+        }
+      ],
+      "tags": [
+        "adr",
+        "architecture-decisions",
+        "design-interview",
+        "trade-offs"
+      ]
+    }
   }
 ]

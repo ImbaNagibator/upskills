@@ -44,7 +44,34 @@
         "url": "https://www.postgresql.org/docs/current/tutorial-select.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What do the SELECT ... FROM ... WHERE ... ORDER BY ... LIMIT clauses do, and in what logical order does the DBMS execute them?",
+      "shortAnswer": "SELECT lists the columns in the result, FROM defines the source tables, WHERE filters rows, ORDER BY sorts them, and LIMIT caps the output. The logical order is FROM → WHERE → SELECT → ORDER BY → LIMIT, so a SELECT alias is not available in WHERE.",
+      "answer": "### What each clause does\n```sql\nSELECT name, price\nFROM products\nWHERE price >= 1000\nORDER BY price DESC, name\nLIMIT 10;\n```\n- `FROM` — the source rows; `WHERE` drops rows before sorting and aggregation.\n- `SELECT` — which columns to return and under what names (aliases).\n- `ORDER BY` — row order; without it, order is not guaranteed.\n- `LIMIT` — maximum number of rows; the standard synonym is `FETCH FIRST n ROWS ONLY` (there is also `OFFSET`, but large offsets are slow).\n\n### Evaluation order\nLogically, a query runs as `FROM → WHERE → SELECT → ORDER BY → LIMIT`. That is why `WHERE` cannot reference the alias `price` or an aggregate — they do not exist yet. In `ORDER BY`, the `SELECT` alias is already available.\n\n### Practice\nList columns explicitly instead of `SELECT *`: less wasted data and a more stable contract. Always add a unique tie-breaker (`id`) to `ORDER BY` with `LIMIT`; otherwise rows with equal `price` come back in an arbitrary order.",
+      "pitfalls": [
+        "Referencing a SELECT alias in WHERE: it does not exist yet at that stage.",
+        "Using LIMIT without ORDER BY and expecting a stable row order.",
+        "Pulling SELECT * into production queries and then breaking when a column is added."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't WHERE reference an alias from SELECT, while ORDER BY can?",
+          "a": "WHERE is evaluated before SELECT, so the alias does not exist yet. ORDER BY is evaluated after SELECT, and PostgreSQL allows output column names there."
+        },
+        {
+          "q": "Why is LIMIT with a large OFFSET bad?",
+          "a": "It makes the server read and skip offset rows; for deep pages, keyset pagination over an indexed cursor is better."
+        }
+      ],
+      "topic": "SELECT, WHERE, and execution order",
+      "tags": [
+        "sql",
+        "select",
+        "where",
+        "order-by"
+      ]
+    }
   },
   {
     "id": "db-sql-where-precedence-output",
@@ -99,7 +126,40 @@
         "url": "https://www.postgresql.org/docs/current/sql-select.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What does the query return: which names appear in the result?",
+      "shortAnswer": "A, B, and D: AND binds tighter than OR, so the condition reads as category = 'book' OR (category = 'toy' AND price > 1000). Both books pass the first branch, only the expensive toy D passes the second, and C is filtered out.",
+      "answer": "### Precedence breakdown\n`AND` binds tighter than `OR`, so the condition `category = 'book' OR category = 'toy' AND price > 1000` is evaluated as `category = 'book' OR (category = 'toy' AND price > 1000)`.\n\nChecking the rows:\n| name | category | price | Result |\n|---|---|---|---|\n| A | book | 500 | yes, first branch |\n| B | book | 1500 | yes, first branch |\n| C | toy | 200 | no, second branch is false |\n| D | toy | 1200 | yes, second branch |\n\n### How to avoid mistakes\nAdd parentheses explicitly, even if you remember precedence. `NOT` binds tighter than `AND`, so `NOT a AND b` means `(NOT a) AND b`. If you meant different logic — for example, only expensive books and expensive toys — write `(category = 'book' OR category = 'toy') AND price > 1000`, and B and D remain.\n\n### Why the other options are wrong\nB and D would result from parentheses around the OR; A and B would remain if only books were checked; all four rows do not fit any reading of the condition.",
+      "pitfalls": [
+        "Forgetting that AND has higher precedence than OR and reading the condition left to right.",
+        "Assuming NOT applies to the whole expression on its right, when it binds only to the nearest predicate.",
+        "Writing complex conditions without parentheses — readability and portability across DBMSs suffer."
+      ],
+      "followUps": [
+        {
+          "q": "What would a query with the condition NOT category = 'book' AND price > 1000 return?",
+          "a": "NOT applies only to category = 'book', so non-books priced above 1000 remain: only D. To negate the whole condition, use parentheses: NOT (category = 'book' AND price > 1000)."
+        },
+        {
+          "q": "Where else does AND/OR precedence matter in SQL?",
+          "a": "In WHERE, HAVING, JOIN ON conditions, and CHECK constraints; it is best to use explicit parentheses everywhere."
+        }
+      ],
+      "topic": "AND/OR precedence",
+      "tags": [
+        "sql",
+        "where",
+        "logical-operators",
+        "precedence"
+      ],
+      "options": [
+        "A, B, and D",
+        "B and D",
+        "A and B",
+        "A, B, C, and D"
+      ]
+    }
   },
   {
     "id": "db-sql-null-three-valued",
@@ -146,7 +206,34 @@
         "url": "https://www.postgresql.org/docs/current/functions-logical.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why does WHERE discount = NULL return no rows, and what is three-valued logic in SQL?",
+      "shortAnswer": "NULL means a missing value, not 0 or an empty string, so comparing with it using = or <> yields UNKNOWN. WHERE keeps only rows where the condition is TRUE, not merely rows where it is not FALSE, so to test for NULL use IS NULL and IS NOT NULL.",
+      "answer": "### Three truth values\nSQL operates with three values: `TRUE`, `FALSE`, and `UNKNOWN`. A comparison with `NULL` yields `UNKNOWN`:\n```sql\nSELECT NULL = NULL, NULL <> NULL, NULL = 0;  -- UNKNOWN, UNKNOWN, UNKNOWN\n```\n`WHERE` keeps only rows for which the condition is `TRUE`, so `discount = NULL` returns nothing even when the column actually holds `NULL`.\n\n### The right way\n```sql\nSELECT id, name FROM products WHERE discount IS NULL;\nSELECT id, name FROM products WHERE discount IS NOT NULL;\nSELECT id, name FROM products WHERE discount <> 10;      -- rows with NULL are excluded\nSELECT id, coalesce(discount, 0) AS discount FROM products; -- substitute only in the output\n```\n`IS NULL` is the standard way to test for a missing value; `IS DISTINCT FROM` compares with NULL as an ordinary value. Remember that `NULL` propagates through arithmetic (`price * NULL` → `NULL`).\n\n### Where else it bites\n`NOT IN` with a subquery that returns `NULL` returns no rows; `count(discount)` skips NULL rows, unlike `count(*)`. Use `coalesce` to replace a value.",
+      "pitfalls": [
+        "Writing = NULL or <> NULL instead of IS NULL / IS NOT NULL.",
+        "Thinking WHERE only drops FALSE: rows evaluating to UNKNOWN are dropped too.",
+        "Treating NULL as zero or an empty string and mixing them up in counts and concatenation."
+      ],
+      "followUps": [
+        {
+          "q": "What does NULL = NULL return?",
+          "a": "UNKNOWN: such a row will not pass WHERE. Use IS NULL or IS NOT DISTINCT FROM to test for NULL."
+        },
+        {
+          "q": "Why can count(discount) be less than count(*)?",
+          "a": "count(col) ignores NULLs, while count(*) counts all rows."
+        }
+      ],
+      "topic": "NULL and three-valued logic",
+      "tags": [
+        "sql",
+        "null",
+        "three-valued-logic",
+        "where"
+      ]
+    }
   },
   {
     "id": "db-sql-dml-statements",
@@ -193,7 +280,34 @@
         "url": "https://www.postgresql.org/docs/current/sql-update.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do INSERT, UPDATE, and DELETE work, and why are UPDATE/DELETE without WHERE or without a transaction dangerous?",
+      "shortAnswer": "INSERT adds rows, UPDATE changes values in rows matching WHERE, and DELETE removes those rows. WHERE decides which rows are affected, which is why it is forgotten most often; RETURNING returns the changed rows, and a transaction lets you roll back a mistake.",
+      "answer": "### The three commands\n```sql\nINSERT INTO order_events (order_id, kind, payload)\nVALUES (42, 'created', '{\"source\":\"web\"}')\nRETURNING id, created_at;\n\nUPDATE orders\nSET status = 'cancelled', updated_at = now()\nWHERE id = 42 AND status = 'pending'\nRETURNING id, status;\n\nDELETE FROM sessions\nWHERE expires_at < now()\nRETURNING user_id;\n```\n- `INSERT` checks constraints (`NOT NULL`, `UNIQUE`, `CHECK`, FK) and aborts the whole statement on violation.\n- `UPDATE` changes only rows matching `WHERE`; the old-status condition (`AND status = 'pending'`) makes the operation idempotent and protects against races.\n- `DELETE` removes rows; `TRUNCATE` clears the whole table faster, but it is a different and blunter operation.\n\n### Safe modifications\nCheck the affected row count (the driver exposes it as `rowCount`) and run a `SELECT` with the same `WHERE` first. Wrap risky changes in a transaction:\n```sql\nBEGIN;\nUPDATE accounts SET balance = balance - 100 WHERE id = 1;\nCOMMIT; -- or ROLLBACK on error\n```\n`RETURNING` is a PostgreSQL extension, handy for auditing and for fetching generated values.",
+      "pitfalls": [
+        "Forgetting WHERE in UPDATE or DELETE and changing every row in the table.",
+        "Checking success by the absence of an exception: an UPDATE with a wrong WHERE changes no rows and does not fail.",
+        "Running several related changes without a transaction and leaving data in a half-updated state."
+      ],
+      "followUps": [
+        {
+          "q": "Why use RETURNING if you can run SELECT after INSERT?",
+          "a": "RETURNING returns rows in the same statement and shows exactly what this statement wrote: no race with concurrent changes and no extra round trip."
+        },
+        {
+          "q": "How is DELETE different from TRUNCATE?",
+          "a": "DELETE removes rows matching a condition, writes WAL, and supports RETURNING; TRUNCATE quickly clears the whole table, does not process rows individually, and requires a stronger lock."
+        }
+      ],
+      "topic": "INSERT, UPDATE, and DELETE",
+      "tags": [
+        "sql",
+        "dml",
+        "insert",
+        "update"
+      ]
+    }
   },
   {
     "id": "db-sql-case-when",
@@ -240,7 +354,34 @@
         "url": "https://www.postgresql.org/docs/current/functions-aggregate.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does CASE WHEN work in SQL, and where should you use it: in SELECT, ORDER BY, and aggregates?",
+      "shortAnswer": "CASE WHEN is an expression: it checks conditions in order and returns the value of the first true branch, otherwise ELSE (or NULL). It works in SELECT, ORDER BY, WHERE, and inside aggregates, enabling classification and conditional sums without several queries.",
+      "answer": "### Two forms\n```sql\nSELECT status,\n       CASE status\n         WHEN 'paid' THEN 'paid'\n         WHEN 'failed' THEN 'error'\n         ELSE 'processing'\n       END AS status_label\nFROM orders;\n```\n`CASE expression WHEN ...` compares the expression with each value using `=`, so `WHEN NULL` never matches — you need `WHEN status IS NULL`. The searched form `CASE WHEN condition THEN ...` accepts arbitrary conditions.\n\n### Conditional aggregates and sorting\n```sql\nSELECT customer_id,\n       count(*) FILTER (WHERE status = 'paid') AS paid_orders,\n       sum(CASE WHEN status = 'paid' THEN total ELSE 0 END) AS paid_total,\n       CASE WHEN sum(total) >= 100000 THEN 'vip' ELSE 'regular' END AS segment\nFROM orders\nGROUP BY customer_id;\n```\n`CASE` evaluates branches lazily: once a branch matches, later ones are not evaluated. In `ORDER BY` it gives custom status ordering: `ORDER BY CASE status WHEN 'new' THEN 1 WHEN 'paid' THEN 2 ELSE 3 END`.\n\n### Where else\n`CASE` is allowed in `CHECK` and `WHERE` too, but it does not replace `HAVING` for filtering on aggregates.",
+      "pitfalls": [
+        "Writing CASE status WHEN NULL THEN ... — the simple CASE form compares with =, and NULL never matches.",
+        "Omitting ELSE: rows that match no branch get NULL.",
+        "Trying to filter aggregates with CASE in WHERE instead of HAVING or FILTER."
+      ],
+      "followUps": [
+        {
+          "q": "How does CASE WHEN in SELECT differ from FILTER on an aggregate?",
+          "a": "FILTER applies only to an aggregate function and skips rows for it; CASE is more general and works for ordinary columns, but inside sum(...) without ELSE 0 it yields NULL for non-matching rows."
+        },
+        {
+          "q": "Can CASE be used in GROUP BY?",
+          "a": "Yes, GROUP BY accepts expressions; but it is simpler to compute CASE in a subquery or CTE and group by the resulting column so the expression is not repeated."
+        }
+      ],
+      "topic": "CASE WHEN and conditional logic",
+      "tags": [
+        "sql",
+        "case",
+        "conditional-expressions",
+        "aggregates"
+      ]
+    }
   },
   {
     "id": "db-sql-duplicates-find-delete",
@@ -287,7 +428,34 @@
         "url": "https://www.postgresql.org/docs/current/sql-delete.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you find duplicates by a business key and safely delete the extra rows in PostgreSQL?",
+      "shortAnswer": "Find duplicates with GROUP BY on the key and HAVING count(*) > 1. To delete extras, pick one row per group (for example, by lowest id or latest updated_at) using row_number() OVER (PARTITION BY ...), then DELETE by primary key after checking the selection, inside a transaction.",
+      "answer": "### Find duplicates\n```sql\nSELECT email, count(*) AS copies\nFROM users\nGROUP BY email\nHAVING count(*) > 1\nORDER BY copies DESC;\n```\n`GROUP BY` treats NULLs as equal: all rows with `email IS NULL` land in one group. If those rows should not count as duplicates, add `WHERE email IS NOT NULL`.\n\n### Keep one row per group\n```sql\nWITH ranked AS (\n  SELECT id,\n         row_number() OVER (\n           PARTITION BY email\n           ORDER BY updated_at DESC, id DESC\n         ) AS rn\n  FROM users\n)\nDELETE FROM users u\nUSING ranked r\nWHERE u.id = r.id AND r.rn > 1\nRETURNING u.id, u.email;\n```\nBefore `DELETE`, run the same `SELECT` with `WHERE rn > 1`, and wrap the delete in `BEGIN ... COMMIT`. `row_number()` assigns `rn = 1` to one row per `email`; the rest get `rn > 1`. The `ORDER BY` inside the window decides which row survives. After cleanup, add `UNIQUE (email)` or a partial unique index so duplicates cannot return.",
+      "pitfalls": [
+        "Deleting rows by ctid without checking: ctid changes on UPDATE and VACUUM, and a mistake in the condition can easily delete every copy.",
+        "Forgetting that GROUP BY groups NULLs together, while a UNIQUE constraint by default treats NULLs as distinct.",
+        "Not adding a unique index after cleanup — duplicates will come back."
+      ],
+      "followUps": [
+        {
+          "q": "How do you keep, say, the last two rows per group instead of one?",
+          "a": "Keep rows with rn <= 2 in row_number() (or delete rn > 2); to keep all rows tied on updated_at, use rank()/dense_rank()."
+        },
+        {
+          "q": "Why is deleting by primary key better than by ctid?",
+          "a": "The primary key is stable and meaningful in logs; ctid is a physical reference that changes on UPDATE/VACUUM and depends on table state."
+        }
+      ],
+      "topic": "Finding and deleting duplicates",
+      "tags": [
+        "sql",
+        "duplicates",
+        "window-functions",
+        "delete"
+      ]
+    }
   },
   {
     "id": "db-sql-like-escaping-quiz",
@@ -342,7 +510,40 @@
         "url": "https://www.postgresql.org/docs/current/pgtrgm.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A user searches for products by the substring “50%”. The query is WHERE name ILIKE '%' || $1 || '%' with $1 = '50%'. What happens, and how should it be done?",
+      "shortAnswer": "The % and _ characters inside the parameter remain pattern wildcards, so '50%' becomes “50 followed by anything” and matches extra products. Escape %, _, and the backslash in the value and use ESCAPE, or search for the substring with position.",
+      "answer": "### Why this happens\nIn `LIKE`/`ILIKE`, `%` matches any sequence of characters and `_` matches any single character. Parameterization protects against SQL injection, but not against pattern wildcards: `$1 = '50%'` produces the pattern `'%50%%'`, which matches both “50 shades” and “Save 500 rubles”.\n\n### How to fix it\n```sql\nSELECT name\nFROM products\nWHERE name ILIKE '%' || replace(replace(replace($1, '\\\\', '\\\\\\\\'), '%', '\\\\%'), '_', '\\\\_') || '%'\n  ESCAPE '\\\\';\n```\nReplacement order matters: escape the backslash itself first. In PostgreSQL the backslash is the default escape character, but an explicit `ESCAPE '\\\\'` fixes the rule; without it, `_` in the parameter matches any single character.\n\n### Alternative and performance\nWhen you do not need patterns, search for the substring without LIKE:\n```sql\nWHERE position(lower($1) in lower(name)) > 0\n```\nA leading `%` pattern cannot use a regular B-tree index; use `pg_trgm` with a GIN/GiST index to speed up substring search.",
+      "pitfalls": [
+        "Assuming parameterization ($1) disables LIKE metacharacters: % and _ inside a value still act as wildcards.",
+        "Escaping % and _, but forgetting the backslash or the ESCAPE character itself.",
+        "Expecting LIKE '%substring%' to use a regular B-tree index."
+      ],
+      "followUps": [
+        {
+          "q": "How is LIKE different from ILIKE?",
+          "a": "LIKE is case-sensitive; ILIKE is a PostgreSQL extension that compares case-insensitively. For portable case-insensitive search, use lower(col) LIKE lower($1)."
+        },
+        {
+          "q": "Which indexes help with LIKE '%abc%'?",
+          "a": "GIN or GiST indexes with the pg_trgm extension and the gin_trgm_ops/gist_trgm_ops operator classes; a regular B-tree only helps for prefix patterns like 'abc%'."
+        }
+      ],
+      "topic": "LIKE/ILIKE and pattern escaping",
+      "tags": [
+        "sql",
+        "like",
+        "escaping",
+        "sql-injection"
+      ],
+      "options": [
+        "The pattern '%50%%' matches extra products; escape %, _, and the backslash in the parameter and add ESCAPE",
+        "ILIKE automatically escapes % and _ in parameters, so the query is correct",
+        "The query fails with a syntax error: parameters cannot be used in LIKE",
+        "% in the parameter becomes a literal, and only case is the issue, so ILIKE is enough"
+      ]
+    }
   },
   {
     "id": "db-sql-integer-division-rounding",
@@ -389,7 +590,34 @@
         "url": "https://www.postgresql.org/docs/current/datatype-numeric.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why can expressions like 7 / 2 or count(*) * 100 / total produce unexpected results, and how to calculate percentages and round correctly in PostgreSQL?",
+      "shortAnswer": "Division of two integers yields an integer with the fractional part truncated, so 7 / 2 = 3 and a percentage can truncate to zero. Cast one operand to numeric (for example, 100.0 * paid / total), and calculate money and ratios in numeric, remembering that round behaves differently for numeric and double precision.",
+      "answer": "### Integer division\n```sql\nSELECT 7 / 2 AS int_div,             -- 3\n       7::numeric / 2 AS exact,      -- 3.5000000000000000\n       round(7::numeric / 2) AS r;   -- 4\n```\nWhen both operands are `integer` or `bigint`, PostgreSQL performs integer division. Cast at least one to `numeric` or multiply by `100.0`. `avg(integer_col)` already returns `numeric`, while `sum(integer_col)` returns `bigint`.\n\n### Percentages\n```sql\nSELECT count(*) AS total,\n       count(*) FILTER (WHERE status = 'paid') AS paid,\n       round(100.0 * count(*) FILTER (WHERE status = 'paid') / count(*), 2) AS paid_pct\nFROM orders;\n```\nWithout `100.0`, `paid * 100 / total` divides as integers first and loses the fractional part; when `paid < total / 100` the result is zero.\n\n### Rounding\n`round(numeric)` rounds halves away from zero: `round(2.5::numeric) = 3`. For `double precision`, halves round to the nearest even value: `round(2.5::float8) = 2`. Use `numeric(p,s)` for money, `trunc` to drop the fractional part, and `ceil`/`floor` for bounds.",
+      "pitfalls": [
+        "Dividing two integers and expecting a fractional result — you get an integer with the remainder truncated.",
+        "Computing money and percentages in double precision and hitting rounding discrepancies.",
+        "Assuming round behaves the same for numeric and double precision."
+      ],
+      "followUps": [
+        {
+          "q": "How do you calculate a percentage without integer division?",
+          "a": "Multiply by 100.0 or cast the numerator or denominator to numeric: round(100.0 * paid / total, 2)."
+        },
+        {
+          "q": "How is round(numeric) different from round(double precision)?",
+          "a": "For numeric, halves round away from zero (2.5 → 3); for double precision, they round to the nearest even value (2.5 → 2)."
+        }
+      ],
+      "topic": "Integer division and rounding",
+      "tags": [
+        "sql",
+        "numeric",
+        "rounding",
+        "integer-division"
+      ]
+    }
   },
   {
     "id": "db-sql-join-fanout-aggregates",
@@ -436,6 +664,33 @@
         "url": "https://www.postgresql.org/docs/current/functions-aggregate.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "An order is joined to order_items and payments at once, and then SUM is calculated over items and payments. Why are the totals inflated, and how do you fix it?",
+      "shortAnswer": "Every one-to-many JOIN multiplies rows: an order with 3 items and 2 payments produces 6 rows, so each item and each payment is summed several times. Aggregate each child table to its own grain in a subquery or CTE first, then join the results to the order.",
+      "answer": "### Why the totals are inflated\n`JOIN` combines every row with every matching row in the other table. If an order has 3 items and 2 payments, the join produces 3 × 2 = 6 rows: each item and each payment is repeated twice, and `SUM` overstates the totals. This is a grain error: the aggregate is computed over a multiplied row set.\n\n```sql\n-- wrong: items and payments multiply each other\nSELECT sum(oi.price * oi.qty) AS items_total, sum(p.amount) AS paid\nFROM orders o\nJOIN order_items oi ON oi.order_id = o.id\nJOIN payments p ON p.order_id = o.id\nWHERE o.id = 1;\n\n-- right: aggregate each table at its own grain first, then JOIN\nWITH i AS (\n  SELECT order_id, sum(price * qty) AS items_total\n  FROM order_items GROUP BY order_id\n), p AS (\n  SELECT order_id, sum(amount) AS paid\n  FROM payments GROUP BY order_id\n)\nSELECT coalesce(i.items_total, 0) AS items_total,\n       coalesce(p.paid, 0) AS paid\nFROM orders o\nLEFT JOIN i ON i.order_id = o.id\nLEFT JOIN p ON p.order_id = o.id\nWHERE o.id = 1;\n```\n\n### Takeaways\n- Aggregate each child table to its grain in a CTE, then join 1:1 to the parent; `LEFT JOIN` and `coalesce` preserve orders without items or payments.\n- `DISTINCT` does not fix `SUM`: over multiplied rows it is still wrong.\n- For the latest payment or top-N per order, use `LEFT JOIN LATERAL (... ORDER BY ... LIMIT 1)` over an index.",
+      "pitfalls": [
+        "Thinking DISTINCT or COUNT(DISTINCT ...) fixes SUM over a multiplied row set.",
+        "Joining several one-to-many tables before aggregation and getting a Cartesian product within each order.",
+        "Forgetting that a LEFT JOIN without matches yields NULL and SUM returns NULL without coalesce."
+      ],
+      "followUps": [
+        {
+          "q": "Why is SUM inflated after joining two child tables?",
+          "a": "Each row of one child table is combined with each row of the other; the row count grows as a product, and values are summed several times."
+        },
+        {
+          "q": "When does LATERAL help?",
+          "a": "When each parent row needs a bounded set of child rows, such as the latest payment or a top-N lookup by index: a correlated subquery with ORDER BY ... LIMIT runs without multiplying the other rows."
+        }
+      ],
+      "topic": "JOIN row multiplication and aggregates",
+      "tags": [
+        "sql",
+        "joins",
+        "aggregates",
+        "fanout"
+      ]
+    }
   }
 ]
