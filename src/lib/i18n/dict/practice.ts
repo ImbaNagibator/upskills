@@ -53,6 +53,7 @@ export const practice: Record<string, string> = {
   "Учебный ритм, оформление, синхронизация между телефоном и ноутбуком, резервные копии и офлайн-доступ.":
     "Study rhythm, appearance, sync between phone and laptop, backups, and offline access.",
   "Учёба": "Study",
+  "Практическая задача": "Practical task",
   "Цель и грейды": "Goals and grades",
   "Повторений в день": "Reviews per day",
   "Сколько карточек из очереди брать за сессию":

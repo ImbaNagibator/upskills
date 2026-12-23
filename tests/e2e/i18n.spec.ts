@@ -31,6 +31,32 @@ test.describe("Язык интерфейса RU/EN", () => {
     await expect(page.getByRole("link", { name: /^(База вопросов|База)$/ }).first()).toBeVisible();
   });
 
+  test("английский контент: вопрос, задача и каталог", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("upskills-locale", "en");
+    });
+    await page.goto(appUrl("/questions/js-typeof-null/"), { waitUntil: "networkidle" });
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(
+      page.getByRole("heading", { level: 1, name: /What data types exist in JavaScript/ }),
+    ).toBeVisible();
+    await page.getByText("Reference answer", { exact: true }).click();
+    await expect(page.getByText("In short", { exact: true })).toBeVisible();
+    await expect(page.getByText(/JavaScript has eight value types/).first()).toBeVisible();
+
+    await page.goto(appUrl("/practice/js-debounce/"), { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Implement debounce with cancel and flush" }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /Practice/ }).first()).toBeVisible();
+
+    await page.goto(appUrl("/catalog/"), { waitUntil: "networkidle" });
+    await expect(page.getByRole("heading", { level: 1, name: "Question bank" })).toBeVisible();
+    const search = page.getByRole("searchbox", { name: "Search the question bank" });
+    await search.fill("typeof null");
+    await expect(page.locator('main a[href*="/questions/"]').first()).toBeVisible();
+  });
+
   test("быстрый переключатель языка в навигации", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name === "mobile", "Проверяем десктопный сайдбар");
     await page.goto(appUrl("/catalog/"), { waitUntil: "networkidle" });
