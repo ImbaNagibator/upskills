@@ -44,7 +44,34 @@
         "url": "https://git-scm.com/docs/git-rebase"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does git merge differ from git rebase, and when should you use each? Why must you not rebase a branch that others already use?",
+      "shortAnswer": "merge creates a merge commit and preserves the real branch history, while rebase replays branch commits onto a new base, rewriting their hashes and flattening history. Rebase is good for your own local branch before a PR, but rewriting a shared branch breaks everyone else's history.",
+      "answer": "### What happens\n`git merge feature` creates a merge commit with two parents and preserves real history: you can see where the branch diverged and how it evolved. `git rebase main` works differently: it replays the branch commits on top of the current `main`, creating **new commits with new hashes** and producing a linear history.\n\n```bash\ngit switch feature\ngit fetch origin\ngit rebase origin/main   # move your commits onto the fresh main\ngit push --force-with-lease\n```\n\n### When to use which\n- **Rebase** — for your own local branch: pull in main changes, clean up history before a PR, get linearity.\n- **Merge** — for shared branches (main, release, develop): it does not rewrite existing commits and is safe for everyone who already has the branch. If main has not moved ahead, merge simply fast-forwards the pointer.\n\n### The golden rule\nNever rebase a branch others already use: hashes change, and after a regular `git pull` colleagues get duplicate commits and conflicts. If you did rewrite your own branch, push with `--force-with-lease`: unlike `--force`, it refuses to overwrite someone else's changes on the server.",
+      "pitfalls": [
+        "Rebasing main or another shared branch and pushing with --force.",
+        "Assuming merge and rebase produce the same history: rebase changes commit hashes.",
+        "Using --force instead of --force-with-lease and overwriting other people's pushes."
+      ],
+      "followUps": [
+        {
+          "q": "What is a fast-forward merge?",
+          "a": "If main has no new commits since the branch diverged, merge simply moves the main pointer to the branch's latest commit without a separate merge commit."
+        },
+        {
+          "q": "How do you compare two versions of a branch after rewriting history?",
+          "a": "git range-diff shows how commits correspond between two ranges, for example old-base..old-feature and new-base..new-feature — handy for checking what changed after a rebase."
+        }
+      ],
+      "topic": "Merge vs rebase",
+      "tags": [
+        "git",
+        "merge",
+        "rebase",
+        "history"
+      ]
+    }
   },
   {
     "id": "qa-git-conflict-quiz",
@@ -99,7 +126,40 @@
         "url": "https://git-scm.com/book/en/v2/Git-Branching-Basic-Branching-and-Merging"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A conflict occurred during a rebase: the developer fixed the file and ran git add. Which command correctly records the resolution and continues replaying commits?",
+      "shortAnswer": "After resolving the conflict and staging with git add, run git rebase --continue: the rebase resumes replaying the remaining commits and stops again on the next conflict if needed. git rebase --abort cancels the rebase entirely, and --skip discards the conflicting commit.",
+      "answer": "### Why the rebase stopped\nRebase replays commits one at a time. Commit `3f2a1b7` hit a conflict, and Git stopped, leaving conflict markers in the file:\n```text\n<<<<<<< HEAD\nconst rate = 0.10;\n=======\nconst rate = 0.15;\n>>>>>>> 3f2a1b7 (feat: add discount tiers)\n```\nAfter editing manually and running `git add`, the resolution is recorded with `git rebase --continue`. Git will either ask you to edit the commit message or continue right away and may stop at the next conflict. Running tests for the affected modules before continuing is a good idea.\n\n### Useful commands\n```bash\ngit rebase --continue   # continue after git add\ngit rebase --skip       # drop the conflicting commit entirely\ngit rebase --abort      # return the branch and files to the pre-rebase state\n```\n`--skip` does not \"skip the conflict\"; it removes the commit from history entirely, so it is rarely what you want. Running `git commit` instead of `--continue` creates a separate commit and leaves the rebase in progress.\n\n### Side note\nDuring a rebase, `--ours` refers to the branch you are rebasing onto (`main`), and `--theirs` refers to your replayed commit. That is the opposite of merge, so resolve intentionally.",
+      "pitfalls": [
+        "Running git commit instead of git rebase --continue — this adds an extra commit and leaves the rebase in progress.",
+        "Mixing up the sides during a rebase: --ours is main and --theirs is your commit.",
+        "Using --skip to \"just get rid of the conflict\" and losing a needed commit."
+      ],
+      "followUps": [
+        {
+          "q": "How do you safely abort a rebase and restore everything?",
+          "a": "git rebase --abort returns the branch and working tree to the state before the rebase started; if the rebase already finished, find the previous tip via git reflog."
+        },
+        {
+          "q": "What is git rerere?",
+          "a": "It remembers how you resolved a conflict and automatically reapplies the same resolution when the same conflict appears again, for example during a repeated rebase."
+        }
+      ],
+      "topic": "Resolving conflicts",
+      "tags": [
+        "git",
+        "rebase",
+        "conflicts",
+        "quiz"
+      ],
+      "options": [
+        "git rebase --continue — record the resolution and continue replaying the remaining commits",
+        "git commit — create a commit for the conflict resolution and finish the rebase",
+        "git merge --continue — finish the merge and update main",
+        "git rebase --skip — skip the conflicting commit and continue"
+      ]
+    }
   },
   {
     "id": "qa-git-conventional-commits",
@@ -142,7 +202,34 @@
         "url": "https://www.conventionalcommits.org/en/v1.0.0/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What are Conventional Commits, and why should a team follow this format? Give example messages for a bug fix, a new feature, and a breaking change.",
+      "shortAnswer": "Conventional Commits is a convention for commit headers of the form type(scope): description, where type is feat, fix, chore, and so on. It makes history readable and machine-readable: changelogs, SemVer versions, and CI checks are built from it.",
+      "answer": "### Format\nThe header consists of a type, an optional scope, and a description:\n```text\nfeat(cart): add promo code input\nfix(auth): expire refresh token after logout\ndocs(readme): describe local setup\n\nfeat(api)!: remove /v1/orders endpoint\n\nBREAKING CHANGE: clients must migrate to /v2/orders\n```\nMain types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`. A breaking change is marked with `!` after the type or scope, or with a `BREAKING CHANGE:` footer.\n\n### Why the team benefits\n- **Readable history:** `git log --oneline` immediately shows what is a feature and what is a fix.\n- **Automation:** tools use `feat`, `fix`, and breaking markers to compute SemVer versions, generate changelogs, and release (semantic-release, changesets, release-please).\n- **Validation:** `commitlint` runs in pre-commit and CI; with squash merges, lint the PR title because it becomes the final commit message.\n\n### Good habits\nUse the imperative mood, no trailing period, and explain the reason for the change in the commit body. `chore` does not change application behavior, and `refactor` is not `feat`, otherwise versions and changelogs start to lie.",
+      "pitfalls": [
+        "Using feat for any change, including refactoring with no behavior change.",
+        "Not marking a breaking change — automation misses it and releases a minor instead of a major.",
+        "Validating the format only in a hook: it can be bypassed with --no-verify, so CI must check it too."
+      ],
+      "followUps": [
+        {
+          "q": "With squash merges, should you check branch commits or the PR title?",
+          "a": "The PR title becomes the final commit, so CI should check it; commits inside the branch can be cleaned up with autosquash."
+        },
+        {
+          "q": "Is Conventional Commits mandatory?",
+          "a": "It is a convention, not a Git feature; the benefits appear when the whole team follows it and automated releases and changelogs depend on it."
+        }
+      ],
+      "topic": "Conventional commits",
+      "tags": [
+        "git",
+        "commits",
+        "conventions",
+        "changelog"
+      ]
+    }
   },
   {
     "id": "qa-git-code-review-basics",
@@ -189,7 +276,34 @@
         "url": "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-pull-requests"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you run a code review so it is useful: what should be in the PR before review, what should reviewers look at first, and how should comments be written?",
+      "shortAnswer": "The author opens a small PR with a description of what, why, and how it was tested; reviewers check correctness and risks — access control, data, migrations, tests — and leave style to linters. Comments are split into blocking and optional, explain the reason, and discuss code, not people.",
+      "answer": "### Before review — the author\n- **Small PR:** one logical change, no drive-by refactoring; the smaller the diff, the better the review.\n- **Description:** what changes and why, how it was tested, risks and deployment notes, a link to the task; screenshots for UI changes.\n- Green CI and a self-review of the diff before requesting review: the reviewer should not be catching typos and failing tests.\n\n### What the reviewer looks at\n1. **Correctness:** does the change solve the task, edge cases, errors, race conditions.\n2. **Risks:** access rights, input validation, secrets, database migrations, API backward compatibility.\n3. **Tests:** do they assert behavior and important cases, are they flaky or brittle.\n4. **Readability and design:** names, module boundaries, duplication. Leave style to the linter.\n\n### How to write comments\n- Distinguish **blocking** comments from **nits:** optional improvements.\n- Ask questions and explain the reason: \"what happens if...\", not \"redo this\".\n- Call out good decisions. The author responds to every comment: fixed, explained, or filed as a task. Do not approve with open blocking comments.",
+      "pitfalls": [
+        "Leaving hundreds of lines of drive-by refactoring in a PR — the actual change drowns in the diff.",
+        "Writing \"redo this\" without a reason or reviewing only style while missing access control, migrations, and tests.",
+        "Approving with open blocking comments \"to avoid blocking the author\"."
+      ],
+      "followUps": [
+        {
+          "q": "What is a normal PR size?",
+          "a": "There is no single number; the practice is one logical chunk that can realistically be read in 15–30 minutes. Large changes are split into stacked PRs or hidden behind a feature flag."
+        },
+        {
+          "q": "What if the author disagrees with a comment?",
+          "a": "Discuss the substance: the criterion is the code and requirements, not seniority. If there is no consensus, bring in a third engineer or the tech lead and record the decision in the PR."
+        }
+      ],
+      "topic": "Code review",
+      "tags": [
+        "git",
+        "code-review",
+        "pull-requests",
+        "collaboration"
+      ]
+    }
   },
   {
     "id": "qa-git-merge-strategies",
@@ -236,7 +350,34 @@
         "url": "https://git-scm.com/docs/git-merge"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do PR merge strategies — merge commit, squash, and rebase — differ for history and rollback? Which should a team choose when it requires a linear main history but wants to keep individual commits?",
+      "shortAnswer": "Merge commit keeps the branch and all commits and adds a merge point; squash collapses the PR into one commit; rebase replays commits one by one without a merge commit. For linear history with preserved steps, use rebase merge, but every intermediate commit must build and pass tests.",
+      "answer": "### Comparison\n| Strategy | History | Commits in main | Rollback |\n|---|---|---|---|\n| Merge commit | non-linear, branch visible | all + a merge commit | `git revert -m 1 <merge>` |\n| Squash | linear | one commit per PR | revert that single commit |\n| Rebase | linear | all commits, with new hashes | revert the needed commit |\n\n**Merge commit** preserves branching and context, but reverting requires the mainline flag `-m 1`; re-merging the same branch will not restore the changes unless you revert the revert.\n\n**Squash** turns a PR into a single commit: handy when the branch has many \"fix review\" commits, and the message comes from the PR title. The downside is lost granularity: `git blame` and `git bisect` see one big commit for the whole PR.\n\n**Rebase merge** replays commits one by one without a merge commit. It is the choice for linear history with preserved steps, but every intermediate commit must build and pass tests, otherwise `bisect` on main starts to lie; conflicts are resolved on each replayed commit.\n\n### Linear history\nThe \"Require linear history\" branch protection option forbids merge commits, leaving squash or rebase merge, and branches are updated via rebase. A merge queue smooths out CI reruns after every merge by someone else.",
+      "pitfalls": [
+        "Enabling rebase merge where PR commits do not pass tests individually: bisect on main starts to lie.",
+        "Assuming a merge commit can be reverted with a plain git revert: without -m 1 it will not work.",
+        "Squash-merging large PRs and losing the granularity needed for bisect and partial reverts."
+      ],
+      "followUps": [
+        {
+          "q": "Why does \"Require linear history\" break the usual merge commits?",
+          "a": "It forbids merge commits in the target branch, so PRs arrive via squash or rebase and branches are updated by rebasing rather than merging."
+        },
+        {
+          "q": "What does a merge queue add with squash merges?",
+          "a": "It tests PRs in a queue against the latest main and merges only if checks pass, so nobody has to rerun CI after every merge by someone else."
+        }
+      ],
+      "topic": "PR merge strategies",
+      "tags": [
+        "git",
+        "merge-strategies",
+        "squash",
+        "history"
+      ]
+    }
   },
   {
     "id": "qa-git-hooks-precommit",
@@ -283,7 +424,34 @@
         "url": "https://git-scm.com/book/en/v2/Customizing-Git-Git-Hooks"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do git hooks work, and why does a project need pre-commit and commit-msg hooks? Why can't you rely on them alone, and how do you set up hooks for a team and a monorepo?",
+      "shortAnswer": "Git hooks are scripts Git runs on events: pre-commit before a commit, commit-msg to validate the message. The .git/hooks directory is not versioned, so hooks are wired through husky or lefthook and lint-staged for fast staged-file checks; hooks can be bypassed with --no-verify, so CI must duplicate the checks.",
+      "answer": "### How hooks work\nGit runs scripts from `.git/hooks` (or a directory set by `core.hooksPath`) on events: `pre-commit` before a commit is created, `commit-msg` to validate the message, `pre-push` before sending. A non-zero exit code aborts the action. The `.git/hooks` directory is not versioned, so it is wired through a manager: husky, lefthook, or simple-git-hooks.\n\n### Typical setup\n```yaml\n# lefthook.yml\npre-commit:\n  parallel: true\n  commands:\n    lint:\n      glob: \"*.{ts,tsx}\"\n      run: npx eslint --fix {staged_files}\n      stage_fixed: true\n    types:\n      run: npx tsc --noEmit\ncommit-msg:\n  commands:\n    commitlint:\n      run: npx commitlint --edit {1}\n```\n`lint-staged` solves the same problem for Husky: it runs linters and formatters only on staged files so the hook finishes in seconds.\n\n### Why hooks are not a guarantee\nThey can be bypassed with `git commit --no-verify`, may not be installed for a new developer or a GUI client. That is why CI duplicates the same checks on PRs. In a monorepo, hooks run only for affected packages, and slow tests move to `pre-push` or CI.",
+      "pitfalls": [
+        "Keeping hooks in .git/hooks and expecting colleagues to get them after cloning.",
+        "Running a full typecheck and test suite on every commit — people start bypassing the hooks.",
+        "Checking only locally and not duplicating the checks in CI, where --no-verify bypasses everything."
+      ],
+      "followUps": [
+        {
+          "q": "How does pre-commit differ from pre-push?",
+          "a": "pre-commit runs on every commit and must be fast: formatting and linting changed files; pre-push runs less often and is a good place for unit tests of affected packages."
+        },
+        {
+          "q": "What is core.hooksPath?",
+          "a": "A Git setting that points to a hooks directory instead of .git/hooks; this lets you keep hooks in the repository, for example in .githooks, without husky."
+        }
+      ],
+      "topic": "Git hooks and pre-commit",
+      "tags": [
+        "git",
+        "hooks",
+        "pre-commit",
+        "tooling"
+      ]
+    }
   },
   {
     "id": "qa-git-branch-protection",
@@ -330,7 +498,34 @@
         "url": "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What should main branch protection include so that untested or unreviewed code cannot be merged? How do CODEOWNERS, required status checks, \"Require branches to be up to date\", and merge queue work?",
+      "shortAnswer": "Protect main with no direct pushes or force-pushes, mandatory reviews (including CODEOWNERS), green CI checks, dismissal of stale approvals, and blocking merges with conflicts. Up-to-date checks guarantee testing against fresh main but load CI; a merge queue tests PRs in order and removes that friction.",
+      "answer": "### What to enable for main\n- Block direct pushes, force-pushes, and branch deletion; rules apply to admins too unless a bypass is configured.\n- Require a PR and **1–2 approvals**; dismiss stale approvals on new commits; require conversations to be resolved.\n- **Required status checks** — lint, typecheck, tests, build; optionally signed commits and linear history.\n- For rules across multiple branches and tags, **rulesets** are more convenient than classic branch protection.\n\n### CODEOWNERS\n`.github/CODEOWNERS` assigns owners by path, and their review is requested automatically:\n```text\n*                  @acme/core\n/packages/billing/ @acme/billing\n```\nWith \"Require review from Code Owners\", a merge is blocked without approval from the billing owner. The owning team must have write access to the repository.\n\n### Up-to-date branches and merge queue\n\"Require branches to be up to date\" guarantees checks ran against the current main but forces CI to rerun after every merge by someone else. A **merge queue** takes PRs in order, temporarily combines them with those ahead, runs required checks on the combined result, and merges only if everything is green. The workflow must listen to the `merge_group` event:\n```yaml\non: [pull_request, merge_group]\n```",
+      "pitfalls": [
+        "Making a check required when it only runs on a paths filter: on PRs without those files it never appears and the merge hangs.",
+        "Not dismissing stale approvals: after substantial edits, approval of the old version remains valid.",
+        "Enabling \"Require branches to be up to date\" without a merge queue on an active main — developers rerun CI endlessly."
+      ],
+      "followUps": [
+        {
+          "q": "How do rulesets differ from classic branch protection?",
+          "a": "Rulesets can apply to multiple branches and tags at once, support layered rules and bypass lists; GitHub is developing them as a replacement for branch protection."
+        },
+        {
+          "q": "Who can bypass protection?",
+          "a": "Roles and apps explicitly listed in the bypass list: administrators, specific teams, or GitHub Apps; without a bypass, the rules apply to repository owners too."
+        }
+      ],
+      "topic": "Branch protection and merge queue",
+      "tags": [
+        "git",
+        "branch-protection",
+        "codeowners",
+        "ci"
+      ]
+    }
   },
   {
     "id": "qa-git-commit-signing",
@@ -377,7 +572,34 @@
         "url": "https://git-scm.com/book/en/v2/Git-Tools-Signing-Your-Work"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why sign commits if the author can be set through user.name and user.email anyway? Compare GPG and SSH signing, show the setup, and explain verification on GitHub.",
+      "shortAnswer": "The author fields in a commit are just text anyone can forge, while a cryptographic signature proves key ownership, and GitHub shows Verified only for commits signed with a key linked to the account. Git signs commits and tags with GPG or SSH via commit.gpgsign and user.signingkey, verified with git verify-commit and branch protection.",
+      "answer": "### Why sign\n`user.name` and `user.email` are just text inside the commit object and anyone can set them. A cryptographic signature proves the commit was created by the owner of the private key, and GitHub shows **Verified** if the public key is linked to the account.\n\n### GPG and SSH\n- **GPG** is the classic option: a key, `user.signingkey <key-id>`, signing commits with `git commit -S` and tags with `git tag -s`.\n- **SSH signing** (Git 2.34+) needs no GPG infrastructure and reuses the key you use for access:\n```bash\ngit config gpg.format ssh\ngit config user.signingkey ~/.ssh/id_ed25519.pub\ngit config commit.gpgsign true\ngit config tag.gpgSign true\n\ngit commit -m \"fix: handle empty cart\"\ngit tag -s v1.4.0 -m \"release 1.4.0\"\ngit verify-commit HEAD\n```\n\n### Verification\nLocally, use `git verify-commit`, `git log --show-signature`, and `git verify-tag`; for SSH you need `gpg.ssh.allowedSignersFile` listing trusted keys. On GitHub, add the key as a **Signing key** in account settings and enable \"Require signed commits\" in branch protection — otherwise signing remains advisory, and `--no-gpg-sign` bypasses it.",
+      "pitfalls": [
+        "Thinking the author field proves identity: without a signature anyone can forge it.",
+        "Adding an SSH key to GitHub only as an authentication key and expecting Verified: it must be added as a Signing key.",
+        "Enabling commit.gpgsign without configuring the key or agent — commits start failing with a signing error."
+      ],
+      "followUps": [
+        {
+          "q": "What exactly does a commit signature cover?",
+          "a": "The contents of the commit object: tree, author, message, and parent; changing any field invalidates the signature."
+        },
+        {
+          "q": "Can tags be signed separately from commits?",
+          "a": "Yes, an annotated tag is signed with the -s flag, and tag.gpgSign enables that by default; such a tag is verified with git verify-tag."
+        }
+      ],
+      "topic": "Commit signing",
+      "tags": [
+        "git",
+        "signing",
+        "ssh",
+        "security"
+      ]
+    }
   },
   {
     "id": "qa-git-stacked-prs",
@@ -424,7 +646,34 @@
         "url": "https://git-scm.com/book/en/v2/Git-Branching-Rebasing"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What are stacked PRs, and when is a stack of dependent PRs better than one large PR? How do you update the stack after review and after the bottom PR merges, which Git commands and tools do you use, and what are the costs?",
+      "shortAnswer": "A stack is a chain of small PRs where each next branch is based on the previous one and contains one layer of changes. Review happens in slices, and after the bottom PR merges the rest are rebased onto main with git rebase --onto; the costs are more CI runs and discipline when rebuilding the stack.",
+      "answer": "### When a stack makes sense\nSplit a big feature (schema migration → API → UI) into **dependent small PRs**: `part-2` branches from `part-1`, `part-3` from `part-2`. The reviewer sees only their layer's diff, reviews run in parallel, and main does not wait for the whole feature. Unlike a long-lived branch, each layer is small and close to main.\n\n### How it works\nEach PR's base is the previous branch. After review, the bottom PR merges first, and the rest are rebased:\n```bash\n# part-1 is already in main (squashed); replay only part-2 commits\ngit rebase --onto main part-1 part-2\ngit push --force-with-lease\n```\nThen PR `part-2` is retargeted to main, and the chain repeats. Doing this by hand is error-prone, so teams use Graphite, git-town, or Sapling: they rewrite the stack and update PR bases in one command.\n\n### Costs\n- **Merge from the bottom up:** squashing the bottom layer changes hashes, so upper layers must be rebased; changes in a lower PR may require rebuilding the whole stack.\n- **More CI:** each layer is a separate run; run only affected packages, and test the combined stack before merging the top PR.\n- **Depth:** 2–4 layers are manageable; a long stack becomes hostage to the first PR. An alternative is independent PRs to main behind a feature flag.",
+      "pitfalls": [
+        "Building a stack of 8 PRs and expecting to merge it in one day — rebasing and conflicts eat the benefit.",
+        "Forgetting to rebase upper branches after the bottom one is squash-merged and ending up with someone else's commits in your PR.",
+        "Running full e2e on every layer without affected logic and caching — CI minutes multiply by stack depth."
+      ],
+      "followUps": [
+        {
+          "q": "How is a stack different from several independent PRs to main?",
+          "a": "In a stack, PRs depend on each other: an upper PR contains the lower PR's changes, so its review and merge happen on top of the lower one; independent PRs to main have no such ordering."
+        },
+        {
+          "q": "How do you maintain a stack without a dedicated tool?",
+          "a": "Branch each next branch from the previous one, set each PR's base to the previous branch, and after the lower PR merges run git rebase --onto, push with --force-with-lease, and retarget the PR base manually."
+        }
+      ],
+      "topic": "Stacked PRs",
+      "tags": [
+        "git",
+        "stacked-prs",
+        "rebase",
+        "code-review"
+      ]
+    }
   },
   {
     "id": "qa-git-monorepo",
@@ -471,7 +720,34 @@
         "url": "https://github.com/changesets/changesets"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you keep order in monorepo collaboration: package boundaries and ownership, atomic cross-cutting changes, versioning, and Git scale? When does a monorepo lose to a polyrepo?",
+      "shortAnswer": "A monorepo enables atomic contract changes and shared standards but needs explicit boundaries: CODEOWNERS and import rules between packages, separate versioning for published libraries, and Git performance via partial clone. Affected builds and a remote cache are essential; polyrepos win with independent releases and access isolation.",
+      "answer": "### Ownership and boundaries\n- **CODEOWNERS** per package: reviews are requested from owners automatically.\n- **Module boundaries:** a linter or tags (Nx, dependency-cruiser) prevent importing another package's internals bypassing its public API.\n- **Shared standards:** common linter, TypeScript, and CI config; new libraries are created from a template, not copy-pasted.\n- Ownership does not mean \"hands off someone else's code\": cross-cutting changes are discussed, and owners review the contract.\n\n### Atomicity and versions\nThe point of a monorepo is changing a library and all its consumers in one PR, without syncing versions across repositories. Internal packages are versioned together with the app, while published ones are versioned separately via `changesets`: the change description lives in the PR, and a release PR bumps versions and updates the changelog.\n```bash\ngit clone --filter=blob:none <url>   # partial clone for a large repo\n```\nFor Git scale, use partial clone and sparse checkout; CI speed relies on affected tasks and a remote cache.\n\n### When a polyrepo is better\nDifferent release cadences, different stacks, contractor access isolation, or compliance requirements; or the repository does not fit the team's tooling. The price of a polyrepo is version coordination and cross-cutting changes across several repositories.",
+      "pitfalls": [
+        "Letting everyone change any package without owners and import boundaries — coupling and accidental breakage grow.",
+        "Publishing internal libraries as independent packages — the team reinvents cross-repo version coordination.",
+        "Assuming a monorepo is always better: with independent releases and access isolation, a polyrepo can be cheaper."
+      ],
+      "followUps": [
+        {
+          "q": "Why are atomic changes the main argument for a monorepo?",
+          "a": "A library's contract and all its consumers change in one PR and one CI run; there is no need to coordinate releases and versions across repositories."
+        },
+        {
+          "q": "How do you stop a monorepo from turning into a dump?",
+          "a": "Owners and import boundaries, package templates, regular cleanup of unused dependencies, and metrics for repository size and CI time."
+        }
+      ],
+      "topic": "Monorepo: ownership and scale",
+      "tags": [
+        "git",
+        "monorepo",
+        "ownership",
+        "versioning"
+      ]
+    }
   },
   {
     "id": "qa-git-force-with-lease-quiz",
@@ -526,6 +802,39 @@
         "url": "https://git-scm.com/docs/git-reflog"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A developer rebased the feature branch and git push --force-with-lease failed with stale info. What does that mean, and what is the right way to proceed?",
+      "shortAnswer": "Stale info means the remote branch does not match the expected state: someone pushed to it after your last fetch. Run git fetch, inspect the new commits, rebase your work on top of them, and only then push with --force-with-lease; a blind --force would overwrite their work.",
+      "answer": "### What happened\n`--force-with-lease` with no arguments expects the remote branch to match your `refs/remotes/origin/feature`. If something was pushed after your last fetch, the expectation does not match and Git rejects the push. A plain `--force` would silently overwrite those commits.\n\n### What to do\n```bash\ngit fetch origin\ngit log --oneline HEAD..origin/feature   # see what appeared on the server\ngit rebase origin/feature                # replay your commits on top\ngit push --force-with-lease\n```\nIf rewriting the branch is agreed (for example, you are the only author), you can take the current SHA via `git ls-remote origin feature` and push with an explicit expectation: `git push --force-with-lease=feature:<sha>`. It is safer than a blind `--force`, but still warn colleagues.\n\n### Where the lease does not protect\nThe rejection is not a failure: that is the protection working. Force-pushing to shared branches (main, release) is better blocked on the server, and commits lost after a rewrite can be found via `git reflog` on the pusher's machine or restored on the server.",
+      "pitfalls": [
+        "Answering stale info with a blind --force: this overwrites a colleague's commits that never reached your clone.",
+        "Assuming --force-with-lease does not need a fetch: the lease compares against your local origin/feature, which is stale without one.",
+        "Force-pushing to a shared branch even with a lease — it must be protected on the server."
+      ],
+      "followUps": [
+        {
+          "q": "How is --force-with-lease=feature:<sha> different from the plain form?",
+          "a": "It explicitly sets the expected old value: the push succeeds only if the server still has exactly that SHA, even when the local remote-tracking ref is stale."
+        },
+        {
+          "q": "What if a force-push already overwrote someone else's commit?",
+          "a": "Find the lost SHA in the pusher's reflog or in repository events and restore it as a new commit; preventively, forbid force-push in branch protection."
+        }
+      ],
+      "topic": "Safe history rewriting",
+      "tags": [
+        "git",
+        "force-with-lease",
+        "rebase",
+        "rewriting-history"
+      ],
+      "options": [
+        "--force-with-lease compared the remote branch with the last known state of origin/feature: someone pushed commits there. Run git fetch, inspect the new commits, and rebase yours on top before pushing again.",
+        "The branch is protected against force-push on the server; ask an administrator to disable protection.",
+        "The local origin/feature is stale, so simply repeating the push with --force is enough — the lease still checks the server.",
+        "The error means the rebased commits already match the remote ones and no push is needed."
+      ]
+    }
   }
 ]

@@ -44,7 +44,34 @@
         "url": "https://martinfowler.com/articles/mocksArentStubs.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Test doubles: stub, spy, mock, fake",
+      "question": "How do stubs, spies, mocks, fakes, and dummies differ, and when is each test double appropriate?",
+      "shortAnswer": "A dummy fills a required parameter, a stub returns preset answers, a spy records calls, a mock verifies expectations about interactions, and a fake is a working simplified implementation such as an in-memory repository. The choice depends on whether you verify state or interactions.",
+      "answer": "### Classification\n- **Dummy** — fills a required parameter and is never used: `send: () => { throw new Error(\"unused\"); }`.\n- **Stub** — returns a preset response or error: `getUser: () => ({ id: \"u1\" })`.\n- **Spy** — wraps a function/object and records calls; may call through to the original.\n- **Mock** — a stub plus expectations about calls; verified at the end (`toHaveBeenCalledWith`).\n- **Fake** — a working simplified implementation: in-memory repository, `Map` instead of Redis, local queue.\n\n### What to choose\nIf you verify a result (state), a stub or fake is enough. If you verify a side effect at a boundary (email, payment), use a spy/mock. The default is a fake or a real implementation at the boundary: it is not tied to a specific sequence of internal calls. Mocking internal modules turns tests into implementation tests.\n\n```ts\nconst repo = new InMemoryOrders();                               // fake\nconst mailer = { send: vi.fn().mockResolvedValue(undefined) };   // spy\nconst service = new OrderService(repo, mailer);\n\nawait service.pay(\"o1\");\n\nexpect(repo.get(\"o1\")?.status).toBe(\"paid\");                     // state\nexpect(mailer.send).toHaveBeenCalledWith(\"o1\", \"receipt.pdf\");   // interaction\n```\n\nMixing state and detailed call assertions is possible, but the more expectations about \"how\" you add, the more fragile the test becomes during refactoring.",
+      "pitfalls": [
+        "Calling every test double a \"mock\" and confusing a stub (preset response) with a mock (verifying expectations).",
+        "Mocking an internal collaborator instead of a boundary and asserting on private calls.",
+        "Assuming a fake is less reliable than a mock: an in-memory implementation verifies more behavior."
+      ],
+      "followUps": [
+        {
+          "q": "How is a fake better than a stub?",
+          "a": "A fake implements the whole contract and behaves like the real thing across several tests; a stub only answers preconfigured calls and does not keep state."
+        },
+        {
+          "q": "Why do mocks easily make tests fragile?",
+          "a": "They pin down the order and shape of internal calls, so a harmless refactor breaks the test even though the user-visible result has not changed."
+        }
+      ],
+      "tags": [
+        "test-doubles",
+        "mocks",
+        "testing",
+        "unit-tests"
+      ]
+    }
   },
   {
     "id": "qa-test-isolation-order",
@@ -91,7 +118,34 @@
         "url": "https://jestjs.io/docs/setup-teardown"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Test isolation and order independence",
+      "question": "Why does a test that passes on its own fail in the full run, and how do you ensure isolation and order independence?",
+      "shortAnswer": "A test leaks state through shared resources: the database, a module variable, cache, mocks, files, or a singleton. Isolation means the test creates and cleans up its own data, can run in any order, and can run in parallel with others.",
+      "answer": "### Symptoms\nA test passes alone (`vitest -t \"creates an order\"`) but fails in the full run, under parallel execution, or after a neighboring test. It is often \"fixed\" by rerunning or `--runInBand`, which masks the state leak.\n\n### Where state leaks from\n- **Shared database data:** a previous test left an order or user behind, and the next one fails on a unique email or on `count(*)`.\n- **Mutable modules and singletons:** a shared array, a `Map` cache, config, or a process-wide HTTP client.\n- **Mocks without restoration:** `vi.spyOn` is not restored, or `mockResolvedValueOnce` is left for the next test.\n- **Time and randomness:** time zone, `Date.now()`, unordered data.\n\n### How to isolate\n1. Each test creates its own data with unique keys and cleans up in `afterEach`; for the database, use a rollback transaction or a separate schema per worker.\n2. Enable `restoreMocks`/`clearMocks` and call `server.resetHandlers()` for MSW.\n3. Use `beforeAll` only for immutable heavy setup: migrations, a database container. Do not put mutable data there.\n4. Verify independence with `vitest --sequence.shuffle`, parallel runs, and running a single test.\n\n```ts\nafterEach(async () => {\n  vi.restoreAllMocks();\n  await db.truncate([\"orders\", \"users\"]);\n});\n```\n\nFull isolation costs speed: a shared database container and migrations are fine, a shared mutable user is not.",
+      "pitfalls": [
+        "Fixing order dependence with --runInBand and dependencies in beforeAll instead of real isolation.",
+        "Sharing unique values and auto-increment IDs between tests without cleanup.",
+        "Forgetting restoreMocks and leaking spies into neighboring tests."
+      ],
+      "followUps": [
+        {
+          "q": "What is the downside of transaction-based isolation for tests that verify commits?",
+          "a": "Such a test only sees its own transaction; verifying commits, locks, or parallel load requires a separate schema or database and cleanup after the test."
+        },
+        {
+          "q": "How can you cheaply check order independence in Vitest?",
+          "a": "Run `vitest --sequence.shuffle` so the seed is random, and in CI periodically run the suite in a different order and in a single worker."
+        }
+      ],
+      "tags": [
+        "test-isolation",
+        "vitest",
+        "flaky",
+        "testing"
+      ]
+    }
   },
   {
     "id": "qa-testcontainers-db-integration",
@@ -138,7 +192,34 @@
         "url": "https://martinfowler.com/articles/practical-test-pyramid.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Integration tests with a real database",
+      "question": "How do you organize integration tests with PostgreSQL via Testcontainers so they are fast and isolated and catch SQL and migration bugs?",
+      "shortAnswer": "Start a real PostgreSQL container once per run, apply migrations as in production, and isolate data with a rollback transaction or a separate schema per worker. Repository mocks are not needed here: the test goes through real SQL and constraints.",
+      "answer": "### Why a real database\nMocking a repository does not test SQL, types, `NOT NULL`/`UNIQUE`, cascades, transactions, or migrations. SQLite or an in-memory substitute differs in dialect and locking behavior. PostgreSQL in Docker via Testcontainers gives you the same version and extensions as production.\n\n### Basic setup\n```ts\nlet container: StartedPostgreSqlContainer;\nlet pool: Pool;\n\nbeforeAll(async () => {\n  container = await new PostgreSqlContainer(\"postgres:18-alpine\").start();\n  pool = new Pool({ connectionString: container.getConnectionUri() });\n  await migrate(pool); // the same migrations as in prod\n}, 60_000);\n\nafterAll(async () => {\n  await pool.end();\n  await container.stop();\n});\n```\nThe container starts once per run: startup costs tens of seconds, while the tests themselves take milliseconds.\n\n### Data isolation\n- **Transaction per test:** `BEGIN` before the test and `ROLLBACK` after it. Fast, but the test cannot see commits or parallel connections.\n- **Schema per worker:** `CREATE SCHEMA test_<worker>` and `search_path`; suitable for parallel runs and verifying commits and locks.\n- **Factories with unique keys** instead of shared seed data; fix time and time zone.\n\n### What to verify\nSuccessful writes and reads, rollback on constraint violation, idempotency, concurrent locking, and migration of existing data. An HTTP contract on top of this database is the next level: API tests.",
+      "pitfalls": [
+        "Mocking the repository in an integration test and failing to verify SQL, types, and constraints.",
+        "Starting a container per test, producing a slow suite, or sharing data between tests.",
+        "Not waiting for the database to be ready, causing random startup failures."
+      ],
+      "followUps": [
+        {
+          "q": "When is an in-memory database substitute still acceptable?",
+          "a": "For fast unit tests of pure logic with no SQL; if code depends on dialect, constraints, and transactions, it needs the same DBMS."
+        },
+        {
+          "q": "How can you speed up migrations in tests?",
+          "a": "Migrate a template database or container once and copy it per worker, or cache an image layer with migrations; then apply only new migrations."
+        }
+      ],
+      "tags": [
+        "testcontainers",
+        "integration-tests",
+        "postgresql",
+        "testing"
+      ]
+    }
   },
   {
     "id": "qa-mutation-testing-quiz",
@@ -192,7 +273,40 @@
         "url": "https://stryker-mutator.io/docs/stryker-js/incremental/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Mutation testing",
+      "question": "A module has 95% line coverage, but mutation testing shows a high percentage of surviving mutants. What does that mean?",
+      "shortAnswer": "A mutant is artificially modified code, for example `>` changed to `>=`. A surviving mutant means no test failed even though behavior changed. A high survival rate despite high coverage means tests execute the code but assert poorly on results and boundaries.",
+      "answer": "### What a mutator does\nStryker (JS/TS) makes small changes to the code and runs the tests: it changes operators (`+` to `-`, `>` to `>=`), logical connectors, negates conditions, and removes calls. A mutant is **killed** if at least one test fails. It **survives** if the whole suite stays green, meaning the behavior change was not detected.\n\n```ts\nconst canWithdraw = (balance: number, amount: number) =>\n  amount > 0 && amount <= balance;\n// the mutant amount >= balance breaks withdrawing the whole balance;\n// a test for an exact withdrawal should fail\n```\n\n### Why coverage does not save you\n95% of lines can execute without a single `expect` on the amount or boundary: the test calls the code and does not check the result. Line coverage answers \"was the code executed\"; mutation score answers \"would the tests notice a bug\".\n\n### How to use it\n- On critical modules: calculations, discounts, permissions, taxes, payment statuses.\n- Incrementally: `stryker run --since <ref>` or incremental mode to check changed files instead of the whole monorepo on every PR.\n- Do not chase 100%: triage survivors in risky areas; ignore equivalent mutants that do not change behavior.\n\nA high survival rate with high coverage is a signal that assertions are weak.",
+      "pitfalls": [
+        "Treating mutation score as a replacement for coverage and not examining which mutants survived.",
+        "Running mutation testing on the entire monorepo in every PR and bloating CI.",
+        "Not testing boundary values (>, >=, 0, -1) — that is where mutants survive most often."
+      ],
+      "followUps": [
+        {
+          "q": "Why is mutation score more useful than line coverage?",
+          "a": "It checks the strength of assertions: a mutant is killed only when a test actually detects the behavior change rather than merely executing the line."
+        },
+        {
+          "q": "Which mutants should be fixed first?",
+          "a": "Those in business-critical branches and at condition boundaries; equivalent mutants that do not change behavior can be ignored."
+        }
+      ],
+      "options": [
+        "Tests cover 95% of lines, so mutants must be killed — this is just an incompatible report format",
+        "Tests execute the code but do not verify results and boundaries: the modified code does not make tests fail",
+        "Mutation testing measures only uncovered branches and is unrelated to assertions",
+        "Surviving mutants are lines that were never executed during the tests"
+      ],
+      "tags": [
+        "mutation-testing",
+        "stryker",
+        "coverage",
+        "testing"
+      ]
+    }
   },
   {
     "id": "qa-event-driven-outbox-integration",
@@ -239,7 +353,34 @@
         "url": "https://node.testcontainers.org/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Integration testing queues and outbox",
+      "question": "How do you integration-test event publishing via a transactional outbox and a queue: what should the test prove, and why is mocking publish not enough?",
+      "shortAnswer": "Verify the end-to-end effect: the business write and the outbox event commit together, the relay publishes the event, and the consumer is idempotent on redelivery. Mocking publish checks only the call, not transactionality, delivery, or duplicates.",
+      "answer": "### What the test proves\n1. **Atomicity:** the business write and the outbox event commit in the same transaction; on rollback neither exists.\n2. **Publishing:** the relay reads the outbox row, sends the event to the broker, and marks it sent; a failure between sending and marking causes redelivery.\n3. **Consumption:** the consumer is idempotent by `event_id`, a duplicate does not create a second order, and an invalid event goes to the DLQ.\n\n### How to build the test\n- Use a real DB via Testcontainers; run the relay and consumer as in production; use a real broker in a container or an in-memory broker with the same contract.\n- Instead of `sleep`, poll for the condition until a timeout: `await waitFor(() => expect(broker.sent).toHaveLength(1))`.\n- For duplicates, deliver the same event twice and check that only one order exists.\n- For failure, make the broker unavailable → the row stays `pending` and is published exactly once after recovery; control backoff.\n\n```ts\nawait repo.save(order);          // order + outbox in one transaction\nawait relay.publishPending();    // publish\nawait relay.publishPending();    // retry after failure\nawait consumer.handle(event);    // duplicate\nexpect(await repo.countOrders(order.userId)).toBe(1);\n```\n\n### Trade-offs\nA real broker catches serialization, partition keys, and acknowledgements, but is slower and costlier. Often a real database and a lightweight broker fake are enough, while a separate test with a real broker covers the boundary.",
+      "pitfalls": [
+        "Checking expect(publish).toHaveBeenCalled() and missing that outbox rows are written outside the transaction or duplicates are not handled.",
+        "Waiting with sleep instead of polling, producing a flaky test.",
+        "Testing only the happy path and not reproducing a failure between publish and acknowledgement."
+      ],
+      "followUps": [
+        {
+          "q": "Why does at-least-once delivery require an idempotent consumer?",
+          "a": "The broker may redeliver an event after an acknowledgement timeout or a crash; a repeated handler must produce the same effect without duplicates."
+        },
+        {
+          "q": "Does the test need a real Kafka?",
+          "a": "Not always: a real database and a broker with the same contract are often enough; a separate integration test with the real broker catches serialization, keys, and acknowledgements."
+        }
+      ],
+      "tags": [
+        "outbox",
+        "integration-tests",
+        "event-driven",
+        "testing"
+      ]
+    }
   },
   {
     "id": "qa-testability-seams",
@@ -286,6 +427,33 @@
         "url": "https://martinfowler.com/articles/mocksArentStubs.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Testable design and seams",
+      "question": "What are seams, and how do you design code to be testable without mocking every internal call?",
+      "shortAnswer": "A seam is a place where a dependency can be substituted without changing the code: an injected interface, a function parameter, a port. Testability comes from explicitly separating pure logic from side effects, dependency injection, and boundaries around external systems, not from mocking neighboring modules.",
+      "answer": "### Seam — a substitution point\nMichael Feathers calls a seam a place where behavior can be changed without editing the module itself: a constructor or function parameter, a port with an adapter, an interface dependency. If code does `new PgClient()` itself or imports a singleton, there is no seam — the test can only replace the whole module or spin up the full environment.\n\n### How to design\n- **Functional core and imperative shell:** calculations, validation, and state transitions are pure functions; database, HTTP, time, and randomness stay at the edge.\n- **Dependency injection via parameters:** `new OrderService({ repo, mailer, clock })` instead of importing ready-made objects.\n- **Ports and adapters:** the domain declares `interface PaymentGateway`, infrastructure provides the implementation; the test plugs in a fake or sandbox.\n- **Explicit time and IDs:** `clock.now()`, `idGen.next()` instead of `Date.now()` and `crypto.randomUUID()` inside.\n\n### What it gives you\nUnit tests of logic without mocks, an integration test of the adapter against a real database, and a scenario test with real objects and substituted boundaries. Behavior tests survive refactoring because they are not tied to internal calls.\n\n### Trade-offs\nAn interface for every class and a DI container just for show bloat the code and hide dependencies. Introduce a port where there is a real side effect or a second implementation; pass dependencies explicitly rather than through a global service locator.",
+      "pitfalls": [
+        "Testing private methods and internal calls because a dependency is created with new inside.",
+        "Turning a DI container into a global service locator and hiding dependencies again.",
+        "Creating an interface for every class and complicating the code with no real side effect."
+      ],
+      "followUps": [
+        {
+          "q": "What belongs in the functional core and what in the shell?",
+          "a": "The core holds calculations, validation, and state transitions without I/O; the shell holds database, HTTP, time, randomness, and files, which are passed into the core as parameters."
+        },
+        {
+          "q": "How do you test clock and IDs without mocking Date?",
+          "a": "Inject clock.now() and idGen.next() dependencies and pass fake implementations in the test; the test is then deterministic and does not touch globals."
+        }
+      ],
+      "tags": [
+        "testability",
+        "di",
+        "seams",
+        "architecture"
+      ]
+    }
   }
 ]

@@ -43,7 +43,33 @@
         "url": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Introduction.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why serve media (images, video, attachments) through a CDN instead of the application server? How does it work in simple terms?",
+      "shortAnswer": "A CDN is a network of edge servers that cache static content closer to the user and serve it without hitting the origin. This cuts latency and application load, but requires the right cache keys, TTLs, and invalidation.",
+      "answer": "### The problem\nIf images and video are served by the API server, every view is traffic through the application, its CPU, and its bandwidth. At 10M views a day that is tens of terabytes of egress and high latency for users in other regions.\n\n### How a CDN works\n1. The browser requests `https://cdn.example.com/avatar/42.webp`.\n2. A CDN node near the user looks for the file in its cache.\n3. **Cache hit:** it serves the file immediately; the request never reaches the origin.\n4. **Cache miss:** it goes to the origin (S3/server), fetches the file, stores it, and returns it to the user.\n\n### What matters\n- **Cache key:** the URL plus relevant headers; for versioned files (`avatar/42-v3.webp`) TTL can be long.\n- **Privacy:** private files must not go into a public cache; serve them via a short-lived signed URL.\n- **Invalidation:** changing the URL/version is more reliable than purging the cache on every edge node.\n\nA CDN does not replace security: it only speeds up delivery.",
+      "topic": "CDN and media delivery",
+      "pitfalls": [
+        "Serving heavy files from the API server or storing them in the database.",
+        "Caching private files in a public CDN without a signature.",
+        "Overwriting a file at the same URL and expecting an instant update everywhere."
+      ],
+      "followUps": [
+        {
+          "q": "What are cache hit and cache miss?",
+          "a": "A hit means the file was found on a CDN node and served without the origin; a miss means the node had to fetch it from the origin and cache the response."
+        },
+        {
+          "q": "Why do private files need signed URLs?",
+          "a": "They expire after a short time and cannot be forwarded forever; the CDN serves the content only when the signature is valid."
+        }
+      ],
+      "tags": [
+        "cdn",
+        "media",
+        "caching"
+      ]
+    }
   },
   {
     "id": "sd-media-dedup-output",
@@ -98,7 +124,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebSocket"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will the code output, and why is a single id not enough to resend a message?",
+      "shortAnswer": "The code prints `ok:hi`, `duplicate`, `ok:yo`: clientId is unique within the sender or conversation, so a retry is dropped while a new message is accepted.",
+      "answer": "### Output\n```\nok:hi\nduplicate\nok:yo\n```\n### Why\n`clientId` is a send-attempt identifier that the client generates once and reuses on retries. The first call adds `a1` to the `Set`, the second finds it and returns `duplicate`, and the third with `a2` goes through.\n\n### Where this lives in a real system\nThe network can lose the server's response, and the client sends the same message again. The server stores `UNIQUE(conversation_id, client_msg_id)`: a repeated insert does not create a second message but returns the saved one. In this example the `Set` lives only in process memory — a restart loses deduplication, so production needs a unique index or Redis with a TTL.\n\nThe `clientId` must be unique within the conversation/sender; otherwise two different users can collide. Resending with a new `clientId` creates a duplicate in history, so the client must reuse the original identifier until it receives an `ack`.",
+      "topic": "Message deduplication",
+      "pitfalls": [
+        "Assuming a client retry cannot create a duplicate without a unique key.",
+        "Storing deduplication only in process memory.",
+        "Generating a new clientId on every send attempt."
+      ],
+      "followUps": [
+        {
+          "q": "Where should deduplication live in production?",
+          "a": "In the database as a unique index on (conversation_id, client_msg_id) — durable across restarts; Redis with a TTL works as a fast first filter."
+        },
+        {
+          "q": "What should the server return to the client on a repeat?",
+          "a": "The same result and the already assigned seq, so the client treats the send as successful and does not create a new record."
+        }
+      ],
+      "tags": [
+        "messaging",
+        "idempotency",
+        "dedup",
+        "output"
+      ],
+      "options": [
+        "ok:hi\nduplicate\nok:yo — the retry with the same clientId was dropped, and the new message was accepted",
+        "ok:hi\nok:hi\nok:yo — the Set stores only the last element",
+        "ok:hi\nduplicate\nduplicate — all messages from one user are treated as duplicates",
+        "duplicate\nduplicate\nok:yo — the first call is also treated as a repeat"
+      ]
+    }
   },
   {
     "id": "sd-media-video-transcoding",
@@ -145,7 +204,34 @@
         "url": "https://ffmpeg.org/documentation.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you handle an uploaded video: from the source in S3 to adaptive HLS/DASH for playback? Where do the queue and workers go, and how do you avoid processing the same video twice?",
+      "shortAnswer": "Uploads go directly to object storage, and a completion event enqueues a task; stateless workers use FFmpeg to produce renditions and HLS/DASH segments, put the manifest back in S3, and mark the video ready. An idempotency key (video_id, version, rendition) and visibility timeout prevent duplicates and lost tasks.",
+      "answer": "### Flow\n1. The client uploads the source directly to S3 via a presigned multipart URL; on `ObjectCreated` (or a `complete` call) a task is queued.\n2. The metadata service (`videos`: `uploaded → processing → ready | failed`) and the worker claim the task; if needed, the event is duplicated through an outbox.\n3. The worker runs FFmpeg to create renditions (360p/720p/1080p) and segment them for HLS (`.m3u8` + `.ts`/fMP4) or DASH, plus a poster image.\n4. Results and the manifest go to S3 under immutable keys (`video/{id}/v1/720p/...`), the status becomes `ready`, and the CDN serves manifests and segments.\n\n### Queue and workers\nA queue (SQS/Kafka) absorbs upload spikes; workers are stateless and scale out based on queue length. Short clips use a fast pool, long videos a separate one, so a heavy file does not block everyone else.\n\n### Idempotency and failures\nThe task key is `(video_id, version, rendition)`: a repeated start creates no duplicates. If a worker crashes, the message returns to the queue (visibility timeout); after N failures it goes to a DLQ, the status becomes `failed`, and an alert fires. Long jobs are split into checkpointed steps so a retry does not start from zero. Lifecycle rules clean up incomplete uploads.\n\n### Trade-off\nPre-generating all renditions costs more CPU and storage but gives viewers instant start; on-the-fly transcoding saves space but needs a large GPU pool for every request.",
+      "topic": "Video transcoding",
+      "pitfalls": [
+        "Transcoding video synchronously inside the upload HTTP request.",
+        "Starting a task for every duplicate event without an idempotency key.",
+        "Serving the source file directly without adaptive renditions."
+      ],
+      "followUps": [
+        {
+          "q": "Why are HLS/DASH better than a single MP4?",
+          "a": "Adaptive streaming switches quality to match network speed and serves segments through a CDN; MP4 requires downloading a large file and handles network changes worse."
+        },
+        {
+          "q": "What happens if a worker crashes midway?",
+          "a": "The visibility timeout returns the task to the queue; checkpoints and idempotency keys let it resume from the last step, and after N attempts it goes to a DLQ."
+        }
+      ],
+      "tags": [
+        "media",
+        "transcoding",
+        "hls",
+        "queues"
+      ]
+    }
   },
   {
     "id": "sd-media-group-chat-storage",
@@ -192,7 +278,34 @@
         "url": "https://www.postgresql.org/docs/current/sql-insert.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you store messages and history for a group chat with 10,000 members: one messages table or a copy in each member's inbox?",
+      "shortAnswer": "Store the message once in the conversation log with a monotonic seq and a unique client_msg_id, and members read pages via the (conversation_id, seq) index. Copying each message into 10,000 inboxes is unnecessary: unread counts and read state are tracked with cursors.",
+      "answer": "### The main choice\nA message is stored **once** in the conversation log. A copy in each of 10,000 inboxes means 10,000 rows per message; at 100 messages/s that is a million inserts per second with no benefit.\n\n### Schema\n- `conversations(id, type, tenant_id, last_seq, created_at)`.\n- `messages(conversation_id, seq, sender_id, client_msg_id, body, attachment_key, created_at, PK(conversation_id, seq))`, `UNIQUE(conversation_id, client_msg_id)`.\n- `conversation_members(conversation_id, user_id, role, joined_at, left_at)`; history is visible from the member's join `seq`.\n- `read_state(user_id, conversation_id, last_read_seq)` — separate, because it is updated frequently.\n\n### Reading history\nThe client calls `GET /conversations/{id}/messages?before_seq=...&limit=50`; the `(conversation_id, seq)` index serves a page without `OFFSET`. `seq` is a monotonic number within the conversation, assigned in the write transaction. For unread counts, `last_seq` and `last_read_seq` are enough.\n\n### Scale\n`conversation_id` is the sharding/partitioning key: all messages of one chat live on one shard, so queries stay local. Media goes to object storage; the message holds only the key and metadata.\n\n### Trade-off\nA log saves writes, but personal views (mutes, pins, search) need separate indexes. Starting with PostgreSQL is sensible; at hundreds of thousands of messages/s, move to a wide storage system.",
+      "topic": "Group chat message storage",
+      "pitfalls": [
+        "Writing a copy of each message to every member of a 10,000-person group.",
+        "Paginating history with OFFSET instead of a cursor on seq.",
+        "Storing read_state in the message row and rewriting messages on every read."
+      ],
+      "followUps": [
+        {
+          "q": "Why seq per conversation rather than a global counter?",
+          "a": "A global counter is a single bottleneck and adds coordination; ordering is needed only within a conversation, so the sequence is scoped to conversation_id."
+        },
+        {
+          "q": "How do you show an unread count without recounting all messages?",
+          "a": "Store the conversation's last_seq and the user's last_read_seq: the difference gives the count, and exact counters for large groups can be maintained as a separate projection."
+        }
+      ],
+      "tags": [
+        "messaging",
+        "group-chat",
+        "data-model",
+        "postgresql"
+      ]
+    }
   },
   {
     "id": "sd-media-offline-sync",
@@ -248,7 +361,43 @@
         "url": "https://www.rfc-editor.org/rfc/rfc6455.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Design offline message delivery for a messenger user with multiple devices: how does a client catch up after a long offline period, and how do you avoid losing or duplicating messages?",
+      "shortAnswer": "The server keeps each conversation as a log with a monotonic seq, and each device has its own cursor lastSyncedSeq. After reconnecting, the client requests after=seq in pages, deduplicates by clientMsgId and seq, and acknowledges delivery; push only wakes the app, while server history is the source of truth.",
+      "answer": "### Model\n- `messages(conversation_id, seq, ...)`, `UNIQUE(conversation_id, client_msg_id)`.\n- `device_cursors(device_id, conversation_id, last_synced_seq)` — **per device**, not per user.\n- Outgoing: `outbox(device_id, client_msg_id, payload, status)` on the client.\n\n### Sending\nThe client writes to its outbox with a `clientMsgId` and shows \"sending\". The server assigns `seq` in a transaction, stores the message, and on a repeat with the same `clientMsgId` returns what was already created; after `ack` the outbox entry is closed.\n\n### Catching up after offline\n1. The device sends `lastSyncedSeq` per conversation.\n2. The server returns messages with `seq > lastSyncedSeq` in pages of 200 with `nextCursor`; the client stores them and advances the cursor only after committing.\n3. If too much was missed, first return the conversation list with `last_seq` and unread counts, then load history lazily when a chat is opened.\n\n### Multiple devices\nEach device syncs independently; `read_state` is the maximum `lastReadSeq` across devices. Messages sent from another device arrive as ordinary log events. Push is not transport: it only wakes the app, and the client catches up on the next open.\n\n### Failures\nA disconnect leads to a retry with the same cursor. Duplicates are dropped by `seq` and `clientMsgId`. Server unavailable leads to a local cache and outbox. A long offline period leads to paged catch-up and lazy history.",
+      "topic": "Offline delivery and sync",
+      "pitfalls": [
+        "Assuming push guarantees delivery and not catching up on history after reconnect.",
+        "Keeping one cursor per user and breaking synchronization between devices.",
+        "Advancing the cursor before saving messages locally — a disconnect then loses part of the history."
+      ],
+      "followUps": [
+        {
+          "q": "Why a cursor per device?",
+          "a": "A phone and a laptop may be online at different times; a shared cursor would make one device skip messages already fetched by the other."
+        },
+        {
+          "q": "What if a user has been offline for a month?",
+          "a": "Do not return the entire history in one response: first send the conversation list with last_seq and unread counts, then load pages lazily when a specific chat is opened."
+        }
+      ],
+      "tags": [
+        "messaging",
+        "offline",
+        "sync",
+        "design"
+      ],
+      "rubric": [
+        "Stores messages in a conversation log with a monotonic seq and deduplication by clientMsgId",
+        "Keeps a sync cursor per device rather than one per user",
+        "Describes a local outbox and resending without duplicates",
+        "Catches up on history in pages after=seq, advancing the cursor only after saving",
+        "Separates delivery (push) from the source of truth (server history)",
+        "Describes behavior on disconnects, duplicates, and very long offline periods",
+        "Discusses read_state/unread counts and lazy history loading"
+      ]
+    }
   },
   {
     "id": "sd-media-push-tokens",
@@ -295,7 +444,34 @@
         "url": "https://developer.apple.com/documentation/usernotifications/registering_your_app_with_apns"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why is a push notification best-effort, and how do you build push delivery in a messenger: device tokens, payload, duplicates, and undelivered notifications?",
+      "shortAnswer": "Push goes through an external provider (APNs/FCM) and offers no delivery guarantee: the device may be offline, the token may be stale, and notifications may collapse. So the message is stored on the server first, push only wakes the app, tokens are tied to devices and cleaned on errors, and duplicates are cut by collapse_key and client-side deduplication.",
+      "answer": "### Why best-effort\nPush goes through a provider (APNs/FCM): the device may be offline, the OS limits background delivery, a token can go stale, and the provider may return an error or collapse a notification. There is no \"delivered exactly once\" guarantee: the server only hands the event to the provider and processes the response.\n\n### Device tokens\n- The client obtains a token from APNs/FCM and sends it with `device_id`, `user_id`, and platform.\n- Tokens change after reinstallation; on a response like \"unregistered\", delete or mark the token inactive.\n- One user has several devices; on logout the token is unbound, otherwise pushes go to the next owner of the device.\n\n### Building delivery\n1. Persist the event to the database/outbox first; push is a derived projection, not the source of truth.\n2. A worker checks preferences and quiet hours and builds a short payload: `title`, `body`, `collapse_key`, `badge`, conversation id, no sensitive data.\n3. Send in batches with a per-device rate limit; retry 5xx/network errors with backoff and jitter; delete invalid tokens.\n4. Duplicates collapse via `collapse_key`, but delivery is still at-least-once, so the client deduplicates by message id.\n\n### If push fails\nOn app open, the client catches up on history by cursor; the unread counter lives on the server. Push only increases the chance the user returns in time.",
+      "topic": "Push notifications and device tokens",
+      "pitfalls": [
+        "Treating push as a guaranteed message delivery channel.",
+        "Not removing invalid tokens and sending to them for years.",
+        "Putting sensitive data in the payload and not unbinding the token on logout."
+      ],
+      "followUps": [
+        {
+          "q": "What do you do on an unregistered error from the provider?",
+          "a": "Mark the token inactive or delete the device binding and stop sending to it; on the next launch the app sends a fresh token."
+        },
+        {
+          "q": "Why collapse_key?",
+          "a": "It collapses several notifications into one (for example, '5 new messages') so the user is not woken by five pushes and not spammed."
+        }
+      ],
+      "tags": [
+        "push",
+        "notifications",
+        "mobile",
+        "delivery"
+      ]
+    }
   },
   {
     "id": "sd-media-e2e-basics",
@@ -342,7 +518,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc9420.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is end-to-end encryption (E2E) in a messenger: what exactly is encrypted, what does the server see, and why can't you just 'enable TLS'?",
+      "shortAnswer": "With E2E the message is encrypted on the sender's device and decrypted only on the recipient's devices, while the server sees only ciphertext and metadata. TLS protects only the channel to the server, so E2E needs key exchange, a ratchet, and contact key verification.",
+      "answer": "### The idea\nWith **E2E**, a message is encrypted on the sender's device and decrypted only by the recipient. The server stores ciphertext without keys: it sees metadata (who, to whom, when, size) but not the text or attachments.\n\n**TLS** encrypts only the client ↔ server channel: data is plaintext on the server, and an employee with access can read it. E2E protects against the server itself.\n\n### How it works\n- Each device has a key pair; on first contact the parties exchange public keys (for example, X3DH) and derive a shared secret.\n- Then a **Double Ratchet** runs: every message gets a new key derived from the previous one, so compromising one key does not expose past or future messages.\n- In groups, keys are distributed to members (sender keys) or with **MLS (RFC 9420)**; the server only relays encrypted \"key envelopes\".\n- Attachments are encrypted with a separate key, and only an encrypted blob reaches the server.\n\n### What this changes in the product\nThe server cannot index text, run server-side search or content-based anti-spam, and cannot easily restore history on a new device — it needs encrypted backups or key transfer. **Identity verification** appears: a QR or safety number compares keys, otherwise a malicious key server could MITM. E2E does not hide metadata; that needs separate measures.",
+      "topic": "E2E encryption basics",
+      "pitfalls": [
+        "Saying 'we have E2E' when you only mean HTTPS/TLS.",
+        "Assuming E2E hides metadata (who, to whom, when).",
+        "Forgetting multiple devices and key recovery — old messages become unreadable."
+      ],
+      "followUps": [
+        {
+          "q": "Why Double Ratchet rather than one shared password or key?",
+          "a": "The ratchet derives new keys at every step, giving forward secrecy and post-compromise security; a single static key exposes the whole conversation once leaked."
+        },
+        {
+          "q": "Can the server search E2E chats?",
+          "a": "Not by content — only local search on the device; the server sees metadata and can search by it."
+        }
+      ],
+      "tags": [
+        "e2e",
+        "encryption",
+        "messaging",
+        "security"
+      ]
+    }
   },
   {
     "id": "sd-media-cdn-edge-strategy",
@@ -389,7 +592,34 @@
         "url": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/controlling-the-cache-key.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you design CDN media delivery for 200M views per day: cache keys, privacy, invalidation, multiple CDNs, and egress cost?",
+      "shortAnswer": "Most traffic should be served from the edge cache: immutable versioned URLs with long TTLs, an origin shield, and multi-CDN for resilience, while private files go through short-lived signed URLs. You must calculate egress (200M × 300 KB ≈ 60 TB/day), watch hit ratio, and separate public and private caches.",
+      "answer": "### What to calculate\n200M views × 300 KB ≈ 60 TB/day of egress (≈ 5.5 Gbps on average, peaks ×3). Almost everything should be served from the edge: every percent of misses means tens of terabytes from the origin.\n\n### Cache key and versions\nThe key is the normalized path plus content-relevant parameters (width/format in the URL, not in a query). Immutable URLs with a version (`/v/abc123/720.mp4`) can use `Cache-Control: max-age=31536000, immutable` and need no invalidation; changing content gets a new key rather than a `PURGE` on every POP.\n\n### Privacy\nPrivate media is served only after an authorization check: short-lived signed URLs/cookies (a few minutes). Do not put a private response into a shared cache; an edge function validates the token before serving. Remember the cache \"tail\" after a file is deleted: keep TTL short.\n\n### Reliability and cost\n- **Origin shield and multi-CDN:** a shield reduces origin load on misses and protects against thundering herds; a second provider insures against degradation. Switch via health checks/DNS or an SDK, but configurations and keys must stay in sync.\n- **Cost and observability:** egress is the main expense; compress (AVIF/WebP, AV1), cap sizes, use range requests; track hit ratio, origin 5xx, and p99 latency.\n\n### Trade-offs\nSigned URLs improve security but break shared caching if the URL is unique per user; therefore public and private content are served through separate domains or CDN behaviors.",
+      "topic": "CDN: keys, signing, and failures",
+      "pitfalls": [
+        "Using identical URLs for private links and caching them on a shared edge.",
+        "Purging the whole cache on every file change instead of versioning.",
+        "Not calculating egress and assuming a CDN is free once enabled."
+      ],
+      "followUps": [
+        {
+          "q": "How does a signed URL differ from a signed cookie?",
+          "a": "A signed URL signs one specific resource and suits individual files; a signed cookie covers a path pattern and is handier for HLS playlists and segments."
+        },
+        {
+          "q": "What do you do if one CDN provider goes down?",
+          "a": "Shift traffic to a backup CDN (DNS/health check or client failover) or to the origin with rate limits; sync configs and keys in advance, otherwise some users see errors."
+        }
+      ],
+      "tags": [
+        "cdn",
+        "media",
+        "delivery",
+        "edge"
+      ]
+    }
   },
   {
     "id": "sd-media-e2e-scale",
@@ -436,7 +666,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc9420.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "An E2E-encrypted messenger has grown to 50M users, each with 2–4 devices. How do you organize keys, new-device linking, backups, contact verification, and what do you do when a device is compromised?",
+      "shortAnswer": "Private keys live only on devices; the key server stores signed identity and prekeys and cannot silently swap a key, while a new device is linked through confirmation from an existing device or an encrypted backup. Group keys rotate via MLS or sender keys, a leak is handled with revocation and rotation, and contacts are warned about key changes.",
+      "answer": "### Layers of the problem\nE2E protects content, but metadata (who, to whom, when) stays on the server — minimize it separately (sealed sender). The key server must not be able to silently swap a recipient's public key, or MITM becomes possible.\n\n### Keys and devices\n- A device generates an identity key and signed prekeys; private keys never leave the device.\n- **Key directory:** the server stores `user_id → [identity_key, device_id, signature]`, while clients verify signatures and warn about changes.\n- **New device:** linked via a QR from an old device or through an encrypted backup; the server cannot impersonate the user without confirmation.\n- **Groups:** keys via MLS (RFC 9420) or sender keys; the key rotates when membership changes.\n\n### Backups and recovery\nHistory is either not restorable or encrypted with a recovery key derived from a passphrase the server does not know; losing the secret means losing history.\n\n### Compromise and verification\n- **Safety numbers / QR** let contacts compare keys and rule out MITM; a key transparency log is more convenient but harder and needs auditing.\n- On compromise: revoke keys, revoke sessions, and rotate group keys.\n- Double Ratchet gives forward secrecy: leaking the current key does not expose the past; post-compromise security recovers after fresh keys are exchanged.\n\n### Trade-offs\nStrong E2E means no server-side search, anti-spam, easy recovery, or moderation; compromises are needed (local search, user reports with decryption).",
+      "topic": "E2E at scale and multiple devices",
+      "pitfalls": [
+        "Storing private keys or the recovery password on the server 'for convenience'.",
+        "Silently accepting an identity key change without warning the user.",
+        "Assuming E2E hides metadata and enables server-side content anti-spam."
+      ],
+      "followUps": [
+        {
+          "q": "How do you add a new device without the old one?",
+          "a": "Through an encrypted backup or a recovery secret only the user knows; without it, the new device only gets new messages, and groups must be re-initialized."
+        },
+        {
+          "q": "What does MLS offer over sender keys?",
+          "a": "MLS is a standardized asynchronous group protocol: a key tree, efficient rotation on membership changes, and forward secrecy for the group without manually sending keys to every member."
+        }
+      ],
+      "tags": [
+        "e2e",
+        "encryption",
+        "key-management",
+        "messaging"
+      ]
+    }
   },
   {
     "id": "sd-media-unread-consistency",
@@ -483,7 +740,34 @@
         "url": "https://www.postgresql.org/docs/current/sql-insert.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you compute unread counts and read receipts in a messenger with 50M users so counters do not diverge between devices and there are no races?",
+      "shortAnswer": "Unread is the conversation's last_seq minus the user's last_read_seq, and read_state updates monotonically with max so concurrent devices never roll progress back. For the total badge, keep a separate counter with deltas and periodic reconciliation, while the server database or cache remains the source of truth.",
+      "answer": "### What we store\n- `conversations.last_seq` — the last assigned message number.\n- `read_state(user_id, conversation_id, last_read_seq)` — the highest read position; updates only move forward (`GREATEST`/conditional `UPDATE`), otherwise concurrent devices would roll progress back.\n- Unread is `last_seq - last_read_seq` (adjusted for own and system messages), not `COUNT(*)`.\n\n### Reading and receipts\nThe client sends `POST /conversations/{id}/read {lastReadSeq}` when a chat opens. The server updates `read_state` monotonically and publishes `read.receipt` through an outbox. In 1:1 chats, \"read\" is the peer's `last_read_seq`; in groups, aggregate members who read up to `seq` instead of storing a message × member matrix.\n\n### Scale and cache\n`read_state` is hot: a user with 1000 chats has 1000 rows, cached in Redis and batch-written to the DB when eventual consistency allows. For the badge, keep a total counter with deltas (`+1` per message, `-k` on read) and reconcile it periodically.\n\n### Races and multiple devices\nA monotonic `max` in the DB resolves concurrent updates from different devices. A message sent from the phone does not increase unread there, but it does on another device until it syncs `last_read_seq`. A `read` with a lower `seq` is ignored by the server.\n\n### Failures\nA lost `read.receipt` updates status on the next request; a cache miss falls back to the database or an approximate badge. The database `read_state`, not the client counter, is the source of truth.",
+      "topic": "Unread counts and read receipts",
+      "pitfalls": [
+        "Running COUNT(*) over all messages every time the chat list is opened.",
+        "Assigning the counter instead of taking a monotonic max — concurrent devices roll progress back.",
+        "Treating the client's local counter as the source of truth and never reconciling with the server."
+      ],
+      "followUps": [
+        {
+          "q": "Why can unread = last_seq - last_read_seq be wrong?",
+          "a": "Because of own messages, system events, and joining a group mid-history; adjustments or an exact projection are needed, and large groups need separate counters."
+        },
+        {
+          "q": "How do you show 'read by several members' in a group?",
+          "a": "Store an aggregated read_seq across members or update it in batches instead of a full matrix; accuracy can be bounded by a threshold like 'read by N members'."
+        }
+      ],
+      "tags": [
+        "messaging",
+        "read-receipts",
+        "consistency",
+        "scaling"
+      ]
+    }
   },
   {
     "id": "sd-media-fanout-offline-scale",
@@ -530,6 +814,33 @@
         "url": "https://kafka.apache.org/documentation/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A messenger channel has 10M subscribers and 100M devices in total. How do you design message fan-out, push notifications, and offline delivery so publishing does not cause a storm and messages are not lost?",
+      "shortAnswer": "A channel post is written once to the channel log, and delivery follows device cursors without copying it into every subscriber's inbox. Push goes only to offline devices in rate-limited batches and collapses via collapse_key; under overload channels degrade to lazy pull while direct messages use a separate pool.",
+      "answer": "### Do not fan out on write\nA channel post is one log record with a `seq`; 10M subscribers must not produce 10M inbox rows (millions of inserts). Store the channel's `last_seq` and `device_cursors(device_id, conversation_id, last_synced_seq)`; unread follows the cursor.\n\n### Who gets a push\nPush goes only to offline devices with notifications enabled. Online devices get the event over WebSocket/pub-sub; offline ones get a push signal \"open the chat\". A channel's 10M-device list cannot live under one key (hot key); compute the audience in batches or use pull. Push need not reach everyone instantly: the cursor and log are the source of truth, and the client catches up via `after=last_synced_seq` on open.\n\n### Storms and backpressure\n- A post to a 10M-subscriber channel means millions of pushes; batch them, rate-limit per provider, coalesce per user (`collapse_key` → \"5 new messages\"), and respect quiet hours.\n- Prioritize the push queue: direct messages above channels; under overload channels collapse into one notification.\n\n### Failures and degradation\nProvider 5xx/429 → backoff with jitter, backup provider, delete invalid tokens. Pub/Sub down → lazy pull. Cursor cache down → fall back to the database with a QPS limit. Mass publishing must not take down direct messages: separate pools and quotas.\n\n### Trade-offs\nPull is cheap on writes but adds read latency; push is faster for small chats. Hybrid: push for direct messages and small groups, pull and lazy push for channels.",
+      "topic": "Fan-out, push, and offline at scale",
+      "pitfalls": [
+        "Writing a copy of each post to all 10M subscribers on publish.",
+        "Keeping a channel's device list in one Redis key and creating a hot key.",
+        "Treating push as transport and not catching up on missed messages by cursor."
+      ],
+      "followUps": [
+        {
+          "q": "When is write fan-out still worth it?",
+          "a": "In direct chats and small groups: there are a handful or hundreds of recipients and delivery latency matters; for large channels it is too expensive in writes and memory."
+        },
+        {
+          "q": "How do you avoid spamming a user subscribed to 500 channels?",
+          "a": "Collapse pushes per user and conversation, rate-limit, respect quiet hours and preferences, and by default show only an in-app counter for channels without push."
+        }
+      ],
+      "tags": [
+        "messaging",
+        "fan-out",
+        "push",
+        "scaling"
+      ]
+    }
   }
 ]

@@ -44,7 +44,33 @@
         "url": "https://docs.github.com/en/actions/get-started/continuous-deployment"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What are CI and CD, and what does a pipeline on every pull request solve? How does continuous delivery differ from continuous deployment?",
+      "shortAnswer": "CI automatically verifies and builds every change: lint, tests, build. Continuous delivery takes a verified artifact to a deploy-ready state, while continuous deployment ships it to production automatically after all checks pass.",
+      "answer": "### CI: fast feedback\nContinuous Integration is the practice of frequently merging small changes into the main branch, where every push and PR is verified automatically. The pipeline answers: does the code build? do types and lint pass? are tests green? The result is a status on the PR and a build artifact.\n\n```yaml\n# .github/workflows/ci.yml\non: [pull_request, push]\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/setup-node@v7\n        with: { node-version: 26, cache: npm }\n      - run: npm ci\n      - run: npm run lint && npm run typecheck && npm test\n      - run: npm run build\n```\n`npm ci` installs dependencies strictly from the lockfile, and checks run before the build.\n\n### CD: delivery\nContinuous Delivery means every green commit is built into a release artifact (image, bundle) and automatically reaches staging; promoting to production needs a button or approval. Continuous Deployment is the next step: if all checks pass, including tests and security checks, the release goes to production without manual action. Rollback and monitoring must be automated for that.\n\n### How to answer\nCI is about integration and confidence in the code; CD is about predictable delivery.",
+      "pitfalls": [
+        "Confusing continuous delivery (ready for manual release) with continuous deployment (automatic release).",
+        "Reducing CI to just running tests, forgetting the build and environment reproducibility.",
+        "Assuming a green CI guarantees no bugs: it only checks what is automated."
+      ],
+      "followUps": [
+        {
+          "q": "How is CI on a PR different from CI on main?",
+          "a": "On a PR you verify the candidate for merging; on main you usually add artifact build and publishing, and sometimes deployment to staging."
+        },
+        {
+          "q": "Why must CI be fast?",
+          "a": "Developers bypass slow checks, PRs sit for long, and merge conflicts grow; run fast checks first and heavy ones in parallel."
+        }
+      ],
+      "topic": "CI and CD: why a pipeline",
+      "tags": [
+        "ci",
+        "cd",
+        "github-actions"
+      ]
+    }
   },
   {
     "id": "qa-gha-workflow-basics",
@@ -91,7 +117,33 @@
         "url": "https://github.com/actions/checkout"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What entities make up a GitHub Actions workflow: event, job, step, runner? How does `uses` differ from `run`?",
+      "shortAnswer": "A workflow is a YAML file in `.github/workflows` triggered by an event. Jobs (`jobs`) run on runners (`runs-on`) independently, while steps inside a job run sequentially: `uses` plugs in a ready-made action, `run` executes a shell command.",
+      "answer": "### Hierarchy\n1. **Event (`on`)** — what triggered the workflow: `push`, `pull_request`, `schedule`, `workflow_dispatch`, `merge_group`.\n2. **Workflow** — a YAML file in `.github/workflows/`.\n3. **Job (`jobs`)** — a set of steps on one runner (`runs-on`). Jobs run in parallel by default; dependencies are set with `needs`.\n4. **Step** — either `uses` (a ready-made action) or `run` (a shell command). Steps in one job are sequential and share the filesystem, but not state across jobs.\n\n```yaml\non: [pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/setup-node@v7\n        with: { node-version: 26, cache: npm }\n      - run: npm ci\n      - run: npm test\n```\n\n### `uses` vs `run`\n- `uses: actions/checkout@v7` invokes a published action (clones the repository); parameters go in `with`.\n- `run: npm test` executes a command: `bash` by default on Linux and macOS, `pwsh` on Windows.\n\n`checkout` must come first: the runner starts without your code. `setup-node` installs the chosen Node.js version and can cache it.\n\n### What to remember\n- Files from one job aren't visible in another — share them via artifacts or cache.\n- `env` can be set at workflow, job, or step level; secrets use `${{ secrets.NAME }}`.\n- Current majors `checkout@v7`, `setup-node@v7`, `cache@v6`, `upload-artifact@v7` run on Node 24; self-hosted runners must be updated.\n- Limit `GITHUB_TOKEN` with `permissions` and pin third-party actions to a commit SHA.",
+      "pitfalls": [
+        "Forgetting `actions/checkout` and wondering why there is no `package.json`.",
+        "Expecting files from one job to be available in another.",
+        "Using outdated action majors or pinning third-party actions to a floating tag."
+      ],
+      "followUps": [
+        {
+          "q": "How is `pull_request` different from `pull_request_target`?",
+          "a": "`pull_request` runs the workflow from the PR merge commit with a read-only token and no secrets for forks; `pull_request_target` runs from the default branch with access to secrets, so it must not run fork code."
+        },
+        {
+          "q": "How do you pass a file from one job to another?",
+          "a": "With `actions/upload-artifact` and `actions/download-artifact`: artifacts are saved after the job finishes and are available to other jobs in the same run."
+        }
+      ],
+      "topic": "GitHub Actions: workflow, job, step",
+      "tags": [
+        "github-actions",
+        "ci",
+        "workflow"
+      ]
+    }
   },
   {
     "id": "qa-gha-needs-quiz",
@@ -145,7 +197,39 @@
         "url": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A workflow declares jobs: `lint` and `build` without `needs`, `test` with `needs: build`, `e2e` with `needs: [lint, test]`, `deploy` with `needs: [test, e2e]`. What starts running immediately after the workflow starts?",
+      "shortAnswer": "Only `lint` and `build` start immediately, because they have no `needs`. The rest wait for the listed jobs to succeed: `test` waits for `build`, `e2e` for `lint` and `test`, and `deploy` for `test` and `e2e`.",
+      "answer": "### Reading the graph\n`needs` defines an edge: job A must finish successfully before B starts. Jobs without `needs` are independent and run in parallel, as far as the runner pool allows.\n\n| Job | Waits for | Starts when |\n| --- | --- | --- |\n| `lint` | nobody | immediately |\n| `build` | nobody | immediately |\n| `test` | `build` | `build` succeeds |\n| `e2e` | `lint`, `test` | both succeed |\n| `deploy` | `test`, `e2e` | both succeed |\n\nResulting layers: `{lint, build}` → `test` → `e2e` → `deploy`.\n\n### Why the other options are wrong\n- YAML declaration order does not set execution order: jobs are independent unless `needs` says otherwise.\n- `test` can't start before `build`: GitHub waits for the dependency to finish successfully.\n- `deploy` isn't the only job with `needs`, so \"all except deploy\" is wrong.\n\n### Nuances\n- If a dependency fails or is skipped, dependent jobs are skipped by default too. To always run a job (for example, a report or deploy), add an explicit `if: always()` condition.\n- Listing both `test` and `e2e` in `deploy` isn't required since `e2e` already depends transitively on `test`. But an explicit list reads better and protects against graph refactoring.\n- Limit parallelism with `strategy.max-parallel`, and the queue of identical runs with `concurrency`.",
+      "pitfalls": [
+        "Assuming jobs run in the order they are declared in YAML.",
+        "Forgetting that a failed or skipped dependency cancels dependent jobs unless `if: always()` is set.",
+        "Building a long `needs` chain where jobs could run in parallel."
+      ],
+      "followUps": [
+        {
+          "q": "When does a job with `needs` still run after a dependency fails?",
+          "a": "When it has a status-function condition such as `if: always()` or `if: failure()`; without one, `success()` is implied."
+        },
+        {
+          "q": "How do you limit how many matrix jobs run at once?",
+          "a": "With `strategy.max-parallel`; by default GitHub tries to run as many as possible."
+        }
+      ],
+      "topic": "Job dependencies",
+      "tags": [
+        "github-actions",
+        "needs",
+        "ci"
+      ],
+      "options": [
+        "`lint` and `build` — they have no dependencies; `test` waits for `build`, `e2e` waits for `lint` and `test`, `deploy` waits for `test` and `e2e`",
+        "Only `lint`: GitHub Actions runs jobs strictly in the order they are declared in YAML",
+        "`lint`, `build`, and `test`: `test` depends only on `build`, but GitHub starts it early",
+        "All jobs except `deploy`: it is the only one with `needs`"
+      ]
+    }
   },
   {
     "id": "qa-ci-test-services",
@@ -193,7 +277,34 @@
         "url": "https://docs.npmjs.com/commands/npm-ci/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you run integration tests with PostgreSQL in CI, and why install dependencies with `npm ci`? How do you spin up a service container and wait for it to be ready?",
+      "shortAnswer": "Install dependencies with `npm ci` from the lockfile for reproducibility and no version drift. Run PostgreSQL as a service container with a health check (`pg_isready`), and start tests after the container is healthy and migrations have run.",
+      "answer": "### `npm ci` instead of `npm install`\n`npm ci` installs strictly from `package-lock.json`, fails if it diverges from `package.json`, and never modifies the lockfile. That gives identical versions locally and in CI.\n\n```yaml\njobs:\n  integration:\n    runs-on: ubuntu-latest\n    services:\n      postgres:\n        image: postgres:18\n        env: { POSTGRES_USER: app, POSTGRES_PASSWORD: app, POSTGRES_DB: app_test }\n        ports: [\"5432:5432\"]\n        options: --health-cmd \"pg_isready -U app\" --health-interval 10s --health-retries 5\n    env:\n      DATABASE_URL: postgres://app:app@localhost:5432/app_test\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/setup-node@v7\n        with: { node-version: 26, cache: npm }\n      - run: npm ci\n      - run: npx prisma migrate deploy\n      - run: npm run test:integration\n```\nOn the runner, PostgreSQL is available at `localhost:5432`; if the job itself runs inside a container, the host becomes the service name `postgres`.\n\n### Readiness\n`ports` publishes the port but doesn't guarantee the database accepts connections: `--health-cmd` with `pg_isready` and `health-retries` make the runner wait for readiness. Without it, the first test may fail with a timeout.\n\n### Why \"works locally\" isn't an argument\nThe runner is a clean image without your database, caches, or variables. CI verifies the project comes up from scratch: migrations apply, variables are set, tests don't depend on manual data.",
+      "pitfalls": [
+        "Using `npm install` in CI, letting the lockfile change silently.",
+        "Forgetting the health check and hitting random failures in the first test.",
+        "Confusing `localhost` with the service name when the job runs inside a container."
+      ],
+      "followUps": [
+        {
+          "q": "Why use `npm ci --ignore-scripts`?",
+          "a": "It disables dependency postinstall scripts and reduces the risk of executing package code; suitable when native modules don't need building."
+        },
+        {
+          "q": "How does a service container differ from `docker compose up` in a step?",
+          "a": "A GitHub Actions service is managed by the runner and waits for the health check, while compose is started manually in a step and requires explicit cleanup and readiness waiting."
+        }
+      ],
+      "topic": "Tests and services in CI",
+      "tags": [
+        "ci",
+        "services",
+        "postgres",
+        "npm"
+      ]
+    }
   },
   {
     "id": "qa-gha-cache",
@@ -240,7 +351,33 @@
         "url": "https://github.com/actions/cache"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does caching work in GitHub Actions: key, `restore-keys`, `cache-hit`, and limits? Why is cache not a reliable storage, and what are the security pitfalls?",
+      "shortAnswer": "Cache is looked up by an exact key and falls back to `restore-keys` prefixes; an existing entry can't be changed, only a new one with a new key can be created. Cache is limited in size and lifetime, so builds must work without it, and secrets must never be stored in cache.",
+      "answer": "### Key and restore\n`actions/cache` saves files after a successful job and looks them up by `key`:\n- exact match → `cache-hit == 'true'`, files are extracted;\n- miss → tries `restore-keys` in order, then searches the default branch;\n- no match → files are recreated and saved after the job.\n\n```yaml\n- uses: actions/cache@v6\n  with:\n    path: ~/.npm\n    key: npm-${{ runner.os }}-${{ hashFiles('**/package-lock.json') }}\n    restore-keys: npm-${{ runner.os }}-\n```\nFor npm, the built-in cache is simpler: `actions/setup-node@v7` with `cache: npm` (disable it with `package-manager-cache: false` when `packageManager` is set).\n\n### Properties\n- **Immutability:** an existing cache can't be overwritten. When the lockfile changes, a new key and entry are created.\n- **Limits:** an entry untouched for 7 days is evicted; the default total is 10 GB per repository, then the oldest entries are evicted. That's why `npm ci` and the build must work from scratch.\n- **`cache-hit`** distinguishes an exact hit from a partial restore: don't skip dependency install on a partial match.\n\n### Pitfalls\n- Cache is scoped to a branch/ref: PR runs don't write the default branch cache; forks are restricted. Don't store secrets or artifacts from untrusted input in cache.\n- Don't cache `node_modules` across Node versions and platforms — cache packages (`~/.npm`).\n- An overly broad `restore-keys` restores an incompatible cache; include OS and Node.\n- Use artifacts, not cache, to pass files between jobs.",
+      "pitfalls": [
+        "Assuming `cache-hit` means an exact match when `restore-keys` are used: a partial restore doesn't yield `true`.",
+        "Caching `node_modules` across Node versions and platforms.",
+        "Storing tokens in cache or treating cache as an essential source of data."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't a PR cache reach the default branch?",
+          "a": "Caches created in a `pull_request` run are scoped to the merge ref and isolated so untrusted fork code can't poison the main branch cache."
+        },
+        {
+          "q": "When should you use `upload-artifact` versus `actions/cache`?",
+          "a": "Cache speeds up repeated downloads; an artifact preserves a job result (reports, screenshots, binaries) for other jobs or people."
+        }
+      ],
+      "topic": "Dependency and build caching",
+      "tags": [
+        "github-actions",
+        "cache",
+        "ci"
+      ]
+    }
   },
   {
     "id": "qa-gha-matrix-concurrency",
@@ -288,7 +425,34 @@
         "url": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do a run matrix and parallelism speed up CI: what are `matrix`, `fail-fast`, `max-parallel`, test sharding, and `concurrency` for? What should you choose for PRs vs main?",
+      "shortAnswer": "A matrix runs one job with different parameters (Node versions, OS, e2e shards) in parallel; `max-parallel` and `fail-fast` control width and cancellation on failure. `concurrency` with `cancel-in-progress` cancels outdated runs — saves runners on PRs, but deployment on main must not be cancelled.",
+      "answer": "### Matrix\n```yaml\nstrategy:\n  fail-fast: false\n  max-parallel: 4\n  matrix:\n    node: [24, 26]\n    shard: [1, 2, 3]\n    include:\n      - node: 26\n        coverage: true\n    exclude:\n      - node: 24\n        shard: 3\n# then in a step: npx playwright test --shard=${{ matrix.shard }}/3\n```\n- `include`/`exclude` add or remove combinations; `include` can also set variables for part of the matrix.\n- `fail-fast: true` (the default) cancels the rest of the matrix on the first failure. Set it to `false` for an OS/version matrix to see all failures; keep `true` for e2e shards to save time.\n- `max-parallel` caps concurrent jobs when runners are scarce or tests share staging.\n\n### Sharding\nSplit e2e tests with Playwright sharding (`--shard=i/n`) or Vitest. Give each shard its own report and a unique artifact name.\n\n### Concurrency\n```yaml\nconcurrency:\n  group: ci-${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n```\nA new push to a PR cancels the previous run. On main and for deployment, cancellation is dangerous — it can interrupt a rollout, so use `cancel-in-progress: false` there or a separate queue group. Include branch/PR and workflow name in the group, otherwise different workflows cancel each other.\n\n### Don't forget\n- A matrix multiplies cost: 2 Node versions × 3 shards = 6 jobs.\n- Artifact names from different matrix jobs must differ (`report-${{ matrix.node }}-${{ matrix.shard }}`), otherwise upload fails on a duplicate.",
+      "pitfalls": [
+        "Leaving `fail-fast: true` in a matrix where you need to see all failures, or running all shards after an obvious failure.",
+        "Setting `cancel-in-progress: true` on deployment in main.",
+        "Not distinguishing artifact names in a matrix, causing uploads to fail on duplicates."
+      ],
+      "followUps": [
+        {
+          "q": "Why shard Playwright instead of just increasing workers?",
+          "a": "Workers are limited by one runner's CPU; shards spread tests across several machines and cut total time."
+        },
+        {
+          "q": "How do you cancel only outdated PR runs but not main?",
+          "a": "Set `cancel-in-progress` with a `github.event_name` expression or define separate concurrency for PR and main workflows."
+        }
+      ],
+      "topic": "Matrices, parallelism, and concurrency",
+      "tags": [
+        "github-actions",
+        "matrix",
+        "concurrency",
+        "ci"
+      ]
+    }
   },
   {
     "id": "qa-gha-if-always-output",
@@ -344,7 +508,40 @@
         "url": "https://docs.github.com/en/actions/reference/workflows-and-actions/expressions"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What happens to this workflow if the `npm test` step fails?",
+      "shortAnswer": "The job fails: `upload report` still runs thanks to `if: always()` and saves the report if the folder exists, while `deploy preview` is skipped — its condition has no status function, so `success()` is implied and is already false.",
+      "answer": "### Step by step\n1. `npm ci` succeeds.\n2. `npm test` returns a non-zero code → the step and job are marked failed, but the job keeps running.\n3. `upload report` with `if: always()` runs even after a failure. If `coverage/` exists, the report uploads; if not, `if-no-files-found: ignore` keeps the step from failing.\n4. `deploy preview`: the condition only has `github.event_name == 'pull_request'`. GitHub implicitly adds `success()`, and the job is already failed, so the step is skipped.\n5. The job and workflow result is **failure**.\n\n### Why it's non-obvious\nStatus functions (`success()`, `failure()`, `always()`, `cancelled()`) are the exception to the implicit `success()` rule. If a condition contains such a function, no success check is added; with only ordinary expressions like `github.event_name == 'pull_request'`, GitHub wraps them as `success() && (...)`.\n\n### How to avoid deploying preview after failed tests\nMove deployment into a separate job with `needs` on tests and `if: success() && github.event_name == 'pull_request'`, or explicitly add `success()` to the step condition. Keep reports and artifacts in steps with `if: always()` (or `failure()`) so they don't mix with deployment.\n\n### About artifacts\n`if: always()` is the standard pattern for reports, screenshots, and traces of failed tests. Artifact names must be unique within a workflow, and `if-no-files-found: ignore` helps when tests may not create the report folder.",
+      "pitfalls": [
+        "Thinking that `if: always()` on one step enables `success()` for the other steps.",
+        "Expecting deploy preview to run after tests fail.",
+        "Forgetting that when `npm test` fails the workflow is still red despite `if: always()` on the report upload."
+      ],
+      "followUps": [
+        {
+          "q": "How do you run a step only when previous steps failed?",
+          "a": "Use `if: failure()` — the step runs if at least one previous step failed."
+        },
+        {
+          "q": "Why doesn't uploading the report make the workflow green?",
+          "a": "A successful step with `if: always()` doesn't override the job's failed status: the job result is failure unless `continue-on-error` was used."
+        }
+      ],
+      "topic": "Step execution conditions",
+      "tags": [
+        "github-actions",
+        "if",
+        "ci",
+        "output"
+      ],
+      "options": [
+        "upload report runs thanks to `if: always()`; deploy preview is skipped because its condition has no status function and `success()` is implied; the job finishes with an error",
+        "The workflow stops immediately at the failed step: later steps don't run even with `if: always()`",
+        "Both later steps run: `if: always()` applies to the whole job, and deploy preview depends only on `github.event_name`",
+        "upload report runs, and deploy preview triggers and deploys the preview: an explicit `if` overrides the success check of previous steps"
+      ]
+    }
   },
   {
     "id": "qa-gha-oidc-permissions",
@@ -392,7 +589,34 @@
         "url": "https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you securely grant a CI pipeline access to cloud and secrets: why `permissions`, OIDC, environments, and why are secrets dangerous in fork PRs? Describe a scheme for deploying to AWS.",
+      "shortAnswer": "Restrict `GITHUB_TOKEN` with `permissions` to the minimum needed; replace long-lived cloud keys with OIDC: the job gets `id-token: write` and exchanges a short-lived token under a trust policy. Bind secrets to an environment with approval, and fork PRs get neither secrets nor a write token.",
+      "answer": "### Token permissions\n```yaml\npermissions:\n  contents: read\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    environment: production\n    permissions:\n      contents: read\n      id-token: write\n```\nJob-level `permissions` replaces the top block: list all scopes. Deploy needs `contents: read`, `id-token: write`. `pull_request_target` gets base repo permissions — never run fork code.\n\n### OIDC vs static keys\nThe job gets an OIDC JWT (`id-token: write`) instead of static keys and exchanges it for short-lived credentials:\n```yaml\n- uses: aws-actions/configure-aws-credentials@v4\n  with:\n    role-to-assume: arn:aws:iam::123456789012:role/github-deploy\n    aws-region: eu-central-1\n```\nRestrict `sub` in the role trust policy by repo, branch, or env: `repo:org/app:environment:production`. Without `sub`/`aud` any org workflow could assume the role. Tokens are short-lived and not stored in GitHub.\n\n### Environments\n- Environment secrets need protection rules (reviewers, branch restrictions) for approval and audit.\n- Fork `pull_request` runs get a read-only `GITHUB_TOKEN` and no secrets. Don't bypass via `pull_request_target` + fork checkout: `checkout@v7` blocks it by default (`allow-unsafe-pr-checkout` off).\n- Never log secrets or interpolate `${{ }}` in `run`; use `env`.\n\n### Summary\nPR: `contents: read`, no secrets. Main: build and publish. Deploy: `environment: production` with reviewers and OIDC role trusting `sub`/`aud`; main workflow changes are owner-only via branch protection.",
+      "pitfalls": [
+        "Assuming job-level `permissions` extends workflow permissions — it fully replaces them.",
+        "Configuring OIDC trust without restricting `sub`/`aud`, letting every workflow in the organization assume the role.",
+        "Trying to give fork PRs secrets via `pull_request_target` and checking out PR code."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `aud` needed in an OIDC trust policy?",
+          "a": "It fixes the intended token audience (for example, AWS STS); together with `sub` it narrows the set of workflows that can assume the role."
+        },
+        {
+          "q": "What happens to secrets if you enable `pull_request_target`?",
+          "a": "The workflow comes from the default branch and gets access to secrets; if it executes fork code, secrets and tokens end up with the attacker."
+        }
+      ],
+      "topic": "Secrets, OIDC, and permissions",
+      "tags": [
+        "github-actions",
+        "oidc",
+        "security",
+        "secrets"
+      ]
+    }
   },
   {
     "id": "qa-gha-workflow-security",
@@ -439,7 +663,33 @@
         "url": "https://github.com/actions/dependency-review-action"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What threats exist for GitHub Actions workflows and how do you close them: pinning actions, script injection, `pull_request_target`, dependency review? What goes into a pipeline security checklist?",
+      "shortAnswer": "Checklist: minimal `permissions`, third-party actions pinned to a full commit SHA and updated by Dependabot, user input passed via `env` and never interpolated into `run`, `pull_request_target` never runs PR code, and dependency review blocks vulnerable packages.",
+      "answer": "### 1. Pinning actions\nFloating tags (`@v4`) can be rewritten; pin third-party actions to a full SHA:\n```yaml\non: pull_request\npermissions:\n  contents: read\n  pull-requests: read\njobs:\n  review:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/dependency-review-action@<full-sha> # v5.x\n        with:\n          fail-on-severity: high\n```\nDependabot updates refs, keeping the SHA pin; official `actions/*` may stay on a major tag.\n\n### 2. Script injection\nPR titles, branch names, and issue bodies are user input; putting them in `run:` allows shell execution. Pass via `env`:\n```yaml\n- run: ./scripts/label.sh \"$PR_TITLE\"\n  env:\n    PR_TITLE: ${{ github.event.pull_request.title }}\n```\n\n### 3. `pull_request_target`\nThey run with base repo privileges and secrets. Executing PR code there (fork checkout, `npm install`) is a classic pwn request. `checkout@v7` refuses fork checkout by default (`allow-unsafe-pr-checkout` opts out), but that's one safeguard, not permission. Use `pull_request` for PRs.\n\n### 4. Dependencies\n- `dependency-review-action` blocks vulnerable packages and denied licenses.\n- `npm ci --ignore-scripts` where possible; commit the lockfile.\n- Secrets via `env`/`secrets`, never logged or exposed to forks; OIDC for cloud.\n- Artifacts and cache must not hold tokens.\n\n### Checklist\n`permissions: read` → pinned actions + Dependabot → input via `env` → no PR code in `pull_request_target` → dependency review → reviewed secrets.",
+      "pitfalls": [
+        "Pinning third-party actions to a major tag and calling it secure.",
+        "Interpolating `${{ github.event.* }}` directly into `run` — that's shell injection.",
+        "Thinking the new checkout fully protects `pull_request_target` and makes testing forks with secrets safe."
+      ],
+      "followUps": [
+        {
+          "q": "Why isn't `npm ci --ignore-scripts` always possible?",
+          "a": "Some packages with native modules need a postinstall build; then limit the dependency set and check them via the lockfile and audit."
+        },
+        {
+          "q": "Why is dependency review better than `npm audit` in CI?",
+          "a": "It compares dependencies in a PR against the base branch and reports only new vulnerabilities and license changes, so the signal applies to that specific change."
+        }
+      ],
+      "topic": "Workflow security and supply chain",
+      "tags": [
+        "github-actions",
+        "security",
+        "supply-chain"
+      ]
+    }
   },
   {
     "id": "qa-monorepo-merge-queue",
@@ -487,6 +737,33 @@
         "url": "https://turborepo.com/docs/crafting-your-repository/constructing-ci"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you build a fast, required CI for a monorepo: affected tasks, remote cache, path filters, merge queue, and fighting flaky tests? Where are the typical traps?",
+      "shortAnswer": "In a monorepo, test only affected packages (`affected`/`--filter`) and reuse a remote build cache, while parallelizing heavy checks. Required checks must always report a status (even when skipped), and a merge queue verifies PRs together against current main.",
+      "answer": "### Test only what changed\nNx (`nx affected`), Turborepo (`--filter=...[origin/main]`), and similar tools build a dependency graph and run tasks only for changed packages and dependents. That's the main speedup, but a wrong graph can hide breakage — run a full build nightly or before release.\n\n```yaml\n- uses: actions/checkout@v7\n  with: { fetch-depth: 0 }\n- run: npx turbo run lint test build --filter=...[origin/main]\n```\n`origin/main` needs history or an explicit fetch of the base branch, otherwise the diff is empty and affected is computed incorrectly.\n\n### Remote cache\nA local cache on an ephemeral runner doesn't help; a remote cache (Turborepo Remote Cache, Nx Cloud, S3) reuses results across machines and PRs by input hash. Keys must include the lockfile, Node version, and relevant env; never cache secrets. Cache is an optimization.\n\n### Path filters and required checks\n`on.pull_request.paths` saves runs but breaks branch protection: a skipped workflow leaves the required check pending. Options: an always-running funnel job, rulesets with always-reporting checks, or a merge queue.\n\n### Merge queue and flaky tests\nWhen PRs are many, checking only the last commit isn't enough: two green PRs can break main together. A merge queue (`merge_group` event) tests a PR on top of current main and its neighbors, then merges race-free. Don't fight flaky tests with endless retries: assign an owner, file a ticket, quarantine with a deadline, then fix or delete.",
+      "pitfalls": [
+        "Using path filters together with a required check without an always-running job — the PR hangs in pending.",
+        "Treating the build cache as a source of truth and never running a full build, at least nightly.",
+        "Tolerating flaky tests with endless retries and no owner or quarantine deadline."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a merge queue better than checking only the PR?",
+          "a": "The queue tests the PR combination against current main and neighbor PRs, catching conflicts that are invisible when each PR is tested alone."
+        },
+        {
+          "q": "How do affected tasks know what changed?",
+          "a": "From the git diff against the base branch and the workspace dependency graph; that requires enough history in checkout or an explicit fetch of the base branch."
+        }
+      ],
+      "topic": "Monorepos, CI speed, and merge queue",
+      "tags": [
+        "monorepo",
+        "github-actions",
+        "ci",
+        "merge-queue"
+      ]
+    }
   }
 ]

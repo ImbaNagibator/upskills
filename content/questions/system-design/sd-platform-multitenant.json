@@ -43,7 +43,33 @@
         "url": "https://learn.microsoft.com/en-us/azure/architecture/guide/multitenant/overview"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does a tenant differ from a user in multi-tenant SaaS, and why does this distinction matter for the data model?",
+      "shortAnswer": "A tenant is an isolated platform customer (a company or organization), while a user is an account inside it. One user can belong to several tenants, so access and data are tied to the tenant + user pair, not to the user alone.",
+      "answer": "### The difference\n**Tenant** — the entity that owns data and settings: a company in a CRM, a clinic in a medical service. **User** — a person's account. A tenant has many users, and a user can belong to several tenants (for example, a freelancer working with three companies).\n\n### How it looks in data\n- `tenants(id, name, plan, region)` — the customer itself.\n- `users(id, email)` — a global identity.\n- `memberships(tenant_id, user_id, role)` — a many-to-many link; the role applies only within the tenant.\n- Business tables carry `tenant_id` and a composite key `(tenant_id, id)`.\n\n### Why not confuse them\nIf access is checked by `user_id` alone, a user of one tenant may see another tenant's data or get someone else's role. The tenant is derived from authentication (session, token, subdomain), never from the request body. Plan, quotas, and billing also belong to the tenant, not the user. For a platform admin serving several tenants, create a separate role with an action audit instead of granting owner rights in every customer tenant.",
+      "topic": "Tenant and user",
+      "pitfalls": [
+        "Treating tenant as a synonym for user and storing business data without tenant_id.",
+        "Checking only membership in the tenant but not the role within it.",
+        "Trusting tenant_id from the request body or a query parameter."
+      ],
+      "followUps": [
+        {
+          "q": "Can a user belong to several tenants at once?",
+          "a": "Yes, through memberships; the session or token must carry the active organization (tenant_id) and the role in it, and switching goes through a dedicated secure endpoint."
+        },
+        {
+          "q": "Where should tenant settings live?",
+          "a": "In tables with tenant_id or in JSONB validated against a schema; not in code hardcoded for a specific customer and not in global user settings."
+        }
+      ],
+      "tags": [
+        "multi-tenant",
+        "saas",
+        "data-model"
+      ]
+    }
   },
   {
     "id": "sd-platform-cache-key-output",
@@ -98,7 +124,40 @@
         "url": "https://learn.microsoft.com/en-us/azure/architecture/guide/multitenant/overview"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will the code output, and which isolation bug does it contain?",
+      "shortAnswer": "The code prints `pro`, then `acme pro`: the cache key uses only `userId`, so the request from `globex` returns the object stored for `acme`. The tenant must be part of every cache, queue, and storage key.",
+      "answer": "### Output\n```\npro\nacme pro\n```\n### Why\n1. The first call `getUser(\"acme\", \"42\")` stores `{tenantId: \"acme\", plan: \"pro\"}` in the `Map` under the key `\"42\"`.\n2. The second call with `globex` looks up the same key `\"42\"` and returns the other tenant's object: `tenantId` stays `\"acme\"` and the plan is `\"pro\"`.\n\n### How to fix\n```js\nconst key = `${tenantId}:${userId}`;\n```\nThe tenant must be part of **every** key: caches, Redis, queues, sharding, idempotency keys, and object-storage paths. Otherwise one customer receives another's data — a data leak and an isolation violation. Also take `tenantId` from a verified session, not from a client-controlled argument.\n\n### Why it is not just about the cache\nA `user.updated` event in a queue without `tenant_id` cannot tell which customer to update, and an idempotency key without the tenant may collide across two organizations. Isolation tests should exercise a \"two tenants with the same id\" scenario for every layer: cache, queue, storage, and search.",
+      "topic": "Cache keys and tenant_id",
+      "pitfalls": [
+        "Caching by userId or email alone and forgetting tenant_id.",
+        "Trusting tenantId from the request without verifying membership.",
+        "Fixing only this key while leaving queue, Redis, and S3 keys unchecked."
+      ],
+      "followUps": [
+        {
+          "q": "Where else besides the cache is tenant_id required in the key?",
+          "a": "In queues and events, idempotency keys, object paths in S3, sharding keys, and metrics; otherwise cross-tenant collisions and leaks are possible."
+        },
+        {
+          "q": "Why is tenantId better taken from the session than from a parameter?",
+          "a": "A client can supply someone else's tenantId; the server must derive it from a verified token or session and check membership."
+        }
+      ],
+      "tags": [
+        "multi-tenant",
+        "caching",
+        "isolation",
+        "output"
+      ],
+      "options": [
+        "pro\nacme pro — tenant_id is missing from the key, and globex got acme's cached user",
+        "pro\nfree — the second call creates a new object for globex",
+        "free\nfree — the plan depends on the tenant",
+        "pro\npro free — the Map stores two values for the same userId"
+      ]
+    }
   },
   {
     "id": "sd-platform-tenant-id-queries",
@@ -145,7 +204,34 @@
         "url": "https://www.postgresql.org/docs/current/ddl-partitioning.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why add tenant_id to every query, index, and primary key in a multi-tenant database? What happens if you don't?",
+      "shortAnswer": "tenant_id restricts a query to one customer's data and must be part of composite keys and indexes so queries stay fast and never mix tenants. Without it, it is easy to forget a filter, return another tenant's rows, or scan all tenants.",
+      "answer": "### Why the filter\nEvery query against a business table must include `WHERE tenant_id = $1`, with `tenant_id` taken from the verified session. It is not \"one more parameter\" but the tenant boundary: without it, a lookup by `id` can return a row from another organization.\n\n### Why keys and indexes\n- **Composite PK `(tenant_id, id)`** makes uniqueness natural: the same `id` may exist in different tenants.\n- **An index on `(tenant_id, user_id)`** serves the typical tenant filter without a full scan; an index on `user_id` alone fits it worse.\n- **Foreign keys** also include `tenant_id`, so a row cannot reference a record from another tenant.\n- **Partitioning by `tenant_id`** shrinks the working set and simplifies deleting a customer.\n\n### What happens without it\nOne forgotten filter in one endpoint leaks data; `UPDATE ... WHERE id = ?` without a tenant modifies another tenant's row. RLS is a safety net at the database level, but it does not replace correct keys and indexes. The cost is slightly larger indexes and a mandatory `tenant_id` in every query.",
+      "topic": "tenant_id in queries and indexes",
+      "pitfalls": [
+        "Writing WHERE id = ? without tenant_id and relying on globally unique ids.",
+        "Indexing only user_id when every query filters by tenant_id.",
+        "Relying on RLS alone without keeping tenant_id in keys and queries."
+      ],
+      "followUps": [
+        {
+          "q": "How does RLS help if the filter is still required?",
+          "a": "RLS is a second layer: even a forgotten WHERE will not return another tenant's rows if the policy is bound to the current tenant_id from connection settings."
+        },
+        {
+          "q": "Does tenant_id in the primary key slow things down?",
+          "a": "Usually not: it is an index prefix that matches query filters; just watch key size and column order."
+        }
+      ],
+      "tags": [
+        "multi-tenant",
+        "postgresql",
+        "indexes",
+        "isolation"
+      ]
+    }
   },
   {
     "id": "sd-platform-isolation-models",
@@ -192,7 +278,34 @@
         "url": "https://learn.microsoft.com/en-us/azure/architecture/guide/multitenant/overview"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Explain the pool, silo, and bridge isolation models in SaaS. How do you choose between them, and what is bridge in practice?",
+      "shortAnswer": "Pool shares databases and schemas with tenant_id, silo gives each tenant separate databases or infrastructure, and bridge is a hybrid: most tenants live in a shared pool while large or demanding customers get dedicated resources. The choice trades cost, blast radius, and compliance.",
+      "answer": "### Three models\n| Model | Shared | Dedicated | Pros | Cons |\n|---|---|---|---|---|\n| **Pool** | database, schema, app pool | rows separated by `tenant_id` only | cheap, one release | weak blast radius, leak risk |\n| **Silo** | code and operations | database, sometimes a cluster | strong isolation, separate backups | expensive, thousands of migrations |\n| **Bridge** | pool by default | schema/database/shard for large tenants | balance of cost and isolation | routing and two operational tracks |\n\n### How to choose\nLook at regulation (data must stay in a country or database), contract size, acceptable blast radius, and cost per tenant. For 99% of small customers a pool is cheaper, while the 1% enterprise segment goes to silo. Bridge works exactly that way: a tenant lives in the shared pool by default, but a registry `tenant_id → shard/database` lets you move it to a dedicated shard without rewriting the product.\n\n### Pitfalls\nThe main risk of pool is a forgotten `tenant_id` and noisy neighbors; the main cost of silo is operations: migrations, backups, and monitoring per tenant. A hybrid complicates routing but gives a clear path as a customer grows.",
+      "topic": "Isolation models: pool, silo, bridge",
+      "pitfalls": [
+        "Treating pool and silo as synonyms or forgetting bridge.",
+        "Choosing silo for everyone \"just in case\" without calculating operational cost.",
+        "Assuming a shared pool protects against noisy neighbors by itself."
+      ],
+      "followUps": [
+        {
+          "q": "What does it take to move a tenant from the pool to its own shard?",
+          "a": "A tenant → shard registry, exporting and importing data with dual writes or a short pause, switching the route, and verifying integrity."
+        },
+        {
+          "q": "Why does bridge require a tenant router?",
+          "a": "The application must know which database or schema holds the tenant; the route is cached and updated during a move."
+        }
+      ],
+      "tags": [
+        "multi-tenant",
+        "isolation",
+        "saas",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "sd-platform-tenant-routing",
@@ -239,7 +352,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc9110.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does a service determine which tenant a request belongs to? Design tenant routing for subdomains, custom domains, and API clients.",
+      "shortAnswer": "Resolve the tenant before business logic: by subdomain or custom domain via a routing table, by API key, or by a claim in a verified token. Put the result into request context and use it to pick the database/shard; never take the source from the request body.",
+      "answer": "### Where to get the tenant\n- **Web:** `acme.app.com` is a subdomain; `app.acme.com` is a custom domain looked up in `domains(host → tenant_id)`.\n- **API:** a key like `sk_live_...` is stored as a hash and maps to exactly one tenant; an alternative is an OAuth token with a `tenant_id` claim.\n- **Users in several tenants:** the active tenant is kept in the session/token and switched through a dedicated endpoint that verifies membership.\n\n### Flow\n1. The gateway reads `Host` or verifies the token.\n2. `tenant-router` looks up `tenant_id` in a cache (Redis, TTL 1–5 minutes) and falls back to PostgreSQL on a miss.\n3. `tenant_id` and the role go into the request context; business code never parses `Host` or reads `tenant_id` from the body.\n4. For the bridge model, the router also returns `shard_id`/`database`.\n\n### Nuances\nCustom domains require ownership verification (DNS TXT or HTTP file) and protection against subdomain takeover. An unknown `Host` is a `404`, not a \"default tenant\". If a tenant moves to another shard, invalidate the routing cache. For JWTs, verify the signature and expiry, and revoke tokens when membership changes.",
+      "topic": "Tenant routing",
+      "pitfalls": [
+        "Taking tenant_id from an X-Tenant-Id header or the request body without verification.",
+        "Serving a \"default tenant\" for an unknown Host.",
+        "Caching the route forever and forgetting invalidation when a tenant moves."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't you simply trust the subdomain?",
+          "a": "The subdomain can be spoofed in the Host header; it is only a lookup hint, while access must still be checked against the session or token and membership."
+        },
+        {
+          "q": "How do you support custom domains?",
+          "a": "A host → tenant_id table with ownership verification and a TLS certificate; the gateway resolves the host to a tenant before authentication."
+        }
+      ],
+      "tags": [
+        "multi-tenant",
+        "routing",
+        "gateway",
+        "saas"
+      ]
+    }
   },
   {
     "id": "sd-platform-sharding-tenant",
@@ -286,7 +426,34 @@
         "url": "https://docs.aws.amazon.com/whitepapers/latest/saas-architecture-fundamentals/saas-architecture-fundamentals.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why shard multi-tenant SaaS by tenant_id rather than user_id? How do you implement sharding, and what do you do with a large tenant?",
+      "shortAnswer": "Sharding by tenant_id keeps one customer's data on a single shard: queries do not fan out, and migrations and tenant deletion stay local. Choose the key by access pattern, give large tenants dedicated shards, and keep the tenant → shard mapping in a registry.",
+      "answer": "### Why tenant_id, not user_id\nAlmost every SaaS query filters by tenant: \"users of the organization\", \"company invoices\", \"team projects\". With `tenant_id` sharding, such a query hits one shard, and transactions and unique indexes stay local. A `user_id` key scatters one organization's data across all nodes: lists and aggregates turn into scatter-gather, and migrating a customer becomes a mass migration.\n\n### How to implement it\n- **Key:** `tenant_id` (or `hash(tenant_id)`), with virtual slots for very large tenants. The registry `tenants(id, shard_id, status)` is the source of truth, with a route cache in Redis.\n- **Schema:** `tenant_id` in every PK; unique indexes also include the tenant prefix.\n- **Large tenant:** a dedicated shard or database (bridge/silo), because one hot key cannot be spread across shards without losing locality.\n- **Growth:** plan the number of slots in advance (for example, 1024) and move slots, not individual users.\n\n### The cost\nYou need a routing registry, shard migrations, and cross-shard queries for platform-wide analytics (handled through a separate warehouse or ETL). Global auto-increments and cross-tenant uniqueness are no longer possible without coordination.",
+      "topic": "Sharding by tenant",
+      "pitfalls": [
+        "Sharding by user_id and getting scatter-gather on organization queries.",
+        "Using a global auto-increment as the sharding key.",
+        "Not planning a dedicated shard for a large tenant and slots for resharding."
+      ],
+      "followUps": [
+        {
+          "q": "How do you find the right shard for a request?",
+          "a": "From tenant_id in the verified session: look up tenant → shard in a cache or the registry and hit only that database; use virtual slots when growing."
+        },
+        {
+          "q": "What about analytics across all tenants?",
+          "a": "Do not query every shard online; collect events in Kafka and build aggregates in a separate analytics store."
+        }
+      ],
+      "tags": [
+        "multi-tenant",
+        "sharding",
+        "scaling",
+        "saas"
+      ]
+    }
   },
   {
     "id": "sd-platform-quotas-noisy-neighbor",
@@ -333,7 +500,34 @@
         "url": "https://docs.aws.amazon.com/wellarchitected/latest/saas-lens/saas-lens.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you protect a multi-tenant platform from noisy neighbors: which limits and quotas do you introduce, and where do you enforce them?",
+      "shortAnswer": "Separate plan quotas (seats, monthly requests, storage) from technical limits (rate limits, concurrency, background job size). Enforce them at the edge and in queues, and move heavy operations into separate pools with fair-share so one tenant cannot occupy every worker.",
+      "answer": "### Two levels of limits\n- **Plan quotas:** how many users, projects, monthly requests, gigabytes of storage. This is a product and billing contract; exceeding it returns `402`/`429` with a clear `Retry-After` or an upgrade offer.\n- **Technical limits:** rate limit per API key, max concurrent requests, request size, concurrent background jobs, export throughput. These protect infrastructure right now.\n\n### Where and how to enforce them\n1. **Gateway:** rate limit by `tenant_id` and `api_key` (token bucket), request body limits, timeouts.\n2. **Worker pool:** fair-share across tenants — a dedicated queue or weighted scheduling, at most N active jobs per customer; heavy exports and reports go to a separate pool.\n3. **Database:** per-tenant connection pool limits, `statement_timeout`, no unbounded heavy queries; in the pool model, CPU/IO quotas at the shard level.\n4. **Cache:** separate prefixes and memory limits so one customer cannot evict everyone else's hot data.\n\n### Metrics and degradation\nTrack latency, error rate, queue wait, and request volume per `tenant_id`; an alert like \"tenant is 10x above normal\" catches anomalies before users do. Do not ban a customer permanently: degrade them (queueing, 429, lower priority), then restore limits automatically.",
+      "topic": "Quotas and noisy neighbors",
+      "pitfalls": [
+        "One shared rate limit for everyone — a noisy neighbor still takes all the capacity.",
+        "Counting only requests and forgetting background jobs and exports.",
+        "Returning 500 or dropping requests silently instead of 429 with Retry-After."
+      ],
+      "followUps": [
+        {
+          "q": "How do you deal with noisy neighbors in queues?",
+          "a": "Fair-share or weighted scheduling, per-tenant concurrency caps, and separate pools for heavy jobs; otherwise one customer takes all workers."
+        },
+        {
+          "q": "How does a quota differ from a rate limit?",
+          "a": "A quota is volume per period (a month, number of seats); a rate limit is speed per second or minute; both are needed but counted and enforced differently."
+        }
+      ],
+      "tags": [
+        "multi-tenant",
+        "noisy-neighbor",
+        "quotas",
+        "rate-limiting"
+      ]
+    }
   },
   {
     "id": "sd-platform-tenant-onboarding",
@@ -389,7 +583,43 @@
         "url": "https://docs.aws.amazon.com/whitepapers/latest/saas-architecture-fundamentals/saas-architecture-fundamentals.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Design provisioning for a new tenant in multi-tenant SaaS: from signup to being ready to work. What happens if a step fails midway, and how do you avoid creating two identical organizations?",
+      "shortAnswer": "Signup creates a request with an idempotency key and moves the tenant through a state machine pending → provisioning → active | failed, while a worker idempotently creates the record, schema/role, seed data, and admin invite. A retry returns the current status, and a failure is fixed by re-running steps.",
+      "answer": "### Flow\n1. `POST /signup {email, orgName, plan, idempotencyKey}` → `202 {tenantId, status: \"pending\"}`. A request with the same key returns the same tenant instead of creating a second one.\n2. In one transaction the service writes `tenants(status=pending)`, the owner, and an `outbox` event; the shard is chosen by plan and region.\n3. The `provisioner` worker runs steps: create the tenant record/schema, roles and default settings, demo data, API key, and billing slot. Every step is idempotent on `tenant_id`.\n4. Status becomes `active`; an invitation email goes to the owner and an audit entry is written. On error — `failed` with a code and an alert; steps can be re-run.\n\n### States\n`pending → provisioning → active | failed`. While a tenant is not `active`, business requests get `403` with a clear code instead of a half-empty database.\n\n### Failure midway\nDo not delete data immediately: a `failed` tenant can restart from the same step. Mark partial objects with a version/status and clean them up in a background job by TTL. If a shard is unavailable, the tenant stays `pending` and waits; the customer sees progress, not a 500.\n\n### Trade-off\nSynchronous provisioning is simpler for UX but slow and fragile; asynchronous is more resilient and scalable, but needs a status endpoint and a readiness notification.",
+      "topic": "Tenant onboarding",
+      "pitfalls": [
+        "Creating a tenant synchronously inside the HTTP request and leaving a half-ready state on timeout.",
+        "Not using idempotency: a double click creates two organizations.",
+        "Deleting data on failure instead of re-running steps by status."
+      ],
+      "followUps": [
+        {
+          "q": "How do you make onboarding idempotent?",
+          "a": "A unique idempotency key on the signup request plus idempotent provisioning steps keyed by tenant_id: a re-run continues from the same state."
+        },
+        {
+          "q": "What do you show the user while provisioning is running?",
+          "a": "A status and progress screen (polling a status endpoint or webhooks/SSE), and working data only becomes available after active."
+        }
+      ],
+      "tags": [
+        "multi-tenant",
+        "onboarding",
+        "provisioning",
+        "design"
+      ],
+      "rubric": [
+        "Accepts signup with an idempotency key and does not create a duplicate organization",
+        "Describes the state machine pending → provisioning → active | failed",
+        "Runs provisioning in a separate worker or queue rather than in the HTTP request",
+        "Makes each step idempotent and allows re-running after a failure",
+        "Chooses a shard/region and creates the owner role and initial settings",
+        "Discusses cleaning up partial data, auditing, and notifying readiness",
+        "Names the trade-off between synchronous and asynchronous provisioning"
+      ]
+    }
   },
   {
     "id": "sd-platform-billing-metering",
@@ -436,7 +666,34 @@
         "url": "https://kafka.apache.org/documentation/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you build usage metering for billing in multi-tenant SaaS: events, aggregation, late and duplicate events, invoice reconciliation?",
+      "shortAnswer": "Usage events with tenant_id and a unique event_id go to Kafka/outbox, are deduplicated and aggregated into usage_rollup, and at period end a rating service applies the plan and issues an immutable invoice. Late events become adjustments (credit notes) rather than rewrites of history, and totals are periodically reconciled against raw events.",
+      "answer": "### Requirements\nAn invoice must be explainable: what was charged, at which rate, including discounts and included allowances. Usage arrives late, events repeat, the plan changes mid-period, and exactly-once delivery does not exist in the outside world.\n\n### Pipeline\n1. Services write `usage(tenant_id, metric, qty, event_id, occurred_at)` events to Kafka/outbox; `event_id` is the deduplication key and `tenant_id` the partition key.\n2. A consumer aggregates into the billing store: raw events (idempotent on `event_id`), then `usage_rollup(tenant_id, metric, period, qty)`.\n3. At period end the `rating` service applies the rate card, included volumes, and discounts; the output is an immutable invoice with a version and a link to its inputs.\n4. The payment provider receives the total with an `idempotencyKey`; payment webhooks update status idempotently.\n\n### Late and duplicate events\nLate events land in the period of `occurred_at`; if the invoice is already issued, issue an adjustment or credit note instead of rewriting history. Duplicates are dropped by `event_id`, and aggregates are periodically reconciled against raw events.\n\n### Trade-offs\nExact real-time billing is expensive: use near-real-time usage for limits and dashboards, and a final batch invoice at period end with idempotent retries. Prepaid credits reduce non-payment risk, while postpaid is simpler for the customer.",
+      "topic": "Usage metering and billing",
+      "pitfalls": [
+        "Computing charges from real-time events without deduplication and auditability.",
+        "Editing a past invoice instead of issuing an adjustment for late events.",
+        "Storing only aggregates without raw events and being unable to explain the total."
+      ],
+      "followUps": [
+        {
+          "q": "What do you do with an event that arrives after the period closes?",
+          "a": "Accept it with its occurred_at, recompute usage, and issue an adjustment/credit note in the next period; never rewrite invoice history."
+        },
+        {
+          "q": "Why can usage for limits and for billing be computed differently?",
+          "a": "Limits matter in the moment (near-real-time, can be approximate), while an invoice needs completeness and reconciliation; hence two pipelines and reconciliation between them."
+        }
+      ],
+      "tags": [
+        "multi-tenant",
+        "billing",
+        "usage-metering",
+        "idempotency"
+      ]
+    }
   },
   {
     "id": "sd-platform-tenant-migrations",
@@ -483,7 +740,34 @@
         "url": "https://docs.aws.amazon.com/wellarchitected/latest/saas-lens/saas-lens.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you safely change the schema and roll out migrations for thousands of tenants in shared and schema-per-tenant models without taking production down?",
+      "shortAnswer": "In a shared database, migrate via expand/contract with short locks and backward compatibility; in schema-per-tenant add a version registry and roll out in waves with a concurrency cap. Backfill runs in idempotent batches, and rollback is done in code, not by reverting the schema.",
+      "answer": "### Two different worlds\nIn a **shared schema** there is one migration for everyone: a single table serves thousands of customers, so short locks and backward compatibility matter most. In **schema/database-per-tenant** there are thousands of migrations, and orchestration appears: tenant schema versions diverge, and a full run can take hours.\n\n### Expand / contract\n1. **Expand:** add a nullable column/table/index (`CREATE INDEX CONCURRENTLY` in PostgreSQL) without breaking anything.\n2. **Dual write/read:** new code writes old and new, reads with a fallback.\n3. **Backfill:** in batches by `tenant_id`/PK with pauses, idempotently, with a checkpoint; never one transaction over millions of rows.\n4. **Contract:** switch reads, verify with metrics, and drop the old shape in a separate release.\n\n### Orchestration across tenants\nKeep `tenant_migrations(tenant_id, version, applied_at, checksum)`. Roll out in waves: internal/canary tenants, then 1%, 10%, the rest. Cap concurrency (10–50 tenants at a time), set `lock_timeout` and `statement_timeout`, and watch lag and errors. On problems, stop the wave; rollback means rolling back code, not the schema.\n\n### Pitfalls\nLong DDL locks in a shared database, backfill that duplicates rows on retry, and forgetting that new tenants are created with the latest schema. A large tenant can get its own maintenance window.",
+      "topic": "Migrations for thousands of tenants",
+      "pitfalls": [
+        "Running backfill in one transaction and holding locks for hours.",
+        "Making an incompatible change (DROP/RENAME) in the same release as the code switch.",
+        "Rolling out a schema-per-tenant migration to everyone at once without waves or a concurrency cap."
+      ],
+      "followUps": [
+        {
+          "q": "Why migrate in waves across tenants?",
+          "a": "To limit blast radius: a mistake hits internal and canary customers first, not everyone; a wave can be stopped and fixed without downtime."
+        },
+        {
+          "q": "How do you roll back a migration once the schema has changed?",
+          "a": "Through expand/contract: old code still works with both old and new columns; you roll back code and drop the old schema later in a separate release."
+        }
+      ],
+      "tags": [
+        "multi-tenant",
+        "migrations",
+        "postgresql",
+        "zero-downtime"
+      ]
+    }
   },
   {
     "id": "sd-platform-rbac-abac",
@@ -530,6 +814,33 @@
         "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you design authorization in multi-tenant SaaS with a role hierarchy, customer-defined roles, and a permission check on every request without extra database round trips?",
+      "shortAnswer": "The base model is tenant-scoped RBAC: memberships link a user to a role, and the role maps to a permission catalog, while ownership and conditions are checked via ABAC. Permissions are cached per user:tenant with a version for invalidation, checked server-side before the operation, and role changes revoke sessions.",
+      "answer": "### Model\nThe base layer is **RBAC**: `roles`, `permissions`, `role_permissions`, `memberships(tenant_id, user_id, role_id)`. A role applies only within its tenant; a platform admin is a separate path with auditing. For rules like \"edit only your own projects\", add **ABAC/ownership**: check resource attributes, not just the role name.\n\n### Custom roles\nA customer composes a role from a fixed permission catalog (`project:read`, `billing:manage`). Do not let customers edit system roles or grant permissions they do not hold themselves. Store roles in the database and version them via `version` so caches can be invalidated.\n\n### Checking on a request\n1. Take `tenant_id`, `user_id`, and the permission version from the session/token.\n2. Cache the user's permissions in the tenant in Redis under `user:tenant` with a TTL of a minute, and optionally in the token.\n3. The service checks the permission before the operation; ownership is checked on the loaded resource (`resource.tenant_id === tenant_id`).\n4. On a role change or an employee offboarding, invalidate the cache and revoke sessions; a permission version in the token speeds this up without a database call per request.\n\n### Pitfalls\nThe main one is confusing roles with permissions and checking only in the UI. Never rely on `tenant_id` from the request, never create one global role across tenants, and never store permissions in a JWT forever without revocation. Duplicate the boundary in the database with RLS or composite keys.",
+      "topic": "RBAC, ABAC, and custom roles",
+      "pitfalls": [
+        "Checking the role only in the frontend or only by role name.",
+        "Letting customers edit system roles and escalate privileges.",
+        "Keeping permissions in a token forever without a version or revocation — a departed employee keeps access."
+      ],
+      "followUps": [
+        {
+          "q": "RBAC or ABAC?",
+          "a": "Usually together: RBAC answers 'who can do what in principle', and ABAC plus ownership answers 'can this action be done on this specific resource' (their project, their document)."
+        },
+        {
+          "q": "How do you revoke access quickly when someone leaves?",
+          "a": "Remove the membership, invalidate the permission cache, and revoke sessions/refresh tokens; a permission version in the access token lets the server reject stale tokens."
+        }
+      ],
+      "tags": [
+        "multi-tenant",
+        "rbac",
+        "authorization",
+        "security"
+      ]
+    }
   }
 ]

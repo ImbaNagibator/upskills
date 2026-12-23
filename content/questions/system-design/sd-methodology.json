@@ -37,7 +37,33 @@
         "url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Functional and non-functional requirements",
+      "question": "How do functional requirements differ from non-functional ones? Give examples for a booking service and explain which matter more for choosing an architecture.",
+      "shortAnswer": "Functional requirements describe what the system does (scenarios and rules), while non-functional ones describe how well: latency, availability, scale, consistency, and cost. Architecture is usually driven by measurable NFRs.",
+      "answer": "### Definitions\n- **Functional (FR)** — what the system does: scenarios, roles, inputs/outputs, business rules. Example: \"a user searches free slots, books a meeting room for 2 hours, and gets an email\".\n- **Non-functional (NFR)** — how well and under what constraints: latency, throughput, availability, consistency, security, cost, scale.\n\n### Booking examples\n| Type | Requirement | What it forces in the architecture |\n| --- | --- | --- |\n| FR | a slot cannot be sold twice | transactions and unique constraints on the slot |\n| NFR | p99 confirmation < 300 ms | indexes and minimal synchronous dependencies |\n| NFR | 99.99% during business hours | replication, failover, monitoring |\n| NFR | a hold lives for 10 minutes | TTL on the hold and background release |\n\n### Why it matters\nFRs are usually clear from the product, while architecture is chosen by NFRs: the same \"post feed\" for 1k and 10M users needs very different designs. NFRs must be measurable: \"fast\" becomes \"p99 < 300 ms at 5k rps\". When requirements conflict (strong consistency vs low latency), state the conflict to the stakeholder and record the priority.",
+      "pitfalls": [
+        "Confusing non-functional requirements with technologies: \"Redis\" or \"Kafka\" is a solution, not a requirement.",
+        "Stating NFRs as \"fast\" and \"reliable\" without measurable metrics.",
+        "Missing conflicts between requirements: strong consistency versus low latency."
+      ],
+      "followUps": [
+        {
+          "q": "Which NFRs would you clarify first for a new service?",
+          "a": "Peak load and read/write profile, acceptable p99 latency, availability and tolerable data loss, user geography, and cost/compliance constraints."
+        },
+        {
+          "q": "What if the stakeholder cannot give numbers?",
+          "a": "Use benchmarks from the product and current traffic: today's metrics, growth forecast, SLA expectations. State assumptions explicitly and revisit them after launch instead of designing blindly."
+        }
+      ],
+      "tags": [
+        "requirements",
+        "nfr",
+        "methodology"
+      ]
+    }
   },
   {
     "id": "sd-methodology-api-design-basics",
@@ -77,7 +103,33 @@
         "url": "https://github.com/donnemartin/system-design-primer"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "API design",
+      "question": "What does basic API design include for a system design interview: resources, methods, status codes, and idempotency? Show it on an orders example.",
+      "shortAnswer": "I describe resources and operations, not tables: method and path, request body, response codes, a unified error format, pagination, and idempotency for unsafe retries. In an interview, 3–5 key endpoints with complete contracts are enough.",
+      "answer": "### What to describe\nAn API is a contract between clients, services, and data. For a design interview, 3–5 key endpoints are enough, but each must be complete.\n\n### Orders example\n- `POST /orders` with body `{items, idempotencyKey}` → `201 {orderId}`; a retry with the same key returns the same order, `409` if the key was used with a different body.\n- `GET /orders/{id}` → `200` or `404`.\n- `GET /orders?status=paid&cursor=&limit=20` → `{items, nextCursor}`.\n- `POST /orders/{id}/cancel` → `202` if cancellation is async, or `409` if the order has already shipped.\n\n### Rules\n- **Methods:** GET reads without side effects, POST creates or acts, PUT/PATCH updates, DELETE removes.\n- **Status codes:** `2xx` success, `400/422` validation errors, `401/403` auth and permissions, `404` missing resource, `409` state conflict, `429` rate limit, `5xx` server failure with retryable semantics.\n- **Errors:** a single format `{code, message, details, traceId}`.\n- **Idempotency:** `Idempotency-Key` for payments, orders, and retries; the server stores and returns the result.\n- **Lists:** cursor pagination and a limit.\n- **Versioning:** `/v1` or backward-compatible field evolution.\n\n### Why it matters in interviews\nAn API contract shows understanding of scenarios and data: from it you can already see which indexes, queues, and replicas are needed.",
+      "pitfalls": [
+        "Designing endpoints around DB tables (`GET /getUserById`) instead of resources and scenarios.",
+        "Forgetting idempotency for POST and payments, as well as conflict codes.",
+        "Returning `200` with an error body or `500` for a simple validation error."
+      ],
+      "followUps": [
+        {
+          "q": "What is the difference between 400 and 422?",
+          "a": "400 means the request is syntactically or structurally malformed (invalid JSON, missing required field); 422 means the request was understood but failed business validation (e.g. a date in the past). There is no strict standard, but semantics must be consistent across the API."
+        },
+        {
+          "q": "When should an API be asynchronous?",
+          "a": "When the operation is long and does not fit a reasonable HTTP timeout: return `202` with a `jobId`, and the client polls status or receives a webhook. For instant operations, a synchronous response is simpler."
+        }
+      ],
+      "tags": [
+        "api",
+        "rest",
+        "idempotency"
+      ]
+    }
   },
   {
     "id": "sd-methodology-stateless-scaling",
@@ -117,7 +169,33 @@
         "url": "https://github.com/donnemartin/system-design-primer"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Stateless services and scaling",
+      "question": "Why is a stateless service easier to scale horizontally? Where do you store sessions, uploaded files, and results of heavy tasks then?",
+      "shortAnswer": "A stateless instance keeps no user state in memory, so a request can go to any node behind the load balancer. State is moved to Redis or a database (sessions and cache), object storage (files), and a queue (background tasks).",
+      "answer": "### The idea\nAn instance is a replaceable compute node: it receives a request, calls external stores, and returns a response. You can run N copies, add or remove them under load; the load balancer distributes requests and drops a failed node from rotation.\n\n### Where state belongs\n| State | Where to store it |\n| --- | --- |\n| Sessions and tokens | Redis or signed cookies/JWT |\n| User data | PostgreSQL |\n| Files and media | S3-compatible storage and CDN |\n| Background jobs | Queue (SQS/Kafka) and workers |\n| Cache | Shared Redis; local only for idempotent data |\n\n### What breaks statelessness\n- Sticky sessions and an in-memory cart: state is lost after a deploy or node failure.\n- A local cache without invalidation: different instances serve different data.\n- WebSocket connections: the socket itself is stateful, so move it to a separate gateway layer and keep a \"user → node\" registry in Redis.\n\n### Example\nAn auth service gives the client a signed token and keeps the session in Redis with a TTL. Any of 10 instances validates the token and reads Redis; as load grows we add instances, and on failure the balancer removes the node.\n\n### Trade-offs\nStatelessness adds a network hop to Redis or the DB and requires cache consistency care. In return you get simple rolling deploys, autoscaling, and sessions that survive restarts.",
+      "pitfalls": [
+        "Keeping sessions and carts in instance memory and wondering why users get logged out after a deploy.",
+        "Adding instances without moving state out: horizontal scaling will not help.",
+        "Treating a WebSocket server as fully stateless without a connection registry."
+      ],
+      "followUps": [
+        {
+          "q": "Does stateless mean \"no state at all\"?",
+          "a": "No. Data exists, but it lives in external stores and is not tied to a specific instance. An instance may keep a local immutable cache or config — that does not hurt replaceability."
+        },
+        {
+          "q": "How do you deploy without dropping active requests?",
+          "a": "Rolling or blue-green with graceful shutdown: the balancer stops sending new traffic, the instance finishes in-flight requests and closes connections on a timeout. By then state is already in external stores."
+        }
+      ],
+      "tags": [
+        "scaling",
+        "stateless",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "sd-methodology-slo-error-budget",
@@ -157,7 +235,33 @@
         "url": "https://sre.google/workbook/error-budget-policy/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "SLI, SLO, and error budget",
+      "question": "How do SLI, SLO, and SLA differ? How do you turn a 99.9% SLO into an error budget, and what do you do with it during incidents and releases?",
+      "shortAnswer": "An SLI is a measured indicator (successful request ratio, latency), an SLO is a target for the SLI over a window, and an SLA is an external promise with penalties. From 99.9% over 30 days you get about 43 minutes of error budget, spent on release risk and frozen once exhausted.",
+      "answer": "### Terms\n- **SLI** — what you measure: share of successful HTTP requests, p99 latency, data freshness.\n- **SLO** — a target for the SLI over a window: \"99.9% of requests over 30 days succeed and complete under 300 ms\".\n- **SLA** — an external promise with consequences (penalties, refunds). An SLA is usually looser than the internal SLO to leave headroom.\n\n### Error budget math\nFor 99.9% availability over 30 days, the error budget is 0.1% of time.\n| Period | Total minutes | Allowed downtime |\n| --- | ---: | ---: |\n| 30 days | 43,200 | 43.2 min |\n| 7 days | 10,080 | 10.1 min |\n| 1 day | 1,440 | 1.44 min |\n\nFor 99.99% the budget is 10× smaller — 4.3 minutes per month.\n\n### What you do with it\n1. **Balance speed and reliability:** while budget remains, you can ship releases and experiments; once it is spent, freeze risky changes and focus on reliability.\n2. **Prioritize incidents:** when budget burns, fix root causes, not just symptoms.\n3. **Watch burn rate:** spending 10% of the budget in an hour is an alert, not just a monthly overshoot.\n\n### Important\nAn SLO must be achievable and measurable on real data; \"100%\" is almost always a wrong target. Measure the SLI at one observation point (load balancer or gateway) and define the denominator: 4xx client errors are usually not the service's fault, 5xx are.",
+      "pitfalls": [
+        "Treating SLA and SLO as the same thing and promising an internal target to a client without headroom.",
+        "Setting a 100% SLO or counting all 4xx as service errors.",
+        "Having an error budget but never changing team behavior when it is exhausted."
+      ],
+      "followUps": [
+        {
+          "q": "Why is an SLA usually looser than the internal SLO?",
+          "a": "To avoid penalties for brief outages: an internal SLO of 99.95% leaves headroom while the client SLA is 99.9%. The other way around, every minor glitch becomes a contract breach."
+        },
+        {
+          "q": "What is multi-window burn rate?",
+          "a": "Alerting on how fast the budget burns over several windows (e.g. 5 minutes and 1 hour): fast burn is caught before the monthly budget is gone, with fewer false positives from short spikes."
+        }
+      ],
+      "tags": [
+        "slo",
+        "observability",
+        "reliability"
+      ]
+    }
   },
   {
     "id": "sd-methodology-latency-budget-quiz",
@@ -204,7 +308,39 @@
         "url": "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Latency budget",
+      "question": "The API response budget is 200 ms at p95. On the request path: load balancer 8 ms, token check 25 ms, three sequential DB queries of 30 ms, Redis 5 ms, network overhead 15 ms, response serialization 22 ms. What budget is left and what do you do with it?",
+      "shortAnswer": "The known stages sum to 165 ms, leaving 35 ms, about 17% of the budget. Do not add a new synchronous dependency: first parallelize independent calls and cache.",
+      "options": [
+        "165 ms — the budget is fully used up",
+        "35 ms — about 17% of the budget left",
+        "60 ms — 60 ms left for improvements",
+        "200 ms — stages must first be expressed as p99"
+      ],
+      "answer": "### Calculation\n| Stage | ms |\n| --- | ---: |\n| Load balancer | 8 |\n| Token check | 25 |\n| DB, 3 sequential queries × 30 | 90 |\n| Redis | 5 |\n| Network overhead | 15 |\n| Serialization | 22 |\n| **Total** | **165** |\n\nRemaining: 200 − 165 = **35 ms**, or 17.5% of the budget.\n\n### Why this matters\nA latency budget distributes p95/p99 across stages rather than summing averages. The three DB queries are sequential: if two are independent, run them in parallel and the stage drops from 90 to ~60 ms, freeing another 30 ms. Caching a hot key and using one batch query reduce the budget too.\n\n### What to do with the remainder\n- Do not add a synchronous call of 40+ ms — it breaks the budget.\n- Move extra checks (e.g. profile lookup) to an async path or cache them.\n- Compare with real production p95 and keep headroom for tails and retries: if you are right at the edge, any spike causes degradation.\n- Remember that p95 of a sum is not the sum of stage p95s, but the budget is estimated by summing to leave headroom.",
+      "pitfalls": [
+        "Summing only \"averages\" and forgetting network and serialization.",
+        "Treating 35 ms as a large reserve and adding a new synchronous call.",
+        "Leaving no headroom for tail latency and retries."
+      ],
+      "followUps": [
+        {
+          "q": "How do you cut the 90 ms for three DB queries?",
+          "a": "Combine them into one batch or JOIN, run independent queries in parallel, add an index, and cache hot reads; the stage then drops to 30–40 ms."
+        },
+        {
+          "q": "Why can p99 be worse even when the average looks good?",
+          "a": "The tail is driven by the slowest requests: garbage collection, locks, retries, and pool exhaustion. Estimate the budget from p99 and keep headroom, or rare slow requests will break the SLO."
+        }
+      ],
+      "tags": [
+        "latency",
+        "estimation",
+        "slo"
+      ]
+    }
   },
   {
     "id": "sd-methodology-data-storage-tradeoffs",
@@ -244,7 +380,33 @@
         "url": "https://martinfowler.com/bliki/PolyglotPersistence.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Choosing a data store",
+      "question": "How do you choose a data store in a system design interview: relational DB, document DB, key-value store, or search engine? Which questions do you ask and which trade-offs do you name?",
+      "shortAnswer": "I start with a relational database as the source of truth unless the access profile, volume, or availability dictates otherwise. The choice is driven by queries and keys, transactions, scale, consistency, and cost — not by technology fashion.",
+      "answer": "### How to choose\nClarify: queries and keys, whether you need transactions and unique constraints, data volume and read/write profile, consistency and latency requirements, scaling plan.\n\n### Comparison\n| Family | Strong when | Weak spot |\n| --- | --- | --- |\n| PostgreSQL | transactions, JOINs, integrity | sharding, huge write throughput |\n| Redis | key reads, TTL, counters | complex queries, not a source of truth |\n| MongoDB | flexible schema, aggregates | JOINs and cross-entity transactions |\n| Elasticsearch | full-text, facets, relevance | not a source of truth, eventual |\n| ClickHouse | aggregates over billions of events | point UPDATEs, OLTP |\n\n### Practice\nThe best answer is a hybrid with explicit roles: PostgreSQL as the source of truth, Redis as cache, a search engine as a derived index via outbox/CDC, object storage for files. Dual writes without synchronization are a classic mistake.\n\n### Trade-offs\n- **Consistency vs availability:** a relational DB with replicas is simpler; sharding gives scale but complicates queries and transactions.\n- **Flexible schema vs integrity:** a document DB speeds up evolution, but checks and relations move into the application.\n- **Separate stores vs one DB:** fewer components means simpler operations, but search and analytics on a single PostgreSQL quickly hit resource limits.",
+      "pitfalls": [
+        "Choosing NoSQL \"for scale\" without estimating QPS and data volume.",
+        "Treating a search index or Redis as the source of truth.",
+        "Writing to the DB and index without outbox/CDC and hoping they never diverge."
+      ],
+      "followUps": [
+        {
+          "q": "When is a single PostgreSQL enough?",
+          "a": "While data and QPS fit vertical scaling and read replicas, and search/analytics do not need specialized engines. Starting with plain PostgreSQL, measuring, and only then adding complexity is a strong interview position."
+        },
+        {
+          "q": "How do you pick a sharding key?",
+          "a": "A field present in most queries that spreads load evenly: usually `user_id` or `tenant_id`. A key that requires cross-shard JOINs and aggregates makes the system much more complex."
+        }
+      ],
+      "tags": [
+        "databases",
+        "storage",
+        "tradeoffs"
+      ]
+    }
   },
   {
     "id": "sd-methodology-resilience-patterns",
@@ -284,7 +446,33 @@
         "url": "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Resilience: timeout, retry, circuit breaker",
+      "question": "A service became slow and degraded the entire request path through it. Which resilience mechanisms do you apply — timeouts, retries, circuit breaker, bulkhead, load shedding — and in what order?",
+      "shortAnswer": "First come short timeouts and capped retries with backoff and jitter, or a slow neighbor consumes all threads. Then a circuit breaker, pool isolation (bulkhead), backpressure and load shedding, plus graceful feature degradation instead of a 500 for the whole request.",
+      "answer": "### The problem\nA call without a timeout holds a thread, the request queue grows, and one sick service cascades across the path; unbounded retries amplify the storm.\n\n### Mechanisms\n| Mechanism | What it solves | What to consider |\n| --- | --- | --- |\n| Timeout | never wait forever | below the consumer's SLO; one per dependency |\n| Retry + backoff + jitter | transient failures | idempotent operations only; cap attempts |\n| Circuit breaker | stop calling a failing service | error thresholds, half-open probes |\n| Bulkhead | isolate pools per dependency and tenant | one slow call does not take all threads |\n| Load shedding | drop excess under overload | priorities, `429/503`, reject metrics |\n\n### Order of application\n1. A timeout on every external call and on the whole request.\n2. Bounded retries (usually 1–2) with exponential backoff and jitter, idempotent operations only.\n3. A circuit breaker for dependencies that fail often.\n4. Resource isolation and a bounded queue, then load shedding.\n5. Fallback: cache, partial response, \"try again later\" — better than a `500` for everything.\n\n### Trade-offs\nToo short a timeout causes false failures on tails; retries improve success but multiply load; a circuit breaker fails fast but can stick in half-open. Tune thresholds from metrics, not intuition.",
+      "pitfalls": [
+        "Adding retries without a cap or jitter — you get a retry storm.",
+        "Blindly retrying non-idempotent POST requests (payments, orders).",
+        "Having no timeouts on HTTP clients and waiting forever for a response."
+      ],
+      "followUps": [
+        {
+          "q": "Why is jitter mandatory?",
+          "a": "Without it, all clients that hit an error at the same time retry simultaneously, and the new wave brings the service down again. A random delay spreads retries over time."
+        },
+        {
+          "q": "What is load shedding?",
+          "a": "Deliberately rejecting some requests under overload (usually `429/503`) to keep serving the rest and avoid full collapse. Priority operations — payments, auth — get preference."
+        }
+      ],
+      "tags": [
+        "resilience",
+        "timeouts",
+        "circuit-breaker"
+      ]
+    }
   },
   {
     "id": "sd-methodology-sync-async-queues",
@@ -324,7 +512,33 @@
         "url": "https://kafka.apache.org/documentation/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Synchronous or via a queue",
+      "question": "When should an operation run synchronously inside the request, and when through a queue? How do you avoid losing a task or processing it twice?",
+      "shortAnswer": "Synchronously when the user waits for the result and the operation is fast; via a queue when work is long, depends on external services, or traffic spikes. Reliability comes from an outbox in the same transaction, at-least-once delivery, and an idempotent consumer.",
+      "answer": "### Criteria\n| Criterion | Synchronous | Asynchronous (queue) |\n| --- | --- | --- |\n| Latency | immediate | `202` and `jobId`, webhook or status |\n| Duration | tens to hundreds of ms | seconds and minutes: rendering, reports, email |\n| External dependencies | response depends on them | retries and fault isolation |\n| Spikes | defended by rate limits | queue smooths load |\n| Consistency | state visible immediately | eventual consistency, needs status |\n\n### Never lose a task\nWriting a task to the DB and publishing to the broker \"after commit\" is unsafe: the process can crash between commit and publish. Use a **transactional outbox**: in the same transaction write a row to `outbox(id, type, payload, published_at)`, and a separate relay reads it, publishes to Kafka or SQS, and marks it published. Duplicate publishing is acceptable — delivery becomes at-least-once.\n\n### Never process twice\n- Make the consumer idempotent: store a `jobId` or `(orderId, type)` key in a table with a unique index; a repeat returns the same result.\n- Pass an `idempotencyKey` to external calls so a provider does not charge twice.\n- Errors: retry with backoff, after N attempts move to a DLQ and alert.\n\n### Trade-offs\nA queue adds latency, a component, and eventual consistency; the client needs a status or webhook. In return it absorbs spikes, enables retries, and keeps the HTTP request from staying open.",
+      "pitfalls": [
+        "Publishing an event to Kafka after commit without an outbox and losing it on failure.",
+        "Promising a synchronous result to the user but running the work in the background without status.",
+        "Writing a consumer without idempotency and being surprised by duplicates on retries."
+      ],
+      "followUps": [
+        {
+          "q": "Why do you need a DLQ in a queue?",
+          "a": "Messages that fail after N attempts go to a dead-letter queue so they do not block a partition or the queue with endless retries. They are inspected manually or by a separate process."
+        },
+        {
+          "q": "When is a synchronous call to an external service still acceptable?",
+          "a": "When the user explicitly waits for the answer (e.g. payment authorization) and the service has a strict timeout, a fallback, and measured latency. Everything else is better moved off the critical path."
+        }
+      ],
+      "tags": [
+        "async",
+        "queues",
+        "outbox"
+      ]
+    }
   },
   {
     "id": "sd-methodology-consistency-models",
@@ -364,7 +578,33 @@
         "url": "https://www.postgresql.org/docs/current/transaction-iso.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Consistency and CAP/PACELC",
+      "question": "What do CAP and PACELC mean in practice? How do you choose between strong and eventual consistency for payments, like counters, and a feed, and where does read-your-writes help?",
+      "shortAnswer": "Under a network partition, CAP forces a choice between consistency and availability; PACELC adds that even without partitions you trade consistency for latency. Payments and balances use strong consistency in one transaction; likes and feeds use eventual consistency with read-your-writes and idempotency.",
+      "answer": "### CAP and PACELC\n**CAP:** under a partition (P), a system chooses between consistency (C) and availability (A). **PACELC** adds: without a partition (**E**lse), you choose between **L**atency and **C**onsistency. Synchronous replication gives strong consistency at the cost of latency; asynchronous replication is fast but lags.\n\n### Guarantees\n| Model | Guarantee | Fits |\n| --- | --- | --- |\n| Strong | after acknowledgment everyone reads the new value | payments, balances, bookings |\n| Read-your-writes | the author sees their own write | profile, own comment |\n| Eventual | replicas converge over time | likes, views, search |\n\n### How to apply\n- **Payments and balances:** one transaction in PostgreSQL, conditional `UPDATE ... WHERE balance >= amount`, idempotency, and an outbox.\n- **Likes:** increment in Redis or batch writes; a few seconds of inaccuracy is acceptable.\n- **Feed and search:** derived indexes via CDC/outbox; your own actions are visible immediately, others see them with a delay.\n\n### Read-your-writes\nAfter a POST, a user must not see an empty page from a replica: read the session from the primary, use sticky routing, or return the object in the response.\n\n### Trade-offs\nStrong consistency costs latency; eventual is cheaper but harder for UX: the core (money, permissions) is strict, feeds are eventual.",
+      "pitfalls": [
+        "Saying \"we choose AP\" for the whole product without splitting data by requirements.",
+        "Relying on eventual consistency for critical writes without compensations.",
+        "Forgetting read-your-writes and showing the user that their comment disappeared."
+      ],
+      "followUps": [
+        {
+          "q": "CAP forbids strong consistency under a partition — does that make it unreachable?",
+          "a": "No. Under a partition you can keep consistency at the cost of serving some requests (CP). If availability matters more, accept eventual consistency and temporary divergence."
+        },
+        {
+          "q": "How do you ensure read-your-writes without reading from the primary?",
+          "a": "Pass the write version (LSN or logical timestamp) and wait until the replica confirms it has caught up; or briefly sticky-route the user to the primary."
+        }
+      ],
+      "tags": [
+        "consistency",
+        "cap",
+        "distributed-systems"
+      ]
+    }
   },
   {
     "id": "sd-methodology-tradeoff-decisions",
@@ -404,7 +644,33 @@
         "url": "https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Trade-offs and architecture decisions",
+      "question": "How do you formulate trade-offs and defend an architecture decision in a senior interview? Give an example for choosing \"monolith vs microservices\" or \"synchronous call vs queue\".",
+      "shortAnswer": "State the context and requirements, 2–3 alternatives, selection criteria, the cost of the chosen option, and how you will validate it in practice. Record assumptions and the decision in an ADR; \"we pick Kafka because it's modern\" is not a trade-off.",
+      "answer": "### Answer formula\n1. **Context:** load, team, deadlines, compliance.\n2. **Alternatives:** at least two viable options.\n3. **Criteria:** latency, cost, complexity, consistency, speed of change.\n4. **Choice and cost:** what you gain, what you pay, and when you would revisit.\n5. **Validation:** a metric or threshold.\n\n### Example: sync vs queue\n| Criterion | Synchronous | Queue |\n| --- | --- | --- |\n| Latency | immediate | delay and status |\n| Coupling | tight, availability multiplies | looser, broker buffers |\n| Complexity | lower | outbox, idempotency, DLQ |\n| Spikes | scale or reject | smoothed |\nIf you need the result and fit the budget, sync is simpler. For a long operation or 10× spikes, a queue with an outbox pays for its complexity.\n\n### Example: monolith vs microservices\nA modular monolith gives simple transactions, one deploy, and low overhead. Microservices let you scale and release parts independently, but introduce the network, distributed transactions, and a platform team. The choice depends on the number of teams and domain boundaries.\n\nRecord the decision and consequences in an ADR (Architecture Decision Record) — it explains \"why we did it this way\" and when to revisit.",
+      "pitfalls": [
+        "Listing technologies instead of criteria and alternatives.",
+        "Not naming the cost and the conditions under which the decision stops working.",
+        "Making a decision without assumptions or recording it in an ADR."
+      ],
+      "followUps": [
+        {
+          "q": "What do you answer if the interviewer asks \"why not microservices\"?",
+          "a": "Name which requirements they would solve (independent scaling, fault isolation, releases by separate teams) and why at the current team size and load the cost of distributed transactions and operations is not justified. State the threshold at which you would revisit."
+        },
+        {
+          "q": "Why record assumptions?",
+          "a": "Architecture relies on forecasts: load growth, latency, regulatory requirements. If an assumption fails, the decision must be revisited; explicit assumptions turn this from an argument into a verifiable fact."
+        }
+      ],
+      "tags": [
+        "tradeoffs",
+        "adr",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "sd-methodology-availability-output",
@@ -452,6 +718,38 @@
         "url": "https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Availability and redundancy math",
+      "question": "What will the code output, and what reliability conclusion follows from it?",
+      "shortAnswer": "The code prints `0.99700`, `1.00000`, and `0.9970`: three sequential 99.9% links give about 99.7%, while duplicating one node reduces its unavailability from 0.1% to 0.0001%. The bottleneck is the serial chain, not a single service.",
+      "options": [
+        "0.99700, 1.00000, 0.9970 — total bounded by the serial chain, redundancy of one node barely helps",
+        "0.99900, 0.99999, 0.9980 — the serial chain barely affects the total",
+        "0.99700, 0.99800, 0.9950 — parallel nodes give only 99.8%",
+        "0.99900, 1.00000, 0.9970 — redundancy completely compensates the chain"
+      ],
+      "answer": "### Code output\n- `serial = 0.999³ = 0.997002999` → `toFixed(5)` prints **0.99700** (≈99.7%).\n- `redundant = 1 − 0.001² = 0.999999` → `toFixed(5)` prints **1.00000**: two independent nodes give 0.0001% unavailability.\n- `total = 0.997002999 × 0.999999 ≈ 0.997002` → `toFixed(4)` prints **0.9970** (≈99.70%).\n\n### Reading the result\n| Element | Availability | Unavailability |\n| --- | ---: | ---: |\n| One node | 99.9% | 0.1% |\n| Chain of three | 99.7% | 0.3% |\n| Pair of nodes (one of two) | 99.9999% | 0.0001% |\n| Chain × pair | ≈99.70% | ≈0.30% |\n\nIn a serial chain probabilities multiply: availability drops and unavailability adds up. Parallel redundancy multiplies unavailabilities: `0.001 × 0.001`. Doubling one link reduced its failure almost to zero, yet the total is still capped by the three serial links.\n\n### Architectural takeaway\nRedundancy must cover **every** link on the critical path, not just one: while A → B → C are serial, the total stays near 99.7%. Removing a hop, batching calls, or responding degraded without B is often more effective than adding replicas of one service.\n\n### Caveat\nThe math assumes independent failures and ignores shared dependencies (DB, data center, config) that reduce redundancy's benefit.",
+      "pitfalls": [
+        "Multiplying availability of parallel nodes and getting 99.8% instead of 99.9999%.",
+        "Assuming redundancy of one link saves the whole serial chain.",
+        "Ignoring shared dependencies (DB, data center, config) and common-cause failures."
+      ],
+      "followUps": [
+        {
+          "q": "How do you calculate availability for \"3 of 5\"?",
+          "a": "Use the binomial distribution: sum the probabilities of 3, 4, and 5 successful nodes out of 5 with probability p. For p=0.999 the result is very close to 1, but the formula is needed when fault tolerance requires a majority."
+        },
+        {
+          "q": "What are \"nines\" and are they achievable?",
+          "a": "Each nine cuts allowed downtime by 10×: 99.99% is about 4.3 minutes per month, 99.999% about 26 seconds. Such numbers require redundancy on every link, no shared dependencies, and expensive operations; for many products 99.9–99.95% is more reasonable."
+        }
+      ],
+      "tags": [
+        "availability",
+        "reliability",
+        "estimation"
+      ]
+    }
   }
 ]

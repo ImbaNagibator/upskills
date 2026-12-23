@@ -45,7 +45,34 @@
         "url": "https://kubernetes.io/docs/concepts/containers/images/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why should an artifact be built once and promoted between environments without rebuilding? How do you tag Docker images and guarantee that the exact tested build reaches production?",
+      "shortAnswer": "Build should produce an immutable artifact once, test it in staging, and promote it to production by reference instead of rebuilding. Tags like 1.4.2 or sha are mutable pointers, while immutability comes from the image digest, so deploys should reference the digest.",
+      "answer": "### Why build once\nIf you rebuild the image in every environment, the base image, dependency versions, and toolchain can change: production may end up running an artifact nobody tested. So CI builds **one image**, runs tests and scanning on it, and CD only promotes that same image: staging → prod.\n\n### Tag and digest\n`app:1.4.2` or `app:sha-abc1234` are mutable **pointers** and can be overwritten. The **digest** itself, like `sha256:...`, is immutable. Deploying by digest rules out substitution and guarantees that every replica of the service runs the same build.\n\n```yaml\njobs:\n  build:\n    outputs:\n      digest: ${{ steps.push.outputs.digest }}\n    steps:\n      - uses: docker/build-push-action@v6\n        id: push\n        with:\n          push: true\n          tags: ghcr.io/acme/app:${{ github.sha }}\n  deploy:\n    needs: build\n    environment: production\n    steps:\n      - run: |\n          IMAGE=ghcr.io/acme/app@${{ needs.build.outputs.digest }}\n          kubectl set image deploy/app app=$IMAGE\n```\n\n### Promotion\nThe same digest passes checks in staging, then the same digest goes to production without a rebuild; environments differ only in config and secrets. Production gets exactly what the tests saw, not \"the same branch built again\".",
+      "pitfalls": [
+        "Rebuilding the image in every environment from the same branch and assuming it is the same artifact.",
+        "Deploying by the latest tag or a reused staging tag — it can be overwritten between deployments.",
+        "Passing the digest only in the build log instead of as an explicit output between jobs."
+      ],
+      "followUps": [
+        {
+          "q": "Why do images need attestations and provenance?",
+          "a": "They record which repository, commit, and builder produced the image; they let you verify that the deployed digest came from exactly the reviewed CI run."
+        },
+        {
+          "q": "Can you rebuild an image to fix a CVE?",
+          "a": "Yes, but that is a new artifact: test and ship it under a new tag or digest instead of overwriting the old tag."
+        }
+      ],
+      "topic": "Immutable artifacts",
+      "tags": [
+        "cd",
+        "artifacts",
+        "docker",
+        "immutable-builds"
+      ]
+    }
   },
   {
     "id": "qa-cd-environments-approvals-quiz",
@@ -101,7 +128,40 @@
         "url": "https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A repository configures the production environment with a single required reviewer, @alice, Prevent self-review enabled, and deployments allowed only from main. @alice pushed to main, and the workflow reached the deploy job. What happens?",
+      "shortAnswer": "The job stops at the environment protection rules and waits for approval. But @alice initiated the run, and Prevent self-review blocks her from approving her own deployment; there are no other reviewers in the list, so the deployment hangs until a reviewer is added or the run is cancelled.",
+      "answer": "### What environment rules do\n`environment: production` is a gate: the job does not start until the environment rules are satisfied.\n- **Required reviewers** — up to 6 users or teams; approval from one is enough, and the Approve button appears in the deployment review.\n- **Prevent self-review** — the user who triggered the run cannot approve their own deployment, even if they are on the list.\n- **Deployment branches and tags** — allow deployments only from main or tags such as `v*`.\n- **Wait timer** — a delay from 1 minute to 30 days before start.\n- **Environment secrets** — available only to a job allowed into the environment.\n\n```yaml\njobs:\n  deploy:\n    environment: production\n    concurrency:\n      group: deploy-production\n      cancel-in-progress: false\n    steps:\n      - run: ./deploy.sh\n```\n\n### Why the deployment hangs\nThe only reviewer is the person who pushed, and Prevent self-review blocks their approval; there are no other reviewers, so the job keeps waiting. The fix is to add a second reviewer or a team (a team is more reliable — it does not depend on vacations). `concurrency` with `cancel-in-progress: false` also prevents two deployments from running at the same time.",
+      "pitfalls": [
+        "Making the deployment author the only required reviewer with Prevent self-review enabled — production deployments will stall.",
+        "Thinking an environment protects only secrets: it also gates job startup with reviewers, branches, and a wait timer.",
+        "Leaving Deployment branches as No restriction and allowing production deployments from any branch."
+      ],
+      "followUps": [
+        {
+          "q": "What happens to environment secrets before approval?",
+          "a": "The job does not start until protection rules are satisfied, so its steps do not run and the environment secrets are never injected into them."
+        },
+        {
+          "q": "How do you avoid freezing deployments when a reviewer is unavailable?",
+          "a": "Add a team or several people to required reviewers and keep settings in code; for urgent cases, document a runbook and an accountable approver."
+        }
+      ],
+      "topic": "Environments and deployment approvals",
+      "tags": [
+        "github-actions",
+        "environments",
+        "approvals",
+        "deployments"
+      ],
+      "options": [
+        "Deployment starts immediately: required reviewers apply only to manual workflow_dispatch runs.",
+        "The deploy job stops and waits for approval, but @alice cannot approve her own run: there are no other reviewers on the list, so the deployment hangs until it is cancelled or a reviewer is added.",
+        "The workflow fails during checkout: GitHub does not allow assigning a user who can push to main as a reviewer.",
+        "The deployment runs, but environment secrets will not be available to the job until someone clicks Approve."
+      ]
+    }
   },
   {
     "id": "qa-cd-release-notes",
@@ -149,7 +209,34 @@
         "url": "https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you automate release notes and versioning: why use conventional commits, how do they produce a SemVer version, and what should go into the changelog?",
+      "shortAnswer": "Conventional commits give changes machine-readable types (feat, fix, !), and tooling derives the next SemVer version from them, builds the changelog, tags the release, and creates a GitHub Release. Breaking changes must be marked explicitly, and the artifact version must match the tag.",
+      "answer": "### Conventional commits\nThe `type(scope): description` format makes history machine-readable:\n```text\nfeat(cart): add promo code input\nfix(api): return 409 on duplicate email\nfeat(auth)!: drop legacy session cookie\n\nBREAKING CHANGE: clients must migrate to the new cookie\n```\nA `!` or a `BREAKING CHANGE:` footer marks a breaking change. With squash merges the PR title becomes the commit message, so lint it with `commitlint`.\n\n### SemVer and automation\nThe tool reads commits since the previous tag: breaking → major, `feat` → minor, `fix` → patch. It then updates `CHANGELOG.md`, tags `v1.5.0`, creates a GitHub Release, and tags the Docker image with the same version.\n```yaml\n- uses: googleapis/release-please-action@v4\n  with:\n    release-type: node\n```\n`semantic-release` publishes without a PR, while `changesets` keeps the change description in the PR and assembles a release PR — handy for monorepos and changelog review.\n\n### What to write\nWrite for consumers: what changed, how to migrate, and links to PRs. Listing every `chore` and \"updated dependencies\" turns notes into noise. Protect main from an endless loop of release commits.",
+      "pitfalls": [
+        "Publishing a list of every commit, including chore and refactor.",
+        "Failing to mark a breaking change — the SemVer tool releases a minor instead of a major.",
+        "Not protecting against loops: the release commit triggers another release."
+      ],
+      "followUps": [
+        {
+          "q": "How is changesets different from semantic-release?",
+          "a": "Changesets collects versions and changelog in a separate release PR and works well with multiple packages; semantic-release computes the version and publishes immediately after a green main."
+        },
+        {
+          "q": "How do you ship a hotfix for an older version?",
+          "a": "Cherry-pick the fix into the branch of the supported line, release a patch tag from it, and do not pull new code from main into that branch."
+        }
+      ],
+      "topic": "Release notes and versioning",
+      "tags": [
+        "release-notes",
+        "semver",
+        "conventional-commits",
+        "changelog"
+      ]
+    }
   },
   {
     "id": "qa-cd-rolling-readiness-output",
@@ -205,7 +292,40 @@
         "url": "https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A new version of the catalog service takes 30–40 seconds to start accepting requests. With this Deployment a rolling update is running. What will users see, and how do you fix it?",
+      "shortAnswer": "Without a readinessProbe, a pod becomes Ready as soon as the container starts, and the Service sends traffic before the application is listening, causing 502/503 on some requests. Add a readinessProbe on /healthz, a startupProbe for slow starts, and graceful shutdown on SIGTERM.",
+      "answer": "### What happens\n`maxUnavailable: 0` only controls the number of pods; \"ready\" is determined by the `Ready` condition. Without a `readinessProbe`, the container becomes Ready as soon as it starts. The Deployment updates pods, the Service immediately adds the new pod to endpoints, but the app is not listening yet for 30–40 seconds → some requests get 502/503.\n\n### Fix\n```yaml\nreadinessProbe:\n  httpGet: { path: /healthz, port: 3000 }\n  periodSeconds: 5\n  failureThreshold: 3\nstartupProbe:\n  httpGet: { path: /healthz, port: 3000 }\n  periodSeconds: 5\n  failureThreshold: 12\nlifecycle:\n  preStop:\n    exec: { command: [\"sleep\", \"5\"] }\nterminationGracePeriodSeconds: 30\n```\n`readinessProbe` keeps traffic away until the app is ready, `startupProbe` gives it time to start, and `preStop` with graceful shutdown helps old pods finish in-flight requests.\n\n### Rollback and availability\n`kubectl rollout undo deployment/catalog` restores the previous ReplicaSet, and `kubectl rollout status` shows rollout progress. For voluntary disruptions (drain, autoscaler), you also need a PodDisruptionBudget.",
+      "pitfalls": [
+        "Treating maxUnavailable: 0 as a replacement for readinessProbe: it limits pod count, not traffic readiness.",
+        "Confusing livenessProbe with readinessProbe: liveness restarts the container but does not remove the pod from endpoints.",
+        "Setting an aggressive livenessProbe without startupProbe on a slow-starting app — pods enter a restart loop."
+      ],
+      "followUps": [
+        {
+          "q": "Why also have a PodDisruptionBudget during a rolling update?",
+          "a": "A PDB limits how many pods can be unavailable at once during voluntary disruptions (drain, autoscaler); together with maxUnavailable and probes, it protects availability from different angles."
+        },
+        {
+          "q": "How does a readinessProbe differ from a startupProbe?",
+          "a": "Readiness controls traffic throughout the pod's life, while startup waits once for the application to start successfully so that liveness does not restart it prematurely."
+        }
+      ],
+      "topic": "Rolling updates and readiness",
+      "tags": [
+        "kubernetes",
+        "rolling-update",
+        "readiness-probe",
+        "deployments"
+      ],
+      "options": [
+        "Users will not notice the update: maxUnavailable: 0 guarantees that only a ready pod receives traffic.",
+        "Some requests will get 502/503: without a readinessProbe Kubernetes considers the pod ready right after the container starts, and the Service sends traffic before the application is up.",
+        "New pods will hang in Pending: without a readinessProbe the scheduler cannot place the container.",
+        "The rolling update will roll back automatically: the Deployment will not find a readiness check and will restore the old ReplicaSet."
+      ]
+    }
   },
   {
     "id": "qa-cd-dora-metrics",
@@ -253,7 +373,34 @@
         "url": "https://dora.dev/insights/dora-metrics-history/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Which DORA metrics would you introduce in a team, how do you compute them from CI/CD, and why must they not become KPIs? How do throughput metrics differ from instability metrics?",
+      "shortAnswer": "DORA splits metrics into throughput (deployment frequency, change lead time) and instability (change fail rate, failed deployment recovery time, deployment rework rate). Compute them from deployment events, commits, and incidents per service, watch trends, and use them to find bottlenecks rather than to rate people.",
+      "answer": "### The five DORA metrics\n| Group | Metric | What it shows |\n|---|---|---|\n| Throughput | Deployment frequency | how often changes reach production |\n| Throughput | Change lead time | time from commit to production |\n| Instability | Change fail rate | share of deployments that required a rollback or hotfix |\n| Instability | Failed deployment recovery time | how long it took to restore service after a failed deployment |\n| Instability | Deployment rework rate | share of unplanned deployments following an incident |\n\nPeople used to talk about the \"four keys\" and MTTR; DORA now uses five metrics with refined definitions.\n\n### How to compute them\nThe source is events, not surveys: production deployments from CD (GitHub Deployments, Argo CD), commit and merge time for lead time, and rollbacks, hotfixes, and incidents for instability. Automate where possible: a rollback pipeline marks the deployment as failed and opens an incident itself. Look at the median and percentiles per service and at week-over-week trends.\n\n### What not to do\nDo not make the metrics KPIs or compare teams: by Goodhart's law people will split deployments, rename rollbacks, and close incidents without fixing the cause. DORA research shows that speed and stability are not a trade-off: strong teams do well in both groups. A metric is a prompt to discuss a bottleneck, not a performance rating for a developer.",
+      "pitfalls": [
+        "Computing MTTR across all incidents and presenting it as the DORA failed deployment recovery metric.",
+        "Using DORA metrics as KPIs to rank developers or teams.",
+        "Averaging metrics across the whole organization and comparing incomparable services."
+      ],
+      "followUps": [
+        {
+          "q": "Why is change lead time measured from the commit rather than from issue creation?",
+          "a": "The metric measures code delivery: the path from entering version control to production; time spent in the backlog before the commit is a separate part of the overall flow."
+        },
+        {
+          "q": "Where do you start if there is no paid platform?",
+          "a": "GitHub Deployments and its API plus an incident table are enough: you can first mark rollback deployments manually and compute metrics per service in a weekly slice."
+        }
+      ],
+      "topic": "DORA metrics",
+      "tags": [
+        "dora",
+        "metrics",
+        "devops",
+        "delivery"
+      ]
+    }
   },
   {
     "id": "qa-cd-gitops",
@@ -301,7 +448,34 @@
         "url": "https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is GitOps, and how does it differ from classic CD where the pipeline applies manifests to the cluster itself? How do reconciliation, configuration drift, promotion between environments, and secrets work?",
+      "shortAnswer": "In GitOps the desired cluster state lives in Git, and an agent such as Argo CD or Flux continuously compares the cluster with it and reconciles drift. CI builds the image, while deployment is a commit or PR that bumps the version in the environment's Git repo; rollback is reverting that commit.",
+      "answer": "### The idea\nIn classic CD, the pipeline applies manifests itself after building (`kubectl apply` or `helm upgrade`) and therefore needs cluster credentials. In GitOps the source of truth is **Git**: manifests, Helm values, or Kustomize overlays live in a repository, and an in-cluster agent (Argo CD, Flux) pulls them and drives the cluster to the described state. CI handles builds and checks, CD handles synchronization.\n\n### Reconciliation and drift\nIn a loop, the agent compares desired and actual state. When they diverge, it syncs resources; `selfHeal` reverts manual edits, and `prune` removes objects deleted from Git. A manual `kubectl edit` either shows up as OutOfSync or is overwritten automatically — drift becomes visible and reproducible.\n\n### Promotion and rollback\nA release is a PR that bumps the image version in the target environment:\n```yaml\n# overlays/prod/kustomization.yaml\nimages:\n  - name: ghcr.io/acme/catalog\n    newTag: sha-4f2c1a9\n```\nAfter merge, the agent rolls out production; rollback is reverting the commit or opening a PR with the previous tag. The cluster's change history goes through review and stays in Git.\n\n### Caveats\nNever commit plaintext secrets to Git: use SOPS, Sealed Secrets, or External Secrets backed by Vault. For migrations, use sync waves and hooks to enforce ordering; branch protection and review are mandatory, otherwise GitOps turns into pushing to production through Git.",
+      "pitfalls": [
+        "Committing plaintext secrets to the GitOps repository because it is private.",
+        "Leaving manual kubectl edits as a hotfix: selfHeal reverts them and the audit trail is lost.",
+        "Expecting the agent to build images: in GitOps build and deployment are separate."
+      ],
+      "followUps": [
+        {
+          "q": "Why is the pull model of GitOps better than pushing from CI?",
+          "a": "The cluster does not need credentials from CI: it reads Git itself, notices drift, and retries synchronization if it was unavailable; the state can always be restored from the repository."
+        },
+        {
+          "q": "How do you deploy a database migration in GitOps?",
+          "a": "As a separate Job or hook in the right sync wave before the Deployment; the migration must be backward compatible, and the Job idempotent and complete before the new code starts."
+        }
+      ],
+      "topic": "GitOps",
+      "tags": [
+        "gitops",
+        "argocd",
+        "kubernetes",
+        "cd"
+      ]
+    }
   },
   {
     "id": "qa-cd-zero-downtime-migrations",
@@ -349,6 +523,33 @@
         "url": "https://www.postgresql.org/docs/current/sql-altertable.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A migration from a release updates 20 million rows. How do you fit it into a CD pipeline and write it so the deploy does not take production down: what about locks, long-running operations, and backfills?",
+      "shortAnswer": "Run the migration as a separate step before rolling out the new code, and keep the schema backward compatible with the previous app version. Break heavy operations up: build indexes CONCURRENTLY, add constraints NOT VALID and validate later, and run backfills in batches with timeouts and replica lag metrics.",
+      "answer": "### Order in the pipeline\n1. The migration is a **separate step** before the new code rolls out, runs once per release rather than in every pod, and is protected by a distributed lock.\n2. The schema stays compatible with the previous application version: old code keeps working while the new version rolls out.\n3. A heavy backfill is not a synchronous deploy step but a background Job that is monitored.\n\n### Locks and timeouts\n`CREATE INDEX` without `CONCURRENTLY`, changing a column type, or checking millions of rows holds locks. `lock_timeout` makes the migration fail instead of queueing requests behind it:\n```sql\nSET lock_timeout = '2s';\nSET statement_timeout = '30s';\nCREATE INDEX CONCURRENTLY idx_orders_user ON orders (user_id);\nALTER TABLE orders ADD CONSTRAINT total_positive\n  CHECK (total_cents >= 0) NOT VALID;\nALTER TABLE orders VALIDATE CONSTRAINT total_positive;\n```\n`CREATE INDEX CONCURRENTLY` cannot run inside a transaction: migration tools mark it as non-transactional. If it fails, an INVALID index remains — drop it and retry.\n\n### Backfill and rollback\nDo not update 20 million rows with a single `UPDATE`: it causes WAL growth, bloat, and replica lag. Iterate in batches by primary key (10–50k rows), with pauses, lag metrics, and the ability to resume. Do not rely on a `down` migration; safety comes from a compatible schema and switching code or a feature flag.",
+      "pitfalls": [
+        "Running migrations in every pod's init container: concurrent ALTER TABLE statements compete for locks.",
+        "Running CREATE INDEX CONCURRENTLY inside a transaction — PostgreSQL rejects such a migration.",
+        "Updating 20 million rows with one UPDATE and hoping the database can handle it."
+      ],
+      "followUps": [
+        {
+          "q": "Why is lock_timeout more important than statement_timeout for DDL?",
+          "a": "DDL waits for an exclusive lock, and while it waits it blocks the queue of other queries on the table; lock_timeout makes the migration give up without paralyzing the table."
+        },
+        {
+          "q": "How do you test a migration before production?",
+          "a": "Run it on a copy of production-sized data, measure locks and duration, inspect pg_locks; move heavy operations into a background Job with observability."
+        }
+      ],
+      "topic": "Zero-downtime migrations",
+      "tags": [
+        "migrations",
+        "postgresql",
+        "zero-downtime",
+        "cd"
+      ]
+    }
   }
 ]

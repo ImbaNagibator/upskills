@@ -43,7 +43,33 @@
         "url": "https://www.openapis.org/what-is-openapi"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is the OpenAPI Specification and why is it needed? How does the spec-first approach differ from code-first?",
+      "shortAnswer": "OpenAPI is a standard machine-readable description of an HTTP API: paths, operations, parameters, bodies, responses, and schemas. It drives documentation, clients, mocks, and tests. Spec-first writes the specification before code; code-first derives it from the implementation.",
+      "answer": "### What OpenAPI describes\nA specification in YAML or JSON describes an HTTP API: `paths` and operations (`get`, `post`), parameters, bodies, responses with status codes, and schemas. Since version 3.1, schemas are based on JSON Schema, so models can be reused in validators.\n\n```yaml\npaths:\n  /orders/{id}:\n    get:\n      responses:\n        \"200\":\n          description: Order\n          content:\n            application/json:\n              schema: { $ref: \"#/components/schemas/Order\" }\n```\n\n### Why it matters\n- **Contract for teams:** frontend, backend, and tests rely on one source of truth.\n- **Generation:** docs (Swagger UI, Redoc), clients, server stubs, mocks (Prism), Postman collections, fuzzing.\n- **CI checks:** spec linting, breaking-change diffs, response validation.\n\n### Spec-first vs code-first\n`spec-first`: agree on the YAML first, then implement against it — the contract is discussed before development, but must be kept in sync with code. `code-first`: annotations or decorators (NestJS, FastAPI, springdoc) generate the spec — closer to the implementation, but risks documenting \"what is\" rather than an agreed contract. Either way, you need one source of truth and automated drift checks in CI.",
+      "pitfalls": [
+        "Treating OpenAPI as a programming language or protocol — it is only a contract description format.",
+        "Keeping the specification separate from the code and never checking for drift in CI.",
+        "Confusing Swagger UI (a documentation tool) with the OpenAPI Specification itself."
+      ],
+      "followUps": [
+        {
+          "q": "Why do people mention JSON Schema 2020-12 when talking about OpenAPI 3.1?",
+          "a": "Schemas in `components/schemas` became a full dialect of JSON Schema 2020-12, so standard validators and keywords like `unevaluatedProperties` work with them."
+        },
+        {
+          "q": "Where else is a ready OpenAPI spec useful besides documentation?",
+          "a": "Generating clients and server stubs, running a mock server, creating request collections, validating responses in tests, and fuzzing the API against the schema."
+        }
+      ],
+      "topic": "OpenAPI: basics",
+      "tags": [
+        "openapi",
+        "api",
+        "contracts"
+      ]
+    }
   },
   {
     "id": "qa-json-schema-basics",
@@ -89,7 +115,33 @@
         "url": "https://json-schema.org/understanding-json-schema/reference/object"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you validate the structure of a JSON response with JSON Schema, and which keywords are used most often?",
+      "shortAnswer": "JSON Schema is a declarative description of structure: `type`, `properties`, `required`, `items`, `enum`, `additionalProperties`. A validator (Ajv, Zod conversion, built-in checks) compares the document to the schema and returns a list of errors.",
+      "answer": "### Minimal schema\n```json\n{\n  \"type\": \"object\",\n  \"required\": [\"id\", \"status\"],\n  \"properties\": {\n    \"id\": { \"type\": \"string\" },\n    \"status\": { \"enum\": [\"new\", \"paid\", \"cancelled\"] },\n    \"items\": {\n      \"type\": \"array\",\n      \"minItems\": 1,\n      \"items\": { \"type\": \"object\", \"required\": [\"sku\"] }\n    }\n  },\n  \"additionalProperties\": false\n}\n```\nThis checks that the response is an object, required fields are present, `status` is one of the enum values, `items` is a non-empty array of objects with `sku`, and extra fields are forbidden.\n\n### Key keywords\n- `type` — `object`, `array`, `string`, `integer`, `number`, `boolean`, `null`; an array of types is allowed.\n- `properties` and `required` — field structure and requiredness.\n- `items` — schema for array elements.\n- `enum` and `const` — allowed values.\n- `additionalProperties: false` — rejects unknown fields; `patternProperties` — for dynamic keys.\n- `minimum`, `maxLength`, `pattern`, `format` — numeric and string constraints; some validators check `format` only with a plugin.\n\n### How to apply it\nValidate real API responses and request bodies in tests, not just the status code. In TypeScript you can derive types from the same schema (`json-schema-to-ts`, `zod-to-json-schema`), but watch `required` and `additionalProperties`: without them the schema guarantees almost nothing.",
+      "pitfalls": [
+        "Leaving `additionalProperties` open and then wondering why the contract drifted.",
+        "Thinking `required` rejects empty values: it only checks that the key is present.",
+        "Assuming `format: email` is always enforced — in many validators format checking is optional."
+      ],
+      "followUps": [
+        {
+          "q": "How is a schema inside OpenAPI different from plain JSON Schema?",
+          "a": "In OpenAPI 3.1 schemas are a JSON Schema 2020-12 dialect; in 3.0 a simplified subset with `nullable` and its own constraints was used."
+        },
+        {
+          "q": "Why does `additionalProperties: false` sometimes break an API?",
+          "a": "It forbids any extensions: once the server adds a new field, strict client validators start failing even though backward compatibility is not broken."
+        }
+      ],
+      "topic": "JSON Schema for APIs",
+      "tags": [
+        "json-schema",
+        "api",
+        "validation"
+      ]
+    }
   },
   {
     "id": "qa-json-schema-quiz",
@@ -142,7 +194,39 @@
         "url": "https://ajv.js.org/guide/getting-started.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "You need to accept an order object with a required integer `id` and forbid any extra fields. Which JSON Schema fragment does that?",
+      "shortAnswer": "You need `required: [\"id\"]`, `properties` with `type: integer`, and `additionalProperties: false` at the same level — next to `properties`, not inside it.",
+      "answer": "### Analysis\nThe correct option combines three independent constraints at the object level:\n```json\n{\n  \"type\": \"object\",\n  \"required\": [\"id\"],\n  \"properties\": { \"id\": { \"type\": \"integer\" } },\n  \"additionalProperties\": false\n}\n```\n- `required` checks that the `id` key is present; without it the field is optional.\n- `properties.id.type` allows integers only.\n- `additionalProperties` controls keys not listed in `properties`; `false` forbids them.\n\n### Why the others are wrong\n- The option without `required`: an empty object `{}` would pass.\n- Putting `additionalProperties` inside `properties` describes a field named `additionalProperties` instead of banning extra keys; extra fields stay allowed.\n- The string `\"false\"` instead of boolean `false` is an invalid schema: the meta-schema requires a boolean or a schema object.\n\n### In an interview\nCheck three questions: what is required, what type is it, and what happens to unknown fields. Also note that `additionalProperties` applies only to its own level: nested objects need their own schema.",
+      "pitfalls": [
+        "Putting `additionalProperties: false` inside `properties`.",
+        "Forgetting that without `required` fields are optional.",
+        "Expecting `additionalProperties: false` to recursively ban extra fields in nested objects."
+      ],
+      "followUps": [
+        {
+          "q": "How do you ban extra fields only in one nested object?",
+          "a": "Describe it as a separate schema with `additionalProperties: false` inside the parent's `properties`: the keyword applies only at its own level."
+        },
+        {
+          "q": "How is `additionalProperties: false` different from `unevaluatedProperties: false`?",
+          "a": "The first only sees properties defined in the same schema; the second also accounts for properties from `$ref`, `allOf`, and `anyOf`, which is convenient for composing schemas in JSON Schema 2020-12."
+        }
+      ],
+      "topic": "JSON Schema in practice",
+      "tags": [
+        "json-schema",
+        "api",
+        "validation"
+      ],
+      "options": [
+        "{ \"type\": \"object\", \"required\": [\"id\"], \"properties\": { \"id\": { \"type\": \"integer\" } }, \"additionalProperties\": false }",
+        "{ \"type\": \"object\", \"properties\": { \"id\": { \"type\": \"integer\" } }, \"additionalProperties\": false }",
+        "{ \"type\": \"object\", \"required\": [\"id\"], \"properties\": { \"id\": { \"type\": \"integer\" }, \"additionalProperties\": false } }",
+        "{ \"type\": \"object\", \"required\": [\"id\"], \"properties\": { \"id\": { \"type\": \"integer\" } }, \"additionalProperties\": \"false\" }"
+      ]
+    }
   },
   {
     "id": "qa-api-mocks-intro",
@@ -188,7 +272,33 @@
         "url": "https://github.com/stoplightio/prism"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why replace external APIs with mocks in tests, and how do stubs, mocks, and fakes differ? Where is the mocking boundary?",
+      "shortAnswer": "External APIs are replaced so tests are fast, deterministic, and independent of the network, rate limits, and third-party availability. A stub returns a fixed response, a mock also lets you verify calls, and a fake is a lightweight working implementation; mock only the external boundary.",
+      "answer": "### Why replace them\nA test that calls a real bank or CRM depends on the network, rate limits, someone else's releases, and payment data. Replacing the external API gives speed (milliseconds), determinism, and the ability to reproduce rare responses: 429, timeout, 500, empty list.\n\n### Stub, mock, fake\n| Kind | What it does | Example |\n| --- | --- | --- |\n| Stub | Returns a predefined response | MSW replies `200 { id: \"ord_1\" }` |\n| Mock | Stub plus call verification | assert one `POST /payments` with the right amount |\n| Fake | Simplified working implementation | in-memory repository or fake payment gateway |\n\nIn API tests you usually want a **stub at the HTTP boundary**: MSW in JS/TS or Prism driven by an OpenAPI contract. Then your code still goes through real serialization, HTTP handling, and error processing.\n\n### Where the boundary is\nMock what you don't own: the payment provider, email, SMS, third-party APIs. Don't replace your own modules and database — otherwise the test verifies the mocks instead of the system.\n\n### What to avoid\n- Shared stubs that change responses based on test order.\n- Replacing an internal method instead of the HTTP/SDK boundary.\n- Stub responses that don't match the real API schema: validate them against OpenAPI or the contract.\n- Secrets and real personal data in mock fixtures.",
+      "pitfalls": [
+        "Mocking your own services and database instead of the external boundary.",
+        "Returning simplified JSON from a stub that does not match the real schema.",
+        "Building a stub with mutable global state so tests start depending on order."
+      ],
+      "followUps": [
+        {
+          "q": "Why is MSW better than replacing `fetch` with `vi.mock`?",
+          "a": "MSW intercepts requests at the network level and works the same for `fetch`, axios, and the browser, returning real `Response` objects; your code doesn't know about the test double."
+        },
+        {
+          "q": "What is Prism and when is it useful?",
+          "a": "Prism runs a mock server from an OpenAPI specification and validates requests against the contract — handy for prototyping a client before the backend is ready."
+        }
+      ],
+      "topic": "API mocks and stubs",
+      "tags": [
+        "mocks",
+        "api",
+        "testing"
+      ]
+    }
   },
   {
     "id": "qa-api-versioning-basics",
@@ -234,7 +344,33 @@
         "url": "https://www.openapis.org/what-is-openapi"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why version an API, and which changes are considered backward incompatible? Compare a version in the URL with one in a header.",
+      "shortAnswer": "Versioning lets you change the contract without breaking existing clients. Backward incompatible changes alter format or meaning: removing a field or endpoint, changing a type, adding required parameters. The version goes in the URL or in a header/media type.",
+      "answer": "### Why version\nClients are many and don't upgrade at the same time: mobile apps stay in stores for months, partner integrations for years. A version fixes a contract that you promise not to break.\n\n### Breaking vs compatible changes\n| Breaking | Usually compatible |\n| --- | --- |\n| Removed a field, endpoint, or status code | Added an optional field to a response |\n| Changed type `number` → `string` | Added an optional query parameter |\n| Made an optional field required | Added a new endpoint |\n| Changed the meaning of a status or enum | Relaxed input validation |\n\nBe careful with \"small\" edits: changing `200` to `202`, the date format, or enum casing breaks clients no less than deleting a field.\n\n### URL vs header\n- **`/v1/orders`** — the version is visible in logs and docs, easy to route and cache, and two versions can coexist. Downside: a prefix on every URL.\n- **`Accept: application/vnd.shop.v2+json`** or an `X-API-Version` header — the URL stays \"clean\" and the version is chosen by content negotiation. Downside: harder to debug and cache, and the header is easily lost in proxies.\n\nPublic APIs usually put the version in the path; internal services often manage with additive contract evolution. What matters is the policy: which changes are allowed without a new version and how deprecation is announced.",
+      "pitfalls": [
+        "Thinking that adding a required request field is a compatible change.",
+        "Versioning every change and creating dozens of nearly identical versions.",
+        "Not defining a deprecation policy, so the old version lives forever."
+      ],
+      "followUps": [
+        {
+          "q": "Why is adding a value to a response enum a common source of incompatibility?",
+          "a": "A client may not know the new value and fail while parsing; if it can't ignore unknown enum values, the change is breaking."
+        },
+        {
+          "q": "What is media-type versioning?",
+          "a": "The version is carried in `Accept`/`Content-Type`, for example `application/vnd.api.v2+json`; one URL serves multiple representations."
+        }
+      ],
+      "topic": "API versioning",
+      "tags": [
+        "api",
+        "versioning",
+        "contracts"
+      ]
+    }
   },
   {
     "id": "qa-openapi-schema-validation",
@@ -280,7 +416,33 @@
         "url": "https://spec.openapis.org/oas/latest.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you validate API responses against an OpenAPI schema in integration tests, and how does that differ from a contract test? What does it catch and what does it miss?",
+      "shortAnswer": "A test takes a real response and validates status and body against the operation in the OpenAPI spec — via Ajv or a validator plugin. It catches drift between the implementation and the schema, but not a specific consumer's expectations and doesn't replace consumer-driven contracts.",
+      "answer": "### How it works\nThe specification is the oracle: for `GET /orders/{id}` take the `200` response schema from it and validate the real response.\n\n```ts\nconst ajv = new Ajv({ strict: false, allErrors: true });\nconst schema = spec.paths[\"/orders/{id}\"].get\n  .responses[\"200\"].content[\"application/json\"].schema;\n\nconst res = await request(app).get(\"/orders/42\").set(\"Authorization\", token);\nexpect(res.status).toBe(200);\nconst validate = ajv.compile(schema);\nexpect(validate(res.body), JSON.stringify(validate.errors)).toBe(true);\n```\nIn a project, move this into a helper: resolve `$ref` from `components`, add `ajv-formats`, and check not only `2xx` but also `400`, `422`, `404`, `429`. Re-check the schema against the implementation on every PR.\n\n### What it gives you\n- Catches forgotten fields, wrong types, `null` instead of a string.\n- No second service needed: the app, database, and spec are enough.\n\n### What it misses\n- **Consumer expectations:** the client needs `status`, but it is optional in the schema.\n- **Semantics:** the total has the right type but the wrong meaning.\n- **A stale specification:** if the doc lags behind the code, the test is green against the wrong contract.\n\n### Difference from a contract test\nSchema validation checks \"the response matches my own schema\". A consumer-driven contract (Pact) checks \"the response satisfies a specific consumer's request\" and links teams through a broker. Public APIs benefit from both layers plus a linter and breaking-change diff.",
+      "pitfalls": [
+        "Treating schema validation as proof of compatibility with a client — the schema is usually broader than real expectations.",
+        "Forgetting `allErrors` and only looking at the first Ajv error.",
+        "Validating only `200` and leaving the error contract untested."
+      ],
+      "followUps": [
+        {
+          "q": "Why can `additionalProperties: false` in a response schema be dangerous?",
+          "a": "The schema becomes stricter than reality: when the server adds a new field, consumer tests start failing even though backward compatibility is not broken."
+        },
+        {
+          "q": "Where does the spec come from if nobody writes it by hand?",
+          "a": "Generate it from annotations or decorators (NestJS, FastAPI) or from Zod schemas, and check in CI that changes are intentional."
+        }
+      ],
+      "topic": "Validating responses against OpenAPI",
+      "tags": [
+        "openapi",
+        "api",
+        "schema-validation"
+      ]
+    }
   },
   {
     "id": "qa-pact-consumer-test",
@@ -326,7 +488,33 @@
         "url": "https://docs.pact.io/getting_started/matching"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does a Pact consumer test work: what does the consumer describe, why are matchers and provider states needed, and how does the contract reach the provider?",
+      "shortAnswer": "The consumer runs its HTTP client against a Pact mock server and records the expected request and the minimally required response with matchers into a pact file. The file is published to a Pact Broker, and the provider runs its own tests against the contracts in CI and publishes the verification result.",
+      "answer": "### Who does what\nThe consumer's test runs its HTTP client against a Pact mock server:\n```ts\nconst provider = new PactV3({ consumer: \"web-checkout\", provider: \"orders-api\" });\n\nit(\"returns an order by id\", async () => {\n  provider.addInteraction({\n    states: [{ description: \"order 42 exists\" }],\n    uponReceiving: \"a request for order 42\",\n    withRequest: { method: \"GET\", path: \"/orders/42\" },\n    willRespondWith: {\n      status: 200,\n      body: { id: like(\"42\"), status: like(\"paid\") },\n    },\n  });\n  await provider.executeTest(async (mock) => {\n    const order = await new OrdersApi(mock.url).getOrder(\"42\");\n    expect(order.status).toBe(\"paid\");\n  });\n});\n```\nMatchers (`like`, `integer`, `eachLike`, `regex`) separate structure and type from the example: the provider may return any `id` string. Without matchers the contract would require literally `\"42\"`.\n\n### Provider states\n`states` is the precondition \"order 42 exists\". The provider seeds the database for that state; if it isn't implemented, verification fails.\n\n### Path to the provider\n1. Consumer tests produce `pacts/*.json`.\n2. Publish to the Pact Broker with a version tag.\n3. The provider CI replays requests against the real app, compares responses, and publishes results.\n4. Before deploy, `can-i-deploy` checks that the specific versions are compatible.\n\n### Important\nKeep the contract minimal: extra fields break verification when the provider changes them. Without tags and versions you may verify the wrong build.",
+      "pitfalls": [
+        "Requiring all response fields and exact values instead of the minimum needed plus matchers.",
+        "Implementing the provider state as a no-op or skipping it, so verification doesn't test the real scenario.",
+        "Publishing contracts without tags and versions and then verifying a random build."
+      ],
+      "followUps": [
+        {
+          "q": "How is `like(\"42\")` different from the literal `\"42\"` in a contract?",
+          "a": "`like` checks only the type (string), while a literal requires an exact value; ids, dates, and amounts usually need a matcher."
+        },
+        {
+          "q": "What if the provider isn't deployed yet but the consumer is ready?",
+          "a": "Contract verification runs in the provider's CI before deploy; rollout is triggered after `can-i-deploy` for the required versions and environment."
+        }
+      ],
+      "topic": "Pact: consumer-driven contracts",
+      "tags": [
+        "pact",
+        "contract-testing",
+        "api"
+      ]
+    }
   },
   {
     "id": "qa-postman-newman-ci",
@@ -373,7 +561,34 @@
         "url": "https://learning.postman.com/docs/collections/running-collections/intro-to-collection-runs/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you run Postman collections in CI with Newman: what artifacts do you need, how do you pass secrets and variables, and when is this approach appropriate?",
+      "shortAnswer": "Keep the collection, an environment without secrets, and data in the repo; Newman runs them from the CLI with CI-provided variables and secrets and produces JUnit reports. It suits end-to-end API scenarios and acceptance checks, but doesn't replace unit and contract tests in code.",
+      "answer": "### What you need\n- **Collection** (`collection.json`) — requests, `pm.test` assertions, pre-request scripts.\n- **Environment** (`env.ci.json`) — `baseUrl` and ids, no secrets.\n- **Data** — CSV or JSON for data-driven runs (`-d data.json`).\n\n```bash\nnpx newman run api/collection.json -e api/env.ci.json \\\n  -d api/data/orders.json --env-var \"apiKey=$API_KEY\" \\\n  --reporters cli,junit --reporter-junit-export reports/newman.xml --bail\n```\n`--bail` stops the run after the first failure, and the CI UI picks up the JUnit report.\n\n### Secrets\nDon't commit tokens in an exported environment: keep a template without values in the repo, feed secrets from the CI secret store via `--env-var` or environment variables, and reference them in the collection as `{{apiKey}}`. Newman can print URLs and headers, so don't enable verbose logs.\n\n### Useful details\n- `--iteration-count` and `--delay-request` help with paginated and rate-limited APIs.\n- Request order matters: data is passed via `pm.environment.set`.\n- Export the collection into the repo and review it in PRs, otherwise it lives only in Postman cloud and CI runs something unknown.\n\n### When it fits\nSmoke and end-to-end scenarios against staging, API acceptance, checks without writing code. For PR tests, prefer checks next to the code (Vitest, Playwright APIRequestContext) and contracts: collections are harder to maintain under frequent changes, and errors in their JS only show up at runtime.",
+      "pitfalls": [
+        "Committing an exported environment with real tokens.",
+        "Relying on request order and global state across iterations without explicit data setup.",
+        "Keeping the collection out of the repository, so CI runs an unknown version."
+      ],
+      "followUps": [
+        {
+          "q": "How is Newman different from postman-runtime?",
+          "a": "Newman is a CLI wrapper for running collections with reporters, while postman-runtime is the library that executes collections; CI usually uses Newman."
+        },
+        {
+          "q": "How do you pass a token without leaking it in logs?",
+          "a": "Pass it from CI secrets via an environment variable or `--env-var` and avoid verbose reports that include headers."
+        }
+      ],
+      "topic": "Postman and Newman in CI",
+      "tags": [
+        "postman",
+        "newman",
+        "api",
+        "ci"
+      ]
+    }
   },
   {
     "id": "qa-ajv-validation-output",
@@ -428,7 +643,40 @@
         "url": "https://json-schema.org/understanding-json-schema"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will this code output, and why?",
+      "shortAnswer": "`false` and two messages: `/ additionalProperties` for the extra `extra` field and `/id type`, because the string `\"7\"` is not an integer. `status: \"paid\"` is in the enum, so there is no error for it.",
+      "answer": "### What the schema checks\n- `required` — both fields are present, so no required errors.\n- `id` is declared as `integer`, but the data has the string `\"7\"`. Ajv doesn't coerce types by default, so this is a `type` error at `/id`.\n- `status: \"paid\"` is in `enum: [\"new\", \"paid\"]` — no error.\n- `extra` is absent from `properties`, and `additionalProperties: false` forbids such keys: an `additionalProperties` error with an empty `instancePath`, printed as `/`.\n\n### Output\n```text\nfalse [ '/ additionalProperties', '/id type' ]\n```\nThe array is sorted with `.sort()`, so the order of strings is stable regardless of field traversal order.\n\n### Why this matters\n- `new Ajv({ allErrors: true })` enables collecting all errors. Without it the validator stops at the first error, and `validate.errors` would contain only one message.\n- Validation returns a boolean while details live in `validate.errors` — include them in the test message, or debugging is blind.\n- Formats (`email`, `date-time`) need the `ajv-formats` package, and `coerceTypes` enables type coercion; don't enable it in contract tests.\n\n### How to use it in API tests\nCompile the validator once per schema and pass `JSON.stringify(validate.errors)` to `expect`. For OpenAPI, take schemas from the specification and resolve `$ref` so tests and docs don't drift apart.",
+      "pitfalls": [
+        "Forgetting `allErrors: true` and concluding there is only one error.",
+        "Expecting Ajv to coerce `\"7\"` to a number on its own: type coercion is off by default.",
+        "Not printing `validate.errors` on failure, leaving no clue about what was violated."
+      ],
+      "followUps": [
+        {
+          "q": "How do you enable type coercion, and why is it dangerous for API tests?",
+          "a": "The `coerceTypes: true` option turns `\"7\"` into `7`, and the test passes even though the client actually receives a string instead of a number."
+        },
+        {
+          "q": "How is `format` different from `pattern` in JSON Schema?",
+          "a": "`format` is an annotation with optional validation (needs `ajv-formats` in Ajv), while `pattern` is a regular expression that the validator always checks."
+        }
+      ],
+      "topic": "Ajv: validation result",
+      "tags": [
+        "ajv",
+        "json-schema",
+        "api",
+        "output"
+      ],
+      "options": [
+        "false [ '/ additionalProperties', '/id type' ]",
+        "true — Ajv coerces \"7\" to a number and ignores extra fields",
+        "false [ '/id type' ] — validation stops at the first error",
+        "false [ '/ additionalProperties', '/id type', '/status enum' ]"
+      ]
+    }
   },
   {
     "id": "qa-api-contract-evolution",
@@ -475,7 +723,34 @@
         "url": "https://www.openapis.org/what-is-openapi"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you evolve an API contract between services safely: which changes are allowed, how do you automate breaking-change checks, and what do you do about versions and consumers?",
+      "shortAnswer": "Compatible changes are additive and optional: new response fields, new optional parameters. Breaking changes ship via a new version or expand-contract, while CI automatically diffs specifications and verifies consumer contracts before deploy.",
+      "answer": "### Two approaches\n- **Strict versioning:** a breaking change means a new major version (`/v2`), and the old one lives on per a deprecation policy. For public and partner APIs.\n- **Compatible by default:** internal services evolve additively, and clients are taught to ignore unknown fields (tolerant reader).\n\n### What breaks the contract\n| Change | Compatible? |\n| --- | --- |\n| New optional field in a response | Usually yes |\n| New required parameter | No |\n| Removing or renaming a field | No |\n| Narrowing a type or enum | No |\n| New enum value in a response | Often no |\n\n### Expand-contract\n1. **Expand:** add the new field and write both; clients migrate gradually.\n2. **Deprecate:** mark the old field (`deprecated: true`), notify consumers, log usage.\n3. **Contract:** once old clients are gone, remove the field in a new version.\n\n### CI automation\n- **Lint:** Spectral or Redocly for style and consistent error codes.\n- **Diff:** `oasdiff breaking` compares the branch against the base spec and fails on incompatible changes.\n- **Contracts:** consumer Pact contracts are verified on the provider, and `can-i-deploy` checks the required versions before deploy.\n- **Publishing:** contract version in the artifact, changelog, and support window for the old version.\n\n### The organizational side\nEvery contract needs an owner and a policy: what changes are allowed, how long a deprecated field lives, and how consumers learn about changes. Otherwise even a perfect CI diff won't save you.",
+      "pitfalls": [
+        "Thinking that adding a response field is always safe — strict validators and `additionalProperties: false` on clients may break.",
+        "Publishing a new version without declaring support policy for the old one and a deprecation deadline.",
+        "Relying only on spec review without automated breaking-change diffing."
+      ],
+      "followUps": [
+        {
+          "q": "What is a tolerant reader, and how do you implement it?",
+          "a": "The client ignores unknown fields and doesn't fail on new enum values: don't enable strict parsing of extra fields and handle unknown enums via a fallback."
+        },
+        {
+          "q": "Why is `can-i-deploy` better than manual sign-off?",
+          "a": "It objectively checks compatibility of specific consumer and provider versions right before deploy and blocks the pipeline without relying on human memory."
+        }
+      ],
+      "topic": "API contract evolution",
+      "tags": [
+        "api",
+        "contracts",
+        "versioning",
+        "ci"
+      ]
+    }
   },
   {
     "id": "qa-api-fuzzing-openapi",
@@ -522,6 +797,33 @@
         "url": "https://github.com/microsoft/restler-fuzzer"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you use fuzzing and property-based testing of an API based on an OpenAPI schema: what to look for, how to integrate it into CI, and where are the limits?",
+      "shortAnswer": "A fuzzer (Schemathesis, RESTler) generates requests from the OpenAPI spec — valid, boundary, and mutated — and looks for 500s, schema response violations, hangs, and leaks. Run it nightly or on staging with limits, and do a short smoke run in PRs.",
+      "answer": "### How it works\nThe schema defines the input space. The fuzzer reads OpenAPI, generates valid, boundary, and mutated requests, and checks invariants:\n- a request valid per the contract produces no `5xx`;\n- response codes and bodies match the specification;\n- no timeouts, connection drops, or stack trace leaks;\n- state doesn't break after mutations (e.g. an entity with another tenant's id).\n\n```bash\nschemathesis run ./openapi.json --base-url https://staging.example.com \\\n  --checks all --hypothesis-max-examples 200 --junit-xml fuzz.xml\n```\nRESTler also builds request sequences and finds stateful bugs.\n\n### What it finds\n- `500` on unexpected query parameter combinations or empty arrays.\n- Responses violating the schema (`null` where `string` was promised).\n- Missing input size limits, crashes on special characters.\n- Access-control violations with one role's token against other tenants' resources.\n\n### Integrating into CI\n1. **Nightly or a separate job** against staging with many examples.\n2. **PR smoke:** 20–50 examples on critical endpoints.\n3. **Reproducibility:** fix the seed and example, save the curl command as a regression test.\n4. **Isolation:** test data only, ephemeral environment, never production.\n\n### Limitations\nThe fuzzer doesn't know business requirements: it checks the contract and stability, not whether a discount is correct. You need an up-to-date spec, `4xx` filters, rate limits, and triage — otherwise fuzzing gets disabled quickly.",
+      "pitfalls": [
+        "Running fuzzing against production and real payment data.",
+        "Treating every `4xx` as a bug: for invalid input `400`/`422` is a correct response.",
+        "Running long fuzzing in every PR and blocking development with noisy failures."
+      ],
+      "followUps": [
+        {
+          "q": "How is property-based testing different from fuzzing?",
+          "a": "Property-based tests generate inputs from strategies and check function properties; fuzzing is a special case for untrusted input at the system boundary, often with mutations and crash search."
+        },
+        {
+          "q": "What do you do with a failure that was found?",
+          "a": "Minimize the reproducing example, save the seed and request as a regression test, file a bug, and keep the example in the suite after the fix."
+        }
+      ],
+      "topic": "API fuzzing with OpenAPI",
+      "tags": [
+        "fuzzing",
+        "openapi",
+        "api",
+        "testing"
+      ]
+    }
   }
 ]
