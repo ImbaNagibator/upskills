@@ -40,8 +40,10 @@ export function PwaManager() {
         });
 
         navigator.serviceWorker.addEventListener("controllerchange", () => {
-          if (reloadingRef.current) return;
-          reloadingRef.current = true;
+          // Перезагружаем страницу только после явного действия пользователя
+          // «Обновить», а не при первой установке service worker.
+          if (!reloadingRef.current) return;
+          reloadingRef.current = false;
           window.location.reload();
         });
       } catch (error) {
@@ -67,6 +69,7 @@ export function PwaManager() {
           type="button"
           className="rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-accent-fg transition-opacity hover:opacity-90"
           onClick={() => {
+            reloadingRef.current = true;
             waitingRef.current?.postMessage({ type: "SKIP_WAITING" });
           }}
         >
