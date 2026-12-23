@@ -180,7 +180,7 @@ export const TRACKS: Track[] = [
       "Истории о конфликтах, сроках, инцидентах и лидерстве: STAR, глубина проекта и вопросы к интервьюеру.",
     color: "#df6f8f",
     prefix: "beh-",
-    count: 12,
+    count: 40,
     order: 13,
   },
   {
@@ -192,7 +192,7 @@ export const TRACKS: Track[] = [
       "Грамматика и лексика для технических собеседований, дейликов, code review и обсуждения trade-offs.",
     color: "#a98cf0",
     prefix: "en-",
-    count: 24,
+    count: 100,
     order: 14,
   },
 ];
