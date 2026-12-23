@@ -29,7 +29,19 @@
       "closures",
       "this"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement debounce with cancel and flush",
+      "summary": "Write debounce(fn, delay) that postpones the call until a pause, preserves this and arguments, and supports cancelling or immediately executing the pending call.",
+      "statement": "Implement a `debounce(fn, delay = 0)` function that postpones calling `fn` until `delay` milliseconds have elapsed since the last call to the wrapper.\n\n### Requirements\n- `debounce` returns a function `debounced(...args)`.\n- Every call to `debounced` resets the previous timer and remembers the new arguments and `this`.\n- `fn` is called once, `delay` ms after the last call — with the latest arguments and the same `this`. `fn` is never called synchronously, even when `delay = 0`.\n- `debounced` must have these methods:\n  - `cancel()` — cancels the pending call and forgets the stored arguments; calling `cancel()` again is safe;\n  - `flush()` — if a call is pending, immediately calls `fn` with the stored `this` and arguments, cancels the timer, and returns the result of `fn`; if there is no pending call, returns `undefined` and does not call `fn`.\n- After firing, `cancel()`, or `flush()`, the wrapper can be reused.\n- Timers must be cleaned up: do not leave active `setTimeout` timers behind.\n\n### Example\n```js\nconst save = debounce((text) => api.save(text), 300);\nsave(\"a\");\nsave(\"ab\"); // fn is called once, about 300 ms later, with \"ab\"\nsave.cancel(); // the pending call is cancelled\nconst result = save.flush(); // undefined if nothing is pending\n```",
+      "explanation": "The key idea is to keep `timerId`, the latest arguments, and `this` in a closure. On each call we clear the old timer and schedule a new one; `setTimeout` invokes a shared `invoke` function that takes the stored context and arguments and resets them.\n\n`cancel()` clears the timer and forgets the arguments. `flush()` is the opposite: if the timer is active, it is cancelled and `invoke` runs synchronously, returning the result of `fn`. It is important to reset the state before calling `fn`, otherwise re-entrancy or an exception would leave a dangling timer.\n\nComplexity: O(1) per call, O(1) memory. In an interview, discuss how it differs from throttle, the leading mode, and how `cancel`/`flush` prevent timer leaks and races when a component unmounts.",
+      "hints": [
+        "Keep variables in the closure for `timerId`, the latest arguments, and `this`.",
+        "On each call, clear the previous timer with `clearTimeout` and schedule a new `setTimeout`.",
+        "Extract the `fn.apply(ctx, args)` call into a separate `invoke` function so both the timer and `flush` can use it.",
+        "In `cancel` and `flush`, remember to reset `timerId` and clear the stored arguments."
+      ]
+    }
   },
   {
     "slug": "js-throttle",
@@ -61,7 +73,19 @@
       "closures",
       "this"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement throttle with leading and trailing calls",
+      "summary": "Write throttle(fn, interval) that allows at most one call per interval, invokes the leading and trailing calls, and supports cancel.",
+      "statement": "Implement a `throttle(fn, interval = 0)` function that limits how often `fn` is called: at most one execution per `interval` milliseconds.\n\n### Requirements\n- The first call (leading) invokes `fn` immediately and synchronously with the passed `this` and arguments and returns its result.\n- Calls made within `interval` after the leading call do not execute `fn` immediately. The `this` and arguments of the last such call are stored; after `interval`, one trailing call runs with them.\n- If there were no new calls during the interval, no trailing call is made.\n- After the trailing call executes, the window ends: the next call becomes leading again and runs immediately.\n- The returned function must have a `cancel()` method: it cancels the scheduled trailing call, clears the stored arguments, and resets the window so the next call is leading again. Calling `cancel()` again is safe.\n- Timers must be cleaned up: do not leave unnecessary `setTimeout` timers running.\n\n### Example\n```js\nconst onScroll = throttle((pos) => console.log(pos), 100);\nonScroll(0);   // immediately\nonScroll(10);  // stored\nonScroll(20);  // replaces 10\n// about 100 ms later: console.log(20)\nonScroll.cancel(); // cancel the trailing call if it has not happened yet\n```",
+      "explanation": "The state is `timerId`, the latest arguments, and `this`. While the timer is active, we are inside the window: new calls only overwrite the arguments and context. When the timer fires, it resets `timerId` and, if a pending call accumulated, invokes `fn`. After that, the next invocation sees `timerId === null` and becomes leading again.\n\nThe timer-based approach is simpler and more predictable than comparing `Date.now()`: it does not depend on the system clock and works correctly with `interval = 0`. Be sure to clear `lastArgs` after the trailing call, otherwise it will repeat; `cancel()` clears both the timer and the accumulated data.\n\nComplexity is O(1) per call. In an interview, discuss how it differs from debounce, the `leading`/`trailing` options, and why `cancel` matters when a component unmounts.",
+      "hints": [
+        "Keep `timerId`, the latest arguments, and `this` in the closure.",
+        "If the timer is already running, do not call `fn`; only update the stored arguments and context.",
+        "In the timer callback, first reset `timerId`, then, if there are pending arguments, call `fn` and clear the stored data.",
+        "`cancel()` must call `clearTimeout` and reset `timerId`, the arguments, and the context."
+      ]
+    }
   },
   {
     "slug": "js-deep-clone",
@@ -93,7 +117,19 @@
       "weakmap",
       "cycles"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement deepClone",
+      "summary": "Write deepClone(value) for primitives, arrays, objects, Date, RegExp, Map, and Set, with support for cyclic references.",
+      "statement": "Implement a `deepClone(value)` function that returns a deep copy of a value.\n\n### Supported types\n- Primitives (`number`, `string`, `boolean`, `null`, `undefined`, `bigint`, `symbol`) are returned as is.\n- Arrays (including sparse ones) are copied element by element.\n- Plain objects: own enumerable string-keyed properties are copied; nested values are cloned recursively.\n- `Date` — a new object with the same time; `RegExp` — a new object with the same `source`, `flags`, and `lastIndex`.\n- `Map` — a new `Map` in which both keys and values are deeply cloned. `Set` — a new `Set` with deeply cloned elements.\n- Functions are not cloned and are returned by reference.\n- Cyclic references are supported: for example, if `node.self = node`, then for the clone `clone.self === clone`. Shared references within a single value are also preserved: if one object is stored in two fields, the clone must have one and the same new object.\n\nDOM nodes, classes with private fields, property descriptors, and symbol keys do not need to be supported. The original must not be modified; modifying the clone must not affect the original.\n\n### Example\n```js\nconst source = {\n  user: { name: \"Ann\" },\n  tags: [\"a\"],\n  when: new Date(0),\n  map: new Map([[\"k\", { v: 1 }]]),\n};\nconst copy = deepClone(source);\ncopy.user.name = \"Bob\"; // source.user.name remains \"Ann\"\n```",
+      "explanation": "The main technique is recursive traversal with a `WeakMap` that stores the mapping 'original → copy'. You must record the entry in `seen` before descending into children, otherwise a cycle will cause a stack overflow. On encountering an already cloned object again, return the existing copy — this preserves both cycles and shared references.\n\nFor each special type, create the container, register it in `seen`, and only then populate it: `Date` via `getTime()`, `RegExp` via `source`/`flags` while copying `lastIndex`, `Map` iterates over pairs and clones both key and value, `Set` clones values. Arrays are conveniently built with `new Array(length)` and `Object.keys` to preserve sparseness.\n\nComplexity is O(n) in the number of values and references, memory O(n). In an interview, mention that the built-in `structuredClone` covers many cases but does not clone functions and is not available on all platforms.",
+      "hints": [
+        "Create `seen = new WeakMap()` and store the 'original → copy' pair there before traversing nested properties.",
+        "For `Date`, `RegExp`, `Map`, `Set`, and arrays, create an empty copy, put it in `seen`, and then fill it in.",
+        "In `Map`, clone both keys and values; in `Set`, clone each value.",
+        "For a sparse array, create `new Array(length)` and copy only indices that actually exist via `Object.keys`."
+      ]
+    }
   },
   {
     "slug": "js-deep-equal",
@@ -125,7 +161,19 @@
       "cycles",
       "collections"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement deepEqual",
+      "summary": "Write deepEqual(a, b) for primitives, arrays, objects, Date, RegExp, Map, and Set, correctly handling NaN, ±0, and cyclic references.",
+      "statement": "Implement a `deepEqual(a, b)` function that returns `true` if the values `a` and `b` are structurally equal and `false` otherwise.\n\n### Comparison rules\n- Primitives are compared with `Object.is`: `NaN` equals `NaN`, and `+0` and `-0` are considered different. Values of different types are not equal (`\"1\"` and `1`, `null` and `undefined`).\n- Functions are equal only if they are the same reference.\n- Arrays are equal when they have the same length and deeply equal elements at corresponding positions.\n- Plain objects are compared by their own enumerable string keys: key order does not matter, and an extra key makes the objects unequal.\n- `Date` objects are compared by time (`getTime()`); invalid dates are considered equal to each other.\n- `RegExp` objects are compared by `source` and `flags`; `lastIndex` is ignored.\n- `Map`: same size, same set of keys (by `SameValueZero`, without deep comparison of keys), and deeply equal values for each key; pair order does not matter.\n- `Set`: same size and same set of elements (by `SameValueZero`, without deep comparison); order does not matter.\n- Cyclic references must not cause infinite recursion: when `a.self = a` and `b.self = b`, `deepEqual(a, b)` returns `true`.\n\n### Example\n```js\ndeepEqual({ a: [1, { b: NaN }] }, { a: [1, { b: NaN }] }); // true\ndeepEqual(0, -0); // false\ndeepEqual(new Map([[\"x\", { y: 1 }]]), new Map([[\"x\", { y: 1 }]])); // true\n```",
+      "explanation": "First we rule out equal values and primitives with `Object.is`, then handle mismatched container types. For object pairs we use `WeakMap<object, WeakSet<object>>`: if the pair `(a, b)` is already being compared or has been compared, we return `true`. This breaks cycles and prevents stack overflow; mark the pair before descending recursively.\n\nEach special type is handled explicitly: `Date` by `getTime()`, `RegExp` by `source`/`flags`, `Map` by size, key presence via `has`, and recursive comparison of values, `Set` by size and `has`. Arrays are checked with `Array.isArray` and length; plain objects by `Object.keys` and `hasOwnProperty`.\n\nComplexity is O(n) in the number of values and references, memory O(n). It is worth discussing the difference between `Object.is` and `===` (NaN and ±0), and why `Map`/`Set` with object keys are compared by reference.",
+      "hints": [
+        "Start with `Object.is(a, b)` — it immediately covers primitives, `NaN`, `±0`, and identical references.",
+        "Store pairs of objects already being compared in a `WeakMap` of `WeakSet`s to handle cycles.",
+        "For `Map`, check the size, `b.has(key)`, and recursively compare values; for `Set`, check the size and `b.has(value)`.",
+        "Remember that `Object.keys({ a: undefined })` and `Object.keys({})` differ in length."
+      ]
+    }
   },
   {
     "slug": "js-event-emitter",
@@ -157,7 +205,19 @@
       "listeners",
       "error-handling"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement the EventEmitter class",
+      "summary": "Write an EventEmitter with on, once, off, emit, and listenerCount: unsubscription from on, a snapshot of listeners, and error handling.",
+      "statement": "Implement the `EventEmitter` class — a simple implementation of the observer pattern.\n\n### API\n- `on(event, listener)` — adds a listener and returns an idempotent `unsubscribe()` function. If the same `listener` is added twice, each unsubscribe removes only its own registration.\n- `once(event, listener)` — adds a listener that fires at most once, and also returns an unsubscribe function. The listener is removed before it is invoked, so a nested `emit` of the same event inside the handler will not call it again.\n- `off(event, listener)` — removes the most recent registration of the specified `listener` (including one created via `once`); if there is no such registration, does nothing.\n- `emit(event, ...args)` — synchronously invokes listeners in registration order with `this === emitter` and the passed arguments. Returns `true` if there were listeners and `false` otherwise. Iteration goes over a snapshot of the list: listeners added during `emit` are not invoked in the same call.\n- `listenerCount(event)` — the number of active listeners for the event (0 if the event does not exist).\n- If `listener` is not a function, `on` and `once` throw a `TypeError`.\n\n### Listener errors\nIf a listener throws an exception, `emit` continues invoking the remaining listeners and then rethrows the first error. A `once` listener is already removed by that point.\n\n### Example\n```js\nconst emitter = new EventEmitter();\nconst off = emitter.on(\"ping\", (n) => console.log(n));\nemitter.emit(\"ping\", 1); // true, logs 1\noff();\nemitter.emit(\"ping\", 2); // false\n```",
+      "explanation": "It is convenient to store listeners in a `Map<event, Array<{ listener, once }>>`. A wrapper entry is needed so that `off(event, listener)` and the unsubscribe from `on` can locate a registration by the original function, and `once` can be distinguished from a regular listener. The unsubscribe function closes over a specific entry and does nothing after removal.\n\n`emit` copies the array (`slice()`) before iterating: this way, listeners added inside a handler do not affect the current call. For `once`, the entry is removed from the list before `listener` is invoked, so a recursive `emit` will not call it again. Errors are caught one by one with `try/catch`: we remember the first one, finish iterating over the snapshot, and only then throw it.\n\nComplexity: `on`/`once` — O(1), `off` — O(k), `emit` — O(k) in the number of listeners for the event. In an interview, you can discuss `removeAllListeners`, listener limits, and `AggregateError` for multiple errors.",
+      "hints": [
+        "Store listeners in a `Map` whose values are arrays of entries like `{ listener, once }`.",
+        "In `emit`, iterate over a copy of the array (`slice()`), and for `once`, remove the entry before invoking the handler.",
+        "The function returned from `on` must remove its own specific entry and be idempotent.",
+        "Wrap each listener call in `try/catch`, save the first error, and throw it after the loop."
+      ]
+    }
   },
   {
     "slug": "js-curry",
@@ -189,7 +249,19 @@
       "this",
       "functional-programming"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement currying with curry",
+      "summary": "Write curry(fn) that supports partial application with any number of arguments per call, preserves this from the first call, and keeps the function's length.",
+      "statement": "Implement a `curry(fn)` function that turns a multi-argument function into a chain of partial applications.\n\n### Requirements\n- Arity is determined by `fn.length` — the number of expected arguments.\n- The returned function `curried(...args)` accumulates arguments. As soon as at least `arity` arguments have been collected in total, `fn` is called with all collected arguments and its result is returned.\n- Any combination is supported: for a three-argument function, `curried(1, 2, 3)`, `curried(1)(2)(3)`, `curried(1, 2)(3)`, and `curried(1)(2, 3)` produce the same result.\n- Extra arguments beyond the arity are not discarded but passed to `fn` along with the rest.\n- Partial applications are independent: `const withOne = add3(1); withOne(2)(3)` and `withOne(10)(20)` must not affect each other (accumulated arguments are not mutated).\n- `this` is preserved from the first call: after `curried.call(ctx, 1)`, all subsequent partial calls use `ctx`, and when enough arguments are collected, `fn` is immediately called with that `this`.\n- The returned function's `length` must equal `fn.length`.\n- For a function with `fn.length === 0`, a call executes it immediately.\n- If `fn` is not a function, throw a `TypeError`.\n\n### Example\n```js\nconst add3 = curry((a, b, c) => a + b + c);\nadd3(1)(2)(3); // 6\nadd3(1, 2)(3); // 6\nadd3.length;   // 3\n```",
+      "explanation": "The idea is to recursively return a new function until `arity` arguments have been collected. The closure carries two values: the array of arguments collected so far and `ctx` — the `this` from the first call. It is important not to mutate the array (`concat`, not `push`), otherwise branches like `withOne(2)(3)` and `withOne(10)(20)` would share state.\n\nWhen there are enough arguments, we call `fn.apply(ctx, all)` and return the result. The top-level wrapper handles the first call separately and captures `this`; nested functions use the stored `ctx`. `Object.defineProperty(curried, \"length\", { value: fn.length })` sets the correct `length`, because a function with rest parameters has a `length` of zero.\n\nComplexity: O(1) per partial call and O(arity) for the final call. In an interview, it is worth mentioning `fn.length` with default and rest parameters, as well as placeholder arguments as in lodash/fp.",
+      "hints": [
+        "Determine the arity as `fn.length` and keep an array of arguments collected so far.",
+        "If there are enough arguments, call `fn.apply(ctx, all)`; otherwise return a new function that continues collecting.",
+        "Remember `this` from the first call and use it in all subsequent steps.",
+        "To set `length`, use `Object.defineProperty(curried, 'length', { value: fn.length })`."
+      ]
+    }
   },
   {
     "slug": "js-group-by",
@@ -221,6 +293,18 @@
       "prototype-pollution",
       "objects"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement groupBy",
+      "summary": "Write groupBy(items, iteratee) with a function iteratee or a string property key, returning a safe dictionary object of groups.",
+      "statement": "Implement a `groupBy(items, iteratee)` function that groups array elements by key.\n\n### Requirements\n- `items` is an array of elements. The order of elements within each group and the order of keys must match the original order.\n- `iteratee` is either a function `(item, index) => key` or a string property name of the element (`item[iteratee]`).\n- The group key is converted to a string via `String(key)`: for example, a numeric `id: 1` produces the key `\"1\"`.\n- The result is a dictionary object where values are arrays of elements in the group. A plain object or an object without a prototype (`Object.create(null)`) is acceptable.\n- Grouping must not break because of prototype properties or special keys: `\"__proto__\"`, `\"constructor\"`, `\"toString\"`, `\"hasOwnProperty\"` must become ordinary own properties of the result with an array of elements, without polluting the prototype and without reading inherited properties.\n- For an empty array, return an empty object.\n- The source array and its elements must not be mutated.\n\n### Example\n```js\ngroupBy([1, 2, 3, 4], (n) => (n % 2 ? \"odd\" : \"even\"));\n// { odd: [1, 3], even: [2, 4] }\n\ngroupBy([{ role: \"admin\" }, { role: \"user\" }, { role: \"admin\" }], \"role\");\n// { admin: [{ role: \"admin\" }, { role: \"admin\" }], user: [{ role: \"user\" }] }\n```",
+      "explanation": "Create the result with `Object.create(null)` — then it has no inherited `__proto__`, `constructor`, or `toString`, and writing any string key is safe. For each element, compute the key: if `iteratee` is a function, call it with `(item, index)`; otherwise read `item[iteratee]`. Convert the key to a string with `String(key)`.\n\nCheck whether a group exists via `Object.hasOwn(result, key)` (or `Object.prototype.hasOwnProperty.call`), not via `if (!result[key])`: on a plain object the latter breaks for `constructor` and `toString`, and `result[\"__proto__\"] = []` changes the prototype. Then append the element to the existing array or create a new one, and return the object.\n\nComplexity is O(n) time and O(n) memory. In an interview, discuss prototype pollution, choosing `Map` instead of an object for non-string keys, and how it differs from `reduce`-based implementations.",
+      "hints": [
+        "Pick the key function: call `iteratee(item, index)` for a function, or read `item[iteratee]` for a string.",
+        "Create the result with `Object.create(null)` or use `Object.hasOwn`/`Object.defineProperty` when writing.",
+        "Convert the key to a string with `String(key)` so numeric values are merged with identically named strings.",
+        "Check group existence with `Object.hasOwn`, not by testing the truthiness of `result[key]`."
+      ]
+    }
   }
 ]

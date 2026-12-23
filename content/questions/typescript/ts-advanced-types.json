@@ -43,6 +43,32 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/functions.html"
       }
     ],
+    "en": {
+      "question": "What are `type` aliases for, and can they be used to describe functions? Show how.",
+      "shortAnswer": "`type` gives any type a name — an object, a union, a primitive, or a function — without creating a new type. A function is described with a signature such as `(value: number) => string`, which can be reused in parameters, callbacks, and generic arguments.",
+      "answer": "### Why aliases are useful\n\n`type` is a name for a type. It does not create a new type and disappears at compile time, but it removes repetition and makes contracts readable.\n\n```ts\ntype UserId = string;\ntype Status = \"idle\" | \"loading\" | \"error\";\n```\n\n### Functions\n\nA function is described by a function signature: parameters in parentheses, then `=>` and the return type.\n\n```ts\ntype Formatter = (value: number, currency?: string) => string;\n\nconst money: Formatter = (value, currency = \"USD\") =>\n  ``${value.toFixed(2)} ${currency}``;\n```\n\nSuch an alias works as a parameter type, a callback type, or a generic argument:\n\n```ts\nfunction apply(fn: Formatter, values: number[]): string[] {\n  return values.map((v) => fn(v));\n}\n```\n\n### What matters\n\n- The `=>` in a function type is not an arrow function at runtime.\n- An alias is not enough for overloads: use an intersection of signatures or an `interface` with call signatures.\n- A `type` cannot be extended via `interface`, but it is a good fit for unions and tuples.",
+      "pitfalls": [
+        "Thinking that `type` creates a new type or exists at runtime: it is only an alias that is erased during compilation.",
+        "Confusing the `(x: number) => string` notation in a type with an arrow function: in a type it is a signature, not an implementation.",
+        "Trying to extend a `type` with `interface ... extends` or declaring two identical `type` aliases: there is no merging and you will get an error."
+      ],
+      "followUps": [
+        {
+          "q": "How does `type Formatter = (x: number) => string` differ from `interface Formatter { (x: number): string }`?",
+          "a": "Almost not at all in use: both describe a callable type. An interface can be extended and merged through declaration merging, while `type` is more convenient for unions and intersections of signatures."
+        },
+        {
+          "q": "Can an overloaded function be described with a single `type` alias?",
+          "a": "Yes, through an intersection of signatures: `type Parse = ((x: string) => number) & ((x: number) => string)`. But it is more readable to declare function overloads or an interface with multiple call signatures."
+        }
+      ],
+      "topic": "Type aliases and functions",
+      "tags": [
+        "type-alias",
+        "function-types",
+        "basics"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -98,6 +124,39 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
       }
     ],
+    "en": {
+      "question": "What is `keyof`, and what type does `Keys` get?",
+      "shortAnswer": "`keyof T` is a union of the property names of type `T` as string (or number/symbol) literals. For `Profile` it produces `\"id\" | \"name\" | \"nickname\"`: an optional property is included in the keys as well.",
+      "answer": "### What keyof means\n\n`keyof T` returns a union of all public keys of the type — the ones you can access via `obj[key]`.\n\n```ts\ntype Profile = { id: number; name: string; nickname?: string };\n\ntype Keys = keyof Profile;\n// \"id\" | \"name\" | \"nickname\"\n\ntype IdType = Profile[\"id\"]; // number\n```\n\n### Why the other options are wrong\n\n- `number | string | undefined` are the types of the values, not the key names.\n- `Profile` itself is an object type, not a union of keys.\n- `nickname` is optional, but the key still exists, so it is part of the union.\n- `string` only appears for `keyof { [k: string]: unknown }` — an index signature.\n\n### In practice\n\n`keyof` is usually used as a constraint for a generic parameter:\n\n```ts\nfunction get<T, K extends keyof T>(obj: T, key: K): T[K] {\n  return obj[key];\n}\n\nconst p: Profile = { id: 1, name: \"Ann\" };\nconst name = get(p, \"name\"); // string\n// get(p, \"age\");            // error: \"age\" is not a key of Profile\n```\n\nFor an array, `keyof string[]` includes `number` and methods such as `length` and `push`.",
+      "pitfalls": [
+        "Thinking that `keyof` returns value types (`number | string`): it returns key names.",
+        "Excluding optional properties from `keyof`: `nickname?` is still a key.",
+        "Forgetting that for an index signature `keyof` yields a broad `string | number` rather than a list of literals."
+      ],
+      "followUps": [
+        {
+          "q": "How do you get the type of a value by key?",
+          "a": "Through indexed access: `Profile[\"id\"]` is `number`, and `Profile[Keys]` is the union of all value types (`string | number | undefined`)."
+        },
+        {
+          "q": "What does `keyof (A | B)` give for two objects with no shared fields?",
+          "a": "`never`: only common keys are accessible on a union, and there are none. For an intersection `A & B`, by contrast, the keys of both types are combined."
+        }
+      ],
+      "topic": "keyof on an object",
+      "tags": [
+        "keyof",
+        "type-operators",
+        "basics"
+      ],
+      "options": [
+        "\"id\" | \"name\" | \"nickname\"",
+        "number | string | undefined",
+        "{ id: number; name: string; nickname?: string }",
+        "\"id\" | \"name\" — an optional key is not included",
+        "string"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -153,6 +212,39 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/typeof-types.html"
       }
     ],
+    "en": {
+      "question": "What will the code output, and will there be a compilation error?",
+      "shortAnswer": "The code prints `2.0 2 function`: `type` aliases and `keyof` exist only during type checking and are erased at compile time. At runtime, only the ordinary `format` function and the string array remain.",
+      "answer": "### What remains in JavaScript\n\n`type` declarations, the `Formatter` signature, and `type Keys` produce no code. After compilation, roughly this remains:\n\n```js\nconst format = (value) => value.toFixed(1);\nconst keys = [\"id\", \"name\"];\n\nconsole.log(format(2), keys.length, typeof format);\n```\n\n- `format(2)` calls the arrow function and returns the string `\"2.0\"`.\n- `keys.length` is the length of an array with two elements.\n- `typeof format` is `\"function\"`: it is an ordinary value.\n\n### Why there is no error\n\nThe `: Formatter` annotation and the `Keys[]` type are checked by the compiler but are not needed at runtime. A type alias cannot be used as a value (`console.log(Formatter)` is an error), but declaring an array type through it is fine.\n\n### Output\n\n`2.0 2 function`. It is worth remembering that types do not protect the runtime, so data from the network still needs validation.",
+      "pitfalls": [
+        "Expecting type aliases to end up in the compiled JS or to be printable through `console.log`.",
+        "Forgetting that at runtime `typeof format` is `\"function\"`, not the type name `Formatter`.",
+        "Trying to use `Formatter` as a value: `const x = Formatter` is a compilation error, not a runtime object."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if you write `console.log(Formatter)`?",
+          "a": "A compilation error: `Formatter` is a type, not a value. This identifier does not exist in the compiled JS."
+        },
+        {
+          "q": "Where else do types disappear but still get checked by the compiler?",
+          "a": "Parameter and return type annotations, `interface`, `type`, generic arguments, and `as` assertions: only the surrounding code remains in JS."
+        }
+      ],
+      "topic": "Type aliases at runtime",
+      "tags": [
+        "type-erasure",
+        "runtime",
+        "type-alias"
+      ],
+      "options": [
+        "`2.0 2 function` — no compilation errors",
+        "`2.0 2 object` — no compilation errors",
+        "`2 2 function` — no compilation errors",
+        "Compilation error: `type` aliases cannot be used as values",
+        "`undefined 2 function` — no compilation errors"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -199,6 +291,32 @@
         "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
       }
     ],
+    "en": {
+      "question": "How do you write your own `Partial`-like type for updating an entity, and how does it differ from the built-in `Partial<T>`?",
+      "shortAnswer": "A custom version is the mapped type `{ [K in keyof T]?: T[K] }`: it walks the keys of `T` and makes them optional while preserving value types. It is nearly the same as `Partial<T>`; in practice it is narrowed with `Pick`/`Omit` to forbid changing `id` or to keep some fields required.",
+      "answer": "### Basic implementation\n\n```ts\ntype Patch<T> = { [K in keyof T]?: T[K] };\n\ntype User = { id: string; name: string; email: string };\ntype UserPatch = Patch<User>;\n// { id?: string; name?: string; email?: string }\n```\n\n`K in keyof T` iterates over the keys, `?` makes the property optional, and `T[K]` preserves its type. The `readonly` modifier from the source type is preserved as well.\n\n### In practice: forbidding changes to id\n\n```ts\ntype SafePatch = Partial<Omit<User, \"id\">> & { id?: never };\nconst ok: SafePatch = { name: \"Ann\" };\nconst bad: SafePatch = { id: \"u2\" }; // error\n```\n\nIf only a couple of fields can be changed, it is simpler to build the type from ready-made utilities:\n\n```ts\ntype UpdateUser = Partial<Pick<User, \"name\" | \"email\">>;\n```\n\n### Pitfalls\n\n- `Patch<User>` allows `{}` — validate empty patches at runtime.\n- With `exactOptionalPropertyTypes`, `?` does not allow an explicit `undefined`; if you need it, write `T[K] | undefined`.\n- Nested objects do not become partial: that requires recursion (`DeepPartial`).",
+      "pitfalls": [
+        "Forgetting `keyof T` and writing `[K in T]` — the compiler will ask for a key constraint.",
+        "Expecting a mapped type to make nested objects partial: it only changes the top level.",
+        "Allowing `id` or computed fields in a patch: mask them with `Omit`/`Pick`, otherwise the client can overwrite the key."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `Patch<User>` not break `readonly` fields?",
+          "a": "A homomorphic mapped type `[K in keyof T]` carries over modifiers from the original properties; `readonly` stays unless you explicitly remove it with `-readonly`."
+        },
+        {
+          "q": "How does `Patch<T>` differ from `Partial<T>` from the standard library?",
+          "a": "Essentially only in name: `Partial` is defined the same way. A custom type is introduced when you want to add key constraints or pin down domain-specific semantics."
+        }
+      ],
+      "topic": "Mapped types: a custom Partial",
+      "tags": [
+        "mapped-types",
+        "partial",
+        "dry"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -254,6 +372,39 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/objects.html"
       }
     ],
+    "en": {
+      "question": "Which line will cause a compilation error?",
+      "shortAnswer": "The error is on line `c`: `Message<\"info\">` is `{ text: string }`, so the extra `retry` property in the object literal is not allowed. The other assignments are valid: for `Message<\"error\">`, the `retry` field is optional.",
+      "answer": "### What the condition selects\n\n`T extends \"error\" ? ... : ...` checks whether `T` is a subtype of `\"error\"`. For the literal `\"info\"` the condition is false, for `\"error\"` it is true:\n\n```ts\ntype Message<T extends \"info\" | \"error\"> =\n  T extends \"error\" ? { text: string; retry?: true } : { text: string };\n\ntype Info = { text: string };\ntype ErrorMsg = { text: string; retry?: true };\n```\n\n### Checking the lines\n\n- `a` and `b` have the correct shape.\n- `d: ErrorMsg = { text: \"fail\" }` is also valid: `retry` is optional.\n- `c: Info = { text: \"ok\", retry: true }` is an error: `Info` has no `retry` property. Excess property checking applies to a fresh object literal.\n\nIf `retry` were required (`retry: true`), `d` would also be an error, while `c` would still fail.\n\n### Where it is used\n\nThis is how API responses and mode-dependent props are typed: some fields appear only in one variant. If `T` is a union, the simple condition with a bare type parameter distributes over the variants and each one is checked separately.",
+      "pitfalls": [
+        "Thinking that `Message<\"info\" | \"error\">` is a single object with merged fields: distribution produces a union of the two variants.",
+        "Forgetting excess property checking on literals: through an intermediate variable, line `c` would compile.",
+        "Expecting a conditional type to check the shape at runtime: it only works at compile time."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `const tmp = { text: \"ok\", retry: true }; const c: Info = tmp;` compile?",
+          "a": "Excess property checking only applies to fresh object literals; `tmp` gets a wider inferred type, and only structural compatibility is checked."
+        },
+        {
+          "q": "What does `Message<\"info\" | \"error\">` produce?",
+          "a": "Because of distributivity it produces `{ text: string } | { text: string; retry?: true }` — a union of two variants, not a single type."
+        }
+      ],
+      "topic": "Conditional type with a simple condition",
+      "tags": [
+        "conditional-types",
+        "object-literals",
+        "excess-property-check"
+      ],
+      "options": [
+        "Line `a`",
+        "Line `b`",
+        "Line `c`",
+        "Line `d`",
+        "No errors"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -301,6 +452,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/conditional-types.html"
       }
     ],
+    "en": {
+      "question": "How does `ReturnType<T>` work, and what matters when applying it to async functions, generic functions, and overloads?",
+      "shortAnswer": "`ReturnType<T>` uses a conditional type with `infer R` to extract the function's result and return it. For an `async` function you get `Promise<...>` (use `Awaited`), for a generic function parameters are replaced with their constraints or `unknown`, and for an overloaded function the last signature is used.",
+      "answer": "### How it works\n\n```ts\ntype MyReturnType<T extends (...args: any) => any> =\n  T extends (...args: any) => infer R ? R : never;\n```\n\n`infer R` is allowed only in the `extends` clause of a conditional type: the compiler matches `T`'s signature against the pattern and infers `R` as the return type. The constraint `T extends (...args: any) => any` prevents passing a number or an object.\n\n### Practice and pitfalls\n\n```ts\nasync function loadUser(id: string) {\n  return { id, name: \"Ann\" };\n}\n\ntype P = ReturnType<typeof loadUser>;          // Promise<{ id: string; name: string }>\ntype U = Awaited<ReturnType<typeof loadUser>>; // { id: string; name: string }\n```\n\n- **async**: `ReturnType` unwraps only the function, not the `Promise`; wrap the result in `Awaited`.\n- **generic**: `ReturnType<<T>(x: T) => T[]>` yields `unknown[]` — a concrete `T` is not inferred from the signature.\n- **overloads**: the last declared signature is used, so for multiple variants you need your own wrapper or a concrete type.\n\n`Parameters`, `ConstructorParameters`, and `InstanceType` work the same way: they infer other parts of the signature through `infer`.",
+      "pitfalls": [
+        "Expecting `ReturnType` to unwrap a `Promise`: it returns `Promise<T>`, so you need `Awaited<ReturnType<...>>`.",
+        "Applying `ReturnType` to a generic function and expecting an exact type: the parameter becomes `unknown` or its constraint.",
+        "Forgetting that an overloaded function resolves to its last signature."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `ReturnType<typeof loadUser>` not `{ id: string; name: string }`?",
+          "a": "Because `loadUser` is declared `async` and returns `Promise<{ ... }>`. You need `Awaited<ReturnType<typeof loadUser>>`."
+        },
+        {
+          "q": "How do you extract a function's parameter types?",
+          "a": "`Parameters<T>`: `type P = Parameters<typeof loadUser>` → `[id: string]`. It also uses `infer` internally."
+        }
+      ],
+      "topic": "infer in ReturnType",
+      "tags": [
+        "infer",
+        "returntype",
+        "utility-types",
+        "async"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -347,6 +525,32 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/conditional-types.html"
       }
     ],
+    "en": {
+      "question": "How do you type paths to nested object fields (`\"user.name\"`, `\"user.address.city\"`) with a recursive type?",
+      "shortAnswer": "A template literal type and a conditional type recursively walk the keys: for a primitive field they add the key itself, and for a nested object they add the key plus the prefixed paths from its value. You need a base case for non-objects and protection against arrays, functions, and excessive recursion depth.",
+      "answer": "### Recursive type\n\n```ts\ntype Paths<T> = T extends object\n  ? {\n      [K in keyof T & string]: T[K] extends object\n        ? K | `${K}.${Paths<T[K]>}`\n        : K;\n    }[keyof T & string]\n  : never;\n\ntype User = { name: string; address: { city: string; zip: number } };\ntype UserPath = Paths<User>;\n// \"name\" | \"address\" | \"address.city\" | \"address.zip\"\n```\n\n### How it works\n\n1. The mapped type builds an object where each key maps to the union of paths through that key.\n2. Indexing with `[keyof T & string]` collects the values into one union; `& string` filters out numeric and symbol keys.\n3. The conditional type picks a branch: a leaf yields `K`, a nested object yields ``K | `${K}.${Paths<T[K]>}` ``.\n4. On primitives and other non-objects recursion stops and returns `never`.\n\n### Pitfalls\n\n- Arrays are objects too: `Paths<string[]>` will enumerate `length`, methods, and indices. They and `Date`/`Map` are usually excluded with a separate check.\n- Cyclic types and very deep structures hit the instantiation limit.\n- Large objects produce huge unions and slow down checking; it is better to derive paths only for the fields you actually need.\n\nThe type itself does not validate a runtime string: the path value still needs to be validated or constructed through a typed `get`.",
+      "pitfalls": [
+        "Forgetting to exclude arrays and built-in objects: `Paths<string[]>` yields methods and `length` instead of field paths.",
+        "Using recursion without a base case — the compiler hits the instantiation depth limit.",
+        "Assuming the type validates a string at runtime: `get(obj, path as UserPath)` can still fail."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `keyof T & string` keep only string keys?",
+          "a": "`keyof T` can include `number` and `symbol`; a template literal `` `${K}.${...}` `` works with strings, so the other keys are filtered out."
+        },
+        {
+          "q": "How can you limit the depth of such a type?",
+          "a": "Add a counter parameter `Depth extends unknown[] = []` and stop recursion when `Depth[\"length\"] extends 3 ? never : ...`."
+        }
+      ],
+      "topic": "Recursive types: object paths",
+      "tags": [
+        "recursive-types",
+        "template-literal-types",
+        "paths"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -403,6 +607,40 @@
         "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
       }
     ],
+    "en": {
+      "question": "What types do `A`, `B`, and `C` get?",
+      "shortAnswer": "`A = { type: \"b\" }`, `B = never`, `C = { type: \"a\" } | { type: \"b\" }`: in `Drop`, the parameter `T` appears bare on the left, so the condition distributes over each union variant. In `DropNonDist`, `T` is wrapped in a tuple — there is no distribution, and the condition checks the whole union at once.",
+      "answer": "### Distribution in Drop\n\nThe condition `T extends { type: K }` is applied to each union variant separately, because `T` on the left is not wrapped:\n\n```ts\ntype A = Drop<{ type: \"a\" } | { type: \"b\" }, \"a\">;\n// { type: \"a\" } → never\n// { type: \"b\" } → { type: \"b\" }\n// never | { type: \"b\" } = { type: \"b\" }\n```\n\nIn the second case `K` is the union `\"a\" | \"b\"`, so the `never` branch fires for both variants. `never | never` yields `never`.\n\n### The DropNonDist trap\n\nThe tuple `[T]` disables distributivity: the whole union is compared at once.\n\n```ts\ntype C = DropNonDist<{ type: \"a\" } | { type: \"b\" }, \"a\">;\n// [{ type: \"a\" } | { type: \"b\" }] extends [{ type: \"a\" }]? No → the original union\n```\n\n### Why it is useful\n\n`Exclude` and `Extract` are built on filtering via `never`. The same technique removes unwanted event variants:\n\n```ts\ntype PlatformEvent = { type: \"click\" } | { type: \"key\" } | { type: \"touch\" };\ntype TouchOnly<T> = T extends { type: \"touch\" } ? T : never;\ntype Touches = TouchOnly<PlatformEvent>; // { type: \"touch\" }\n```\n\nWithout distribution, such a filter would return `never` for the entire union.",
+      "pitfalls": [
+        "Expecting `Drop<A | B, K>` to filter the union without distribution: if you wrap `T` in a tuple, you get the original union or `never`.",
+        "Forgetting that `never` is the identity element of a union: `never | X` is `X`, and `never | never` is `never`.",
+        "Building a filter on a bare `T` where the whole union should be checked at once, and getting an unexpected union instead of `never`."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `B` equal to `never` even though the union had two variants?",
+          "a": "Because `K = \"a\" | \"b\"` and each variant matches `{ type: K }`; both produce `never`, and their union is `never`."
+        },
+        {
+          "q": "How do you filter a union to keep only the variants you need?",
+          "a": "With a distributive conditional type: `T extends { type: \"click\" } ? T : never`; for a single variant there is `Extract<T, { type: \"click\" }>`."
+        }
+      ],
+      "topic": "Filtering a union via never",
+      "tags": [
+        "distributive-types",
+        "never",
+        "conditional-types",
+        "union"
+      ],
+      "options": [
+        "`A = { type: \"b\" }`, `B = never`, `C = { type: \"a\" } | { type: \"b\" }`",
+        "`A = { type: \"b\" }`, `B = never`, `C = never`",
+        "`A = { type: \"a\" } | { type: \"b\" }`, `B = never`, `C = never`",
+        "`A = never`, `B = never`, `C = { type: \"b\" }`",
+        "`A = { type: \"b\" }`, `B = { type: \"a\" } | { type: \"b\" }`, `C = never`"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -450,6 +688,33 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/freeze"
       }
     ],
+    "en": {
+      "question": "How do you type `DeepReadonly<T>` for nested objects, arrays, and tuples, and why does it need a depth limit?",
+      "shortAnswer": "It takes a recursive mapped type: objects and arrays are traversed recursively, while primitives, functions, and built-in objects such as `Date`/`Map` are left as they are. A depth counter parameter stops the recursion so the compiler does not loop forever on cyclic types or waste time on huge structures.",
+      "answer": "### Implementation\n\n```ts\ntype DeepReadonly<T, Depth extends unknown[] = []> =\n  Depth[\"length\"] extends 4 ? T :\n  T extends (...args: any[]) => unknown ? T :\n  T extends Date | Map<any, any> | Set<any> ? T :\n  T extends object\n    ? { readonly [K in keyof T]: DeepReadonly<T[K], [...Depth, 0]> }\n    : T;\n\ntype Config = { api: { url: string }; tags: string[] };\ntype Frozen = DeepReadonly<Config>;\n// { readonly api: { readonly url: string }; readonly tags: readonly string[] }\n```\n\n### What happens\n\n- `T extends object` recursively walks nested objects; `readonly` is added at every level.\n- Arrays and tuples are a special case of objects: a homomorphic mapped type preserves their shape and turns them into a `readonly` array or a `readonly` tuple.\n- Functions and `Date`/`Map`/`Set` are skipped as leaves; otherwise their methods would become strange and `Map` would still remain mutable.\n- `Depth[\"length\"]` counts nesting: at the fourth level the original `T` is returned and recursion stops.\n\n### Cost and limitations\n\nWithout a limit, cyclic types and very deep models cause a `Type instantiation is excessively deep` error or dramatically slow down checking. A depth of 4–5 is a compromise for configs and DTOs; if you need a fully exact type, it is better to generate it from a schema. At runtime this provides no protection: real immutability requires `Object.freeze` or immutable data structures.",
+      "pitfalls": [
+        "Forgetting arrays and tuples: then `tags` stays a mutable array or loses its tuple shape.",
+        "Not skipping functions and built-in objects: `Date`/`Map` methods may break or remain mutable.",
+        "Thinking that `DeepReadonly` protects at runtime: the object can still be mutated unless it is frozen."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a recursive type fail with an excessively deep error?",
+          "a": "The compiler limits instantiation depth; on a cyclic type or excessive nesting, recursion without a limit never terminates. A depth counter or a check for repeated types solves the problem."
+        },
+        {
+          "q": "How does `DeepReadonly` differ from `as const`?",
+          "a": "`as const` only works with literal expressions and gives a readable type during inference, whereas `DeepReadonly<T>` is a universal type function for any type. Neither freezes the object at runtime."
+        }
+      ],
+      "topic": "DeepReadonly and depth limiting",
+      "tags": [
+        "deep-readonly",
+        "recursive-types",
+        "mapped-types",
+        "immutability"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -497,6 +762,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
       }
     ],
+    "en": {
+      "question": "Write a simplified `Awaited<T>` and explain why it uses recursion, a `null | undefined` branch, and `infer` in multiple positions.",
+      "shortAnswer": "`Awaited<T>` recursively unwraps `Promise` and thenables until a regular value remains. Recursion unwraps nested promises, the `null | undefined` branch returns them as they are, and multiple `infer` positions in the `then` signature and its callback let it infer the resolved value type.",
+      "answer": "### Simplified implementation\n\n```ts\ntype MyAwaited<T> =\n  T extends null | undefined ? T :\n  T extends object & { then(onfulfilled: infer F, ...args: infer _): any }\n    ? F extends (value: infer V, ...args: infer _) => any\n      ? MyAwaited<V>\n      : never\n    : T;\n\ntype A = MyAwaited<Promise<number>>;                  // number\ntype B = MyAwaited<Promise<Promise<string>>>;         // string\ntype C = MyAwaited<{ then(cb: (v: boolean) => void): void }>; // boolean\n```\n\n### How it works\n\n- The condition `T extends object & { then(...): any }` filters out everything `await` does not unwrap.\n- `infer F` and `infer _` in the `then` signature extract the callback type and ignore the other parameters; then `infer V` captures the type of the value `onfulfilled` receives.\n- The recursion `MyAwaited<V>` unwraps nested promises down to the base case.\n- The `null | undefined` branch is a safeguard for non-`strictNullChecks` mode, where they are assignable to `object`; in the standard library it exists precisely for that reason.\n\n### Limitations\n\n- `infer` is only allowed in the `extends` clause of a conditional type.\n- For an overloaded `then`, the last signature is inferred, which is why the real `Awaited` in `lib.es5.d.ts` describes thenables more carefully.\n- Recursion depth is limited by the compiler; an infinite thenable hits that limit.",
+      "pitfalls": [
+        "Writing `infer V` only in `Promise<infer V>` and not supporting arbitrary thenables: such a type will not unwrap `{ then(cb) }`.",
+        "Forgetting recursion: a nested `Promise<Promise<T>>` would be unwrapped only one level deep.",
+        "Thinking `Awaited` validates values at runtime: it is only a type, and `await` in JS decides itself what to unwrap."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't `infer` be written outside the `extends` clause?",
+          "a": "`infer` is part of pattern matching in a conditional type: the compiler infers a variable from the comparison `T extends Pattern`. In a regular annotation or in the right branch, `infer` is not allowed."
+        },
+        {
+          "q": "What does `MyAwaited<Promise<null>>` return?",
+          "a": "`null`: recursion reaches `V = null`, and the `null | undefined` branch returns it unchanged."
+        }
+      ],
+      "topic": "An Awaited-like type",
+      "tags": [
+        "awaited",
+        "infer",
+        "recursive-types",
+        "promises"
+      ]
+    },
     "verifiedAt": "2026-12"
   }
 ]

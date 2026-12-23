@@ -44,7 +44,34 @@
         "url": "https://nextjs.org/docs/app/guides/data-security"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why can't access checks for a page or action be done only in the UI?",
+      "shortAnswer": "A UI check is only for convenience: a user can open a URL directly, send a request manually, or modify code in DevTools. The real check must run on the server next to the data — in a Server Component, Route Handler, Server Action, or a shared Data Access Layer.",
+      "answer": "### The UI is not a security boundary\n\nClient code and everything it knows are fully controlled by the user: they can open a hidden link, call `fetch` from the console, or send a POST bypassing the form. A \"Delete\" button hidden from a regular user does not prevent calling deletion directly.\n\nSo the server checks two different questions:\n\n- **Authentication** — who you are (a valid session).\n- **Authorization** — whether you are allowed to do this specific thing (role, resource owner).\n\n```ts\n// app/orders/[id]/page.tsx — check next to the data\nexport default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {\n  const { id } = await params\n  const user = await getCurrentUser()\n  if (!user) redirect('/login')\n  const order = await getOrderForUser(id, user.id) // WHERE user_id = ?\n  if (!order) notFound()\n  return <OrderDetails order={order} />\n}\n```\n\nUI checks remain useful: hide a menu item, show a placeholder. But they duplicate the server check rather than replace it. It is especially important to verify ownership of the specific resource, not just that the user is signed in.",
+      "pitfalls": [
+        "Relies on hidden buttons and client-side role checks.",
+        "Checks only authentication and not whether the resource belongs to the user.",
+        "Assumes an internal API route is unreachable from outside."
+      ],
+      "followUps": [
+        {
+          "q": "How does authentication differ from authorization?",
+          "a": "Authentication confirms identity (who you are), while authorization checks permissions for a specific action or resource (what you are allowed to do)."
+        },
+        {
+          "q": "Where should permissions be checked in the App Router?",
+          "a": "In Server Components, Server Actions, and Route Handlers — preferably in a single Data Access Layer next to the data queries."
+        }
+      ],
+      "topic": "Server-side route protection",
+      "tags": [
+        "security",
+        "auth",
+        "authz",
+        "basics"
+      ]
+    }
   },
   {
     "id": "next-security-proxy-what-is",
@@ -98,7 +125,40 @@
         "url": "https://nextjs.org/docs/app/getting-started/proxy"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Which of the following correctly describes `proxy.ts` in Next.js 16?",
+      "shortAnswer": "`proxy.ts` is a server file in the project root (or in `src/`, at the same level as `app/`) whose code runs before a request is handled. It can issue a redirect, rewrite, or modify headers and cookies; it is the renamed `middleware.ts`.",
+      "answer": "`proxy.ts` (renamed from `middleware.ts` in Next.js 16) is server code that runs **before** a request is handled by a page or Route Handler.\n\n```ts\n// proxy.ts — in the project root or in src/\nimport { NextResponse } from 'next/server'\nimport type { NextRequest } from 'next/server'\n\nexport function proxy(request: NextRequest) {\n  if (!request.cookies.has('session') && request.nextUrl.pathname.startsWith('/dashboard')) {\n    return NextResponse.redirect(new URL('/login', request.url))\n  }\n  return NextResponse.next()\n}\n```\n\nWhat is important to remember:\n\n- location — at the same level as `app/`, one file per project;\n- it runs before rendering and can redirect, rewrite the path, or add headers;\n- without `matcher` it runs on all requests, including static assets;\n- cookie checks here are optimistic: it is a filter for redirects, not full authorization.\n\nIn Next.js 16, `middleware.ts` and the `middleware` export are deprecated, and proxy always runs in the Node.js runtime.",
+      "pitfalls": [
+        "Thinks proxy.ts runs in the browser together with client components.",
+        "Confuses redirect (changes the URL) with rewrite (serves another path under the same URL).",
+        "Places proxy.ts inside app/ or next to a page instead of the project root."
+      ],
+      "followUps": [
+        {
+          "q": "How do you limit which routes proxy runs on?",
+          "a": "Export a config with a matcher field, for example matcher: ['/dashboard/:path*']."
+        },
+        {
+          "q": "Can proxy.ts use the edge runtime in Next.js 16?",
+          "a": "No, proxy runs in the Node.js runtime and the runtime option is forbidden in it; edge remains only for the deprecated middleware."
+        }
+      ],
+      "topic": "proxy.ts basics",
+      "tags": [
+        "proxy",
+        "security",
+        "routing",
+        "basics"
+      ],
+      "options": [
+        "A client-side fetch interceptor that runs in the browser before every request.",
+        "A server file in the project root (or src/, at the same level as app/) that runs before rendering and can redirect, rewrite, or modify headers.",
+        "A file inside app/ that defines a shared layout for all pages.",
+        "A redirect config in next.config.ts that does not receive the request object."
+      ]
+    }
   },
   {
     "id": "next-security-secrets-client-bundle",
@@ -145,7 +205,34 @@
         "url": "https://nextjs.org/docs/app/guides/data-security"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why shouldn't a payment provider's API key be stored in a Client Component or a `NEXT_PUBLIC_*` variable?",
+      "shortAnswer": "Anything that ends up in the client bundle is available to any user through DevTools. `NEXT_PUBLIC_*` variables are inlined into JavaScript at build time, so secrets must be kept on the server only and used from a Route Handler or Server Action.",
+      "answer": "### The client bundle is public information\n\nClient Component code and all its imports are downloaded to the browser. Anyone can open the Sources tab, find the key or connection string, and call the paid API on your behalf.\n\nNext.js intentionally inlines variables prefixed with `NEXT_PUBLIC_` into client JavaScript during `next build`. That is the place for public values like an analytics counter ID, not for secrets. Moreover, such values are frozen at build time and do not change without a rebuild.\n\n```ts\n// ❌ the secret ends up in the browser bundle\nconst secret = process.env.NEXT_PUBLIC_PAYMENTS_SECRET\n\n// ✅ server only: app/api/pay/route.ts\nimport 'server-only'\nexport async function POST() {\n  const secret = process.env.PAYMENTS_SECRET // no NEXT_PUBLIC_ prefix\n  // request to the payment API\n}\n```\n\nThe client must not know the payment secret: it submits a form to its own Route Handler or Server Action, which then calls the external service with the server key.\n\nA public key (for example, a payment widget's publishable key) may be exposed in the browser, but only if the provider explicitly treats it as public and does not allow dangerous operations with it. Modules with server secrets are marked with `import 'server-only'` so that an accidental client import fails the build.",
+      "pitfalls": [
+        "Puts DATABASE_URL or a payment secret into a NEXT_PUBLIC_* variable.",
+        "Thinks that because a component is server-rendered during SSR, its code and variables are not visible in the browser.",
+        "Uses a public key for operations the provider does not allow without a server secret."
+      ],
+      "followUps": [
+        {
+          "q": "Can NEXT_PUBLIC_* be changed without rebuilding?",
+          "a": "No: the value is baked into the bundle during next build. For runtime settings, use server variables or a separate API."
+        },
+        {
+          "q": "What does import 'server-only' give you?",
+          "a": "A build error if a module with secrets or database access is accidentally imported into a Client Component."
+        }
+      ],
+      "topic": "Secrets and NEXT_PUBLIC_*",
+      "tags": [
+        "security",
+        "secrets",
+        "env",
+        "next-public"
+      ]
+    }
   },
   {
     "id": "next-security-proxy-matcher-rewrite",
@@ -192,7 +279,34 @@
         "url": "https://nextjs.org/docs/app/getting-started/proxy"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "`proxy.ts` in Next.js 16: how does `matcher` work, and how does `NextResponse.redirect` differ from `NextResponse.rewrite`?",
+      "shortAnswer": "`matcher` defines static path patterns where proxy is invoked; without it, it runs on all requests, including static assets. `redirect` sends the browser to a new URL and changes the address bar, while `rewrite` serves content from another route under the original URL.",
+      "answer": "`proxy.ts` lives in the project root or in `src/` at the same level as `app/`; the `proxy` function receives a `NextRequest`.\n\n### matcher\n\n`matcher` contains static path patterns in `config`; variables inside them are not analyzed. Without `matcher`, proxy runs on **every** request, including `_next/static`, `_next/image`, and `public/`, so static assets are usually excluded:\n\n```ts\n// proxy.ts\nimport { NextResponse } from 'next/server'\nimport type { NextRequest } from 'next/server'\n\nexport function proxy(request: NextRequest) {\n  const { pathname } = request.nextUrl\n\n  if (pathname.startsWith('/dashboard') && !request.cookies.has('session')) {\n    return NextResponse.redirect(new URL('/login', request.url)) // URL changes\n  }\n  if (pathname.startsWith('/docs')) {\n    return NextResponse.rewrite(new URL('/help', request.url)) // URL stays the same\n  }\n  return NextResponse.next()\n}\n\nexport const config = {\n  matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)'],\n}\n```\n\n### redirect vs rewrite\n\n- **redirect** — a 307 response with `Location`; the browser makes a new request and the address changes.\n- **rewrite** — proxies the request to another route; the user sees the original URL while a different segment is rendered.\n\nIn Next.js 16, proxy always runs in the Node.js runtime: `runtime` cannot be configured, edge is not supported, and `'use cache'` and `fetch` caching do not apply there.",
+      "pitfalls": [
+        "Leaves matcher empty and catches requests for static assets or breaks asset loading.",
+        "Tries to compute matcher from a variable — such a pattern is ignored.",
+        "Confuses rewrite with redirect and expects the URL in the address bar to change."
+      ],
+      "followUps": [
+        {
+          "q": "What should proxy return to simply continue handling the request?",
+          "a": "NextResponse.next(); optionally with modified request headers via { request: { headers } }."
+        },
+        {
+          "q": "Where should you put export const runtime = 'nodejs' in proxy.ts?",
+          "a": "Nowhere: in Next.js 16 proxy always uses the Node.js runtime, and setting runtime in the file causes a build error."
+        }
+      ],
+      "topic": "matcher, redirect, and rewrite",
+      "tags": [
+        "proxy",
+        "matcher",
+        "redirect",
+        "rewrite"
+      ]
+    }
   },
   {
     "id": "next-security-session-recheck",
@@ -239,7 +353,34 @@
         "url": "https://nextjs.org/docs/app/guides/data-security"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "If proxy has already checked the session cookie, why should the page and Route Handler check the session again?",
+      "shortAnswer": "The proxy check is optimistic: it only sees whether a cookie is present or signed, but does not guarantee a valid session or permissions. The page, Server Action, and Route Handler must verify the session and data access themselves, because they can be reached bypassing the page.",
+      "answer": "### Proxy is a fast filter, not proof of permissions\n\nProxy usually only checks whether a cookie is present or signed, without querying the DB:\n\n```ts\n// proxy.ts — optimistic redirect\nif (!request.cookies.has('session')) {\n  return NextResponse.redirect(new URL('/login', request.url))\n}\n```\n\nThat is not enough:\n\n- a cookie can be forged, and a session may be expired or revoked;\n- a request can reach a Route Handler or Server Action directly, bypassing the page and its redirect;\n- `matcher` may not cover a new route, and a layout is not re-rendered on client navigation and does not protect nested segments.\n\n### Re-checking next to the data\n\n```tsx\n// app/dashboard/page.tsx\nimport { redirect } from 'next/navigation'\nimport { getCurrentUser } from '@/lib/dal'\n\nexport default async function DashboardPage() {\n  const user = await getCurrentUser() // verifies signature, expiry, and DB if needed\n  if (!user) redirect('/login')\n  return <Dashboard user={user} />\n}\n```\n\nKeep `getCurrentUser` in a module with `import 'server-only'` and wrap it in `React.cache` to avoid repeating the check within one render. For API Route Handlers, return `401` instead of a redirect, and `403` when permissions are insufficient. Check permissions on the specific resource in the query (`WHERE user_id = ?`), not just that the user is signed in.",
+      "pitfalls": [
+        "Assumes a redirect from proxy protects Route Handlers and Server Actions from direct calls.",
+        "Checks only that a cookie exists and does not validate the session or resource ownership.",
+        "Relies on a check in a layout that is not re-rendered during navigation."
+      ],
+      "followUps": [
+        {
+          "q": "Why do you check the session in proxy without querying the DB?",
+          "a": "Proxy runs on every request, including prefetches and static assets; a DB query on each of them is expensive and slows navigation."
+        },
+        {
+          "q": "What should a Route Handler return to an unauthenticated client?",
+          "a": "401 Unauthorized; if the user is known but lacks permission for the resource — 403 Forbidden."
+        }
+      ],
+      "topic": "Session checks in proxy and in the app",
+      "tags": [
+        "security",
+        "auth",
+        "sessions",
+        "proxy"
+      ]
+    }
   },
   {
     "id": "next-security-cookies-async",
@@ -298,7 +439,44 @@
         "url": "https://nextjs.org/docs/app/guides/upgrading/version-16"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What happens when this Server Component renders in Next.js 16?",
+      "shortAnswer": "The component will throw an error: in Next.js 16, `cookies()` is asynchronous and the temporary synchronous compatibility layer was removed. Make the component `async` and call `await cookies()`; even then, verify the session itself rather than just the presence of a cookie string.",
+      "answer": "The correct answer is: **an error because `cookies()` is called synchronously**.\n\nIn Next.js 15, request APIs (`cookies()`, `headers()`, `draftMode()`, `params`, `searchParams`) became asynchronous, but synchronous access still worked temporarily. In **Next.js 16** that compatibility was removed: `cookies()` returns a `Promise` and requires `await`. The component must also be `async`:\n\n```tsx\n// app/dashboard/page.tsx\nimport { cookies } from 'next/headers'\n\nexport default async function Dashboard() {\n  const session = (await cookies()).get('session')?.value\n  if (!session) return <p>No access</p>\n  return <h1>Dashboard</h1>\n}\n```\n\nThis is not an access-control fix: even after the change, verify the session signature and expiry, not just that the cookie exists. In Client Components, `cookies()` from `next/headers` is unavailable: pass server data as props or fetch it via a Route Handler. Next.js provides a codemod for migrating to async request APIs.",
+      "pitfalls": [
+        "Leaves cookies().get(...) without await and gets a runtime error.",
+        "Forgets to make the component async.",
+        "Tries to call cookies() from a file with the 'use client' directive."
+      ],
+      "followUps": [
+        {
+          "q": "Who can call cookies().set()?",
+          "a": "Only a Server Function (Server Action) or a Route Handler; in a Server Component only reading is available."
+        },
+        {
+          "q": "How do you read request headers in a Server Component?",
+          "a": "Via const h = await headers() from next/headers — headers() is asynchronous too."
+        },
+        {
+          "q": "What else became strictly asynchronous in Next.js 16?",
+          "a": "params and searchParams in page/layout/route, as well as draftMode(); synchronous access was removed."
+        }
+      ],
+      "topic": "cookies() and headers() as async APIs",
+      "tags": [
+        "cookies",
+        "headers",
+        "async",
+        "nextjs-16"
+      ],
+      "options": [
+        "The component renders as usual: cookies() reads the cookie from the request synchronously.",
+        "An error occurs: in Next.js 16 cookies() is asynchronous, so you need an async component and await cookies().",
+        "The component renders, but session is always undefined — cookies are only available in Client Components.",
+        "An error occurs only in dev mode; in production synchronous access is still supported for backward compatibility."
+      ]
+    }
   },
   {
     "id": "next-security-handlers-actions-auth",
@@ -345,7 +523,34 @@
         "url": "https://nextjs.org/docs/app/guides/server-actions"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you protect a Route Handler and a Server Action from being called without the required permissions?",
+      "shortAnswer": "Treat them as public HTTP endpoints: in every handler and every action, verify the session, check permissions for the resource, and validate input data yourself. Checks in proxy or in the UI are not enough.",
+      "answer": "`app/api/.../route.ts` and functions marked `'use server'` are network entry points. Anyone can send a request there with any body, so \"the form is only shown to admins\" protects nothing.\n\n### Route Handler\n\n```ts\n// app/api/orders/[id]/route.ts\nexport async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {\n  const user = await getCurrentUser()\n  if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })\n\n  const { id } = await params\n  const deleted = await db.order.deleteMany({\n    where: { id, userId: user.id }, // the query itself checks ownership\n  })\n  if (deleted.count === 0) return Response.json({ error: 'Forbidden' }, { status: 403 })\n  return new Response(null, { status: 204 })\n}\n```\n\n- return `401` without a session and `403` without permission;\n- never trust `userId` from the body or query — take it from the session;\n- validate `params` and JSON with a schema.\n\n### Server Action\n\n```ts\n'use server'\nexport async function renameProject(formData: FormData) {\n  const user = await getCurrentUser()\n  if (!user) return { ok: false, error: 'Unauthorized' }\n  const name = schema.parse(formData.get('name')) // input validation\n  await db.project.updateMany({\n    where: { id: String(formData.get('id')), ownerId: user.id },\n    data: { name },\n  })\n  return { ok: true }\n}\n```\n\nBoth examples verify the session and ownership themselves; proxy remains for fast redirects.",
+      "pitfalls": [
+        "Checks permissions only when rendering the form, but not inside the Server Action.",
+        "Accepts userId or ownerId from the request body and updates the record based on it.",
+        "Relies on proxy and does not check authorization inside the Route Handler itself."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't you trust the user id from the form?",
+          "a": "The client can supply someone else's identifier; identity and resource ownership are determined from the session and a database check."
+        },
+        {
+          "q": "How does HTTP status 401 differ from 403?",
+          "a": "401 means the user is not authenticated, while 403 means the user is known but lacks permission for the action or resource."
+        }
+      ],
+      "topic": "Protecting Route Handlers and Server Actions",
+      "tags": [
+        "security",
+        "route-handlers",
+        "server-actions",
+        "authz"
+      ]
+    }
   },
   {
     "id": "next-security-proxy-headers-spoofing",
@@ -392,7 +597,34 @@
         "url": "https://nextjs.org/docs/app/api-reference/functions/headers"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you pass data from proxy to the application via headers, and why can't you trust an incoming `x-user-id`?",
+      "shortAnswer": "Incoming headers come from the client and can be forged, so proxy must delete and overwrite an internal header, and the application must not treat it as proof of identity. Build authentication on a signed session that is verified on the server.",
+      "answer": "Request headers come from the client. If the application reads `x-user-id` and trusts it, an attacker simply sends that header manually.\n\n### How to pass data from proxy\n\n```ts\n// proxy.ts\nimport { NextResponse } from 'next/server'\nimport type { NextRequest } from 'next/server'\n\nexport function proxy(request: NextRequest) {\n  const headers = new Headers(request.headers)\n  headers.delete('x-request-id')\n  headers.set('x-request-id', crypto.randomUUID()) // overwrite, do not trust\n\n  // request headers are available in Server Components and Route Handlers via headers()\n  const response = NextResponse.next({ request: { headers } })\n  response.cookies.set('theme', 'dark', { sameSite: 'lax', path: '/' })\n  return response\n}\n\nexport const config = {\n  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],\n}\n```\n\n- `NextResponse.next({ request: { headers } })` passes headers **to the application**; `{ headers }` without `request` sends them to the client.\n- `response.cookies.set` sets a cookie on the response, while `request.cookies` reads incoming cookies.\n- If `matcher` does not cover a route, proxy does not run and a forged header reaches the application; the header must not be the only identity check — you need a signed session in an `httpOnly` cookie and verification in the DAL.\n\nIn Server Components and Route Handlers, the forwarded headers are read asynchronously: `const h = await headers()`.",
+      "pitfalls": [
+        "Trusts an x-user-id header coming from the client without checking the session.",
+        "Uses NextResponse.next({ headers }) and wonders why the application does not see the header.",
+        "Assumes proxy runs on all routes even though matcher limits it."
+      ],
+      "followUps": [
+        {
+          "q": "Where in the application do you read a header added by proxy?",
+          "a": "In a Server Component, Route Handler, or Server Action via const h = await headers() from next/headers."
+        },
+        {
+          "q": "Can you pass the user's role via a header?",
+          "a": "Only as a UI optimization; access decisions must be based on the verified session and data from the DAL."
+        }
+      ],
+      "topic": "Headers and cookies from proxy",
+      "tags": [
+        "security",
+        "proxy",
+        "headers",
+        "cookies"
+      ]
+    }
   },
   {
     "id": "next-security-proxy-not-auth-boundary",
@@ -447,7 +679,38 @@
         "url": "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why doesn't `proxy.ts` replace authorization? What matcher bypasses and runtime limitations should you keep in mind?",
+      "shortAnswer": "Proxy is an optimistic filter before rendering, not a security boundary: `matcher` may not cover a route, and Server Actions and Route Handlers are invoked directly, bypassing pages. In Next.js 16 proxy runs in the Node.js runtime, but a DB round trip on every request and prefetch is prohibitively expensive; the real check belongs in the DAL next to the data.",
+      "answer": "### Where proxy stops being protection\n\n- **An incomplete `matcher`**. It is easy to forget to add a new section or API to the matcher, and it runs without checks. Even with a matcher on `/dashboard/:path*`, a Server Action is invoked as a separate POST bypassing the page.\n- **It doesn't know permissions**. The `session` cookie can be forged or replayed; its presence does not mean the session is valid or that the user may read a specific order.\n- **Prefetch and static assets**. Proxy also runs on prefetches and assets; a heavy check slows navigation. Static pages with shared data are rendered at build time, so protected data is checked in the DAL.\n- **Runtime**. In Next.js 16 proxy always runs in the Node.js runtime: `edge` is not supported, and `export const runtime` is forbidden. But a DB query in proxy is not recommended: `'use cache'` and `fetch` caching do not work there, and it is invoked on prefetch and assets.\n\n```ts\n// lib/dal.ts — boundary next to the data\nimport 'server-only'\n\nexport async function requireProject(projectId: string) {\n  const user = await getCurrentUser() // signature, expiry, revocation\n  if (!user) throw new UnauthorizedError()\n  const project = await db.project.findFirst({ where: { id: projectId, ownerId: user.id } })\n  if (!project) throw new ForbiddenError()\n  return project\n}\n```\n\nProxy is left for fast redirects, while `requireProject` and `getCurrentUser` are called in every page, Server Action, and Route Handler.",
+      "pitfalls": [
+        "Treats a cookie-presence redirect in proxy as full authorization.",
+        "Tries to enable the edge runtime or export const runtime in proxy.ts.",
+        "Queries the database on every request and prefetch in proxy, ending up with slow navigation."
+      ],
+      "followUps": [
+        {
+          "q": "How are Server Actions protected from CSRF?",
+          "a": "Next.js only allows POST and compares Origin with Host or X-Forwarded-Host, rejecting the request on mismatch. Behind a reverse proxy, add trusted hosts to experimental.serverActions.allowedOrigins, and keep session cookies with sameSite lax or strict."
+        },
+        {
+          "q": "Can proxy.ts technically connect to the database?",
+          "a": "Yes, the Node.js runtime allows it, but it is not advisable: proxy runs on prefetch and assets, does not cache data, and must stay fast."
+        },
+        {
+          "q": "Why doesn't a sameSite=lax cookie protect against all CSRF?",
+          "a": "Lax sends the cookie on top-level link navigations and does not cover all scenarios; you need Origin checks, explicit HTTP methods, and tokens where the framework does not provide them."
+        }
+      ],
+      "topic": "Proxy boundaries",
+      "tags": [
+        "security",
+        "proxy",
+        "authz",
+        "runtime"
+      ]
+    }
   },
   {
     "id": "next-security-xss-redirect-csp",
@@ -502,6 +765,37 @@
         "url": "https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How can you reduce XSS risks via `dangerouslySetInnerHTML`, open redirects in `redirect()`, and configure CSP in Next.js?",
+      "shortAnswer": "Never inject user HTML through `dangerouslySetInnerHTML` without a server-side sanitizer, and validate URLs from parameters against an allowlist before `redirect()`. CSP is conveniently issued with a per-request nonce from proxy, remembering that a nonce requires dynamic rendering.",
+      "answer": "### XSS and `dangerouslySetInnerHTML`\n\nReact escapes values in JSX, but `dangerouslySetInnerHTML` inserts a string as HTML. For user input, use a server-side sanitizer with an allowlist of tags and attributes, or better yet, don't use the prop for user content.\n\n```tsx\nconst clean = sanitizeHtml(post.bodyHtml) // server only\nreturn <article dangerouslySetInnerHTML={{ __html: clean }} />\n```\n\n### Open redirect\n\n`redirect()` from `next/navigation` also accepts absolute URLs. Never pass `searchParams.get('next')` there without validation:\n\n```ts\nfunction safeNext(value: string | null) {\n  return value && value.startsWith('/') && !value.startsWith('//') ? value : '/dashboard'\n}\n// after sign-in:\nredirect(safeNext(formData.get('next') as string | null))\n```\n\n### CSP\n\nThe policy is conveniently issued from `proxy.ts`: generate a nonce, put it in the `x-nonce` request header and the response `Content-Security-Policy`, and read it in the layout with `await headers()`. The nonce is unique per request, so affected pages render dynamically. Also set `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `frame-ancestors 'none'`.\n\n```ts\nconst nonce = Buffer.from(crypto.randomUUID()).toString('base64')\nconst csp = `default-src 'self'; script-src 'self' 'nonce-${nonce}' 'strict-dynamic'; object-src 'none'; frame-ancestors 'none'`\n```",
+      "pitfalls": [
+        "Injects user HTML into dangerouslySetInnerHTML without a sanitizer or with a client-side sanitizer.",
+        "Passes an arbitrary absolute URL from a query parameter into redirect().",
+        "Adds a nonce from a static header and wonders why CSP doesn't work or the page isn't prerendered."
+      ],
+      "followUps": [
+        {
+          "q": "Why restrict next/image via remotePatterns?",
+          "a": "The image optimizer acts as a proxy: without an allowlist for protocol, hostname, and pathname it can be abused to request arbitrary hosts. In Next.js 16, images.domains is deprecated; enable dangerouslyAllowSVG only when needed and with safe contentDispositionType and CSP."
+        },
+        {
+          "q": "How do you reduce the risk of vulnerabilities in dependencies?",
+          "a": "Pin versions in the lockfile, regularly update next/react to patch versions, follow security advisories, and run npm audit in CI."
+        },
+        {
+          "q": "Why does nonce-based CSP require dynamic rendering?",
+          "a": "The nonce must be unique per request, so HTML containing it cannot be served from a static cache."
+        }
+      ],
+      "topic": "XSS, open redirect, and CSP",
+      "tags": [
+        "security",
+        "xss",
+        "csp",
+        "open-redirect"
+      ]
+    }
   }
 ]

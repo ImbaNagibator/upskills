@@ -30,7 +30,18 @@
       "null"
     ],
     "estimatedMinutes": 15,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Find the second highest salary",
+      "summary": "Return the second highest unique salary from the employees table, or NULL if there is none.",
+      "statement": "The `employees` table stores company employees:\n- `id` (integer, primary key);\n- `name` (text);\n- `department_id` (integer);\n- `salary` (integer, salary in rubles).\n\nReturn the second highest **unique** salary across all employees. If the table has fewer than two distinct salary values (including when it is empty), return a single row with the value `NULL`.\n\nResult requirements:\n- exactly one row and one column `second_highest_salary` (integer or NULL);\n- row order does not matter;\n- a single `SELECT` query (CTEs and subqueries are allowed).\n\nExample: if the maximum salary 320000 is shared by two employees and the next one is 310000, the answer is `310000`, not `320000`.",
+      "explanation": "The key trap is duplicates: without `DISTINCT`, `ORDER BY salary DESC LIMIT 1 OFFSET 1` skips only one row with the maximum salary and returns that same maximum salary. Another correct approach is `DENSE_RANK() OVER (ORDER BY salary DESC)` with a `rn = 2` filter. The scalar subquery `(SELECT DISTINCT salary ... OFFSET 1 LIMIT 1)` always returns one row; if there is no second unique value, the subquery is empty and the scalar context itself yields `NULL` — no separate `COALESCE` is needed. In an interview, mention the difference between `LIMIT/OFFSET` and `DENSE_RANK`, why `MAX(DISTINCT salary)` does not work, and that on an empty table the query also returns `NULL` rather than an empty row set.",
+      "hints": [
+        "First get the unique salary values: DISTINCT or GROUP BY.",
+        "Sort the unique salaries in descending order and skip the first one: OFFSET 1.",
+        "A scalar subquery in SELECT always returns one row and yields NULL when there are no rows."
+      ]
+    }
   },
   {
     "slug": "sql-employees-above-dept-average",
@@ -63,7 +74,18 @@
       "cte"
     ],
     "estimatedMinutes": 20,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Find employees paid above their department average",
+      "summary": "Output employees whose salary is strictly above their department's average, along with the rounded department average.",
+      "statement": "The `employees` table stores employees:\n- `id` (integer, primary key);\n- `name` (text);\n- `department_id` (integer);\n- `position` (text);\n- `salary` (integer, salary in rubles).\n\nReturn employees whose salary is **strictly above** the average salary in their department. A salary equal to the average does not qualify.\n\nResult columns:\n- `department_id` — department number;\n- `employee_name` — employee name;\n- `salary` — salary;\n- `department_avg` — department average salary, rounded to 2 decimal places.\n\nSorting: `department_id` ascending, then `salary` descending, then `employee_name` ascending. Compare salaries against the unrounded average and round only for output.\n\nExample: in department 1 the average salary is 270000, so an employee earning 270000 is not included. The solution is a single `SELECT` (you can use a CTE, window functions, or a correlated subquery).",
+      "explanation": "The window function `AVG(salary) OVER (PARTITION BY department_id)` adds the department average to each row while keeping employee-level detail — unlike `GROUP BY`, which would collapse the rows. An important point: window functions are evaluated after `WHERE`, so the filter `salary > avg_salary` cannot be written in the same `WHERE` — you need a CTE or a subquery. Round only on output: comparing against a rounded average can be wrong at the boundary when the true average is slightly below a whole salary. An alternative is a correlated subquery with `AVG`, or a `JOIN` to a per-department aggregate. Sorting by `employee_name` makes the result deterministic; an index on `(department_id, salary)` can speed up the window sort.",
+      "hints": [
+        "Compute the department average with the window function AVG(salary) OVER (PARTITION BY department_id).",
+        "You cannot filter rows by a window function result directly in WHERE — wrap the query in a CTE or subquery.",
+        "Compare salary with the unrounded average and apply ROUND(..., 2) only in the final SELECT."
+      ]
+    }
   },
   {
     "slug": "sql-customers-without-orders",
@@ -96,7 +118,18 @@
       "anti-join"
     ],
     "estimatedMinutes": 15,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Find customers without orders",
+      "summary": "Output customers who have no orders, using LEFT JOIN or NOT EXISTS.",
+      "statement": "The `customers` table stores customers:\n- `id` (integer, primary key);\n- `name` (text);\n- `city` (text);\n- `email` (text);\n- `created_at` (date).\n\nThe `orders` table stores orders:\n- `id` (integer, primary key);\n- `customer_id` (integer, references `customers.id`);\n- `status` (text: `paid`, `pending`, `cancelled`);\n- `amount` (numeric(10,2));\n- `created_at` (date).\n\nFind customers who have no orders in the `orders` table (an order with any status counts as an order).\n\nResult columns: `customer_id`, `customer_name`, `city`. Sorting: `customer_id` ascending.\n\nFor example, a customer with `id = 4` and no orders must appear in the result. The solution is a single `SELECT` query.",
+      "explanation": "A classic anti-join. `LEFT JOIN orders` keeps all customers, and `WHERE o.id IS NULL` leaves only those with no matches. Check the non-null key (`o.id`), not a potentially nullable column such as `status`. `NOT EXISTS` gives the same result and often reads more clearly and safely than `NOT IN`: if the `NOT IN` subquery returns even one `NULL`, the condition stops being true for every row. `DISTINCT` is not needed in this query — if it seems necessary, the join or condition is wrong. In an interview, compare the plans for `LEFT JOIN ... IS NULL` and `NOT EXISTS` (the optimizer often reduces them to the same anti-join) and mention an index on `orders(customer_id)`.",
+      "hints": [
+        "Join customers to orders with LEFT JOIN and keep rows where no order was found.",
+        "Check the order primary key: WHERE o.id IS NULL.",
+        "An alternative is NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)."
+      ]
+    }
   },
   {
     "slug": "sql-monthly-revenue-running-total",
@@ -129,7 +162,18 @@
       "window-functions"
     ],
     "estimatedMinutes": 25,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Monthly revenue and running total",
+      "summary": "Calculate revenue by month for six months, filling in empty months and keeping a running total.",
+      "statement": "The `orders` table stores orders:\n- `id` (integer, primary key);\n- `customer_id` (integer);\n- `amount` (numeric(10,2), order amount);\n- `created_at` (date, order date).\n\nBuild monthly revenue for the period from `2025-01-01` through `2025-06-01` inclusive, along with a running total.\n\nRequirements:\n- the result has exactly 6 rows — one per month in the period, including months with no orders;\n- `month` (date) — the first day of the month;\n- `revenue` (numeric) — total order amount for the month; `0` for a month with no orders;\n- `running_total` (numeric) — cumulative `revenue` from January through the current month inclusive;\n- sort by `month` ascending.\n\nExample: if there are no orders in April, the row for April must still be present with `revenue = 0`, and its `running_total` equals the total through March. The solution is a single `SELECT` (you can use CTEs, `generate_series`, and window functions).",
+      "explanation": "First `generate_series` builds the complete set of months for the period, then `LEFT JOIN` brings in orders. Join on the half-open interval `created_at >= month AND created_at < month + interval '1 month'`: this works correctly with `date`/`timestamp` and allows an index on `created_at`. After `GROUP BY` and `COALESCE(SUM(amount), 0)` we get monthly revenue, and the window function `SUM(revenue) OVER (ORDER BY month)` gives the running total. The explicit frame `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` emphasizes that rows are summed, not values sharing the same `month` (here months are unique). If you filter only `paid` orders, move the condition into `ON`, otherwise it turns the `LEFT JOIN` into an inner join. An index on `orders(created_at)` speeds up the join.",
+      "hints": [
+        "Generate the months: generate_series(TIMESTAMP '2025-01-01', TIMESTAMP '2025-06-01', INTERVAL '1 month').",
+        "Join orders on the half-open interval [start of month, start of next month) rather than by date equality.",
+        "After GROUP BY, revenue is summed per month; the running total is SUM(revenue) OVER (ORDER BY month)."
+      ]
+    }
   },
   {
     "slug": "sql-top-two-products-per-category",
@@ -163,7 +207,18 @@
       "top-n-per-group"
     ],
     "estimatedMinutes": 25,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Top 2 products in each category by revenue",
+      "summary": "For each category, find the two products with the highest revenue calculated from order items.",
+      "statement": "The `categories` table stores categories (`id`, `name`). The `products` table stores products:\n- `id` (integer, primary key);\n- `name` (text);\n- `category_id` (integer, references `categories.id`);\n- `price` (numeric(10,2)).\n\nThe `order_items` table stores order line items:\n- `id` (integer, primary key);\n- `order_id` (integer);\n- `product_id` (integer, references `products.id`);\n- `quantity` (integer);\n- `unit_price` (numeric(10,2), price at the time of sale).\n\nFor each category, find the top 2 products by revenue, where `revenue = SUM(quantity * unit_price)` across all line items for the product. Consider only products that have sales (have rows in `order_items`); if a category has fewer than two sellable products, return all of them. On equal revenue, the product with the lexicographically smaller name ranks higher. Categories with no sellable products do not appear in the result.\n\nExample: if products in a category earned 100, 80, and 70, only the first two appear in the result.\n\nResult columns: `category`, `product`, `revenue`. Sorting: `category` ascending, then `revenue` descending, then `product` ascending. The solution is a single `SELECT` (you can use CTEs, window functions, or `LATERAL`).",
+      "explanation": "The problem is solved in two steps. First aggregate revenue per product: `GROUP BY p.id, p.name, c.name` and `SUM(quantity * unit_price)`. Then the window function `ROW_NUMBER() OVER (PARTITION BY category ORDER BY revenue DESC, product)` numbers products within a category, and the outer filter `rn <= 2` keeps the first two. Note that window functions do not collapse rows and are evaluated after `GROUP BY`, but you cannot filter on `rn` in the same `WHERE` — you need a CTE or subquery. `ROW_NUMBER` yields exactly two rows per category; `RANK`/`DENSE_RANK` would return more than two products on tied revenue. To avoid losing categories with no sales you would need `LEFT JOIN`, but the requirements exclude such categories, so `INNER JOIN` is appropriate. An alternative is `CROSS JOIN LATERAL` with `ORDER BY revenue DESC LIMIT 2`.",
+      "hints": [
+        "First calculate each product's revenue: SUM(quantity * unit_price) with GROUP BY by product and category.",
+        "Number products within each category: ROW_NUMBER() OVER (PARTITION BY category ORDER BY revenue DESC, product).",
+        "You can filter rn <= 2 only in the outer query or in a separate CTE."
+      ]
+    }
   },
   {
     "slug": "sql-org-chart-recursive",
@@ -196,7 +251,18 @@
       "tree"
     ],
     "estimatedMinutes": 25,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Build an employee hierarchy with a recursive CTE",
+      "summary": "Use WITH RECURSIVE to output employees with their depth level and path from the root.",
+      "statement": "The `employees` table stores an organizational structure:\n- `id` (integer, primary key);\n- `name` (text);\n- `manager_id` (integer, references `employees.id`; `NULL` for the root);\n- `position` (text);\n- `salary` (integer).\n\nThe data has a single root, and every employee is reachable from it. Build the hierarchy with a recursive CTE.\n\nResult columns:\n- `id`, `name`, `manager_id` — employee data;\n- `depth` (integer) — level: 0 for the root, 1 greater than the manager's for a subordinate;\n- `path` (text) — path of names from the root to the employee joined by `/` with no spaces, for example `Anna/Boris/Gleb`.\n\nSorting: `path` ascending, then `name` ascending. The solution is a single query with `WITH RECURSIVE`.",
+      "explanation": "A recursive CTE consists of an anchor part and a recursive part joined by `UNION ALL`. The anchor selects the root (`manager_id IS NULL`) and sets `depth = 0` and `path = name`. The recursive part joins employees on `e.manager_id = o.id`, increments depth by 1, and appends the name to the path. `UNION ALL` is correct here and faster than `UNION`: the tree has no duplicates, and `UNION` would needlessly deduplicate rows and could loop on cyclic data. Sorting by `path` gives a depth-first traversal, so a manager always appears before their subordinates. In production, paths are often built from zero-padded `id` values so sorting does not depend on names or locale; to guard against cycles, use an array of paths and `NOT (e.id = ANY(path_ids))`.",
+      "hints": [
+        "The anchor part selects the root: WHERE manager_id IS NULL, depth = 0, path = name.",
+        "The recursive part joins employees via JOIN org o ON e.manager_id = o.id.",
+        "Extend the path with o.path || '/' || e.name and the depth with o.depth + 1."
+      ]
+    }
   },
   {
     "slug": "sql-latest-order-per-customer",
@@ -229,7 +295,18 @@
       "latest-per-group"
     ],
     "estimatedMinutes": 20,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Latest order for each customer",
+      "summary": "For each customer with orders, find the latest order by created_at, breaking ties by id.",
+      "statement": "The `customers` table stores customers (`id`, `name`, `email`). The `orders` table stores orders:\n- `id` (integer, primary key);\n- `customer_id` (integer, references `customers.id`);\n- `amount` (numeric(10,2));\n- `status` (text);\n- `created_at` (timestamp, when the order was placed).\n\nFor each customer who has at least one order, find the latest order: the one with the maximum `created_at`. If a customer has several orders with the same `created_at`, choose the order with the largest `id`. Customers without orders do not appear in the result. For example, customer 3 has orders 1004 and 1007 with the same `created_at`, so order 1007 is considered the latest.\n\nResult columns: `customer_id`, `customer_name`, `order_id`, `amount`, `created_at`. Sorting: `customer_id` ascending. The solution is a single `SELECT` (you can use `DISTINCT ON`, `ROW_NUMBER`, or a correlated subquery).",
+      "explanation": "`DISTINCT ON (c.id)` keeps the first row of each group according to `ORDER BY`: sort by `customer_id`, then `created_at DESC`, then `id DESC`, so the latest order comes first and `id` breaks ties. PostgreSQL requires the `DISTINCT ON` expression to match the beginning of `ORDER BY`; the outer `ORDER BY customer_id` explicitly sets the result order. `INNER JOIN` intentionally excludes customers without orders — if you need them, use `LEFT JOIN` and handle `NULL`s. A portable alternative is `ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY created_at DESC, id DESC)` filtered by `rn = 1`. Without the `id` tie-breaker, the query returns an arbitrary order when `created_at` values are equal. An index on `orders(customer_id, created_at DESC, id DESC)` makes the lookup fast.",
+      "hints": [
+        "Sort the customer's orders by created_at DESC, id DESC — the latest comes first.",
+        "DISTINCT ON (customer_id) in PostgreSQL keeps the first row of each group from ORDER BY.",
+        "Alternative: ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY created_at DESC, id DESC) with the filter rn = 1."
+      ]
+    }
   },
   {
     "slug": "sql-products-never-ordered",
@@ -262,7 +339,18 @@
       "anti-join"
     ],
     "estimatedMinutes": 15,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Products that have never been ordered",
+      "summary": "Find all products missing from order items, including inactive ones.",
+      "statement": "The `products` table stores products:\n- `id` (integer, primary key);\n- `name` (text);\n- `category` (text);\n- `price` (numeric(10,2));\n- `is_active` (boolean).\n\nThe `order_items` table stores order line items:\n- `id` (integer, primary key);\n- `order_id` (integer);\n- `product_id` (integer, references `products.id`);\n- `quantity` (integer).\n\nFind products that never appear in `order_items`. Include all products, including inactive ones (`is_active = false`). For example, an inactive product that has never been ordered must appear in the result.\n\nResult columns: `product_id`, `product_name`, `category`, `price`, `is_active`. Sorting: `product_id` ascending. The solution is a single `SELECT` (you can use `NOT EXISTS`, `LEFT JOIN`, or `NOT IN`).",
+      "explanation": "This is an anti-join: keep rows from `products` that have no matching rows in `order_items`. The safest option is `NOT EXISTS` with a correlated subquery: it returns true as soon as one line item is found and works correctly even with nullable columns. `LEFT JOIN order_items ... WHERE oi.id IS NULL` gives the same result; check the primary key `oi.id`, not `quantity`. `NOT IN (SELECT product_id FROM order_items)` is dangerous: if the subquery contains a `NULL`, the condition becomes unknown for every row and the result becomes empty. Do not add an `is_active` filter — inactive products are required in the result. An index on `order_items(product_id)` helps the anti-join, and the planner can usually choose between `NOT EXISTS` and a hash anti-join.",
+      "hints": [
+        "Look for products that have no row in order_items with the same product_id.",
+        "Use NOT EXISTS or LEFT JOIN order_items with WHERE oi.id IS NULL.",
+        "Do not filter by is_active: inactive products must also appear in the result."
+      ]
+    }
   },
   {
     "slug": "sql-keyset-pagination",
@@ -295,7 +383,18 @@
       "index"
     ],
     "estimatedMinutes": 15,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Keyset pagination by (created_at, id)",
+      "summary": "Select the next 5 orders after the cursor (created_at, id) using keyset pagination without OFFSET.",
+      "statement": "The `orders` table stores orders:\n- `id` (integer, primary key);\n- `customer_id` (integer);\n- `amount` (numeric(10,2));\n- `status` (text);\n- `created_at` (timestamp).\n\nImplement keyset pagination: return 5 orders that come strictly after the cursor position `(created_at = '2025-03-10 12:00:00', id = 105)` in `(created_at ASC, id ASC)` order.\n\nResult columns: `id`, `customer_id`, `amount`, `created_at`. Sorting: `created_at` ascending, then `id` ascending. Limit: 5 rows. Use a tuple comparison on `(created_at, id)` (or an equivalent condition with `OR`) rather than `OFFSET`: `OFFSET` would skip the first 5 rows of the entire result, not the rows before the cursor. The cursor order itself (`id = 105`) is not included. For example, the first order in the result is order 106: its `created_at` equals the cursor timestamp, but its `id` is greater than 105. The solution is a single `SELECT`.",
+      "explanation": "Keyset pagination compares the unique sort key with the last position of the previous page: `(created_at, id) > ('2025-03-10 12:00:00'::timestamp, 105)`. PostgreSQL supports row-value comparison and expands it into `created_at > ... OR (created_at = ... AND id > 105)`, correctly handling equal `created_at` values: orders 103 and 104 with the same timestamp but smaller `id` are excluded, while 106 and 107 are included. `ORDER BY created_at, id LIMIT 5` sets the order and page size. Unlike `OFFSET`, the query does not read and discard skipped rows: an index on `(created_at, id)` lets it jump straight to the range, and inserts before the cursor do not shift the page. For stability, the sort order must be unique — which is why `id` is part of the key.",
+      "hints": [
+        "Compare the row position with the cursor as a tuple: (created_at, id) > (TIMESTAMP '2025-03-10 12:00:00', 105).",
+        "Equivalent without row-value syntax: created_at > ... OR (created_at = ... AND id > 105).",
+        "Remember ORDER BY created_at, id and LIMIT 5; OFFSET is not needed here."
+      ]
+    }
   },
   {
     "slug": "sql-category-sales-rollup",
@@ -330,6 +429,18 @@
       "left-join"
     ],
     "estimatedMinutes": 30,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Category sales summary with revenue share",
+      "summary": "For all categories, compute the number of orders, unique customers, revenue, average order value, and share of total revenue.",
+      "statement": "The `categories` table stores categories (`id`, `name`). The `products` table stores products (`id`, `name`, `category_id`, `price`). The `orders` table stores orders (`id`, `customer_id`, `created_at`). The `order_items` table stores order line items (`id`, `order_id`, `product_id`, `quantity`, `unit_price`).\n\nBuild a summary for **all** categories, including categories with no sales:\n- `category` — category name;\n- `orders_count` — number of unique orders containing at least one line item for a product in this category;\n- `unique_customers` — number of unique customers (`orders.customer_id`) among those orders;\n- `revenue` — category revenue: `SUM(quantity * unit_price)` over its line items, `0` if there are no sales;\n- `avg_order_value` — average order value: `revenue / orders_count`, rounded to 2 decimal places; `0` if there are no orders;\n- `revenue_share_pct` — the category's share of total revenue across all categories as a percentage, rounded to 2 decimal places; `0` if there are no sales.\n\nSorting: `revenue` descending, then `category` ascending. Total revenue is the sum of `revenue` across all categories. For example, a category with no sales is returned with `orders_count = 0`, `revenue = 0`, `avg_order_value = 0`, and `revenue_share_pct = 0`. The solution is a single `SELECT` (you can use CTEs and window functions).",
+      "explanation": "First compute per-category metrics: `categories LEFT JOIN products LEFT JOIN order_items LEFT JOIN orders`, grouped by `c.id, c.name`. `LEFT JOIN` preserves categories with no sales; `COUNT(DISTINCT o.id)` and `COUNT(DISTINCT o.customer_id)` do not double-count orders or customers even when an order contains several products from the category, and `COALESCE(SUM(quantity * unit_price), 0)` yields zero for empty categories. Average order value is the category's revenue divided by the number of orders in that category, not the total number of orders; when `orders_count = 0`, use `CASE` to avoid division by zero. The share is conveniently computed in a second CTE via `SUM(revenue) OVER ()`: a window function without `ORDER BY` covers the whole partition. Round only on output. Indexes on `products(category_id)`, `order_items(product_id, order_id)`, and `orders(id)` speed up the joins.",
+      "hints": [
+        "Start from categories and LEFT JOIN to products, order_items, and orders so categories with no sales are not lost.",
+        "COUNT(DISTINCT o.id) and COUNT(DISTINCT o.customer_id) give the number of orders and customers, and SUM(quantity * unit_price) gives revenue.",
+        "Compute average order value after aggregation as revenue / orders_count; when orders_count = 0 return 0 to avoid division by zero.",
+        "Get total revenue with the window function SUM(revenue) OVER () in a second CTE and calculate the percentage share."
+      ]
+    }
   }
 ]

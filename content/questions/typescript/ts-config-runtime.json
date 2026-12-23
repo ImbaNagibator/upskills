@@ -43,7 +43,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/compiler-options.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "tsconfig.json and what tsc does",
+      "question": "What is `tsconfig.json` and what exactly does `tsc` do?",
+      "shortAnswer": "`tsconfig.json` describes the project: which files to compile, which JS and module targets to use, and how strictly to check types. `tsc` reads this config, type-checks, and either emits `.js`/`.d.ts` or, with `--noEmit`, only reports errors.",
+      "answer": "### tsconfig.json\n\nThis is JSON with comments (JSONC) that `tsc` and the editor use as a project description.\n\n```json\n{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n```\n\n- `compilerOptions` — how to check and what to emit: `target`, `module`, `lib`, `strict`, `jsx`, `outDir`.\n- `include`/`exclude`/`files` — which files belong to the project.\n- `extends` — inherit a shared config.\n- `references` — links to other projects in a monorepo.\n\n### What tsc does\n\n1. Finds files via `include` and imports.\n2. Parses them and type-checks against the rules in `compilerOptions`.\n3. Unless `noEmit`, emits `.js`, and with `declaration`/`sourceMap` also `.d.ts` and maps.\n4. Returns a non-zero exit code on errors — CI relies on this.\n\n`tsc` does not run code and does not check types at runtime. In a bundler-based project there are usually two steps: the bundler transpiles while `tsc --noEmit` checks types.",
+      "pitfalls": [
+        "Thinking that `tsconfig.json` affects the runtime: once compiled to JS, no type checks remain.",
+        "Expecting `tsc` to run the code or check types at runtime.",
+        "Forgetting that without `include`/`files` the compiler picks up every `.ts` in the project folder, including extraneous ones."
+      ],
+      "followUps": [
+        {
+          "q": "How is `tsc --noEmit` different from a regular `tsc`?",
+          "a": "A regular `tsc` type-checks and emits JS (plus `.d.ts` with `declaration`), while `--noEmit` only checks and writes nothing. The latter is standard for CI and bundler-based projects."
+        },
+        {
+          "q": "How do you share settings between packages?",
+          "a": "Via `extends`: `\"extends\": \"../../tsconfig.base.json\"`, then override only the needed options in the local `tsconfig.json`."
+        }
+      ],
+      "tags": [
+        "tsconfig",
+        "tsc",
+        "compiler"
+      ]
+    }
   },
   {
     "id": "ts-config-strict-why",
@@ -89,7 +115,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/basic-types.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Why enable strict: true",
+      "question": "Why enable `strict: true` in a new project, and what changes in the code without it?",
+      "shortAnswer": "`strict: true` turns on a family of strict checks: `null`/`undefined` stop being compatible with everything, implicit `any` becomes an error, and functions and classes are checked more rigorously. Without it, the compiler lets some \"empty value\" bugs through, and enabling it later turns into a large migration.",
+      "answer": "### What strict enables\n\n`strict: true` is an umbrella flag. It includes `strictNullChecks`, `noImplicitAny`, `strictFunctionTypes`, `strictPropertyInitialization`, `noImplicitThis`, `useUnknownInCatchVariables`, and other checks.\n\n```ts\nfunction greet(name: string | null) {\n  return name.toUpperCase(); // no error without strictNullChecks\n}\n\nfunction safeGreet(name: string | null) {\n  if (name === null) return \"guest\";\n  return name.toUpperCase(); // ok after narrowing\n}\n```\n\nIn `catch (e)` the variable gets type `unknown` — it must be narrowed before use. Class fields without an initializer require a constructor or `!` (if you are sure).\n\n### Why enable it right away\n\n- Bugs like \"forgot to check for `undefined`\" are caught before running.\n- Type inference is more precise: the compiler does not widen values to `any`.\n- Enabling it later is painful: you have to fix hundreds of places at once.\n\n### A nuance\n\n`strict` does not reach the runtime: compiled JS does not check for `null`. Some individual flags (`exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`) are enabled separately.",
+      "pitfalls": [
+        "Thinking that `strict` includes `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`: those are enabled separately.",
+        "Thinking that `strict` affects the behavior of compiled JS: these are compiler checks only.",
+        "Writing `catch (e) { return e.message }` and being surprised by the error: under strict mode `e` has type `unknown`."
+      ],
+      "followUps": [
+        {
+          "q": "Can strictness be enabled only for new files?",
+          "a": "Yes: keep a separate `tsconfig` with `strict` for the new part of the codebase, or migrate file by file via a separate project/`references`; in legacy files you can temporarily relax specific flags."
+        },
+        {
+          "q": "What is `strictNullChecks`?",
+          "a": "A flag under which `null` and `undefined` are distinct types rather than compatible with everything. Without it, `null` can be assigned to a string and the compiler will not warn about a possible crash."
+        }
+      ],
+      "tags": [
+        "strict",
+        "tsconfig",
+        "type-safety"
+      ]
+    }
   },
   {
     "id": "ts-config-module-resolution-bundler",
@@ -135,7 +187,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/modules/guides/choosing-compiler-options.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "moduleResolution: bundler",
+      "question": "When should you choose `\"moduleResolution\": \"bundler\"`, and how does it differ from `\"node16\"`/`\"nodenext\"`?",
+      "shortAnswer": "`bundler` targets code built by Vite, webpack, esbuild, or Turbopack: it resolves imports without extensions and reads `exports`/`imports` from `package.json`, and it does not require `.js` in relative paths. `nodenext` models Node.js itself: in ESM extensions are mandatory, and the module format is determined by `package.json`.",
+      "answer": "### What bundler does\n\n`moduleResolution: \"bundler\"` enables a modern module resolution algorithm: it honors `exports` and `imports` in `package.json` and conditional exports (`import`, `require`, `types`), but lets you write imports without an extension:\n\n```ts\nimport { Button } from \"./Button\"; // ok\n```\n\nAt the same time `module` must be `esnext`/`preserve` (or `es2015+`); with `commonjs` TypeScript reports error TS5095. Importing with a `.ts` extension requires `allowImportingTsExtensions` together with `noEmit`/`emitDeclarationOnly`, or `rewriteRelativeImportExtensions`.\n\n### How nodenext differs\n\n`nodenext` mirrors Node.js behavior: in ESM, relative imports must carry an extension (`./Button.js`), and a `.ts` in an import is rewritten to `.js` on build. It is the right choice for libraries and servers that run directly on Node.\n\n| Who runs the code | moduleResolution |\n|---|---|\n| Vite, webpack, esbuild | `bundler` |\n| Node.js, tsx | `nodenext` |\n\n### A common mistake\n\nCopying a `bundler` config into a Node server: `tsc` accepts an import of `./utils`, and Node crashes at runtime with `ERR_MODULE_NOT_FOUND`.",
+      "pitfalls": [
+        "Using `moduleResolution: \"bundler\"` for code that runs on Node without a bundler: extensionless imports fail at runtime.",
+        "Combining `bundler` with `module: \"commonjs\"`: TypeScript reports error TS5095.",
+        "Thinking that `bundler` bundles anything: it is only a module resolution algorithm for type checking, while Vite/esbuild/webpack do the bundling."
+      ],
+      "followUps": [
+        {
+          "q": "Why do people often set `noEmit: true` with `bundler`?",
+          "a": "The bundler emits JS anyway, and `tsc` is kept for type checking. `noEmit` guarantees that `tsc` does not create a parallel folder with duplicate output."
+        },
+        {
+          "q": "When do you need `moduleResolution: nodenext`?",
+          "a": "For libraries and Node applications that are published or run directly on Node: it strictly follows Node.js extension and `exports` rules."
+        }
+      ],
+      "tags": [
+        "module-resolution",
+        "bundler",
+        "tsconfig"
+      ]
+    }
   },
   {
     "id": "ts-config-isolated-verbatim-import-type",
@@ -182,7 +260,34 @@
         "url": "https://www.typescriptlang.org/tsconfig/isolatedModules.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "isolatedModules, verbatimModuleSyntax, and import type",
+      "question": "Why are `isolatedModules`, `verbatimModuleSyntax`, and `import type` needed, and how are they related?",
+      "shortAnswer": "Bundlers and transpilers like esbuild transpile each file in isolation, without knowledge of other files, so types and values must be distinguishable syntactically. `verbatimModuleSyntax` requires explicit `import type`/`export type` and keeps imports as written, `isolatedModules` bans constructs unsafe for per-file compilation, and `import type` guarantees a type import never reaches the runtime.",
+      "answer": "### The per-file compilation problem\n\nesbuild, SWC, and Vite see only one file at a time. If you write `import { User } from \"./types\"`, where `User` is only an interface, the transpiler cannot know how to drop the import and leaves it in. In Node this causes an error importing a non-existent export.\n\n### import type\n\n```ts\nimport type { User } from \"./types\";\nimport { formatUser, type Formatter } from \"./format\";\n\nexport type { User };\n```\n\n`import type` and the `type` modifier are erased entirely at compile time: the type cannot be used as a value, but it creates no runtime dependency.\n\n### The flags\n\n- `verbatimModuleSyntax` — imports and exports are no longer \"guessed\": anything without `type` stays in JS as written.\n- `isolatedModules` — an error when a file cannot be transpiled on its own: for example, `export { SomeType }` without `export type`.\n- Together they bring `tsc`, esbuild, and Node type stripping closer in behavior.\n\n### In practice\n\nEnable both flags with a bundler and on Node 26. `tsc` will point out where `type` is missing, and the runtime will stop crashing on \"empty\" imports. In a project with `module: commonjs` and `verbatimModuleSyntax`, you will have to write `import x = require(...)`.",
+      "pitfalls": [
+        "Writing `import { User } from \"./types\"` for an interface: esbuild keeps the import and Node crashes on the missing export; `import type` is needed.",
+        "Thinking that `verbatimModuleSyntax` is the same as `isolatedModules`: the former controls how imports end up in JS, the latter bans constructs unsafe for per-file compilation.",
+        "Enabling `verbatimModuleSyntax` in a project with `module: commonjs` and being surprised by the requirement to write `import x = require(...)`: that is by design."
+      ],
+      "followUps": [
+        {
+          "q": "How is `import type { User }` different from `import { type User }`?",
+          "a": "The first imports types only; the second is a regular import with individual names marked as types. Both erase `User` from JS. `import type` forbids using the name as a value."
+        },
+        {
+          "q": "Why does `export { User }` from a file with types break `isolatedModules`?",
+          "a": "The transpiler cannot tell whether it is a type or a value and cannot decide whether to keep the export. An explicit `export type { User }` removes the ambiguity."
+        }
+      ],
+      "tags": [
+        "verbatim-module-syntax",
+        "isolated-modules",
+        "import-type",
+        "esm"
+      ]
+    }
   },
   {
     "id": "ts-config-strict-index-optional-practice",
@@ -229,7 +334,34 @@
         "url": "https://www.typescriptlang.org/tsconfig/exactOptionalPropertyTypes.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "noUncheckedIndexedAccess and exactOptionalPropertyTypes in practice",
+      "question": "How do `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes` change everyday code, and how do you adapt to them?",
+      "shortAnswer": "`noUncheckedIndexedAccess` adds `undefined` to the result of indexing an array or an index signature — you either check it or provide a fallback. `exactOptionalPropertyTypes` forbids explicitly assigning `undefined` to an optional property, so \"the key is missing\" and \"the key is present with the value `undefined`\" become distinct states.",
+      "answer": "### noUncheckedIndexedAccess\n\n```ts\nconst list: string[] = [\"a\", \"b\"];\nconst first = list[0];       // string | undefined\nconst safe = list[0] ?? \"\";  // string\nif (first !== undefined) first.trim();\n\ntype Users = Record<string, { name: string }>;\ndeclare const users: Users;\nconst user = users[\"u1\"];    // { name: string } | undefined\n```\n\nEarly `return`, `??`, `?.`, a `length` check, and `Map.get` (which already returns `T | undefined`) help. Iteration with `for...of` and `Object.values` is unchanged — the elements there are known.\n\n### exactOptionalPropertyTypes\n\n```ts\ntype Options = { retries?: number };\nconst a: Options = {};                     // ok\nconst b: Options = { retries: undefined }; // error\n```\n\nIf an explicit `undefined` is allowed, write `retries?: number | undefined`. This is useful for patches and serialization: `JSON.stringify` skips a key whose value is `undefined`, and a missing key is not emitted anyway. Conditional fields are built with a spread: `...(retries !== undefined ? { retries } : {})`.\n\n### The cost\n\nThe code gets more verbose, but `Cannot read properties of undefined` crashes and surprises in API responses go away. Neither flag is part of `strict` — they are enabled separately and rolled out gradually.",
+      "pitfalls": [
+        "Writing `users[id]!` instead of a check: a non-null assertion only hides `undefined` rather than guaranteeing the record exists.",
+        "Confusing a missing optional key with `undefined`: under `exactOptionalPropertyTypes` these are different states, and `in`/`Object.keys` can tell them apart.",
+        "Expecting `noUncheckedIndexedAccess` to add `undefined` to `for...of` and `.map`: it only affects index access and index signatures."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `users[id]` give `User | undefined` even when the dictionary is populated?",
+          "a": "TypeScript does not track dictionary contents at runtime; for it, any string key may be missing. A check (`if (!user)`) or a `Map` with explicit handling provides the guarantee."
+        },
+        {
+          "q": "How do you pass an optional field without violating `exactOptionalPropertyTypes`?",
+          "a": "Either omit the key from the object (conditional spread) or explicitly widen the type: `retries?: number | undefined`, if `undefined` really is acceptable."
+        }
+      ],
+      "tags": [
+        "strict",
+        "noUncheckedIndexedAccess",
+        "exactOptionalPropertyTypes",
+        "tsconfig"
+      ]
+    }
   },
   {
     "id": "ts-config-dts-external-modules",
@@ -276,7 +408,34 @@
         "url": "https://www.typescriptlang.org/tsconfig/include.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": ".d.ts for external modules",
+      "question": "How do you type imports that have no type definitions: CSS modules, assets, bundler virtual modules, and a third-party package without `.d.ts`?",
+      "shortAnswer": "Create an ambient file (e.g. `src/env.d.ts`) with `declare module` and include it via `include` in `tsconfig.json`. For assets, write a wildcard declaration (`declare module \"*.module.css\"`); for virtual modules and untyped packages, use the exact module name with a description of its exports.",
+      "answer": "### Where to declare\n\n```ts\n// src/env.d.ts\n/// <reference types=\"vite/client\" />\n\ndeclare module \"*.module.css\" {\n  const classes: Record<string, string>;\n  export default classes;\n}\n\ndeclare module \"virtual:icons\" {\n  export const icons: Record<string, string>;\n}\n```\n\nThe file must be part of the project: in `include` (often `[\"src\"]`) or in `files`. Otherwise `tsc` will not know about it, and the \"Cannot find module\" error will remain.\n\n### A package without types\n\n```ts\ndeclare module \"legacy-chart\" {\n  export interface Options { type: \"bar\" | \"line\"; data: number[] }\n  export function create(el: HTMLElement, opts: Options): { destroy(): void };\n}\n```\n\nFirst check for `@types/<name>` and the `types` field in the package's `package.json`. If there are no types, declare only the part of the API you use. For assets like `*.svg` you need `export default string`, and a declaration with an exact module name takes precedence over a wildcard.\n\n### What it is not\n\n`declare module` does not create a runtime file and does not check the implementation. It is a promise about types: if the signature diverges from the real library, the error will only show up at runtime.",
+      "pitfalls": [
+        "Placing `env.d.ts` next to the code but not including it in `include`/`files`: `tsc` won't see it and the import error stays.",
+        "Writing `declare module \"*.css\"` and expecting typed class names: a wildcard gives a string, while CSS modules need the `*.module.css` pattern and `Record<string, string>`.",
+        "Adding a top-level `import`/`export` to an ambient file: it becomes a module, and `declare module \"pkg\"` starts acting as an augmentation of an existing module rather than a declaration of a new one."
+      ],
+      "followUps": [
+        {
+          "q": "How is `declare module \"*.png\"` different from `declare module \"chart\"`?",
+          "a": "A wildcard matches any import whose name fits the pattern (assets), while an exact name describes a specific package. An exact declaration takes precedence over a wildcard."
+        },
+        {
+          "q": "Where do you declare types for `import.meta.env` in Vite?",
+          "a": "In an ambient file via `interface ImportMetaEnv { readonly VITE_API_URL: string }` and `interface ImportMeta { readonly env: ImportMetaEnv }`; usually `/// <reference types=\"vite/client\" />` is included."
+        }
+      ],
+      "tags": [
+        "d-ts",
+        "ambient-modules",
+        "assets",
+        "tsconfig"
+      ]
+    }
   },
   {
     "id": "ts-config-node-type-stripping",
@@ -331,7 +490,41 @@
         "url": "https://www.typescriptlang.org/tsconfig/erasableSyntaxOnly.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "type stripping in Node.js and erasableSyntaxOnly",
+      "question": "A file is run with `node server.ts` on Node.js 26 with no flags. Which fragment will trigger `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`?",
+      "shortAnswer": "The error comes from the parameter property: `constructor(private name: string)` requires creating a field and assigning it in the constructor, while type stripping only removes types. `abstract`, `interface`, `satisfies`, and a type-only `namespace` produce no runtime code and are erased without errors.",
+      "answer": "### How Node.js 26 works\n\nNode runs `.ts` with no flags: type stripping replaces types with whitespace and does not type-check. `tsconfig.json` is not read, `paths` and syntax downleveling do not work, `.tsx` is not supported, and imports must include an extension (`./db.ts`).\n\n```ts\ninterface User { id: number }                 // ok\ntype Id = string | number;                    // ok\nconst u = { id: 1 } satisfies { id: number }; // ok\nabstract class Base { abstract run(): void }  // ok\nimport type { Config } from \"./config.ts\";    // ok\n```\n\n### What is not erased\n\n- `enum` (including `const enum`);\n- `namespace` with runtime code;\n- parameter properties: `constructor(private name: string)`;\n- `import x = require(...)`, `export =`, `<T>x` assertions;\n- decorators (not supported yet).\n\nInstead of parameter properties, write an explicit field and an assignment in the constructor.\n\n### Configuration\n\n```json\n{\n  \"compilerOptions\": {\n    \"noEmit\": true,\n    \"target\": \"esnext\",\n    \"module\": \"nodenext\",\n    \"rewriteRelativeImportExtensions\": true,\n    \"erasableSyntaxOnly\": true,\n    \"verbatimModuleSyntax\": true\n  }\n}\n```\n\n`erasableSyntaxOnly` catches unsupported syntax right in the editor and CI. Type checking is still needed separately: `tsc --noEmit`.",
+      "pitfalls": [
+        "Thinking that `node server.ts` type-checks: Node only strips types, so errors like `number | undefined` will surface at runtime.",
+        "Writing `import { User } from \"./types.ts\"` for an interface without `type`: Node will try to import the type as a value and crash.",
+        "Expecting `tsconfig.json` with `paths` to work: Node ignores it, and aliases must be replaced with `#` imports or relative paths."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't `erasableSyntaxOnly` replace `tsc --noEmit`?",
+          "a": "It only bans syntax that cannot be erased; it does not check types. Type checking still requires a separate `tsc --noEmit` run in CI or the editor."
+        },
+        {
+          "q": "What if a project needs enums and decorators?",
+          "a": "Run it through a bundler or a runner with transformation (tsx, tsc, esbuild, Vite), or rewrite enums as an `as const` object with a union type; built-in type stripping will not execute such code."
+        }
+      ],
+      "tags": [
+        "nodejs",
+        "type-stripping",
+        "erasableSyntaxOnly",
+        "runtime"
+      ],
+      "options": [
+        "`class User { constructor(private name: string) {} }`",
+        "`abstract class Base { abstract run(): void }`",
+        "`interface User { id: number }`",
+        "`const u = { id: 1 } satisfies { id: number };`",
+        "`namespace TypesOnly { export type Id = string; }`"
+      ]
+    }
   },
   {
     "id": "ts-config-noemit-vs-bundler",
@@ -379,7 +572,35 @@
         "url": "https://www.typescriptlang.org/tsconfig/sourceMap.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "tsc --noEmit vs bundler and source maps",
+      "question": "Why does a Vite or esbuild build pass while `tsc --noEmit` fails? How should you separate bundling from type checking, and where do source maps fit in?",
+      "shortAnswer": "Bundlers like Vite, esbuild, and SWC transpile each file in isolation and do not type-check, so a type error does not block the build. `tsc --noEmit` runs a full project-wide check and should be a separate CI step; the bundler owns JS, minification, and source maps, while `tsc` with `declaration` owns `.d.ts`.",
+      "answer": "### Two different jobs\n\n- **Transpilation**: strip types, bundle modules, minify code. esbuild, SWC, Rollup, and Vite do this — fast, per file, without type checking.\n- **Type checking**: find incompatibilities across files and libraries. `tsc` (or `tsc --noEmit`) does this in the editor and CI.\n\n```json\n{\n  \"compilerOptions\": {\n    \"noEmit\": true,\n    \"strict\": true,\n    \"isolatedModules\": true,\n    \"verbatimModuleSyntax\": true\n  }\n}\n```\n\nThe bundler needs `isolatedModules` and `verbatimModuleSyntax` so per-file transpilation does not break type-only imports. The check is run as `tsc -p tsconfig.json --noEmit`.\n\n### Source maps\n\nThe bundler generates `.js.map`: `sourcemap: true` in Vite, `--sourcemap` in esbuild. The map stores the mapping back to the original `.ts` and usually `sourcesContent`, so stack traces point to the source. If `tsc` generates types, enable `declarationMap` for go-to-definition. At the same time, a type error in CI points directly to `.ts`.\n\n### Libraries\n\nFor a published package, `tsc` usually handles `declaration: true` and `emitDeclarationOnly`, while the bundler builds JS. Do not rely on `tsc` as a fast \"transpiler\" in dev: `noEmit` + bundler is faster, but without a separate step type errors are not caught.",
+      "pitfalls": [
+        "Treating Vite/esbuild as type checking: they transpile without type checking, and a type error will not stop the build.",
+        "Running `tsc` without `--noEmit` alongside a bundler and getting a second folder of JS that diverges from the bundle.",
+        "Disabling source maps in production without a reason, or omitting `sourcesContent`: stack traces become useless for debugging."
+      ],
+      "followUps": [
+        {
+          "q": "Why can `tsc --noEmit` be slow in a large monorepo?",
+          "a": "It checks the entire project and all dependencies. Speed it up with project references + `tsc -b`, `skipLibCheck` for libraries, and in TypeScript 7 the native compiler with parallel checking."
+        },
+        {
+          "q": "Is `declarationMap` needed for an application?",
+          "a": "Usually not — only for libraries, so consumers can jump from `.d.ts` to the original `.ts`. In an application, the bundler's source maps are enough."
+        }
+      ],
+      "tags": [
+        "tsc",
+        "noEmit",
+        "bundler",
+        "source-maps",
+        "ci"
+      ]
+    }
   },
   {
     "id": "ts-config-ts7-config-migration",
@@ -426,7 +647,34 @@
         "url": "https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "TypeScript 7: config migration",
+      "question": "A project is migrating from TypeScript 5.9 to TypeScript 7. Which `tsconfig` options and defaults will break the build, and how do you get through the migration?",
+      "shortAnswer": "TypeScript 7 inherits 6.0 behavior: `strict` is on by default, `types` defaults to empty, `rootDir` is `./`, `module` is `esnext`, and options such as `baseUrl`, `target: es5`, `moduleResolution: node/node10`, `module: amd/umd/system`, `outFile`, and `downlevelIteration` become hard errors. The safe path is to first go through 6.0 without `ignoreDeprecations`, then run 7.x against the same code in CI.",
+      "answer": "### Hard errors instead of warnings\n\nTypeScript 7 does not accept what 6.0 only warned about:\n\n- `baseUrl` — `paths` are now relative to `tsconfig`;\n- `target: \"es5\"`, `downlevelIteration`;\n- `moduleResolution: \"node\"`/`\"node10\"`/`\"classic\"` → `nodenext` or `bundler`;\n- `module: \"amd\"`/`\"umd\"`/`\"system\"`/`\"none\"` → `esnext`/`preserve`;\n- `outFile`, `esModuleInterop: false`, `alwaysStrict: false`.\n\n`ignoreDeprecations` no longer helps.\n\n### New defaults\n\n```json\n{\n  \"compilerOptions\": {\n    \"strict\": true,   // implicit false in 5.x\n    \"types\": [],      // @types are no longer included automatically\n    \"rootDir\": \"./\",  // set \"./src\" for src\n    \"module\": \"esnext\"\n  }\n}\n```\n\n### How to migrate\n\n1. Upgrade to 6.0 and clear `TS5101` warnings without `ignoreDeprecations`.\n2. Fix `types`, `rootDir`, and explicit `strict`.\n3. Run `npx tsc --noEmit` on 7 in CI and compare errors and timing.\n4. If you need the old API, install `@typescript/typescript6`: it provides `tsc6`.\n5. In a monorepo, `tsc -b` is supported; `--builders` and `--checkers` control parallelism.",
+      "pitfalls": [
+        "Thinking that TypeScript 7 is a new type system: it preserves 6.0 semantics; what changes is the compiler and the config defaults.",
+        "Keeping `ignoreDeprecations`: in 7.0 the removed options (`baseUrl`, `target: es5`, `moduleResolution: node`) still produce a hard error.",
+        "Forgetting about `types: []` and `rootDir`: after the upgrade, global Node/Jest types disappear and the `outDir` layout changes."
+      ],
+      "followUps": [
+        {
+          "q": "What if typescript-eslint or another tool still requires the old compiler API?",
+          "a": "Install the `@typescript/typescript6` package (or the alias `typescript@npm:@typescript/typescript6`) alongside 7.x: it provides the `tsc6` binary and the 6.0 API until the tool catches up."
+        },
+        {
+          "q": "How do you speed up monorepo builds on TS 7?",
+          "a": "Use `tsc -b` with project references and tune `--builders` and `--checkers` to your core count and memory; compare time and memory usage on your own codebase."
+        }
+      ],
+      "tags": [
+        "typescript-7",
+        "migration",
+        "tsconfig",
+        "compiler"
+      ]
+    }
   },
   {
     "id": "ts-config-monorepo-references",
@@ -473,6 +721,33 @@
         "url": "https://www.typescriptlang.org/tsconfig/isolatedDeclarations.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Monorepo: project references and declarations",
+      "question": "How do you organize types in a monorepo with packages `core → ui → app`: what are `composite`, `tsc -b`, `declarationMap`, and `isolatedDeclarations` for, and how do you get a single `.d.ts` for publishing?",
+      "shortAnswer": "Each package is its own project with `composite: true` and `declaration: true`, and dependent packages reference it via `references`; `tsc -b` builds the graph in the right order and caches results. `declarationMap` links definitions to sources, `isolatedDeclarations` requires explicit types on exports for parallel `.d.ts` generation, and declaration bundling is done with API Extractor or rollup-plugin-dts.",
+      "answer": "### Project references\n\nPackages `core → ui → app` are set up as separate `tsconfig.json` files:\n\n```json\n// packages/ui/tsconfig.json\n{\n  \"compilerOptions\": {\n    \"composite\": true,\n    \"declaration\": true,\n    \"declarationMap\": true,\n    \"rootDir\": \"src\",\n    \"outDir\": \"dist\"\n  },\n  \"references\": [{ \"path\": \"../core\" }]\n}\n```\n\n`tsc -b` determines the build order itself and rebuilds only what changed; importing from `core` goes through its `.d.ts`. `declarationMap` lets \"go to definition\" land in the original `.ts` rather than the generated file. For `app`, the build is started from the root: `tsc -b packages/app`.\n\n### isolatedDeclarations\n\n```ts\nexport function createStore(): Store { /* ... */ } // return type is explicit\n```\n\nThe flag requires explicit types on exported entities so `.d.ts` files can be generated one file at a time and the build can be parallelized. It requires `declaration` or `composite`.\n\n### A single .d.ts\n\n`tsc` does not bundle declarations (and `outFile` was removed in TS 7). For a single `.d.ts` file, use API Extractor or `rollup-plugin-dts` on top of the generated types and point `\"types\": \"dist/index.d.ts\"` in `package.json`. Node does not transpile source files in `node_modules`, so packages publish JS and types, not `.ts`.",
+      "pitfalls": [
+        "Forgetting `composite: true` in a referenced package: `tsc -b` will require it and `declaration`, otherwise TS6306.",
+        "Running plain `tsc` instead of `tsc -b`: the regular mode does not build dependencies through references and does not track freshness.",
+        "Expecting `tsc` to produce a single `.d.ts` per package: `outFile` was removed in TS 7, and declaration bundling needs API Extractor or rollup-plugin-dts."
+      ],
+      "followUps": [
+        {
+          "q": "Why are `paths` also useful in a monorepo?",
+          "a": "`references` handle builds and types between projects, while `paths`/`exports` help resolve the `@scope/core` import in the editor and bundler. They are often configured together."
+        },
+        {
+          "q": "How does `isolatedDeclarations` help the build?",
+          "a": "Each file carries enough annotations for `.d.ts` to be generated without analyzing the implementation; this enables parallel declaration generation and speeds up builds in large project graphs."
+        }
+      ],
+      "tags": [
+        "monorepo",
+        "project-references",
+        "isolatedDeclarations",
+        "declaration-bundling"
+      ]
+    }
   }
 ]

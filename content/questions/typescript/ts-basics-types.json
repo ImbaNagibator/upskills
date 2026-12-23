@@ -37,6 +37,32 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/basic-types.html"
       }
     ],
+    "en": {
+      "question": "What is static typing, and why do we need TypeScript if browsers and Node.js execute JavaScript? Does TypeScript validate data at runtime?",
+      "shortAnswer": "Static typing checks types before execution, and TypeScript adds such checking to JavaScript and compiles code into plain JS where types no longer exist. It catches incompatibilities and helps IDEs and refactoring, but it does not validate data at runtime.",
+      "answer": "### What \"static\" typing means\n\nTypes are checked **before running** — by the `tsc` compiler and the IDE, not during execution. TypeScript then erases annotations and emits plain JavaScript: neither browsers nor Node.js get a separate runtime.\n\n```ts\nfunction greet(name: string): string {\n  return `Hello, ${name}`;\n}\n\ngreet(\"Ann\"); // ok\ngreet(42);    // compile error: number is not string\n```\n\nThe compiled JS keeps only `function greet(name) { ... }` — with no type checks.\n\n### What it gives you\n\n- Errors such as a typo in a property name or a wrong argument are visible before running and testing.\n- Autocompletion, go-to-definition, and safe refactoring in the IDE.\n- Explicit contracts for functions, APIs, and components across the team.\n- Gradual adoption: `allowJs`, `checkJs`, `any`/`unknown` at the boundaries.\n\n### What TypeScript does not do\n\nTypes exist only at compile time. Nobody validates data from `JSON.parse`, `fetch`, `localStorage`, or `catch` at runtime: `JSON.parse(raw) as User` does not guarantee the object's shape. External data needs runtime checks — `typeof`, a type guard, or a schema (Zod, Valibot).",
+      "pitfalls": [
+        "Thinking that TypeScript validates data at runtime: after compilation only plain JS remains, without types.",
+        "Relying on `as User` for an API response: the assertion does not check fields, and the error shows up only at runtime.",
+        "Thinking TypeScript is a separate runtime or a replacement for tests: it only catches type incompatibilities."
+      ],
+      "followUps": [
+        {
+          "q": "Why is validation still needed after `JSON.parse(text) as User`?",
+          "a": "`as` is a promise to the compiler, not a check: at runtime fields may be missing or have the wrong type; a schema or guard checks the shape at the boundary."
+        },
+        {
+          "q": "What does \"gradual typing\" in TypeScript mean?",
+          "a": "A JS project can be brought into TS file by file: `allowJs`/`checkJs` and `any` at the boundaries let you type code incrementally instead of rewriting everything at once."
+        }
+      ],
+      "topic": "Static typing and the purpose of TypeScript",
+      "tags": [
+        "typescript",
+        "static-typing",
+        "basics"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -85,6 +111,38 @@
         "url": "https://www.typescriptlang.org/docs/handbook/variable-declarations.html"
       }
     ],
+    "en": {
+      "question": "What happens when this code is compiled?",
+      "shortAnswer": "`name = \"Bob\"` is valid: `let` allows reassigning one string to another. `age = 31` is a compilation error: `const` cannot be reassigned, even though the type `number` matches.",
+      "answer": "### Walkthrough\n\n```ts\nlet name: string = \"Ann\";   // mutable variable, type string\nconst age: number = 30;     // constant, type number\n\nname = \"Bob\"; // ok: \"Bob\" is a string\nage = 31;     // error TS2588: Cannot assign to 'age' because it is a constant\n```\n\nThe annotations `: string` and `: number` set the type and check every assignment. But `const` forbids **reassigning** the variable, not changing a value — that is why `age = 31` does not compile, even though `31` is a valid `number`.\n\n### let vs const in types\n\n- `let name: string = \"Ann\"` accepts any string (`name = \"Bob\"`), but not a number: `name = 42` is a type error.\n- `const age = 30` infers the literal `30`, while `let age = 30` infers the wider `number`.\n- `const` does not make an object immutable:\n\n```ts\nconst user = { name: \"Ann\" };\nuser.name = \"Bob\"; // ok: mutating a property, not reassigning\n```\n\n### Key takeaway\n\nThe error in `age = 31` is about `const`, not about types. To prevent changing object fields, use `readonly` or `as const`.",
+      "pitfalls": [
+        "Treating the `age = 31` error as a type error: `31` is a valid `number`, the problem is reassigning a `const`.",
+        "Expecting `const` to protect an object from changes: `const user = {}` does not prevent mutating its properties.",
+        "Using `let` where the value never changes: with primitives you lose the literal type, and the intent becomes less explicit."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `const n = 42` have type `42`, while `let n = 42` has type `number`?",
+          "a": "A `const` cannot be reassigned, so the compiler keeps the literal as its type; a `let` may receive another number, and the type widens to `number`."
+        },
+        {
+          "q": "How do you prevent changing the properties of an object declared with `const`?",
+          "a": "With `readonly` properties, `Readonly<T>`, or `as const`; `const` itself only protects the variable binding, not the object's contents."
+        }
+      ],
+      "topic": "let, const, and type annotations",
+      "tags": [
+        "let-const",
+        "type-annotations",
+        "basics"
+      ],
+      "options": [
+        "Both assignment lines are valid: `let` and `const` differ only in scope",
+        "`name = \"Bob\"` is valid, while `age = 31` is an error: `const` forbids reassigning the variable",
+        "`age = 31` is valid, while `name = \"Bob\"` is an error: `let` fixed the literal \"Ann\"",
+        "Both lines are errors: after an explicit type annotation, a variable cannot be reassigned"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -134,6 +192,40 @@
         "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-3-0.html"
       }
     ],
+    "en": {
+      "question": "Which lines compile with `strict: true`?",
+      "shortAnswer": "Lines `a` and `c` compile: `data` of type `any` is assignable to anything, and any value can be assigned to `unknown`. `b` and `d` are errors: you cannot read a property from `unknown` or assign it to `string` without narrowing.",
+      "answer": "### Direction of assignability\n\n`any` is a \"disable checks\" switch: it is compatible with any type in both directions. `unknown` is the top of the type hierarchy: anything can be assigned to it, but without narrowing you can only get `unknown` (or `any`) out of it.\n\n```ts\nconst raw: unknown = JSON.parse('{\"id\": 1}');\nconst data: any = raw;          // any \"infects\" data\n\nconst a: { id: number } = data; // ok: any → any type\nconst b: string = raw;          // error: unknown → string\nconst c: unknown = data.id;     // ok: any → unknown\nconst d = raw.id;               // error: 'raw' is of type 'unknown'\n```\n\n### Why a does not guarantee safety\n\n`a` compiles, but the check is disabled here: if the JSON turns out to be `{\"id\": \"1\"}`, the compiler stays silent and the error blows up at runtime. `any` leaks further: `data.id` also has type `any`.\n\n### How to work with unknown\n\n```ts\nfunction getId(input: unknown): number {\n  if (typeof input === \"object\" && input !== null && \"id\" in input) {\n    const id = input.id;\n    if (typeof id === \"number\") return id;\n  }\n  throw new Error(\"No numeric id\");\n}\n```\n\nAt boundaries (`JSON.parse`, network responses, `catch`), `unknown` plus narrowing or a schema is preferable; `any` is reserved for legacy migrations and isolated with an ESLint rule.",
+      "pitfalls": [
+        "Treating `unknown` as a \"strict any\" and reading `raw.id` without a check: the compiler will not allow property access.",
+        "Thinking that `const data: any = raw` validates the data: `any` disables checking, and the object's shape remains unknown.",
+        "Leaving `JSON.parse` results as `any`: errors move from the parsing site to the use site."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `any` called a hole in the type system?",
+          "a": "It is compatible with any type in both directions and disables checking for every expression it flows into, so errors go undiagnosed until runtime."
+        },
+        {
+          "q": "How do you narrow `unknown` to an object with a numeric `id` without `as`?",
+          "a": "Check `typeof raw === \"object\" && raw !== null && \"id\" in raw && typeof raw.id === \"number\"`; inside that branch `raw.id` has type `number`."
+        }
+      ],
+      "topic": "any vs. unknown: direction of assignability",
+      "tags": [
+        "any",
+        "unknown",
+        "type-safety",
+        "narrowing"
+      ],
+      "options": [
+        "Only line `a`",
+        "Lines `a` and `c`",
+        "Lines `a`, `b`, and `c`",
+        "All lines except `d`",
+        "Only line `c`"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -174,6 +266,32 @@
         "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-0.html"
       }
     ],
+    "en": {
+      "question": "What does `strictNullChecks` change, and how should you handle `null` and `undefined` with optional properties, `!`, `??`, and `?.`?",
+      "shortAnswer": "With `strictNullChecks`, `null` and `undefined` are separate types: they cannot be assigned to `string` or `number` without a check. Without the flag they are implicitly part of every type, so the compiler lets missing-value errors slip through to runtime.",
+      "answer": "### Without and with the flag\n\nWith `strictNullChecks: false`, `null` and `undefined` are assignable to any type:\n\n```ts\nlet name: string = null; // without the flag — ok, with the flag — error\nname.length;             // fails at runtime\n```\n\nWith `strictNullChecks: true` they become their own types:\n\n```ts\nlet title: string = null;            // error\nlet subtitle: string | null = null;  // ok\n```\n\n### Optional values\n\n```ts\ninterface User { email?: string }\n\nfunction upper(s?: string) {        // s: string | undefined\n  return s ? s.toUpperCase() : \"\";\n}\n\nconst user: User = {};\nuser.email?.toLowerCase();          // string | undefined\n```\n\n`email?: string` means \"the property may be absent\"; when read, its type is `string | undefined` (but not `null`, which is added explicitly: `email?: string | null`). A parameter `s?: string` gets `undefined` in the same way.\n\n### Tools\n\n- Narrowing: `if (user.email !== undefined) user.email.length`, `typeof`, `in`.\n- `??` provides a default only for `null`/`undefined`; `||` also triggers on `0`, `\"\"`, and `false`.\n- `?.` short-circuits the chain.\n- `!` (non-null assertion) only removes `null | undefined` from the type without a check: `user.email!.length` fails if there is no email.\n\n### Takeaway\n\nThe flag forces you to handle missing values explicitly. Enable it via `strict: true`; turn it off only during a legacy migration.",
+      "pitfalls": [
+        "Silencing an error with `user.email!`: the assertion does not check the value, it only hides `undefined` from the type.",
+        "Thinking that `email?: string` includes `null`: optionality adds only `undefined`, while `null` is specified separately.",
+        "Replacing `??` with `||` for numbers and strings: `0`, `''`, and `false` would be wrongly treated as missing values."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `strictNullChecks` off by default in old projects, but not in new ones?",
+          "a": "It appeared as a separate flag in TS 2.0 and broke existing code; new projects enable `strict: true`, while legacy code migrates gradually."
+        },
+        {
+          "q": "How does `x!` differ from `x ?? fallback`?",
+          "a": "`!` is an assertion to the compiler with no runtime code; `??` is a real fallback value when `x` is `null` or `undefined`."
+        }
+      ],
+      "topic": "null, undefined, and strictNullChecks",
+      "tags": [
+        "strictNullChecks",
+        "null-undefined",
+        "strict"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -214,6 +332,32 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
       }
     ],
+    "en": {
+      "question": "A function returns `string | number`. Why can't you immediately call `.toUpperCase()` on the result or pass it to a `string` parameter? How do you work with such a union?",
+      "shortAnswer": "`string | number` is a value that is either a string or a number; until you check it, the compiler only allows operations common to both types. `.toUpperCase()` exists only on `string`, so first narrow the type with `typeof`, then work with the specific variant.",
+      "answer": "### What a union means\n\n`string | number` is a set of values, each of which belongs to at least one of the types. Until the variant is known, only members common to all union constituents are accessible.\n\n```ts\nfunction parseId(input: string): string | number {\n  return /^\\d+$/.test(input) ? Number(input) : input;\n}\n\nconst id = parseId(\"42\"); // string | number\n// id.toUpperCase();      // error: the property does not exist on number\n// save(id);              // error: save expects string\n```\n\n### How to work with it\n\n```ts\nif (typeof id === \"string\") {\n  console.log(id.toUpperCase()); // id: string here\n} else {\n  console.log(id + 1);           // id: number here\n}\n```\n\nNarrowing (`typeof`, comparison with a literal, a discriminant field) is mandatory if a branch needs methods of one variant. For objects with a shared tag field (`{ kind: \"a\" } | { kind: \"b\" }`), use `switch` and exhaustiveness checking via `never`.\n\n### Common misconceptions\n\n- `string | number` is not the same as `string`: it is a wider type.\n- `as string` compiles, but for a number it leads to a `.toUpperCase()` crash at runtime.\n- An array of mixed elements and an array of a single type are different types:\n\n```ts\nconst mixed: (string | number)[] = [1, \"a\"];   // ok\nconst oneKind: string[] | number[] = [1, \"a\"]; // error\n```",
+      "pitfalls": [
+        "Working around the error with `id as string`: for a `number` the assertion hides the problem and crashes at runtime.",
+        "Thinking that a union lets you call methods of any variant: before narrowing, only common members are available.",
+        "Confusing `(string | number)[]` with `string[] | number[]`: the first allows mixed types in one array, the second does not."
+      ],
+      "followUps": [
+        {
+          "q": "How does `string | number` differ from `string & number`?",
+          "a": "A union accepts either variant, while an intersection requires both at once; for primitives `string & number` yields `never`."
+        },
+        {
+          "q": "How do you narrow a union of objects that have no common field?",
+          "a": "With `in`, `instanceof`, a `null`/`undefined` check, or a user-defined type predicate."
+        }
+      ],
+      "topic": "A union type as a function result",
+      "tags": [
+        "union",
+        "function-return",
+        "narrowing"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -263,6 +407,40 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
       }
     ],
+    "en": {
+      "question": "Which lines compile with `strict: true`?",
+      "shortAnswer": "Lines `a` and `b` compile: `log` returns `void`, and that value can be assigned to `void`; `fail` returns `never`, which is compatible with any type. `c` and `d` are errors: `void` cannot be assigned to `never` or `undefined`.",
+      "answer": "### Line-by-line\n\n```ts\nfunction fail(message: string): never {\n  throw new Error(message);\n}\nfunction log(message: string): void {\n  console.log(message);\n}\n\nconst a: void = log(\"start\");      // ok\nconst b: never = fail(\"stop\");     // ok: never → never\nconst c: never = log(\"done\");      // error: void → never\nconst d: undefined = log(\"again\"); // error: void → undefined\n```\n\n`void` means \"the function finishes but has no meaningful result\". `undefined` is a concrete value, so `void` is not assignable to it. `never` is the empty set of values: a function declared with `never` never returns control normally (it throws or loops forever). `never` is a subtype of everything, so `const x: string = fail(\"...\")` compiles as well.\n\n### Why the distinction matters\n\n- `never` in a `switch` over a union helps verify exhaustiveness:\n\n```ts\ntype State = \"idle\" | \"loading\" | \"done\";\nfunction assertNever(state: never): never {\n  throw new Error(`Unexpected: ${state}`);\n}\n// in default: assertNever(state) — error if a new State is added\n```\n\n- The type `() => void` in callbacks means \"the result is ignored\": `(e) => 42` fits `(e) => void`. Meanwhile `() => never` says the call never returns.\n\nAt runtime both `never` and `void` are erased: a function typed `never` that actually returns a value violates its contract.",
+      "pitfalls": [
+        "Treating `never` and `void` as synonyms: `const c: never = log()` does not compile, while `const a: void = fail()` does.",
+        "Expecting a value-returning function not to fit `() => void`: it does fit, and the result is simply ignored.",
+        "Writing `default` without calling `assertNever`: then adding a new union variant will not cause a compilation error."
+      ],
+      "followUps": [
+        {
+          "q": "Why does a function that always throws return `never` rather than `void`?",
+          "a": "`never` says control never returns and is compatible with any result type; `void` would mean a normal completion without a meaningful value."
+        },
+        {
+          "q": "Why does `const d: undefined = log()` not compile?",
+          "a": "`void` and `undefined` are different types: `undefined` is a concrete value, while `void` is the absence of a meaningful result; with `strictNullChecks`, assigning `void` to `undefined` is forbidden."
+        }
+      ],
+      "topic": "never and void as return types",
+      "tags": [
+        "never",
+        "void",
+        "return-types",
+        "exhaustiveness"
+      ],
+      "options": [
+        "Lines `a` and `b`",
+        "Only line `a`",
+        "Lines `a`, `b`, and `d`",
+        "Lines `a`, `b`, and `c`: `void` can be assigned to `never`, but not to `undefined`",
+        "Only line `b`: `void` cannot be assigned even to `void`"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -303,6 +481,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-2.html"
       }
     ],
+    "en": {
+      "question": "How does `{}` differ from `object` and `Object`? What values does each type accept, and what should you choose for an \"arbitrary object\"?",
+      "shortAnswer": "`{}` and `Object` accept any non-nullish value — including numbers, strings, and booleans. `object` accepts only non-primitives: objects, arrays, functions. For an \"object with arbitrary keys\" you need `Record<string, unknown>`, not the empty type.",
+      "answer": "### What each type accepts\n\n```ts\nconst a: {} = \"hello\";       // ok\nconst b: object = \"hello\";   // error: string is a primitive\nconst c: object = [1, 2];    // ok: an array is an object\nconst d: {} = null;          // error (strictNullChecks)\nconst e: Object = 42;        // ok — behaves like {}; better not to use it\n\nconst f: Record<string, unknown> = { id: 1 }; // ok\nconst g: Record<string, unknown> = [1, 2];    // error: no string index signature\n```\n\n`{}` is an empty object shape, so any type with no required members satisfies it: `string`, `number`, `boolean`, functions, arrays. `object` (lowercase) excludes all primitives, including `null` and `undefined`. `Object` in a type position is nearly equivalent to `{}`. An empty `interface Empty {}` behaves like `{}`.\n\n### Why it matters\n\n```ts\nfunction keysOf<T extends {}>(value: T) {\n  return Object.keys(value);\n}\nkeysOf(\"text\"); // ok: string satisfies {}\n\nfunction keysOf2<T extends object>(value: T) {\n  return Object.keys(value);\n}\nkeysOf2(\"text\"); // error\n```\n\nAt the same time, `{}` has no properties: `const o: {} = { id: 1 }; o.id` does not compile until you describe the shape.\n\n### What to choose\n\n- \"Some non-primitive\" — `object`.\n- \"An object with arbitrary string keys\" — `Record<string, unknown>` plus narrowing of values (arrays and functions are not included).\n- A concrete shape — your own interface or type.",
+      "pitfalls": [
+        "Using `{}` or `interface Empty {}` as \"any object\": `const x: {} = 42` compiles.",
+        "Replacing `object` with `Object`: the capitalized version in a type position behaves like `{}` and accepts strings and numbers.",
+        "Expecting `object` to have properties: `o.id` does not compile until you describe the shape or narrow the type."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `T extends {}` not guarantee an object?",
+          "a": "The `{}` constraint accepts any non-nullish type, including `string` and `number`; to guarantee a non-primitive you need `T extends object`."
+        },
+        {
+          "q": "How do you type a parameter for a \"JSON object with arbitrary keys\"?",
+          "a": "`Record<string, unknown>`: it accepts objects with any string keys, and values must be narrowed before use; arrays and functions are not included."
+        }
+      ],
+      "topic": "The empty type {}, object, and Object",
+      "tags": [
+        "object",
+        "empty-object",
+        "record",
+        "types"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -343,6 +548,32 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/objects.html"
       }
     ],
+    "en": {
+      "question": "What happens when the same property is declared with incompatible types in an intersection `A & B`? Why may no error appear in the `type` declaration, and how do you correctly override the field?",
+      "shortAnswer": "An intersection requires both types to hold: on a conflict the property gets the type `never`, and sometimes the whole intersection collapses to `never`. The `type` declaration still compiles — the error appears at use; to override a field, use `Omit<A, \"status\"> & B` or a new interface.",
+      "answer": "### What `&` does\n\n`A & B` is the set of values that satisfy both `A` and `B`. Fields with the same name are intersected.\n\n```ts\ntype Draft = { status: \"draft\"; title: string };\ntype Published = { status: \"published\"; publishedAt: Date };\n\ntype Both = Draft & Published;\n// Both reduces to never: \"draft\" & \"published\" are incompatible\n\nconst x: Both = { status: \"draft\", title: \"T\", publishedAt: new Date() };\n// error: Type 'string' is not assignable to type 'never'\n```\n\nIn other cases the property gets `never` while the object remains:\n\n```ts\ntype Conflict = { id: string } & { id: number };\nconst c: Conflict = { id: \"u1\" }; // error: string is not assignable to never\ndeclare const value: Conflict;\nvalue.id; // never\n```\n\n### Why the error is not in the declaration\n\n`type Both = ...` only computes a type: the compiler does not require values to exist. `never` surfaces later — where a value is created or a field is read.\n\n### How to override a field\n\nAn intersection does not \"overwrite\" a property. You need to exclude the old field and add a new one:\n\n```ts\ntype Fixed = Omit<Draft, \"status\"> & { status: \"published\"; publishedAt: Date };\nconst ok: Fixed = { title: \"T\", status: \"published\", publishedAt: new Date() };\n```\n\nAn interface with `extends` catches the conflict immediately: `interface Both extends Draft, Published {}` will not compile because of the incompatible `status`.",
+      "pitfalls": [
+        "Thinking the right-hand type overwrites the left-hand one: an intersection requires both types, and a conflict yields `never`.",
+        "Looking for the error on the `type A = B & C` line: the declaration may compile, while creating a value or reading a field fails.",
+        "Hiding the conflict with `as Both`: the runtime object does not match the contract, and the type misleads calling code."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `interface X extends Draft, Published {}` fail immediately, while `type X = Draft & Published` does not?",
+          "a": "`extends` checks member compatibility when the interface is declared and requires matching types; an intersection merely computes a type and defers the error until use."
+        },
+        {
+          "q": "How do you override `status` in `Draft & Published`?",
+          "a": "Exclude the field from one type and add a new one: `Omit<Draft, \"status\"> & { status: \"published\"; publishedAt: Date }`."
+        }
+      ],
+      "topic": "Intersection with conflicting properties",
+      "tags": [
+        "intersection",
+        "never",
+        "conflict-types"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -383,6 +614,32 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/objects.html"
       }
     ],
+    "en": {
+      "question": "How do `readonly` and `unique symbol` restrict values at the type level? Where do you use them, and what do they not guarantee at runtime?",
+      "shortAnswer": "`readonly` forbids assigning a property, array element, or parameter through that reference but does not make nested objects immutable. `unique symbol` gives each `const` symbol its own distinct identifier type, handy for marker keys; at runtime neither restriction is checked.",
+      "answer": "### readonly\n\n```ts\ntype Config = { readonly apiUrl: string; retries: number };\nconst cfg: Config = { apiUrl: \"/api\", retries: 3 };\ncfg.retries = 5;    // ok\ncfg.apiUrl = \"/v2\"; // error: read-only property\n\nfunction sum(items: readonly number[]) {\n  // items.push(1);  // error\n  return items.reduce((a, b) => a + b, 0);\n}\nsum([1, 2, 3]); // number[] is compatible with readonly number[]\n```\n\n`readonly` is shallow:\n\n```ts\ninterface State { readonly user: { name: string } }\ndeclare const state: State;\nstate.user = { name: \"Bob\" }; // error\nstate.user.name = \"Bob\";      // ok: the nested object is mutable\n```\n\nA `readonly number[]` (also known as `ReadonlyArray<number>`) cannot be assigned to `number[]`. Deep protection requires a recursive mapped type; for runtime protection, use `Object.freeze`.\n\n### unique symbol\n\n```ts\nconst TAG: unique symbol = Symbol(\"tag\");\n\ntype Tagged = { readonly [TAG]: true; id: string };\nconst item: Tagged = { [TAG]: true, id: \"u1\" };\nitem[TAG]; // true\n```\n\n`unique symbol` is only possible on a `const` or `static readonly`; each symbol has its own type, so the `[TAG]` key cannot be replaced by another `symbol`. It is used for brands and keys that must not collide with string keys.\n\n### What not to expect\n\nTypes are erased: `readonly` is not checked at runtime, and mutation is possible from JS. `Symbol(\"tag\")` is a real symbol, but its uniqueness exists only at compile time.",
+      "pitfalls": [
+        "Thinking `readonly` is deep: `Readonly<T>` and `readonly` on a property only protect the top level.",
+        "Expecting runtime protection from `readonly`: the type is erased, and mutation is possible from JS or through a type assertion.",
+        "Declaring a symbol with `let` and expecting `unique symbol`: that type is allowed only for `const` or `static readonly`."
+      ],
+      "followUps": [
+        {
+          "q": "How does `readonly T[]` differ from `ReadonlyArray<T>`?",
+          "a": "They are the same type in two notations; both forbid `push` and index assignment and are incompatible with a mutable array."
+        },
+        {
+          "q": "Why use `unique symbol` in branded types?",
+          "a": "A symbol key cannot accidentally be produced from a string or another symbol, so a type with such a property becomes nominal and is harder to forge structurally."
+        }
+      ],
+      "topic": "readonly and unique symbol",
+      "tags": [
+        "readonly",
+        "unique-symbol",
+        "immutability"
+      ]
+    },
     "verifiedAt": "2026-12"
   }
 ]

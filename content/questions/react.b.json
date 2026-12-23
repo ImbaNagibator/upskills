@@ -45,7 +45,35 @@
     "section": "react-rendering",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How does React reconcile trees on re-render, and why are keys in lists about identity rather than order?",
+      "shortAnswer": "On update, React matches elements of the old and new trees by type and position, and within a list by key. A key is a stable identifier of an entity: it ties a Fiber and its preserved state to a specific data item rather than to its index in the array.",
+      "answer": "### What reconciliation compares\nOn update, React receives a new element tree and matches it against the old Fiber tree. If an element's type changed (`div` → `span` or `Card` → `Modal`), the old subtree is unmounted and mounted from scratch. If the type is the same, React updates the existing node and descends into its children.\n\nInside an array of same-type elements, matching is done by `key`. A key should describe the entity (`user.id`), not the position: then when items are inserted, removed, or reordered, React moves the DOM nodes and preserves the state associated with them — cursor position, typed text, open popovers.\n\n```tsx\n// Bad: state \"shifts\" when the first item is removed\nusers.map((u, i) => <Row key={i} user={u} />)\n\n// Good: identity is tied to the data\nusers.map((u) => <Row key={u.id} user={u} />)\n```\n\n### Keys and resetting state\nA key is unique only among siblings within the same array — global uniqueness is not required. Changing a `key` is the standard way to intentionally reset a component's state (for example, `key={userId}` on a profile form). If a key is missing, React warns in development and effectively falls back to the index.",
+      "pitfalls": [
+        "Using the array index as a key where items are added, removed, or sorted.",
+        "Thinking that key is available in the component's props: React does not pass it through.",
+        "Generating keys with Math.random() or Date.now() on every render — that causes a remount every time.",
+        "Assuming a key must be globally unique: it is unique only among siblings in the array."
+      ],
+      "followUps": [
+        {
+          "q": "Why does changing a key remount the component even when the type is the same?",
+          "a": "React treats an element with a different key as a different instance: the old subtree is unmounted with its effects and state cleaned up, and a new one is mounted from scratch."
+        },
+        {
+          "q": "Can you use key to reset form state when the user changes?",
+          "a": "Yes, that is an idiomatic technique: key={userId} on the form component makes React recreate it with fresh state whenever the user changes."
+        }
+      ],
+      "topic": "Reconciliation and keys",
+      "tags": [
+        "reconciliation",
+        "keys",
+        "lists",
+        "state"
+      ]
+    }
   },
   {
     "id": "react-output-effect-order",
@@ -100,7 +128,40 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "What will the code log on the initial mount (StrictMode disabled)?",
+      "shortAnswer": "Both renders run top-down first: parent render, then child render. After commit, useEffect effects run bottom-up: child effect first, then parent effect. Result: parent render → child render → child effect → parent effect.",
+      "answer": "### Render phase\nReact starts at the root and calls components top-down: `App` first, then `Child`. So `console.log` in the component bodies prints `parent render`, then `child render`. The render phase is synchronous and must be pure — logs in the component body run on every render.\n\n### Commit and effects\nAfter rendering, React applies changes to the DOM (commit) and then runs passive effects (`useEffect`) after the frame is painted. Effects run bottom-up through the tree: child component effects first, then parent effects. So `child effect` comes before `parent effect`.\n\n`useLayoutEffect` would run before paint, but the relative order \"children → parent\" would stay the same. Wrapping the tree in `<StrictMode>` makes effects run twice in development (setup → cleanup → setup), and there will be more log lines.",
+      "pitfalls": [
+        "Expecting the parent's useEffect to run before the child component's effect.",
+        "Thinking that console.log in a component body runs after commit.",
+        "Forgetting that StrictMode in development runs effects twice: setup, cleanup, setup."
+      ],
+      "followUps": [
+        {
+          "q": "Will the order change if useEffect is replaced with useLayoutEffect?",
+          "a": "No, the relative order stays the same (bottom-up), but the effects run synchronously before the frame is painted instead of after it."
+        },
+        {
+          "q": "When do effect cleanup functions run?",
+          "a": "Before the effect runs again when dependencies change and when the component unmounts; in StrictMode development mode also right after the first setup."
+        }
+      ],
+      "topic": "Render and effect order",
+      "tags": [
+        "useeffect",
+        "render",
+        "commit",
+        "output"
+      ],
+      "options": [
+        "parent render → child render → child effect → parent effect",
+        "parent render → child render → parent effect → child effect",
+        "child render → parent render → parent effect → child effect",
+        "parent render → child render → parent effect → parent cleanup → child effect"
+      ]
+    }
   },
   {
     "id": "react-quiz-batching",
@@ -155,7 +216,40 @@
     "section": "react-rendering",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How many renders will React perform after the click, and what will appear in the console (StrictMode disabled)?",
+      "shortAnswer": "Everything happens in a single render: React 18+ batches multiple setState calls inside an event handler. The console shows 0 because console.log reads count from the current render's closure; the screen shows 2 / true.",
+      "answer": "### Batching\nSince React 18, automatic batching works for all updates: event handlers, promises, `setTimeout`, and native subscribers. The three `set*` calls inside `handleClick` are queued, and a single render happens after the handler finishes. Functional updates apply in sequence: `0 → 1 → 2`, `flag: false → true`.\n\n### Why the console shows 0\n`console.log(count)` reads the `count` variable from the render closure that created the handler, which is `0`. State is not mutated in place: the new value only becomes visible in the next render. If you need the latest computed value, calculate it in a local variable or inside a functional update.\n\nBatching preserves the order of updates, but it means you cannot rely on the DOM updating synchronously right after `setState`. A forced flush via `flushSync` exists, but it is only needed to integrate with third-party imperative code.",
+      "pitfalls": [
+        "Expecting console.log right after setCount to see the new count value.",
+        "Thinking that each setState call in an event handler triggers a separate render.",
+        "Relying on synchronous DOM updates immediately after calling setState in a handler."
+      ],
+      "followUps": [
+        {
+          "q": "What if the updates are called inside a promise or setTimeout?",
+          "a": "In React 18+, automatic batching works there too: several setState calls in one tick result in a single render."
+        },
+        {
+          "q": "When might flushSync be needed, and why is it usually a bad idea?",
+          "a": "When you must synchronously read or update the DOM right after setState to integrate with third-party code; it breaks batching and can hurt performance."
+        }
+      ],
+      "topic": "Update batching",
+      "tags": [
+        "batching",
+        "setstate",
+        "events",
+        "output"
+      ],
+      "options": [
+        "One render, 2 in the console",
+        "One render, 0 in the console",
+        "Two renders: one for count and one for flag",
+        "Three renders, one for each set call"
+      ]
+    }
   },
   {
     "id": "react-quiz-error-boundaries",
@@ -210,7 +304,41 @@
     "section": "react-forms-events",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "Which of the following will an Error Boundary NOT catch?",
+      "shortAnswer": "An Error Boundary catches errors during rendering, in constructors, and in lifecycle methods of child components, but not errors in event handlers or asynchronous code such as a setTimeout callback. Those need try/catch or their own error state.",
+      "answer": "### What an Error Boundary catches\nAn error boundary is a class component with `static getDerivedStateFromError` (to return fallback state) and/or `componentDidCatch` (to log the error). It catches exceptions during rendering, in constructors, and in lifecycle methods of child components. In React 19 you can also pass `onCaughtError`/`onUncaughtError` to `createRoot` for centralized logging.\n\n### What it does NOT catch\nAccording to the React docs, an error boundary does not catch:\n- errors in event handlers (`onClick`, `onChange`);\n- asynchronous code (`setTimeout`, promise callbacks, `requestAnimationFrame`);\n- errors during server-side rendering;\n- errors in the boundary itself (they bubble up).\n\nThat is why an error in `setTimeout` must be handled with `try/catch` and error state, and errors in handlers must be handled locally or via global handlers. It also helps to place boundaries at different levels (widget, page, app) and reset them by changing `key`, otherwise the fallback stays stuck after the problem is fixed.",
+      "pitfalls": [
+        "Expecting an Error Boundary to catch an error from onClick or setTimeout.",
+        "Putting a single Error Boundary around the whole app — one error hides the entire UI.",
+        "Not providing a way to reset the boundary (for example, via key) after the situation is resolved.",
+        "Assuming server-side rendering errors are caught by a client-side boundary."
+      ],
+      "followUps": [
+        {
+          "q": "How does getDerivedStateFromError differ from componentDidCatch?",
+          "a": "The first runs during render and should only return new state for the fallback UI; the second runs in the commit phase and is suitable for logging."
+        },
+        {
+          "q": "How do you reset an Error Boundary after navigating to another page?",
+          "a": "Change the key of the boundary component (for example, key={pathname}) or change its state from the parent so that it remounts."
+        }
+      ],
+      "topic": "Error boundaries",
+      "tags": [
+        "error-boundaries",
+        "errors",
+        "react-19",
+        "quiz"
+      ],
+      "options": [
+        "An error while rendering a child function component",
+        "An error in componentDidMount of a child class component",
+        "An error in an asynchronous setTimeout callback",
+        "An error in the constructor of a child class component"
+      ]
+    }
   },
   {
     "id": "react-lazy-code-splitting",
@@ -258,7 +386,35 @@
     "section": "react-concurrent",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How are React.lazy and Suspense related to code splitting, and what are their limitations?",
+      "shortAnswer": "React.lazy wraps a dynamic import() into a component that suspends on first render until the chunk loads, while the nearest Suspense shows a fallback. This shrinks the initial bundle by splitting code per route or heavy widget; lazy requires a default export and must be declared outside render.",
+      "answer": "### How it works\n`React.lazy` takes a function that returns a promise for a module with a `default` export — usually a dynamic `import()`. While the chunk loads, attempting to render the lazy component suspends it and shows the nearest `<Suspense fallback>`. React caches both the promise and its result, so loading happens once.\n\n```tsx\nimport { lazy, Suspense } from 'react';\n\nconst Chart = lazy(() => import('./Chart')); // export default function Chart\n\nfunction Dashboard({ showChart }: { showChart: boolean }) {\n  return (\n    <Suspense fallback={<ChartSkeleton />}>\n      {showChart && <Chart />}\n    </Suspense>\n  );\n}\n```\n\nFor a named export: `lazy(() => import('./Chart').then(m => ({ default: m.Chart })))`.\n\n### Limitations and practice\n- Declare `lazy` at module level, not inside render, otherwise the component is recreated on every render.\n- A failed chunk load (for example, after a deployment) rejects the promise — an Error Boundary around Suspense must handle it.\n- In Server Components `React.lazy` is not needed: modules are imported directly, and client boundaries are defined by the `'use client'` directive.\n- Split by routes and genuinely heavy widgets (an editor, charts), not every component: chunks that are too small cause a waterfall of requests and slow loading down.\n- Preload heavy but likely content (such as the next step of a wizard), while keeping code critical for the first screen in the main bundle.",
+      "pitfalls": [
+        "Creating the lazy component inside render — it will be recreated on every render.",
+        "Expecting lazy to speed up the first screen if the component is needed right at load time.",
+        "Forgetting an Error Boundary for a chunk load failure after a deployment.",
+        "Splitting code into chunks that are too small and creating a waterfall of sequential requests."
+      ],
+      "followUps": [
+        {
+          "q": "How does React.lazy differ from next/dynamic?",
+          "a": "next/dynamic is a Next.js wrapper around dynamic import with SSR and loading options; React.lazy is the base React API that works with Suspense and requires a default export."
+        },
+        {
+          "q": "How do you handle a chunk load error after a deployment?",
+          "a": "Wrap the lazy component in an Error Boundary and offer the user a page reload; a proper caching and old-chunk invalidation strategy also helps."
+        }
+      ],
+      "topic": "React.lazy and code splitting",
+      "tags": [
+        "lazy",
+        "code-splitting",
+        "suspense",
+        "bundle"
+      ]
+    }
   },
   {
     "id": "react-quiz-portals-events",
@@ -313,7 +469,42 @@
     "section": "react-forms-events",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "A modal is rendered via createPortal into document.body. Where will the React click event from a button inside the portal bubble?",
+      "shortAnswer": "Portals change the DOM location but not the React tree location. A synthetic event bubbles along the React tree, so an onClick handler on the parent of the portal component will fire even though the portal's DOM node sits directly in document.body.",
+      "code": "function Modal({ onClose, children }) {\n  return createPortal(\n    <div className=\"modal\" role=\"dialog\" aria-modal=\"true\">\n      {children}\n      <button onClick={onClose}>Close</button>\n    </div>,\n    document.body\n  );\n}\n\n// Parent in the React tree:\n<div onClick={() => console.log('parent click')}>\n  <Modal onClose={close}>...</Modal>\n</div>",
+      "options": [
+        "Only to DOM ancestors inside document.body; the parent's handler in React will not fire",
+        "To the parent in the React tree: bubbling follows the React tree, not the portal's position in the DOM",
+        "The event from the portal does not bubble at all",
+        "To the parent in the DOM tree inside the container where the portal is inserted"
+      ],
+      "correctOption": 1,
+      "answer": "### How events behave\n`createPortal(children, domNode)` renders DOM nodes elsewhere in the document but logically keeps the subtree in its original place in the React tree. React synthetic events propagate along the React tree, so a click on a button inside the portal reaches the parent's `onClick` even though in the DOM the portal lives in `document.body`. This also means `stopPropagation` inside the portal stops the event for React parents.\n\n### Practical consequences\n- Detecting a click outside a modal via `e.target.closest('.modal')` from a parent in the DOM does not work: check `ref.current.contains(event.target)` (or the composed event path), otherwise the portal falls outside the check.\n- A native DOM listener attached to the portal container sees the event according to normal DOM rules; a React listener on the document root also receives it through the portal.\n- Portals do not solve accessibility: a modal needs `role=\"dialog\"`, `aria-modal`, focus moved inside, a focus trap, closing on Escape, and returning focus to the trigger.\n- For bubbling in custom UI (a popover in body), watch z-index and overflow, not handler relocation.",
+      "pitfalls": [
+        "Expecting DOM bubbling according to the portal's insertion point and attaching handlers to document.body.",
+        "Detecting a click outside a modal via the container's DOM ancestors instead of the component ref.",
+        "Forgetting the focus trap and returning focus when a portal modal closes."
+      ],
+      "followUps": [
+        {
+          "q": "How do you implement click-outside for a modal rendered in a portal?",
+          "a": "Attach a listener to document and check that event.target is not inside ref.current of the modal (and not inside the trigger button), or use composedPath."
+        },
+        {
+          "q": "Does a portal affect stopPropagation?",
+          "a": "Stop propagation works along the React tree: calling it inside a portal stops the synthetic event for its React parents despite its different DOM location."
+        }
+      ],
+      "topic": "Portals and event bubbling",
+      "tags": [
+        "portals",
+        "events",
+        "modal",
+        "a11y"
+      ]
+    }
   },
   {
     "id": "react-a11y",
@@ -365,7 +556,35 @@
     "section": "react-patterns-quality",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "How do you make React components accessible: semantics, keyboard, focus, and ARIA?",
+      "shortAnswer": "Accessibility starts with native semantics and keyboard navigation: buttons for actions, links for navigation, labels on fields, visible focus, and focus management in modals and after route changes. Add ARIA only where native semantics fall short, and keep states like aria-expanded and aria-invalid in sync with React state.",
+      "answer": "### Semantics first\nThe first step is to use the right HTML elements: `<button>` for actions, `<a>` for navigation, `<label htmlFor>` (or a wrapper) for fields, `<nav>`, `<main>`, `<ul>/<li>` for lists. `<div onClick>` is not keyboard focusable, does not activate on Enter/Space, and is not announced as a button. If you need a custom widget, it needs a role, focus, and keyboard handling — and it is easier to use a proven headless primitive (React Aria, Radix).\n\n```tsx\nconst id = useId();\n<label htmlFor={id}>Email</label>\n<input\n  id={id}\n  value={email}\n  onChange={(e) => setEmail(e.target.value)}\n  aria-invalid={hasError}\n  aria-describedby={hasError ? `${id}-error` : undefined}\n/>\n{hasError && <p id={`${id}-error`} role=\"alert\">Enter a valid email</p>}\n```\n\n### Keyboard and focus\n- Interactive elements must be reachable via Tab and have visible `:focus-visible` (never remove the outline without a replacement).\n- A modal: move focus inside, keep it there (focus trap), close on Escape, and return focus to the trigger button.\n- On route changes in an SPA, update the page title and, where possible, move focus to the start of the content; use `aria-live` to announce status updates.\n- Never put `aria-hidden=\"true\"` on a container that still has focusable elements.\n\n### ARIA and verification\nARIA is an amplifier, not a replacement for semantics: `aria-expanded`, `aria-controls`, `aria-current`, `aria-pressed`, and `aria-invalid` must reflect real state. Automated tests (`jest-axe`, axe in Playwright) catch some problems, but keyboard navigation and screen reader behavior need manual testing.",
+      "pitfalls": [
+        "Attaching onClick to a div instead of a button and adding no keyboard support or focus handling.",
+        "Removing the focus outline without a visible alternative.",
+        "Hiding via aria-hidden a container that still contains focusable elements.",
+        "Assuming an axe test in CI guarantees accessibility: it only catches automatable problems."
+      ],
+      "followUps": [
+        {
+          "q": "How do you manage focus in a modal rendered through a portal?",
+          "a": "On open, save the active element and move focus into the dialog, keep Tab inside (focus trap), and on close return focus to the saved trigger."
+        },
+        {
+          "q": "Why useId if a global counter exists?",
+          "a": "useId generates stable unique ids that match between server and client during hydration and do not break SSR markup."
+        }
+      ],
+      "topic": "Component accessibility",
+      "tags": [
+        "a11y",
+        "accessibility",
+        "aria",
+        "forms"
+      ]
+    }
   },
   {
     "id": "react-fiber-architecture",
@@ -413,7 +632,35 @@
     "section": "react-rendering",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What is Fiber, and why did React need its own \"virtual call stack\"?",
+      "shortAnswer": "Fiber is React's internal tree node format and execution model: each element is represented by a fiber object with links to child, sibling, and return, while the current and work-in-progress trees are connected through alternate. This lets React pause and resume rendering and distribute work by priority, which the old stack reconciler could not do.",
+      "answer": "### Why Fiber was introduced\nReact 15's stack reconciler walked the tree recursively and could not stop mid-work. Fiber (React 16+) rewrote this as a linked list of nodes plus a custom work loop: each node is an object with fields `type`, `stateNode`, `child`, `sibling`, `return`, `alternate`, `memoizedState` (where hooks live), `updateQueue`, and `lanes`. In essence it is a virtual call stack laid out on the heap.\n\n### Two trees and two phases\nReact keeps two trees: `current` (what is on screen) and `workInProgress` (built during render); they are connected through `alternate`. Traversal happens in two passes: `beginWork` walks top-down to create and update nodes, and `completeWork` walks bottom-up to collect the result. The render phase is interruptible, while commit is synchronous and atomic: it applies DOM mutations, runs layout effects, and schedules passive effects.\n\n### What this enables\n- priorities (lanes) and interrupting work for urgent input;\n- Suspense, transitions, and concurrent rendering;\n- hooks are stored as a linked list on the fiber, so the order and number of hook calls must be identical from render to render.\n\nFiber fields are React internals: application code should not rely on them, but understanding the double tree and phases helps explain the behavior of hooks, keys, and concurrent updates.",
+      "pitfalls": [
+        "Calling Fiber a virtual DOM: it is the internal structure of React's scheduler and state, not a copy of the DOM.",
+        "Thinking that concurrent rendering always interrupts work: React only interrupts it when more urgent work appears.",
+        "Relying on private fiber fields (for example, __reactFiber) in production code.",
+        "Confusing the render phase (interruptible) with the commit phase (synchronous)."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't a hook be called conditionally?",
+          "a": "Hooks are stored as a linked list on the fiber, and React matches calls by order. A conditional call shifts the order and causes it to read another hook's state."
+        },
+        {
+          "q": "What is double buffering in React?",
+          "a": "A render is built in a separate workInProgress tree, and after a successful commit the current pointer switches to it; the old tree is reused for the next render."
+        }
+      ],
+      "topic": "Fiber architecture",
+      "tags": [
+        "fiber",
+        "internals",
+        "reconciliation",
+        "concurrency"
+      ]
+    }
   },
   {
     "id": "react-update-queue-lanes",
@@ -461,7 +708,35 @@
     "section": "react-rendering",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How does React store and process the state update queue, and what are lanes?",
+      "shortAnswer": "Each update (setState, dispatch) enters the hook's or component's queue tagged with a priority lane — a bit in a mask. The root picks a subset of lanes to render, applies updates with those lanes, and keeps deferred ones in the base part of the queue to apply later on top of the current state.",
+      "answer": "### The update queue\n`setState`/`dispatch` does not change state immediately: React creates an update object (`action`, `lane`, and `eagerState` when early computation is possible) and puts it in the queue on the fiber. During render, `processUpdateQueue` walks the queue in order, applying updates with the selected lanes and skipping the rest. Skipped updates are moved to the base part of the queue so they are not lost and can be applied on top of the new state. If all updates produce the same value as the current state, bailout kicks in and no render is scheduled.\n\n### Lanes as a priority mask\nA lane is a single bit or range of bits in a mask. There are lanes for discrete events and continuous input, a default lane, a range of transition lanes, retry/idle, and internal ones (offscreen). The root stores `pendingLanes`; the scheduler picks a subset and renders it. More urgent updates can interrupt current work, and updates of the same priority are batched into one render.\n\n### Practical consequences\n- Application order does not have to match call order: a transition update may lag behind an urgent `setState`, but React guarantees a consistent final result.\n- Functional updates (`setCount(c => c + 1)`) are safe because they are computed from the actual state in the queue, not from a closure.\n- Specific lane names and numbers are an internal detail: the public priority tools are `startTransition`, `useTransition`, `useDeferredValue`, and `flushSync`.",
+      "pitfalls": [
+        "Assuming updates always apply strictly in call order without priorities.",
+        "Thinking a transition update can be dropped: deferred updates are kept and applied later.",
+        "Confusing lanes with setTimeout or a manual scheduler: they are React's internal priority model.",
+        "Using a plain closure value instead of a functional update when batching."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a functional setState safer with batching?",
+          "a": "It receives the current state from the queue at apply time rather than a value captured in a previous render's closure, so multiple updates accumulate correctly."
+        },
+        {
+          "q": "What is a bailout?",
+          "a": "An optimization where React skips rendering a component or applying an update without re-rendering if the new state equals the current one according to Object.is."
+        }
+      ],
+      "topic": "Update queue and lanes",
+      "tags": [
+        "lanes",
+        "scheduling",
+        "state",
+        "internals"
+      ]
+    }
   },
   {
     "id": "react-concurrent-rendering",
@@ -509,7 +784,35 @@
     "section": "react-concurrent",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What is concurrent rendering, and why must rendering in React be pure?",
+      "shortAnswer": "Concurrent rendering is React's ability to interrupt, defer, restart, and discard an unfinished render in favor of more urgent work. It is cooperative multitasking on one thread, not parallel threads; because renders may repeat or be abandoned, render must be a pure function without side effects.",
+      "answer": "### What it is\nConcurrent rendering is a set of React scheduler capabilities: a render can be interrupted, deferred, restarted, or thrown away before commit. React decides when to yield to the browser (time slicing), and urgent updates (input, clicks) run before background ones (transitions). It is cooperative multitasking on a single thread, not multithreading.\n\n### Why render must be pure\nBecause work can be interrupted and repeated, render must be a deterministic function of props, state, and context: no mutations of external objects, no DOM writes, no network requests, and no state changes during render. Otherwise a repeated or discarded render exposes the side effect. In development StrictMode intentionally calls render and effects twice to surface such violations.\n\n### Where you see it\n- `startTransition`/`useTransition` and `useDeferredValue` mark work as non-urgent;\n- Suspense suspends part of the tree and shows a fallback without blocking the rest;\n- commit and DOM mutations stay synchronous, so the user never sees a half-applied interface;\n- external data sources integrate through `useSyncExternalStore` to avoid tearing — inconsistencies between parts of the UI within one render.",
+      "pitfalls": [
+        "Calling concurrent rendering multithreading or Web Workers.",
+        "Performing requests, mutations, or DOM writes directly in a component body.",
+        "Expecting a transition to guarantee an instant result or a specific order.",
+        "Confusing concurrent rendering with automatic batching — they are different mechanisms."
+      ],
+      "followUps": [
+        {
+          "q": "Why are effects called twice in StrictMode?",
+          "a": "It is a development check: React mounts, cleans up, and mounts the effect again to find missing cleanup and side effects that break reuse."
+        },
+        {
+          "q": "What is tearing?",
+          "a": "A situation where different components in one render read different versions of an external mutable source; useSyncExternalStore synchronizes reads with React."
+        }
+      ],
+      "topic": "Concurrent rendering",
+      "tags": [
+        "concurrent",
+        "rendering",
+        "purity",
+        "scheduling"
+      ]
+    }
   },
   {
     "id": "react-start-transition",
@@ -557,7 +860,35 @@
     "section": "react-concurrent",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What do startTransition/useTransition do, how does this differ from debounce, and how should you work with isPending?",
+      "shortAnswer": "A transition marks state updates as non-urgent: React can interrupt their render for urgent updates, and isPending indicates that the transition is still in progress. It is not a timer like debounce but a priority reallocation; controlled input must update urgently, separately from \"heavy\" state.",
+      "answer": "### Urgent and non-urgent work\n`startTransition(() => setQuery(next))` marks updates as a Transition: React renders them at lower priority and can interrupt them if an urgent update arrives. `useTransition` does the same and returns `[isPending, startTransition]`, where `isPending` signals an unfinished transition (handy for a spinner or dimming the list). Unlike debounce, there is no time delay: when idle, the transition completes almost immediately, and under load it adaptively yields to input.\n\n```tsx\nfunction Search() {\n  const [input, setInput] = useState('');\n  const [query, setQuery] = useState('');\n  const [isPending, startTransition] = useTransition();\n\n  function onChange(e: React.ChangeEvent<HTMLInputElement>) {\n    setInput(e.target.value);                        // urgent: the input must not lag\n    startTransition(() => setQuery(e.target.value)); // non-urgent: the list can wait\n  }\n\n  return (\n    <>\n      <input value={input} onChange={onChange} />\n      <Results query={query} dimmed={isPending} />\n    </>\n  );\n}\n```\n\n### Important limitations\n- A controlled input cannot be updated only inside a transition — input must stay synchronous. That is why you keep two values or use `useDeferredValue`.\n- A transition controls render priority, not the network: requests still need caching and cancellation separately.\n- In React 19, `startTransition` accepts an async function and keeps `isPending` true while it runs; updates after `await` must be wrapped in `startTransition` again to remain part of the transition.\n- Multiple transitions may merge, and the UI is not required to show every intermediate step.",
+      "pitfalls": [
+        "Wrapping the only state of a controlled input in a transition — typing will start to lag.",
+        "Treating a transition as a replacement for debounce or network request cancellation.",
+        "Forgetting that updates after an await in an async action must be marked with startTransition again.",
+        "Using a transition for genuinely urgent user actions such as opening a menu."
+      ],
+      "followUps": [
+        {
+          "q": "How does useTransition differ from useDeferredValue?",
+          "a": "useTransition gives you a function to wrap updates and an isPending flag; useDeferredValue takes a value and returns a deferred version of it without controlling the state update itself."
+        },
+        {
+          "q": "Can startTransition be used outside a component?",
+          "a": "Yes, startTransition is imported from react and can be called anywhere, while useTransition is a hook and is only available in a component or custom hook."
+        }
+      ],
+      "topic": "startTransition and useTransition",
+      "tags": [
+        "starttransition",
+        "usetransition",
+        "concurrency",
+        "pending"
+      ]
+    }
   },
   {
     "id": "react-quiz-deferred-value",
@@ -611,7 +942,41 @@
     "section": "react-concurrent",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "In a search over a large list, you need the input to stay responsive while the heavy list re-renders at lower priority. Which solution is most appropriate?",
+      "shortAnswer": "Separate urgent and non-urgent work: update the input value synchronously and pass useDeferredValue(input) to the list. The input stays responsive while the list catches up to the new value in a background render that React can interrupt.",
+      "options": [
+        "Wrap setQuery in startTransition while keeping the input controlled by that same query",
+        "Keep the input in urgent state and pass useDeferredValue(input) to the list",
+        "Wrap both the input and the list in one shared startTransition",
+        "Add a 300 ms debounce to onChange and don't use concurrent features"
+      ],
+      "correctOption": 1,
+      "answer": "### Why the second option\n`useDeferredValue(value)` returns a deferred copy of a value. On an urgent update (a key press), React first renders the component with the old deferred value so the input updates instantly, then starts a background render with the new value that can be interrupted. There is no timer: the delay adapts to device speed.\n\n```tsx\nfunction Search({ items }: { items: Item[] }) {\n  const [input, setInput] = useState('');\n  const deferredInput = useDeferredValue(input);\n  const filtered = useMemo(\n    () => items.filter((i) => i.title.includes(deferredInput)),\n    [items, deferredInput]\n  );\n\n  return (\n    <>\n      <input value={input} onChange={(e) => setInput(e.target.value)} />\n      <ul style={{ opacity: input !== deferredInput ? 0.6 : 1 }}>\n        {filtered.map((i) => <li key={i.id}>{i.title}</li>)}\n      </ul>\n    </>\n  );\n}\n```\n\nThe first and third options break typing: a controlled input tied to transition state becomes non-urgent itself and starts to lag. The debounce from the fourth option is also a valid technique, but it adds a fixed delay and does not help when rendering the list is what is slow on every real update.\n\n### When to choose which\n`useDeferredValue` is convenient when the value already lives in state and you only need to defer its usage. `useTransition` is for when you trigger the state update yourself and want to control `isPending`. In React 19, `useDeferredValue(value, initialValue)` can provide an initial value for the first render. Network requests should still be cancelled or cached separately.",
+      "pitfalls": [
+        "Treating useDeferredValue as a timer or a replacement for debounce for network requests.",
+        "Wrapping the state of a controlled input field itself in a transition.",
+        "Forgetting that a deferred value may lag by several renders and presenting it as a confirmed result."
+      ],
+      "followUps": [
+        {
+          "q": "How does useDeferredValue differ from useTransition?",
+          "a": "useDeferredValue defers the use of an existing value and does not require changing how state is updated; useTransition wraps the update itself and provides isPending."
+        },
+        {
+          "q": "What happens if a list using a deferred value is wrapped in Suspense?",
+          "a": "During a background render React does not show the fallback immediately but keeps the previous UI until the new one is ready, avoiding flicker."
+        }
+      ],
+      "topic": "useDeferredValue",
+      "tags": [
+        "usedeferredvalue",
+        "concurrency",
+        "search",
+        "performance"
+      ]
+    }
   },
   {
     "id": "react-suspense-boundaries",
@@ -659,7 +1024,35 @@
     "section": "react-concurrent",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How does Suspense work: who \"throws\" a promise, what happens to the boundary, and where does Suspense not help?",
+      "shortAnswer": "Suspense is a declarative waiting boundary: when a component reads an unresolved resource during render (a lazy component, a promise via use, data in Server Components), React suspends that part of the tree and shows the nearest fallback without blocking the rest of the UI. Once the promise resolves, render repeats; errors are caught by an Error Boundary, not Suspense.",
+      "answer": "### The mechanics\nWhen a component tries to read an unresolved resource during render, React suspends that part of the tree and shows the nearest fallback from `<Suspense>`. The resource can be a lazy component (`React.lazy`), a promise read through `use`, data in Server Components, or a Suspense-compatible data library.\n\n```tsx\n<Suspense fallback={<ProfileSkeleton />}>\n  <Profile userId={id} />\n</Suspense>\n```\n\nWhen the promise resolves, React retries rendering the suspended subtree. If the promise rejects, the error goes to the nearest Error Boundary. Nested boundaries provide local skeletons and allow HTML to be streamed in chunks during SSR.\n\n### Things to watch out for\n- The resource must be cached: creating a new promise on every render suspends the component forever.\n- If content is already shown and updates through a Transition, React does not flash the fallback but keeps the old UI until the new one is ready.\n- Suspense does not replace error handling and is not a data manager: caching, deduplication, and invalidation come from RSC or libraries like TanStack Query.\n- Suspense does not help with errors in event handlers or asynchronous code — that is the domain of Error Boundary and try/catch.",
+      "pitfalls": [
+        "Creating a promise directly in render without caching — that means infinite waiting on every render.",
+        "Expecting Suspense to catch a rejected promise instead of an Error Boundary.",
+        "Putting a single fallback around the whole app and losing loading locality.",
+        "Assuming the fallback must appear on every transition update."
+      ],
+      "followUps": [
+        {
+          "q": "How does Suspense differ from a manual loading flag?",
+          "a": "A fallback is tied to a tree boundary and does not need to be threaded through components; loading and errors are handled declaratively, and transitions and SSR can keep the old UI."
+        },
+        {
+          "q": "What is a Suspense-enabled data source?",
+          "a": "A source that can suspend rendering via a promise and caches the result, such as RSC data, use with a cached promise, or libraries like TanStack Query in suspense mode."
+        }
+      ],
+      "topic": "Suspense",
+      "tags": [
+        "suspense",
+        "async",
+        "streaming",
+        "fallback"
+      ]
+    }
   },
   {
     "id": "react-rsc-server-client",
@@ -707,7 +1100,35 @@
     "section": "react-server",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "Where do Server and Client Components run, how does data cross the boundary, and what does the \"use client\" directive actually mean?",
+      "shortAnswer": "Server Components run only on the server, never enter the client bundle, and have no state or effects. Client Components render on the client and, during SSR, also on the server for the initial HTML; the \"use client\" directive at the top of a module opens a boundary behind which the module and its imports enter the client graph.",
+      "answer": "### Who runs where\nServer Components (RSC) render only on the server and never enter the client bundle. They can be `async`, read databases, files, and secrets, but do not use state, effects, browser APIs, or hooks. Client Components render on the client (and during SSR also on the server for the initial HTML); state, effects, and events are available there.\n\nThe `'use client'` directive at the top of a module declares a boundary: that module and everything it imports become part of the client graph. It does not \"mark one component\"; it is an entry point into the client bundle — so keep Client Components as leaves and push interactivity down.\n\n```tsx\n// app/page.tsx — Server Component\nimport { db } from '@/lib/db';\nimport { LikeButton } from './LikeButton'; // contains 'use client'\n\nexport default async function Page() {\n  const post = await db.post.findFirst();\n  return (\n    <article>\n      <h1>{post.title}</h1>\n      <LikeButton postId={post.id} />\n    </article>\n  );\n}\n```\n\n### Crossing the boundary\nData from a Server Component to a Client Component is passed as props and must be serializable: primitives, plain objects and arrays, JSX elements; React 19 also supports Date, Map, Set, TypedArray, and other types. Functions cannot be passed, except Server Functions with the `'use server'` directive. A Client Component cannot import a Server Component, but a Server Component can be passed as `children` or another JSX prop. Data flows back through Server Actions or regular requests.",
+      "pitfalls": [
+        "Thinking that 'use client' makes only one file client-side: the module and everything it imports become client-side.",
+        "Confusing RSC with SSR: SSR is pre-rendering Client Components to HTML, while RSC are a separate component type that runs only on the server.",
+        "Passing closure functions or class instances from a Server Component to a Client Component.",
+        "Using useState/useEffect or browser APIs in a Server Component."
+      ],
+      "followUps": [
+        {
+          "q": "Can a Server Component be passed as children to a Client Component?",
+          "a": "Yes. The Server Component renders on the server, and an already serialized JSX result is passed to the Client Component through the children prop."
+        },
+        {
+          "q": "Why is it safe to use secrets in Server Components?",
+          "a": "Their code and data never enter the client bundle and are not sent to the browser; only the serialized render result goes out."
+        }
+      ],
+      "topic": "React Server Components",
+      "tags": [
+        "rsc",
+        "server-components",
+        "use-client",
+        "serialization"
+      ]
+    }
   },
   {
     "id": "react-quiz-rsc-props",
@@ -765,7 +1186,41 @@
     "section": "react-server",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "Which of the following cannot be passed as a prop from a Server Component to a Client Component without an extra wrapper?",
+      "shortAnswer": "Only serializable data can cross the Server → Client boundary. A regular handler function cannot be passed: React cannot serialize closures. Functions are allowed only as Server Actions with the 'use server' directive; JSX elements and plain data can be passed.",
+      "options": [
+        "An array of strings and numbers",
+        "A handler function not marked with the 'use server' directive",
+        "A plain object with nested primitives",
+        "A JSX element from a Server Component passed as children"
+      ],
+      "correctOption": 1,
+      "answer": "### What gets serialized\nThe RSC stream sends the client a description of the tree and props in a special format (Flight), not plain JSON. Primitives, plain objects, arrays, `null`, JSX elements, and a number of built-in types (in React 19 — `Date`, `Map`, `Set`, `TypedArray`, `BigInt`, and others) are serializable. A Server Component's JSX can be passed to a Client Component as `children` — it is already rendered on the server.\n\n### What does not get serialized\nRegular functions and closures, instances of user-defined classes, symbols, and anything without an unambiguous representation. A function can be passed only as a Server Function with the `'use server'` directive — then the client receives a reference to an RPC call.\n\n```tsx\n// Client Component\n'use client';\nexport function DeleteButton({ id, onDelete }: { id: string; onDelete: () => void }) {\n  return <button onClick={() => onDelete()}>Delete {id}</button>;\n}\n\n// Server Component\nexport default async function Post({ id }: { id: string }) {\n  async function remove() {\n    'use server';\n    await db.post.delete({ where: { id } });\n  }\n  return <DeleteButton id={id} onDelete={remove} />; // fine: server action\n  // <DeleteButton id={id} onDelete={() => console.log(id)} /> — serialization error\n}\n```\n\nAlso keep security in mind: anything passed to a Client Component ends up in the payload and is visible to the user, so do not send extra entity fields or secrets.",
+      "pitfalls": [
+        "Passing a callback from a Server Component to a Client Component without marking it as a Server Action.",
+        "Treating serialization as ordinary JSON.stringify and assuming Date or Map are unsupported.",
+        "Passing an entire database entity into a Client Component, exposing extra fields in the payload."
+      ],
+      "followUps": [
+        {
+          "q": "Can a Server Component be passed as the children prop to a Client Component?",
+          "a": "Yes, the server component renders on the server and the client component receives a ready JSX element; importing a server component directly into a client component is not allowed."
+        },
+        {
+          "q": "Which built-in types can React 19 serialize besides primitives?",
+          "a": "Date, Map, Set, BigInt, TypedArray, and other supported types, as well as promises and JSX elements."
+        }
+      ],
+      "topic": "Serializing props in RSC",
+      "tags": [
+        "rsc",
+        "serialization",
+        "props",
+        "use-client"
+      ]
+    }
   },
   {
     "id": "react-server-actions-forms",
@@ -818,7 +1273,36 @@
     "section": "react-server",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How do Server Actions work with forms, and why do you need useActionState, useFormStatus, and useOptimistic?",
+      "shortAnswer": "A Server Action is a function with the 'use server' directive that runs on the server while represented on the client by a reference; it is passed to a form's action or called from a handler. useActionState holds the action's result and error along with pending, useFormStatus reads the parent form's status, and useOptimistic shows an expected result temporarily and rolls it back on error.",
+      "answer": "### Server Action and a form\nA file or function with the `'use server'` directive compiles to a server RPC endpoint. In a form, the action receives `FormData`, and with `useActionState` it also receives the previous state:\n\n```tsx\n// actions.ts\n'use server';\nexport async function createTodo(prev: State, formData: FormData): Promise<State> {\n  const title = String(formData.get('title') ?? '').trim();\n  if (!title) return { error: 'Enter a title' };\n  await db.todo.create({ data: { title } });\n  return { ok: true };\n}\n```\n\n```tsx\n'use client';\nimport { useActionState } from 'react';\nimport { useFormStatus } from 'react-dom';\nimport { createTodo } from './actions';\n\nfunction Submit() {\n  const { pending } = useFormStatus(); // status of the parent <form>\n  return <button disabled={pending}>{pending ? 'Saving…' : 'Add'}</button>;\n}\n\nexport function TodoForm() {\n  const [state, formAction, isPending] = useActionState(createTodo, { ok: false });\n  return (\n    <form action={formAction}>\n      <input name=\"title\" required />\n      <Submit />\n      {state.error && <p role=\"alert\">{state.error}</p>}\n    </form>\n  );\n}\n```\n\n### Subtleties\n- `useFormStatus` only works in a component that is a child of `<form>`; in the same component that renders the form it returns `pending: false`. `useActionState` gives `isPending` right where you need it.\n- `useOptimistic(value, reducer)` lives inside an Action/Transition: call `setOptimistic` before `await`, and the temporary state disappears on its own when the action finishes.\n```tsx\nconst [optimisticTodos, addOptimistic] = useOptimistic(todos, (s, t) => [...s, t]);\nasync function add(formData: FormData) {\n  addOptimistic({ id: crypto.randomUUID(), title: String(formData.get('title')) });\n  await createTodo(formData);\n}\n```\n- A Server Action is a public HTTP endpoint: check authorization and permissions and validate input on the server, not only on the client.\n- Forms with actions support progressive enhancement in the relevant frameworks, but client-side validation is not a security measure.",
+      "pitfalls": [
+        "Forgetting validation and permission checks on the server: a Server Action is available as an HTTP endpoint.",
+        "Calling useFormStatus in the same component that renders <form> — it needs a child component.",
+        "Calling setOptimistic outside an Action or Transition.",
+        "Using useOptimistic without a base value from state or props that is restored after the response."
+      ],
+      "followUps": [
+        {
+          "q": "How does a Server Action differ from an API Route?",
+          "a": "A Server Action is a function with a typed client-server link and no hand-written fetch contract; an API Route is a regular HTTP endpoint convenient for external clients and non-React consumers."
+        },
+        {
+          "q": "What happens to optimistic state after the action finishes?",
+          "a": "React discards temporary values and returns to the base value from state or props; on error this automatically rolls back the optimistic UI."
+        }
+      ],
+      "topic": "Server Actions and forms",
+      "tags": [
+        "server-actions",
+        "forms",
+        "useactionstate",
+        "useformstatus",
+        "useoptimistic"
+      ]
+    }
   },
   {
     "id": "react-use-hook",
@@ -866,7 +1350,35 @@
     "section": "react-concurrent",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What can use() do, and what are the rules for calling it?",
+      "shortAnswer": "use() reads a resource directly in render: a promise (suspending the component until the nearest Suspense) or a context. Unlike hooks, it can be called conditionally and in loops because it holds no state. The promise must be cached, and errors are caught by an Error Boundary — you cannot use try/catch inside the component.",
+      "answer": "### What use() does\n`use()` reads a resource during render and accepts either a promise or a context. For a promise: if it is already resolved, it returns the value; if still pending, the component suspends until the nearest Suspense; if rejected, the error goes to the nearest Error Boundary.\n\n```tsx\nimport { use, Suspense } from 'react';\n\nfunction Comments({ commentsPromise }: { commentsPromise: Promise<Comment[]> }) {\n  const comments = use(commentsPromise); // suspends until the data arrives\n  return <ul>{comments.map((c) => <li key={c.id}>{c.text}</li>)}</ul>;\n}\n\n<Suspense fallback={<Spinner />}>\n  <ErrorBoundary fallback={<ErrorView />}>\n    <Comments commentsPromise={loadComments(id)} />\n  </ErrorBoundary>\n</Suspense>\n```\n\n### Why it is not an ordinary hook\n`use` has no state between renders, so it can be called conditionally and in loops — unlike `useContext`, which follows the rules of hooks. This is handy for contexts that are only sometimes needed:\n\n```tsx\nif (isAdmin) {\n  const perms = use(PermissionsContext);\n}\n```\n\n### Limitations\n- The promise must be cached: `use(fetch(...))` directly in the body of a client component creates a new promise on every render and loops the waiting forever. Pass the promise as a prop from a server component or take it from a cache or a library.\n- `use` cannot be called inside `try/catch` — an Error Boundary handles errors.\n- Call it only inside a component or hook; reading context via `use(Context)` is not supported in Server Components.",
+      "pitfalls": [
+        "Creating a promise directly in the render of a client component without caching — infinite waiting.",
+        "Wrapping use in try/catch instead of using an Error Boundary.",
+        "Assuming use follows the rules for conditional hook calls.",
+        "Calling use outside a component or hook."
+      ],
+      "followUps": [
+        {
+          "q": "Why is use(Context) more convenient than useContext?",
+          "a": "use(Context) can be called conditionally and in loops, whereas useContext must be called unconditionally at the top level."
+        },
+        {
+          "q": "How do you handle a rejected promise in use?",
+          "a": "Wrap the component in an Error Boundary: when the promise rejects, the error bubbles up there, and the boundary's fallback shows an alternative UI."
+        }
+      ],
+      "topic": "The use hook",
+      "tags": [
+        "use",
+        "suspense",
+        "promises",
+        "context"
+      ]
+    }
   },
   {
     "id": "react-useeffectevent",
@@ -914,7 +1426,35 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "What problem does useEffectEvent solve, and how does it differ from useCallback and the ref trick?",
+      "shortAnswer": "useEffectEvent declares an \"effect event\" function that always reads fresh props and state but is not included in the effect's dependencies. This resolves the conflict between \"the effect needs the latest value\" and \"the effect must not restart when that value changes\", replacing fragile workarounds with useCallback and empty dependencies or refs.",
+      "answer": "### The problem\nAn effect often needs fresh props or state but should not restart when they change. A classic example is a subscription to `roomId` that shows a notification using `theme`. Including `theme` in dependencies recreates the subscription; omitting it makes the effect close over a stale value. Previously this was worked around with a ref or `useCallback` with empty dependencies, which fights the linter and is fragile.\n\n### The solution\n`useEffectEvent` (stable API in React 19.2) creates a non-reactive effect event function: it always sees the latest props/state, but must not be included in the effect's dependencies.\n\n```tsx\nimport { useEffect, useEffectEvent } from 'react';\n\nfunction Chat({ roomId, theme }: { roomId: string; theme: string }) {\n  const onConnected = useEffectEvent(() => {\n    showNotification('Connected!', theme); // always the latest theme\n  });\n\n  useEffect(() => {\n    const conn = createConnection(roomId);\n    conn.on('connected', onConnected);\n    return () => conn.disconnect();\n  }, [roomId]); // onConnected is NOT in the dependencies\n}\n```\n\n### Rules\n- Call an Effect Event only from effects (and other Effect Events), not from render and not as a regular UI event handler.\n- Do not pass it into JSX or child components as a prop; interface events need regular handlers.\n- It does not replace `useCallback` for memoizing props, nor does it remove legitimate dependencies on reactive values like `roomId`.",
+      "pitfalls": [
+        "Passing useEffectEvent into JSX as an onClick handler or into a child component.",
+        "Including the returned function in the effect's dependency array.",
+        "Calling an Effect Event during render.",
+        "Thinking that useEffectEvent replaces useCallback for memoizing props."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't useEffectEvent be passed to a child component?",
+          "a": "It is tied to effect mechanics and is not a stable UI handler; React requires it to be called only inside effects of the component where it is declared."
+        },
+        {
+          "q": "Why is useEffectEvent better than the ref trick?",
+          "a": "It is officially supported by the linter and scheduler, requires no manual ref synchronization inside the effect, and clearly expresses the intent of \"fresh value without restarting\"."
+        }
+      ],
+      "topic": "useEffectEvent",
+      "tags": [
+        "useeffectevent",
+        "effects",
+        "closures",
+        "react-19"
+      ]
+    }
   },
   {
     "id": "react-activity-component",
@@ -962,7 +1502,35 @@
     "section": "react-concurrent",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What does <Activity> in React 19.2 do, and how does hidden mode differ from conditional rendering and CSS display: none?",
+      "shortAnswer": "<Activity mode=\"hidden\"> visually hides a subtree with display: none while preserving its DOM and state, but destroys effects and subscriptions of hidden components and may render them at lower priority. On returning to visible, state is restored from the saved state and effects are recreated — this is not the same as unmounting or simply hiding with CSS.",
+      "answer": "### What <Activity> does\n`<Activity mode=\"visible\" | \"hidden\">` controls the visibility of a subtree while preserving its internal state. In React 19.2 it is a way to keep inactive screens \"warm\" without fully unmounting them.\n\n```tsx\nimport { Activity } from 'react';\n\n<Activity mode={tab === 'profile' ? 'visible' : 'hidden'}>\n  <Profile /> {/* form state and DOM are preserved */}\n</Activity>\n```\n\n### Semantics of hidden\n- The DOM stays in the document but is visually hidden via `display: none`: it is not free in memory and is not suitable for secrets.\n- Effects of the hidden subtree are destroyed: subscriptions and timers are cleaned up so a background tab does not consume resources. On returning to `visible`, effects are created again.\n- Component state, DOM nodes, and typed text are preserved and restored.\n- The hidden subtree can re-render in response to new props at lower priority; React can also pre-render hidden content so the next screen opens faster.\n\n### How it differs from alternatives\nConditional rendering `{tab === 'profile' && <Profile />}` destroys state and DOM. CSS `display: none` preserves both DOM and effects — timers and subscriptions keep running. `Activity` is a compromise: state and DOM stay alive, side effects are disabled.",
+      "pitfalls": [
+        "Expecting effects of a hidden Activity to keep running: subscriptions and timers will be cleaned up.",
+        "Using Activity as a replacement for a router or data cache for an arbitrarily large number of screens.",
+        "Storing secrets in a hidden Activity: the DOM stays in the document.",
+        "Confusing Activity with Suspense: hiding is unrelated to waiting for data."
+      ],
+      "followUps": [
+        {
+          "q": "When is Activity especially useful for UI tabs?",
+          "a": "When users switch between tabs frequently and you need to preserve form state, scroll position, and DOM without keeping subscriptions and timers of the invisible tab active."
+        },
+        {
+          "q": "What happens to effects when switching hidden → visible?",
+          "a": "In hidden they were destroyed with cleanup; on returning to visible, effects run again and component state is restored from the saved state."
+        }
+      ],
+      "topic": "The Activity component",
+      "tags": [
+        "activity",
+        "react-19-2",
+        "effects",
+        "visibility"
+      ]
+    }
   },
   {
     "id": "react-compiler",
@@ -1010,7 +1578,35 @@
     "section": "react-patterns-quality",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "What does React Compiler 1.0 do, and when is manual memoization (memo/useMemo/useCallback) still needed?",
+      "shortAnswer": "React Compiler is a build-time compiler that automatically memoizes computations, JSX, and functions wherever it is safe, provided the code follows React's rules. It removes most manual memo/useMemo/useCallback, but does not fix purity or hook rule violations and does not replace architectural optimizations; manual memoization remains for code the compiler skipped and for boundaries with imperative APIs.",
+      "answer": "### What the compiler does\nReact Compiler 1.0 is a compiler (a Babel/SWC plugin) that analyzes components and hooks at build time and automatically memoizes values, JSX elements, and functions when it is safe to do so. In effect it does what developers wrote by hand with `useMemo`, `useCallback`, and `memo`, but more granularly and only where there is a benefit. It does not change code behavior and does not magically fix violations of React's rules.\n\n### What is needed for it to work\n- Code must follow the Rules of React: render is pure, no mutations of props, state, or external objects during render, hooks are called unconditionally.\n- The `eslint-plugin-react-hooks` ESLint plugin (including the compiler lints) helps find places the compiler cannot optimize: such components are simply skipped (bailout).\n- The compiler is enabled for a whole project; individual components can opt out with `'use no memo'`.\n\n### When manual memoization is still needed\n- In projects without the compiler, or for code the compiler skipped: complex mutations, incompatible libraries, dynamic patterns.\n- At the boundary with an imperative API that needs a stable reference, when you must guarantee behavior regardless of compiler heuristics.\n- When the problem is not re-renders but architecture: frequent state updates, heavy unvirtualized lists, redundant effects. The compiler does not replace profiling, code splitting, and proper state placement.",
+      "pitfalls": [
+        "Expecting the compiler to fix impure renders or mutations of props and state.",
+        "Enabling the compiler without the ESLint plugin and without fixing violations of React's rules.",
+        "Blindly removing all manual memo/useMemo in a project without checking bailouts and imperative boundaries.",
+        "Assuming the compiler solves performance problems caused by overly frequent state updates."
+      ],
+      "followUps": [
+        {
+          "q": "How do you find out that a component was not optimized by the compiler?",
+          "a": "Use the compiler's ESLint rules and its debug/logging mode: it reports components it could not compile and the reasons for bailouts."
+        },
+        {
+          "q": "Can the compiler replace React.memo?",
+          "a": "In most cases it memoizes the component's result and props automatically, so manual memo is usually unnecessary; but it may remain for components outside the compiler or unusual boundaries."
+        }
+      ],
+      "topic": "React Compiler 1.0",
+      "tags": [
+        "react-compiler",
+        "memoization",
+        "performance",
+        "react-19"
+      ]
+    }
   },
   {
     "id": "react-state-placement",
@@ -1063,7 +1659,36 @@
     "section": "react-patterns-quality",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "How do you choose where state belongs: local, URL, server cache, or global store? Describe the boundaries between TanStack Query, Zustand/Redux, and the URL.",
+      "shortAnswer": "First classify state by owner and lifetime: local UI state stays in the component, state shared within a subtree is lifted or moved into context, navigation and link-shareable state goes into the URL, server data goes into a request cache (TanStack Query or RSC), and global client state goes into a store (Zustand or Redux Toolkit). Do not duplicate server data in a global store.",
+      "answer": "### Classifying state\n1. **Local UI state** (whether an accordion is open, text in a field) — `useState` in the component. If several siblings need it, lift it to a common parent rather than putting it in a global store.\n2. **State that survives reloads and is shared by link** (filters, sorting, pagination, active tab) — the URL (`searchParams`). This gives deep links, the Back button, and SSR compatibility.\n3. **Server data** (lists, entities, counters) is not application state but a cache. It belongs in TanStack Query (or RSC with the framework's cache): query keys, `staleTime`, deduplication, invalidation, `onMutate` for optimistic updates.\n4. **Global client state** (theme, a cart before checkout, player state, complex UI flows) — Zustand for a lightweight targeted store or Redux Toolkit for large apps that need strict predictability, devtools, and team conventions.\n5. **Environment dependencies** (theme, locale, DI services) — Context, but not for frequently changing data.\n\n### Practical rules\n- Do not duplicate server data in Redux/Zustand: it will drift. If needed, store only ids or selections and read the data from the query cache.\n- Normalize entities by id if they are updated from multiple places, or let the query cache handle it.\n- Compute derived state (a filtered list, a total) during render or in a selector rather than storing and syncing it with an effect.",
+      "pitfalls": [
+        "Duplicating server data in Redux or Zustand and syncing it with the network manually.",
+        "Keeping filters and pagination in local state when they belong in the URL.",
+        "Using Context for frequently changing state — the whole subtree re-renders.",
+        "Normalizing and memoizing everything indiscriminately without a real need."
+      ],
+      "followUps": [
+        {
+          "q": "When Zustand and when Redux Toolkit?",
+          "a": "Zustand is simpler and lighter for small amounts of client state; Redux Toolkit is justified for large teams, complex scenarios, strict patterns, middleware, and rich debugging."
+        },
+        {
+          "q": "Why is it better not to store derived state?",
+          "a": "A stored copy can become stale relative to its source; computing it during render or in a memoized selector always gives a consistent result."
+        }
+      ],
+      "topic": "State placement and architecture",
+      "tags": [
+        "state",
+        "tanstack-query",
+        "redux",
+        "zustand",
+        "url-state"
+      ]
+    }
   },
   {
     "id": "react-async-race-conditions",
@@ -1115,7 +1740,35 @@
     "section": "react-patterns-quality",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "How do race conditions arise when loading data in React components, and how do you implement optimistic updates safely?",
+      "shortAnswer": "A race occurs when several requests start during rapid changes of props or filters and responses arrive out of order: a stale response overwrites a newer one. It is fixed with cancellation via AbortController and effect cleanup, a freshness check, or a query key in TanStack Query; optimistic updates are temporary predictions with rollback on error and confirmation from the server.",
+      "answer": "### How a race happens\nThe user changes a filter quickly: request A (id=1) and B (id=2) start almost simultaneously, but A's response arrives after B's. If both call `setData`, the screen shows data for the old filter. A similar problem is updating state after unmount or during a previous mutation.\n\n```tsx\nuseEffect(() => {\n  const controller = new AbortController();\n  let cancelled = false;\n\n  fetch(`/api/items?q=${encodeURIComponent(query)}`, { signal: controller.signal })\n    .then((r) => r.json())\n    .then((data) => { if (!cancelled) setItems(data); })\n    .catch((e) => { if (e.name !== 'AbortError') setError(e); });\n\n  return () => { cancelled = true; controller.abort(); };\n}, [query]);\n```\n\nCancellation frees the network, and the flag prevents a stale response from being applied. In TanStack Query this is solved by a query key and `signal` in `queryFn`: results are bound to the key, identical requests are deduplicated, and stale ones are cancelled.\n\n### Optimistic updates\nAn optimistic update is a temporary prediction of the mutation result:\n- `useOptimistic` in React 19 works inside an Action/Transition and automatically returns to the base value when the action finishes.\n- In TanStack Query — `onMutate` (save the previous state and update the cache), `onError` (roll back), `onSettled` (invalidate or wait for a refetch).\n\nThe server remains the source of truth: mutations should be idempotent, and on error the UI must return to the confirmed state and show an error. Do not optimistically show something the server is likely to reject (for example, debiting a balance without a check).",
+      "pitfalls": [
+        "Setting a cancelled flag without an AbortController — the request keeps running and wasting resources.",
+        "Ignoring the race between an optimistic mutation and a subsequent refetch.",
+        "Showing an optimistic result without rollback and an error message.",
+        "Using an array index as the identifier when updating list items."
+      ],
+      "followUps": [
+        {
+          "q": "How does TanStack Query help with races?",
+          "a": "Every request is bound to a key: stale requests are cancelled, identical ones are deduplicated, and a result for the wrong key never lands in the current cache entry."
+        },
+        {
+          "q": "How does an optimistic update differ from an ordinary loading state?",
+          "a": "A loading state shows waiting, while an optimistic UI immediately shows the expected result and rolls it back if the server returns an error."
+        }
+      ],
+      "topic": "Data races and optimistic updates",
+      "tags": [
+        "race-conditions",
+        "abortcontroller",
+        "optimistic",
+        "tanstack-query"
+      ]
+    }
   },
   {
     "id": "react-component-patterns",
@@ -1168,7 +1821,36 @@
     "section": "react-patterns-quality",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "Compare compound components, render props, HOCs, headless components, control props, state reducer, and provider: what problem does each solve, and when would you choose it?",
+      "shortAnswer": "Compound components and provider enable flexible composition of related parts through shared context; headless components expose logic and ARIA state without markup; render props hand rendering control to a function; HOCs add cross-cutting behavior via a wrapper; control props let consumers control behavior from outside, and a state reducer lets them override state transitions. The choice depends on whether you need to customize markup, logic, or state.",
+      "answer": "### Compound components\nA parent and its children share implicit context: `<Tabs><Tab .../></Tabs>`. Consumers compose markup freely while logic stays inside. Provide clear errors when used outside the parent and keep context clean.\n\n```tsx\nconst TabsCtx = createContext<{ active: string; select: (v: string) => void } | null>(null);\n\nfunction Tabs({ defaultValue, children }: { defaultValue: string; children: React.ReactNode }) {\n  const [active, setActive] = useState(defaultValue);\n  const value = useMemo(() => ({ active, select: setActive }), [active]);\n  return <TabsCtx value={value}>{children}</TabsCtx>;\n}\n\nfunction Tab({ value, children }: { value: string; children: React.ReactNode }) {\n  const ctx = use(TabsCtx);\n  if (!ctx) throw new Error('Tab must be used within Tabs');\n  return (\n    <button aria-selected={ctx.active === value} onClick={() => ctx.select(value)}>\n      {children}\n    </button>\n  );\n}\n```\n\n### Headless, render props, and HOCs\n- **Headless** components and hooks (React Aria, Radix, Downshift) provide logic, state, and ARIA, while the consumer writes markup and styles.\n- **Render props** invert control: a child function or prop receives state and returns UI. They are often replaced by hooks, but remain useful when a library controls list rendering or virtualization.\n- **HOC** (`withAuth(Component)`) wraps a component to add cross-cutting behavior: error boundaries, analytics, route protection, memoization. Custom hooks are better for reusing logic; multiple HOCs create wrapper hell and problems with props and refs.\n\n### Control props, state reducer, and provider\n- **Control props**: support uncontrolled (`defaultValue`) and controlled (`value` + `onChange`) modes; determine the mode explicitly, for example from `value !== undefined`.\n- **State reducer**: the library owns internal state, but the consumer gets `stateReducer(state, action)` and can override transitions — prevent closing, add logging.\n- **Provider pattern**: context plus a reducer for tree-shaped state; split state and dispatch contexts so subscribers do not re-render unnecessarily.",
+      "pitfalls": [
+        "Building compound components without a context check and clear usage errors.",
+        "Wrapping a component in several HOCs and losing readability, props, and refs.",
+        "Putting frequently changing state into Context, causing the whole subtree to re-render.",
+        "Mixing a value and an update function in one context when subscriptions can be split."
+      ],
+      "followUps": [
+        {
+          "q": "Why did hooks replace HOCs and render props, but not completely?",
+          "a": "Hooks reuse logic without extra tree levels or name collisions; HOCs remain for cross-cutting wrappers and class boundaries, and render props for inverting render control."
+        },
+        {
+          "q": "How does a state reducer help a library consumer?",
+          "a": "It lets them intercept internal state transitions and return their own state without forking the library or rewriting its logic."
+        }
+      ],
+      "topic": "Component patterns",
+      "tags": [
+        "patterns",
+        "compound-components",
+        "hoc",
+        "render-props",
+        "headless"
+      ]
+    }
   },
   {
     "id": "react-performance-profiling",
@@ -1220,7 +1902,35 @@
     "section": "react-rendering",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How do you approach React application performance systematically: profiling, virtualization, code splitting, and bundle size?",
+      "shortAnswer": "Start with measurement: React DevTools Profiler shows which components render and why, the Performance panel shows long tasks and metrics like INP and LCP, and a bundle analyzer shows what is in the bundle. Then remove root causes: unnecessary re-renders and heavy computations, virtualize long lists, split code and shrink the bundle; apply memoization selectively based on profile data.",
+      "answer": "### Measure first\n- **React DevTools Profiler**: record an interaction; the flame graph and ranked view show which components rendered and how long they took; \"Why did this render?\" explains the cause.\n- **Browser Performance panel**: long tasks, INP, LCP, CLS; often the bottleneck is network, server rendering, or third-party scripts rather than React.\n- Profile a production build without StrictMode: development mode distorts numbers.\n\n### Rendering and computations\nEliminate the causes of unnecessary re-renders: move state down, stabilize props, use `useDeferredValue`/`startTransition` for heavy lists, memoize selectively. React Compiler removes most manual memoization, but does not replace architecture: it will not fix frequent state updates or heavy logic in render.\n\n### Lists and virtualization\nFor thousands of rows, virtualization (for example, TanStack Virtual) renders only visible items. It needs stable `key`s, height estimation, correct scrolling, and accessibility; for small lists it is unnecessary complexity.\n\n### Code splitting and bundle\n- Split code by routes and heavy widgets (`React.lazy`/`import()`), but not too finely or you get a request waterfall.\n- Preload likely transitions (hover/intent); keep code critical for the first screen in the main bundle.\n- Analyze bundle contents (`next build`, source map analyzers), remove duplicate dependencies, use tree shaking and targeted imports, optimize images and fonts.\n- RSC help avoid sending code and data to the client that are only needed on the server.",
+      "pitfalls": [
+        "Optimizing without profiling, relying on intuition.",
+        "Wrapping everything in memo/useMemo/useCallback and cluttering the code with no measurable effect.",
+        "Virtualizing a small list and adding unnecessary complexity and accessibility issues.",
+        "Lazy-loading what is needed on the first screen and hurting LCP."
+      ],
+      "followUps": [
+        {
+          "q": "What does the React Profiler show in ranked mode?",
+          "a": "Components sorted by render time or number of re-renders, which helps quickly find the most expensive participants."
+        },
+        {
+          "q": "When are React.memo and useMemo still justified?",
+          "a": "When the profile shows an expensive re-render or computation, the compiler is not enabled or skipped the component, or a stable reference is needed at an imperative API boundary."
+        }
+      ],
+      "topic": "React performance",
+      "tags": [
+        "performance",
+        "profiler",
+        "virtualization",
+        "bundle"
+      ]
+    }
   },
   {
     "id": "react-testing-rtl",
@@ -1268,7 +1978,35 @@
     "section": "react-patterns-quality",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "How do you build React component tests with RTL, and what should you avoid: testing implementation details, snapshots, testing internal hooks?",
+      "shortAnswer": "React Testing Library encourages testing behavior: render, query by role and accessible name, act through userEvent, and assert on visible results. The core is integration tests of components with real providers and network mocks at the boundary (MSW); reserve unit tests for pure logic and complex hooks, and use snapshots, CSS classes, and internal state sparingly.",
+      "answer": "### The principle\nRTL tests a component the way a person uses it: it finds elements by role and accessible name, types text, clicks, and checks the visible result. Tests tied to internal state, method names, or DOM structure break on any refactor and guarantee nothing.\n\n```tsx\nimport { render, screen } from '@testing-library/react';\nimport userEvent from '@testing-library/user-event';\n\ntest('shows an error when the field is empty', async () => {\n  const user = userEvent.setup();\n  render(<LoginForm onLogin={vi.fn()} />);\n\n  await user.click(screen.getByRole('button', { name: /sign in/i }));\n\n  expect(screen.getByRole('alert')).toHaveTextContent(/enter email/i);\n});\n```\n\n### What and how to test\n- **Integration tests** of components and scenarios are the main layer: real providers, router, form; mock the network at the boundary (MSW), not each module.\n- **Unit tests** cover pure logic (reducers, utilities, selectors) and complex hooks via `renderHook`, but without fanaticism.\n- Query priority: `getByRole` → `getByLabelText` → `getByPlaceholderText`/`getByText`; prefer `userEvent` over `fireEvent`.\n- Async work goes through `findBy*`/`waitFor`, with no arbitrary delays.\n- Whole-tree snapshots are brittle: use them selectively or replace them with explicit assertions.\n\n### What to avoid\nAssertions on internal state and child component props, mocking React hooks, tests written for coverage, manual `act()` without a reason, coupling to CSS classes and implementation data attributes. A good test survives refactoring as long as behavior has not changed.",
+      "pitfalls": [
+        "Asserting on internal state and method names instead of user behavior.",
+        "Using fireEvent instead of userEvent where event order and focus matter.",
+        "Mocking every child component and turning an integration test into an implementation check.",
+        "Writing waitFor with an empty callback or multiple assertions and relying on sleep."
+      ],
+      "followUps": [
+        {
+          "q": "When are unit tests of hooks justified?",
+          "a": "When a hook contains complex standalone logic (state, timers, subscriptions) that is cheaper and more reliable to verify in isolation via renderHook than through the UI."
+        },
+        {
+          "q": "Why MSW instead of jest.mock('axios')?",
+          "a": "MSW intercepts the network at the HTTP level, so real request and error-handling code is tested, and tests depend less on a specific library and module structure."
+        }
+      ],
+      "topic": "Testing React",
+      "tags": [
+        "testing",
+        "rtl",
+        "testing-library",
+        "msw"
+      ]
+    }
   },
   {
     "id": "react-hydration-mismatch",
@@ -1316,7 +2054,35 @@
     "section": "react-server",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What is hydration and why do hydration mismatches happen? How do you diagnose and fix them?",
+      "shortAnswer": "Hydration is bringing server HTML to life on the client: hydrateRoot builds the Fiber tree from the existing markup and attaches handlers without recreating the DOM. A mismatch happens when the first client render does not match the server one: unstable dates and random values, reading window or localStorage in render, invalid HTML nesting; React logs an error and recreates the mismatched section.",
+      "answer": "### What hydration is\nWith SSR, the server sends HTML. On the client, `hydrateRoot` (automatic in Next.js) builds the Fiber tree from that HTML and attaches handlers, reusing the DOM instead of creating it again. The first client render must match the server HTML; if it does not, you get a hydration mismatch: React logs an error to the console and recreates the mismatched section. In React 19 the message includes a diff of the server and client render.\n\n### Typical causes\n- Reading browser or unstable values during render: `Date.now()`, `Math.random()`, `toLocaleString()` without a fixed locale and time zone, `window.innerWidth`, `localStorage`.\n- Branching on `typeof window !== 'undefined'` changes markup between server and client.\n- Invalid HTML nesting (`<div>` inside `<p>`, `<a>` inside `<a>`): the browser fixes the DOM, so the tree does not match.\n- Browser extensions or third-party scripts modify the DOM before hydration.\n- Unstable `key`s or a different number of children.\n\n### How to fix\n- Make the first render deterministic: the same locale and time zone on server and client, the same data.\n- Read client-only values in `useEffect` or `useSyncExternalStore`, and load browser-only widgets with a client-side dynamic import.\n- `suppressHydrationWarning` is acceptable only for deliberate small discrepancies like relative time and only on a specific node — not as a global silencer.\n- Validate HTML nesting and log mismatches in SSR page tests.",
+      "pitfalls": [
+        "Reading localStorage, window, or the current time directly in render.",
+        "Fixing all mismatches with suppressHydrationWarning on the app root.",
+        "Treating a mismatch as a harmless warning: React may recreate the DOM and lose state.",
+        "Using Date.now() or Math.random() in both server and client render without stabilization."
+      ],
+      "followUps": [
+        {
+          "q": "How does hydrateRoot differ from createRoot?",
+          "a": "hydrateRoot expects ready server HTML and reuses its DOM nodes while attaching handlers; createRoot creates the DOM from scratch and is used for client-side rendering."
+        },
+        {
+          "q": "How do you render a component only on the client?",
+          "a": "Use a dynamic import with SSR disabled or mount it after an effect or a client-initialized state, so the first render matches the server."
+        }
+      ],
+      "topic": "Hydration and mismatch",
+      "tags": [
+        "hydration",
+        "ssr",
+        "mismatch",
+        "react-dom"
+      ]
+    }
   },
   {
     "id": "react-output-state-trap",
@@ -1371,6 +2137,41 @@
     "section": "react-rendering",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What will be in the console and on screen 3 seconds after mount (StrictMode disabled)?",
+      "shortAnswer": "The effect runs once and closes over count equal to 0. Every second it logs 0 to the console, and setCount(count + 1) keeps calling setCount(1); after the first update, further calls with the same value do not trigger a render. So the screen shows 1 and the console shows 0, 0, 0.",
+      "code": "function Timer() {\n  const [count, setCount] = useState(0);\n\n  useEffect(() => {\n    const id = setInterval(() => {\n      console.log(count);\n      setCount(count + 1);\n    }, 1000);\n    return () => clearInterval(id);\n  }, []);\n\n  return <h1>{count}</h1>;\n}",
+      "options": [
+        "Console: 0, 1, 2; screen: 3",
+        "Console: 0, 0, 0; screen: 1",
+        "Console: 1, 1, 1; screen: 1",
+        "Console: 0, 1, 2; screen: 1"
+      ],
+      "correctOption": 1,
+      "answer": "### What happens\nThe effect with an empty dependency array runs once on mount. The `setInterval` callback closes over `count` from the first render, where it is `0`. So every second it logs `0` to the console, and `setCount(count + 1)` calls `setCount(1)` each time.\n\nThe first call changes state from `0` to `1` and re-renders the heading. Subsequent calls pass the same value `1`; React compares it with the current state using `Object.is` and skips the render (bailout). After 3 seconds the screen shows `1`, and the console contains `0` three times.\n\n### How to fix it\n- Use a functional update that reads the current state from the queue:\n```tsx\nsetCount((c) => c + 1);\n```\n- For logging or side effects that need fresh props/state without restarting the effect, use `useEffectEvent`:\n```tsx\nconst onTick = useEffectEvent(() => console.log(count));\n\nuseEffect(() => {\n  const id = setInterval(() => {\n    onTick();\n    setCount((c) => c + 1);\n  }, 1000);\n  return () => clearInterval(id);\n}, []);\n```\n- Adding `count` to dependencies recreates the interval on every tick — it fixes the symptom but changes timer behavior.",
+      "pitfalls": [
+        "Thinking that the interval callback sees the fresh count from the closure.",
+        "Fixing the problem by adding count to dependencies and recreating the timer every second.",
+        "Confusing batching with a stale closure: here the problem is the captured variable value."
+      ],
+      "followUps": [
+        {
+          "q": "How do you fix the code so the console prints the actual value?",
+          "a": "Use a functional update for the counter and useEffectEvent to log the current count without restarting the effect."
+        },
+        {
+          "q": "Why doesn't a repeated setCount(1) trigger a render?",
+          "a": "React compares the new state with the current one using Object.is; if the value has not changed, the component does not re-render."
+        }
+      ],
+      "topic": "Closures and state traps",
+      "tags": [
+        "closures",
+        "useeffect",
+        "setstate",
+        "output"
+      ]
+    }
   }
 ]

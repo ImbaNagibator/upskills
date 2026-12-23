@@ -44,7 +44,34 @@
         "url": "https://nextjs.org/docs/app/api-reference/file-conventions/layout"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "File-based routing, page and layout",
+      "question": "What is file-based routing in the App Router and what are page.tsx and layout.tsx used for?",
+      "shortAnswer": "In the App Router, a route is a folder inside app/: its name becomes a URL segment. page.tsx makes that segment a reachable page, while layout.tsx defines a shared wrapper that preserves state when navigating between nested pages.",
+      "answer": "### How a folder becomes a URL\n\nIn the App Router, routes follow the folder tree inside `app/`. A folder's name is a URL segment, and a `page.tsx` file makes that segment a reachable page.\n\n```\napp/\n  layout.tsx        // root layout for all pages\n  page.tsx          // /\n  about/\n    page.tsx        // /about\n```\n\n```tsx\n// app/layout.tsx\nexport default function RootLayout({ children }: { children: React.ReactNode }) {\n  return (\n    <html lang='ru'>\n      <body>{children}</body>\n    </html>\n  )\n}\n```\n\n- **`page.tsx`** is what is actually served at the URL. A folder without one exists only to store components, tests, and styles.\n- **`layout.tsx`** is a wrapper around `children`. A nested layout (for example, `app/about/layout.tsx`) applies to its segment and all nested paths, while the root layout must contain `<html>` and `<body>`.\n- **`layout.tsx`** does not receive `searchParams` and is not remounted when navigating between its child pages, so its client-side state is preserved.\n\nIn short: pages define `page.tsx`, the shared shell comes from `layout.tsx`, and nested folders add URL segments.",
+      "pitfalls": [
+        "Thinking that any folder inside app/ creates a route, even without a page.tsx.",
+        "Putting <html> and <body> into an ordinary nested layout instead of the root layout.",
+        "Confusing layout with page and expecting a layout to become a standalone URL on its own."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if the app/about folder has no page.tsx but contains an About.tsx component?",
+          "a": "The /about route does not exist: a folder without page.tsx is only for storing and colocating files."
+        },
+        {
+          "q": "Is the state of a client component in the layout preserved when navigating from /about to /contacts?",
+          "a": "Yes, if the shared layout does not change: Next.js reuses it and replaces only the nested page."
+        }
+      ],
+      "tags": [
+        "app-router",
+        "file-based-routing",
+        "page",
+        "layout"
+      ]
+    }
   },
   {
     "id": "next-routing-link-dynamic-segment",
@@ -95,7 +122,34 @@
         "url": "https://nextjs.org/docs/app/api-reference/components/link"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Link and the [id] dynamic route",
+      "question": "How do you create a link with <Link> and how does the [id] dynamic route work?",
+      "shortAnswer": "<Link href='/posts/42'> performs a client-side transition without reloading the page: Next.js fetches the new route and updates only the part that changed. A dynamic segment [id] is a folder in square brackets; its value from the URL arrives in the params prop.",
+      "answer": "### `<Link>` instead of `<a>`\n\n`<Link>` from `next/link` renders an anchor and intercepts the click: the browser does not reload the document, Next.js requests the RSC Payload for the new route, and only the changed segments are updated. A plain `<a href>` causes a full reload and loses client component state; in production `<Link>` is also prefetched when it enters the viewport.\n\n```tsx\n// app/posts/[id]/page.tsx\nimport Link from 'next/link'\n\nexport default async function PostPage({\n  params,\n}: {\n  params: Promise<{ id: string }>\n}) {\n  const { id } = await params\n  return (\n    <article>\n      <h1>Post {id}</h1>\n      <Link href='/posts'>← All posts</Link>\n    </article>\n  )\n}\n```\n\n### Dynamic segment `[id]`\n\nA folder whose name is wrapped in square brackets captures a value from the URL and passes it in the `params` prop. For `/posts/42`, `app/posts/[id]/page.tsx` receives `{ id: '42' }`. In Next.js 16, `params` is a `Promise`, so you need to await it with `await` (in a Client Component, use `use(params)` or `useParams()`).\n\nOther forms: `[...slug]` is a catch-all for one or more segments (the value is an array), and `[[...slug]]` is an optional catch-all.",
+      "pitfalls": [
+        "Using a plain <a href> and wondering why the page fully reloads and loses state.",
+        "Reading params.id synchronously in Next.js 16 without awaiting params.",
+        "Expecting [id] to match /posts/42/comments: that is a separate segment and needs [...slug] or a nested folder."
+      ],
+      "followUps": [
+        {
+          "q": "How does [id] differ from [...slug]?",
+          "a": "`[id]` matches exactly one segment, while `[...slug]` matches one or more segments and arrives as an array (for /a/b/c it is ['a', 'b', 'c'])."
+        },
+        {
+          "q": "How do you read the parameter in a Client Component?",
+          "a": "Through `React.use(params)` if params is passed as a prop, or through the `useParams()` hook from next/navigation."
+        }
+      ],
+      "tags": [
+        "link",
+        "dynamic-routes",
+        "params",
+        "app-router"
+      ]
+    }
   },
   {
     "id": "next-routing-route-groups-nested-layouts",
@@ -146,7 +200,34 @@
         "url": "https://nextjs.org/docs/app/api-reference/file-conventions/layout"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Route groups, nested layouts and template",
+      "question": "How do you organize several root layouts with route groups in the App Router, and how does a nested layout differ from template.tsx?",
+      "shortAnswer": "A folder in parentheses is a route group: it organizes files and layouts without appearing in the URL. Multiple groups can have their own root layouts with <html>/<body>, and navigating between them triggers a full reload; a nested layout preserves state, while a template remounts on every segment change.",
+      "answer": "### Route groups `(group)`\n\nA folder in parentheses organizes files but does not become a URL segment.\n\n```\napp/\n  (marketing)/layout.tsx      // its own <html>/<body>\n  (marketing)/about/page.tsx  // /about\n  (shop)/layout.tsx           // another root layout\n  (shop)/cart/page.tsx        // /cart\n```\n\n- `(marketing)` and `(shop)` do not appear in the path: `about` is available at `/about`.\n- Two routes in different groups cannot resolve to the same URL.\n- If groups have different root layouts, navigating between them causes a full page load; within one group it is a client-side transition.\n\n### Nested layout vs `template.tsx`\n\nA segment's `layout.tsx` wraps `children` and stays mounted when navigating between nested pages: the state of a sidebar, an open menu, or a form is preserved. It does not receive `searchParams`.\n\n`template.tsx` renders between the layout and `children` and gets a new `key` whenever its segment changes (including a dynamic parameter). As a result, child Client Components remount: state resets and `useEffect` runs again. Changing only `searchParams` does not remount the template.\n\n```tsx\n// app/shop/layout.tsx — preserves state\n// app/shop/template.tsx — resets children's state on every entry to /shop\n```\n\nA `template` is useful for resetting a form or replaying an entrance animation; a `layout` is for navigation, sidebars, and providers.",
+      "pitfalls": [
+        "Expecting (marketing) to show up in the URL as /marketing/about.",
+        "Assuming that navigating between root layouts in different groups will be a soft transition without a full reload.",
+        "Using template where sidebar or form state needs to persist between transitions."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't route groups be used for two pages with the same URL?",
+          "a": "A group does not add a URL segment: (marketing)/about and (shop)/about both claim /about, and routing fails with an error."
+        },
+        {
+          "q": "What happens to input state inside a template when navigating to a child route?",
+          "a": "It resets: the template gets a new key when its segment changes, and child Client Components remount."
+        }
+      ],
+      "tags": [
+        "route-groups",
+        "layouts",
+        "template",
+        "nested-layouts"
+      ]
+    }
   },
   {
     "id": "next-routing-generate-static-params",
@@ -204,7 +285,40 @@
         "url": "https://nextjs.org/docs/app/api-reference/file-conventions/dynamic-routes"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "generateStaticParams and dynamicParams",
+      "question": "In app/posts/[slug]/page.tsx, generateStaticParams returns only two slugs, and export const dynamicParams = false. What will the server return for /posts/third in production (with cacheComponents disabled)?",
+      "shortAnswer": "404: with dynamicParams = false, Next.js serves only the paths listed in generateStaticParams and treats any other value of the dynamic segment as nonexistent. /posts/third is not in the list, so it returns 404 without running the page.",
+      "answer": "Correct answer: **404**.\n\n`generateStaticParams` runs at build time and returns the list of parameters for which pages should be prerendered. With `dynamicParams = false`, Next.js serves only those paths; any other slug is treated as nonexistent and gets a 404 without running `page.tsx`.\n\n```tsx\n// app/posts/[slug]/page.tsx\nexport const dynamicParams = false\n\nexport async function generateStaticParams() {\n  const posts = await getPosts()\n  return posts.map((p) => ({ slug: p.slug }))\n}\n\nexport default async function Page({\n  params,\n}: {\n  params: Promise<{ slug: string }>\n}) {\n  const { slug } = await params\n  const post = await getPost(slug)\n  return <h1>{post.title}</h1>\n}\n```\n\nWith `dynamicParams = true` (the default), `/posts/third` would be rendered on the first request. The 404 option saves requests and blocks junk URLs, but a new post will not become available until a rebuild or ISR.\n\nNote: with `cacheComponents: true`, the `dynamicParams` option is unavailable - unknown paths are handled on request, and the page itself calls `notFound()` if no record exists.",
+      "pitfalls": [
+        "Thinking that dynamicParams=false enables a fallback and an unknown slug is simply rendered dynamically.",
+        "Forgetting to await params in Next.js 16 and getting undefined.",
+        "Ignoring that with cacheComponents:true the dynamicParams option is unavailable and 404 is handled via notFound()."
+      ],
+      "followUps": [
+        {
+          "q": "What changes with dynamicParams = true (the default)?",
+          "a": "An unknown slug does not automatically return 404: the page is rendered on the first request, and the data determines whether to show content or call notFound()."
+        },
+        {
+          "q": "How do you update the page after publishing a new post without a full rebuild?",
+          "a": "Use revalidatePath/revalidateTag or ISR, or in the Cache Components model do not rely on dynamicParams and instead call notFound() in the page when no record exists."
+        }
+      ],
+      "tags": [
+        "generate-static-params",
+        "dynamic-params",
+        "static-generation",
+        "not-found"
+      ],
+      "options": [
+        "The /posts/third page, rendered on the fly on the first request and then cached",
+        "404: with dynamicParams = false, only the paths from generateStaticParams are served",
+        "A build error, because each possible slug needs its own file in app/posts/",
+        "A redirect to /posts with status 307"
+      ]
+    }
   },
   {
     "id": "next-routing-searchparams-navigation",
@@ -255,7 +369,34 @@
         "url": "https://nextjs.org/docs/app/api-reference/functions/use-search-params"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "searchParams, useRouter and usePathname",
+      "question": "Why does changing searchParams via useRouter or <Link> re-render the server page, and how does a Client Component read the current path?",
+      "shortAnswer": "searchParams is a page prop that comes from the server. A new URL changes that prop, so Next.js requests a new RSC Payload and re-renders the page while the layout stays mounted. In a Client Component, the path and query are read with the usePathname and useSearchParams hooks from next/navigation.",
+      "answer": "`searchParams` is a prop of the **page**, not the layout. When the user changes the query string via `<Link>` or `router.push('/search?q=shoes')`, a client-side navigation starts: Next.js requests a new RSC Payload, re-renders the `page` with the new `searchParams`, and the shared layout stays mounted and keeps its state.\n\n```tsx\n// app/search/page.tsx — Server Component\nexport default async function Page({\n  searchParams,\n}: {\n  searchParams: Promise<{ q?: string }>\n}) {\n  const { q = '' } = await searchParams\n  return <p>Results for: {q || '—'}</p>\n}\n```\n\n```tsx\n// app/search/search-box.tsx\n'use client'\nimport { usePathname, useRouter, useSearchParams } from 'next/navigation'\n\nexport function SearchBox() {\n  const router = useRouter()\n  const pathname = usePathname()\n  const params = useSearchParams()\n  const go = () => {\n    const next = new URLSearchParams(params)\n    next.set('q', 'shoes')\n    router.push(`${pathname}?${next.toString()}`)\n  }\n  return <button onClick={go}>Find sneakers</button>\n}\n```\n\n`usePathname` returns the path without the query, `useSearchParams` returns a read-only query object, and `useRouter` provides `push`, `replace`, and `refresh`. All three hooks work only in Client Components. If the page is statically prerendered, `useSearchParams` triggers client rendering up to the nearest `<Suspense>` boundary, so such a component should be wrapped in Suspense.",
+      "pitfalls": [
+        "Expecting the layout to re-render too and receive searchParams - a layout does not get it.",
+        "Importing useRouter from next/router (Pages Router) inside a Client Component in the App Router.",
+        "Using useSearchParams on a statically prerendered page without <Suspense> and hitting a build error."
+      ],
+      "followUps": [
+        {
+          "q": "How does usePathname differ from useSearchParams?",
+          "a": "`usePathname` returns only the path without the query (for example, /search), while `useSearchParams` returns a read-only object of query parameters; both work only in Client Components."
+        },
+        {
+          "q": "Why is the search field state in the layout not reset after router.push('/search?q=shoes')?",
+          "a": "The shared layout does not change and is not remounted; only the page segment is updated with the new searchParams."
+        }
+      ],
+      "tags": [
+        "search-params",
+        "use-router",
+        "use-pathname",
+        "navigation"
+      ]
+    }
   },
   {
     "id": "next-routing-redirect-notfound-try-catch",
@@ -313,7 +454,40 @@
         "url": "https://nextjs.org/docs/app/getting-started/error-handling"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "redirect, notFound and try/catch",
+      "question": "A Server Component does this: try { if (!user) redirect('/login'); return <Profile user={user} /> } catch { return <p>Something went wrong</p> }. The user is not logged in. What will the user see?",
+      "shortAnswer": "They will see \"Something went wrong\" and stay at the current URL: redirect() and notFound() work by throwing a special exception, and the catch block swallows it. Call them outside try/catch or rethrow the caught exception.",
+      "answer": "Correct answer: **the user will see \"Something went wrong\" and stay at the current URL**.\n\n`redirect('/login')` from `next/navigation` does not return a value; it throws a special `NEXT_REDIRECT` exception. Next.js catches it higher up the tree and turns it into a redirect. Your `catch` sits earlier in the path than the framework, so it swallows the exception and the redirect never happens. The same applies to `notFound()`: it throws `NEXT_HTTP_ERROR_FALLBACK;404`, and `catch` suppresses the `not-found.tsx` UI.\n\nThe right approach is to call them outside `try/catch`:\n\n```tsx\n// app/profile/page.tsx\nexport default async function Page() {\n  let user = null\n  try {\n    user = await getUser()\n  } catch {\n    // only the data-loading error\n  }\n  if (!user) notFound()\n  return <Profile user={user} />\n}\n```\n\nIn a Server Action, `redirect()` is also called outside `try/catch`. For errors that should render `error.tsx`, throw a regular exception; `notFound()` looks for the nearest `not-found.tsx`.",
+      "pitfalls": [
+        "Wrapping redirect()/notFound() in try/catch and swallowing the control-flow exception.",
+        "Expecting notFound() to render error.tsx instead of the nearest not-found.tsx.",
+        "Calling notFound() after streaming has started and expecting a 404 HTTP status - the status stays 200."
+      ],
+      "followUps": [
+        {
+          "q": "How does notFound() differ from throw new Error() in page.tsx?",
+          "a": "`throw new Error()` looks for the nearest `error.tsx` and yields a 500, while `notFound()` looks for `not-found.tsx` and returns 404 if streaming has not started yet."
+        },
+        {
+          "q": "Why should notFound() be called after try/catch rather than inside it?",
+          "a": "`try/catch` would intercept the special exception; it is safer to fetch data in try and call `notFound()` after the catch block."
+        }
+      ],
+      "tags": [
+        "redirect",
+        "not-found",
+        "server-components",
+        "error-handling"
+      ],
+      "options": [
+        "A redirect to /login: Next.js handles redirect() before the user's catch",
+        "\"Something went wrong\" at the current URL: catch intercepted redirect()'s special exception",
+        "A 500 error, because an exception from try/catch cannot be handled in a Server Component",
+        "The not-found.tsx page, because redirect() inside try turns into notFound()"
+      ]
+    }
   },
   {
     "id": "next-routing-parallel-intercepting-modal",
@@ -364,7 +538,34 @@
         "url": "https://nextjs.org/docs/app/api-reference/file-conventions/default"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Parallel and intercepting routes",
+      "question": "How do parallel and intercepting routes work together in the modal pattern, and why is default.tsx needed?",
+      "shortAnswer": "The @modal slot in a layout renders a separate branch in parallel with children without adding a URL segment. An intercepting (.) or (..) route shows that route over the current page only on soft navigation, while a direct visit serves the full page; default.tsx is the fallback for an unmatched slot on a full load.",
+      "answer": "### Parallel routes\n\nA slot is a folder with the `@` prefix: `@modal`, `@sidebar`. A slot is not a URL segment; its content arrives in the layout as a separate prop and renders in parallel with `children`.\n\n```tsx\n// app/feed/layout.tsx\nexport default function FeedLayout({ children, modal }: { children: React.ReactNode; modal: React.ReactNode }) {\n  return <>{children}{modal}</>\n}\n```\n\n```\napp/\n  feed/layout.tsx\n  feed/page.tsx\n  @modal/default.tsx\n  @modal/(.)photo/[id]/page.tsx\n  photo/[id]/page.tsx\n```\n\n### Interception\n\nA `(.)` group intercepts the segment at the same level, `(..)` intercepts one level up, and `(...)` intercepts from the root of `app`. Clicking a photo in the feed triggers a soft transition: the intercepting route renders in the `@modal` slot over the feed, and the URL changes to `/photo/123`. On a direct visit or refresh at that URL, interception does not happen and the regular `photo/[id]` page renders.\n\n### `default.tsx`\n\nOn a full load, Next.js cannot restore the active state of a slot. In that case `default.tsx` renders; without it, a named slot breaks the build, while `children` returns a 404. Returning \"nothing\" is done with `return null`, and a 404 with `notFound()`. In the client, the active slot is read with the `useSelectedLayoutSegment('modal')` hook.",
+      "pitfalls": [
+        "Expecting the (.) interception to trigger on a direct visit to the URL or after a refresh.",
+        "Forgetting default.tsx for a named slot and getting a build error on a full load.",
+        "Assuming that the @modal folder adds /@modal to the URL or that slots can be rendered statically and dynamically at the same time."
+      ],
+      "followUps": [
+        {
+          "q": "How does (.)photo differ from (..)photo and (...)photo?",
+          "a": "`(.)` intercepts a segment at the same level, `(..)` at one level up, `(..)(..)` at two levels up, and `(...)` from the root of app; the count is based on route segments, not on the @modal slot folders."
+        },
+        {
+          "q": "How does a Client Component know whether the modal is open?",
+          "a": "With `useSelectedLayoutSegment('modal')`: it returns the segment of the active slot branch, for example 'photo' or 'login', or null."
+        }
+      ],
+      "tags": [
+        "parallel-routes",
+        "intercepting-routes",
+        "default",
+        "modal"
+      ]
+    }
   },
   {
     "id": "next-routing-metadata-streaming-404-cache",
@@ -415,6 +616,33 @@
         "url": "https://nextjs.org/docs/app/api-reference/functions/use-router"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "generateMetadata, 404 and Router Cache",
+      "question": "A dynamic /posts/[id] page builds metadata with generateMetadata, and a post may have been deleted. What should you consider about metadata streaming, notFound(), and the Router Cache?",
+      "shortAnswer": "generateMetadata does not have to block the response: UI can stream first and tags are appended once the promise resolves (except for HTML-limited bots). If the post is missing, page calls notFound() before streaming starts so the response is a 404. The Router Cache stores the RSC Payload on the client and is cleared by router.refresh() or immediate invalidation from a Server Action.",
+      "answer": "### `generateMetadata` and streaming\n\n`generateMetadata` is an async segment function; in Next.js 16 it receives `params` as a `Promise`. Next.js can send the UI before the metadata is ready and append the tags later (for bots with JS). The exception is HTML-limited bots: for them, the response waits for metadata so the tags make it into `<head>`. Wrap identical data fetches in `React.cache` to avoid requesting them twice.\n\n```tsx\nexport async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {\n  const { id } = await params\n  const post = await getPost(id) // getPost is wrapped in React.cache\n  return post ? { title: post.title } : {}\n}\n```\n\n### 404 in a dynamic segment\n\nIf the record does not exist, `page.tsx` calls `notFound()`: the nearest `not-found.tsx` is rendered. Before streaming starts, the response gets a 404 status and `noindex`; if headers have already been sent, the status stays 200 while `noindex` and the UI are injected. That is why an existence check is best done before heavy streaming.\n\n### Router Cache\n\nThe client cache keeps the RSC Payload and segments in memory: static data lives for `staleTimes.static`, while dynamic data is not cached by default. `router.refresh()` clears the cache for the current route and refetches Server Components without losing client state. `updateTag`, `revalidatePath`, and immediate `revalidateTag` from a Server Action additionally clear prefetches and back/forward entries.",
+      "pitfalls": [
+        "Expecting metadata to always block the first byte of the response - for regular browsers Next.js streams it.",
+        "Calling notFound() after streaming has already started and expecting a 404 status - the headers have already gone out with status 200.",
+        "Thinking that router.refresh() clears the server data cache: it only clears the client cache and refetches the render."
+      ],
+      "followUps": [
+        {
+          "q": "How do you clear the Router Cache after deleting a post from a Server Action?",
+          "a": "Call updateTag for its tag, revalidatePath('/posts'), or revalidateTag with immediate expiration: such invalidations clear prefetches and the client cache."
+        },
+        {
+          "q": "Why does metadata that reads cookies() need special attention with cacheComponents: true?",
+          "a": "Accessing runtime data switches generateMetadata to on-demand rendering; if the rest of the page is fully prerendered, Next.js requires explicitly caching the data or marking a deferred render."
+        }
+      ],
+      "tags": [
+        "generate-metadata",
+        "not-found",
+        "router-cache",
+        "streaming"
+      ]
+    }
   }
 ]

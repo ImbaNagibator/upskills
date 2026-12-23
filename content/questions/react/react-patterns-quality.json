@@ -44,7 +44,34 @@
     "section": "react-patterns-quality",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "A component has grown too large. When should you extract part of the markup into a separate component, and when should you move logic into a custom hook?",
+      "shortAnswer": "Extract a component when a piece of UI has its own responsibility, markup, or local state; this makes it easier to read, reuse, and test. Extract a custom hook when you need to reuse logic without markup — state, a subscription, a request; the hook itself does not share state between components.",
+      "answer": "### Components are about markup and boundaries\n\nIf a chunk of JSX grows, gains its own state, or is repeated — extract it into a component: it becomes easier to read, test, and memoize.\n\n```tsx\nfunction OrderPage({ order }: { order: Order }) {\n  return (\n    <>\n      <OrderSummary order={order} />\n      <OrderActions orderId={order.id} />\n    </>\n  );\n}\n```\n\n### Hooks are about logic\n\nIf the markup differs but the behavior repeats (a timer, a subscription, a request, `localStorage`), move it into a function prefixed with `use`. A hook returns data and functions, while a component renders the JSX.\n\n```tsx\nfunction useOnline() {\n  const [online, setOnline] = useState(navigator.onLine);\n  useEffect(() => {\n    const update = () => setOnline(navigator.onLine);\n    window.addEventListener(\"online\", update);\n    window.addEventListener(\"offline\", update);\n    return () => {\n      window.removeEventListener(\"online\", update);\n      window.removeEventListener(\"offline\", update);\n    };\n  }, []);\n  return online;\n}\n```\n\nTwo components calling `useOnline()` get independent state: a hook reuses code, it does not share data. If several components need the same state, lift it up or put it in context/store. And don't split every `<div>` into a component — focus on responsibility and real readability pain.",
+      "pitfalls": [
+        "Splits a component into tiny pieces for every line of JSX without a reason.",
+        "Expects a custom hook to share state between components.",
+        "Leaves data fetching, modals, a form, and a table all inside one component."
+      ],
+      "followUps": [
+        {
+          "q": "Can a custom hook return JSX?",
+          "a": "Technically yes, but then it is a component; a hook is for logic, and markup is better left to a component."
+        },
+        {
+          "q": "Why is a component with too many responsibilities hard to test?",
+          "a": "You have to mock everything at once; after splitting, logic and UI can be tested independently with fewer details."
+        }
+      ],
+      "topic": "Decomposition: component or hook",
+      "tags": [
+        "decomposition",
+        "custom-hooks",
+        "components",
+        "readability"
+      ]
+    }
   },
   {
     "id": "react-patterns-aria-label",
@@ -104,7 +131,45 @@
       "Обернуть <svg> в <div> с tabIndex={0}",
       "Указать role=\"button\" на <svg> и оставить кнопку без имени"
     ],
-    "correctOption": 0
+    "correctOption": 0,
+    "en": {
+      "question": "A button contains only an icon cross and no visible text. Which option gives it a clear accessible name for a screen reader?",
+      "shortAnswer": "aria-label sets the accessible name for an element that has no visible text: the screen reader will announce \"Close, button\". Hide the decorative icon from assistive technologies with aria-hidden=\"true\".",
+      "answer": "### Accessible name\n\nA screen reader announces an element by its role and accessible name. If a `<button>` contains only an SVG, it has no name — users will hear just \"button\". `aria-label` provides the name programmatically:\n\n```tsx\n<button type=\"button\" aria-label=\"Close\" onClick={onClose}>\n  <svg aria-hidden=\"true\" viewBox=\"0 0 24 24\">\n    <path d=\"M6 6l12 12M18 6L6 18\" />\n  </svg>\n</button>\n```\n\n### What matters\n\n- `aria-hidden=\"true\"` on the icon removes it from the accessibility tree so it is not announced twice.\n- If the button has visible text, `aria-label` is unnecessary: it overrides the text and can drift out of sync with it.\n- For a form field, prefer associating `<label htmlFor>` with an `id`; for a dialog, use `role=\"dialog\"`, `aria-modal=\"true\"`, and `aria-labelledby` pointing to the heading.\n- `alt` belongs on `<img>`, not on `<button>`; `role=\"button\"` does not provide a name. Check the result in DevTools → Accessibility and with the keyboard.",
+      "pitfalls": [
+        "Adds aria-label to a button with visible text and breaks the match between the visible label and the announced name.",
+        "Tries to use alt or role=button instead of an accessible name.",
+        "Leaves the decorative SVG exposed to assistive tech and gets duplicate announcements."
+      ],
+      "followUps": [
+        {
+          "q": "What is the difference between aria-label and aria-labelledby?",
+          "a": "aria-label sets the name string directly, while aria-labelledby references the id of a visible element whose text becomes the name."
+        },
+        {
+          "q": "How should you label a form field?",
+          "a": "Associate a label with the input via htmlFor/id or wrap the input in a label; a placeholder does not replace a label."
+        },
+        {
+          "q": "What does a modal dialog need for accessibility?",
+          "a": "role=dialog, aria-modal=true, a name via aria-labelledby on the heading, moving focus inside on open, closing on Escape, and returning focus to the trigger."
+        }
+      ],
+      "topic": "aria-label and accessible name",
+      "tags": [
+        "a11y",
+        "aria-label",
+        "accessible-name",
+        "buttons",
+        "forms"
+      ],
+      "options": [
+        "Add aria-label=\"Close\" to the button and aria-hidden=\"true\" to the icon",
+        "Add alt=\"Close\" to the <button> element",
+        "Wrap the <svg> in a <div> with tabIndex={0}",
+        "Set role=\"button\" on the <svg> and leave the button unnamed"
+      ]
+    }
   },
   {
     "id": "react-patterns-compound-components",
@@ -156,7 +221,35 @@
     "section": "react-patterns-quality",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "How do compound components work, and how does a Tab know it is active? What happens if you use it outside Tabs?",
+      "shortAnswer": "Compound components are a group of related components that share state through context: Tabs stores the active value and passes it down, while Tab and TabPanel read the context. The consumer composes the markup, and if a part is used outside its parent, the context is null — a clear error is needed.",
+      "answer": "### The idea\n\nInstead of a dozen props like `<Tabs items={...} renderTab={...}>`, a component exposes a set of parts and keeps the state hidden in context.\n\n```tsx\n'use client';\nimport { createContext, use, useMemo, useState } from 'react';\n\ntype TabsCtx = { active: string; select: (id: string) => void };\nconst Ctx = createContext<TabsCtx | null>(null);\n\nexport function Tabs({ initial, children }: { initial: string; children: React.ReactNode }) {\n  const [active, setActive] = useState(initial);\n  const value = useMemo(() => ({ active, select: setActive }), [active]);\n  return <Ctx value={value}>{children}</Ctx>;\n}\n\nexport function Tab({ id, children }: { id: string; children: React.ReactNode }) {\n  const ctx = use(Ctx);\n  if (!ctx) throw new Error(\"Tab must be used inside Tabs\");\n  return (\n    <button role=\"tab\" aria-selected={ctx.active === id} onClick={() => ctx.select(id)}>\n      {children}\n    </button>\n  );\n}\n```\n\n### When to use it\n\nThis works well for Tabs, Accordion, Menu, and Select: the markup stays flexible while keyboard behavior and ARIA states are centralized. To control it from outside, add a controlled mode (`value` and `onValueChange`) instead of duplicating state. Render props solve a similar problem but pass state as a function child; hooks reuse logic without coupling to markup. The downside of the compound approach is the implicit relationship between parts and extra re-renders of context consumers if the value changes often.",
+      "pitfalls": [
+        "Forgets to check for a null context and gets an unclear error in the consumer.",
+        "Creates a new context object on every provider render without memoization.",
+        "Duplicates the active state both in the parent and in each Tab."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't Tab work without Tabs?",
+          "a": "It reads shared context; outside the provider the context is null, so the component should report that explicitly."
+        },
+        {
+          "q": "How do compound components differ from render props?",
+          "a": "Compound components provide ready-made parts with an implicit connection through context, while a render prop passes state into a function that decides what to render."
+        }
+      ],
+      "topic": "Compound components",
+      "tags": [
+        "compound-components",
+        "context",
+        "patterns",
+        "tabs",
+        "a11y"
+      ]
+    }
   },
   {
     "id": "react-patterns-controlled-provider",
@@ -208,7 +301,35 @@
     "section": "react-patterns-quality",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "How do you build a reusable component that can be controlled from outside and also work without it? Explain the controlled provider pattern using Accordion as an example.",
+      "shortAnswer": "The component supports two modes: uncontrolled keeps state internally (defaultValue), controlled receives value and calls onChange without changing the value itself. Internally both modes resolve to a single source of truth, and for nested parts the value is passed through context.",
+      "answer": "### Two modes\n\nA component should not force you to always own its state, but it should let you control it when needed (URL, reset, analytics).\n\n```tsx\nfunction useControllable<T>(value: T | undefined, defaultValue: T, onChange?: (v: T) => void) {\n  const [inner, setInner] = useState(defaultValue);\n  const isControlled = value !== undefined;\n  const current = isControlled ? value : inner;\n\n  const setValue = (next: T) => {\n    if (!isControlled) setInner(next);\n    onChange?.(next);\n  };\n  return [current, setValue] as const;\n}\n```\n\n```tsx\nexport function Accordion({ value, defaultValue = null, onValueChange, children }) {\n  const [open, setOpen] = useControllable(value, defaultValue, onValueChange);\n  return <AccordionCtx value={{ open, setOpen }}>{children}</AccordionCtx>;\n}\n```\n\n### Rules\n\n- In controlled mode the component does not mutate `value`: it only reports the intent via `onValueChange`, and the parent decides whether to change the value.\n- If `value` is passed without a handler, the component is effectively read-only — document that or warn about it.\n- Don't switch between modes on the fly without a reason: if `value` becomes `undefined`, the component may unexpectedly fall back to its internal state.\n- A context holding `{ open, setOpen }` turns the API into a compound component; memoize the value so that consumers are not re-rendered on every provider render.",
+      "pitfalls": [
+        "Mutates value inside a controlled component instead of calling onChange.",
+        "Switches a component between controlled and uncontrolled on the fly.",
+        "Passes a new context object on every render without memoization."
+      ],
+      "followUps": [
+        {
+          "q": "How does a consumer know the component is controlled?",
+          "a": "By the presence of value: if value !== undefined, the component is controlled from outside, and onChange only signals the intent to change it."
+        },
+        {
+          "q": "Why support both value and defaultValue?",
+          "a": "It makes the component convenient by default while still allowing control where the state must be synced with the URL, a form, or another component."
+        }
+      ],
+      "topic": "Controlled provider",
+      "tags": [
+        "controlled",
+        "provider",
+        "context",
+        "patterns",
+        "accordion"
+      ]
+    }
   },
   {
     "id": "react-patterns-usereducer-form",
@@ -259,7 +380,38 @@
     "section": "react-patterns-quality",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "When is useReducer better than several useState calls for form or wizard state? How do you organize transitions and side effects?",
+      "shortAnswer": "useReducer wins when several fields change together, there are invariants and many transitions, such as a checkout wizard. A reducer is a pure function \"current state + event → new state\", so transitions are easy to enumerate and test, while network calls and navigation run in handlers or effects.",
+      "answer": "### When several useState calls are not enough\n\nWhen `step`, `items`, and `error` change together, `useState` starts allowing impossible states. A reducer puts the state in one object and describes the transitions.\n\n```tsx\ntype State = { step: \"cart\" | \"payment\" | \"done\"; items: Item[]; error?: string; orderId?: string };\ntype Action =\n  | { type: \"add\"; item: Item }\n  | { type: \"toPayment\" }\n  | { type: \"fail\"; message: string }\n  | { type: \"paid\"; orderId: string };\n\nfunction reducer(state: State, action: Action): State {\n  switch (action.type) {\n    case \"add\":\n      return { ...state, items: [...state.items, action.item] };\n    case \"toPayment\":\n      return state.step === \"cart\" ? { ...state, step: \"payment\" } : state;\n    case \"fail\":\n      return state.step === \"payment\" ? { ...state, error: action.message } : state;\n    case \"paid\":\n      return state.step === \"payment\"\n        ? { ...state, step: \"done\", orderId: action.orderId }\n        : state;\n    default:\n      return state;\n  }\n}\n```\n\n### How to apply it\n\n- The reducer must be pure: no `fetch`, `localStorage`, `navigate`, or mutations. Side effects belong in an event handler or in a `useEffect` reacting to state changes.\n- `dispatch` is stable, so it is easy to pass down through context or to children.\n- The state machine is easy to test: call `reducer(state, action)` without rendering.\n- For a single flag, `useState` is simpler — don't reach for a reducer for show.",
+      "pitfalls": [
+        "Performs fetch or navigation directly inside the reducer.",
+        "Keeps several independent flags that can contradict each other.",
+        "Chooses useReducer for a single simple value where useState is enough."
+      ],
+      "followUps": [
+        {
+          "q": "Why can you omit dispatch from useEffect dependencies?",
+          "a": "React guarantees a stable dispatch reference for the entire lifetime of the component."
+        },
+        {
+          "q": "Where should the payment error live?",
+          "a": "In the payment state as an error field; the fail transition updates only it and does not create inconsistent combinations."
+        },
+        {
+          "q": "Why is this better than useState from a testing perspective?",
+          "a": "Transitions are tested as a pure function without rendering or mocks, and the component stays thin."
+        }
+      ],
+      "topic": "useReducer for complex state",
+      "tags": [
+        "usereducer",
+        "state-machine",
+        "forms",
+        "complex-state"
+      ]
+    }
   },
   {
     "id": "react-patterns-rtl-behavior",
@@ -311,7 +463,35 @@
     "section": "react-patterns-quality",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "How do you write React component tests with RTL so that they verify behavior rather than implementation? Why is querying by role better than data-testid?",
+      "shortAnswer": "RTL finds elements the way a user sees them: by role, accessible name, and text, and performs actions through userEvent. A test interacts with a form or dialog and checks the visible result — an error, a new item, focus — rather than internal state or classes.",
+      "answer": "### Why role\n\n`getByRole(\"button\", { name: /save/i })` checks accessibility and behavior at the same time: if the button has no role or name, the test fails — just as a screen reader user would be stuck. `getByTestId` passes as long as the attribute is not renamed and says nothing about the user experience.\n\n```tsx\nimport { render, screen } from \"@testing-library/react\";\nimport userEvent from \"@testing-library/user-event\";\n\ntest(\"the form shows an error when email is empty\", async () => {\n  const user = userEvent.setup();\n  render(<SubscribeForm />);\n\n  await user.click(screen.getByRole(\"button\", { name: /subscribe/i }));\n\n  expect(screen.getByRole(\"alert\")).toHaveTextContent(/enter an email/i);\n});\n```\n\n### In practice\n\n- Use `getByRole`, `getByLabelText`, `getByText`; use `getByTestId` for elements without accessible semantics (canvas, third-party widgets).\n- Perform actions with `userEvent` rather than `fireEvent` so that the sequence of click, focus, and keyboard events is exercised.\n- For async results, use `findBy*`; don't add `waitFor` unless needed.\n- Check dialog and form accessibility: focus inside the dialog, closing on Escape, `aria-invalid` and `aria-describedby` on the field.",
+      "pitfalls": [
+        "Queries elements by class names and data-testid even though they have a role and an accessible name.",
+        "Tests internal hooks and implementation details instead of the visible result.",
+        "Uses fireEvent and waitFor where userEvent and findBy are sufficient."
+      ],
+      "followUps": [
+        {
+          "q": "When is data-testid still appropriate?",
+          "a": "For containers with no accessible role, canvas, virtualized lists, or third-party widgets where the element cannot be found by meaning."
+        },
+        {
+          "q": "Why is a role-based test more resilient to refactoring?",
+          "a": "It relies on the accessibility and behavior contract rather than class names, DOM structure, or internal variables."
+        }
+      ],
+      "topic": "RTL: role and behavior",
+      "tags": [
+        "testing",
+        "rtl",
+        "userevent",
+        "a11y",
+        "behavior"
+      ]
+    }
   },
   {
     "id": "react-patterns-effect-anti-patterns",
@@ -367,6 +547,38 @@
     "section": "react-patterns-quality",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "question": "What are the most common useEffect anti-patterns: derived state, prop → state synchronization, events? How do you rewrite such code, and what does React Compiler have to do with it?",
+      "shortAnswer": "Don't store derived values in state and don't sync props → state with useEffect: compute during render, reset with a key, or move the event into a handler. React Compiler memoizes safe computations automatically, while manual memo, useMemo, and useCallback remain targeted optimizations where the compiler cannot help.",
+      "answer": "### The main rule\n\n`useEffect` is for synchronizing with **external** systems: network, subscriptions, timers, DOM APIs. If a value is computed from props/state or a change is caused by an event, the effect is usually unnecessary.\n\n```tsx\n// ❌ extra render, one-frame staleness, two sources of truth\nconst [fullName, setFullName] = useState(first + \" \" + last);\nuseEffect(() => setFullName(first + \" \" + last), [first, last]);\n\n// ✅ compute during render\nconst fullName = first + \" \" + last;\n\n// ❌ resetting a form on user change with an effect\nuseEffect(() => setComment(\"\"), [userId]);\n<ProfileForm />;\n\n// ✅ reset via key\n<ProfileForm key={userId} />;\n```\n\n### More traps\n\n- **Props → state:** copy a prop only when you need an independent draft; otherwise use the prop directly or derive the value.\n- **Events in effects:** sending a request on click belongs in the handler, not in a `useEffect` watching a flag.\n- **URL and state placement:** if a filter is shared via a link and survives reload, it is URL state (`searchParams`), not a `useEffect` synchronization; keep local state close to where it is used.\n- **Memoization:** React Compiler 1.0 memoizes computations and functions in code that follows the Rules of React. Manual `useMemo`, `useCallback`, and `memo` are needed for compiler bailouts, files it does not cover, integrations requiring a stable reference, and explicit control — but only after measuring.",
+      "pitfalls": [
+        "Syncs props into state with useEffect and gets a stale frame.",
+        "Wraps everything in useMemo and useCallback without measuring the bottleneck.",
+        "Keeps event logic in an effect that reacts to a state flag."
+      ],
+      "followUps": [
+        {
+          "q": "Why is syncing props → state with useEffect dangerous?",
+          "a": "Between render and the effect the value is stale, the component renders twice, and state becomes a second source of truth."
+        },
+        {
+          "q": "When is manual memo still justified after enabling React Compiler?",
+          "a": "When the compiler skipped a component or file, when integrating with external code that requires a stable reference, and for targeted control after profiling."
+        },
+        {
+          "q": "How do you reset state when the entity changes without an effect?",
+          "a": "Change the component's key: React unmounts the old instance and creates a new one with fresh state."
+        }
+      ],
+      "topic": "useEffect anti-patterns and synchronization",
+      "tags": [
+        "useeffect",
+        "anti-patterns",
+        "react-compiler",
+        "derived-state",
+        "memoization"
+      ]
+    }
   }
 ]

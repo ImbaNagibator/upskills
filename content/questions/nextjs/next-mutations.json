@@ -32,7 +32,29 @@
       { "title": "Next.js: Server Actions and Mutations", "url": "https://nextjs.org/docs/app/guides/server-actions" },
       { "title": "Next.js: Forms with Server Actions", "url": "https://nextjs.org/docs/app/guides/forms" }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is a Server Action and how do you call it from a form in the App Router?",
+      "shortAnswer": "A Server Action is an async function with the 'use server' directive that runs on the server, while the client calls it over the network with a POST request. Just pass it to <form action={action}>: React passes FormData to the function and updates the UI after the response.",
+      "answer": "### Declaration\n\nThe `'use server'` directive goes at the top of a file or function:\n\n```ts\n// app/posts/actions.ts\n'use server'\nimport { revalidatePath } from 'next/cache'\n\nexport async function createPost(formData: FormData) {\n  const title = String(formData.get('title') ?? '').trim()\n  if (!title) return { error: 'Title is required' }\n  await db.post.create({ data: { title } })\n  revalidatePath('/posts')\n  return { ok: true }\n}\n```\n\n### Calling it from a form\n\n```tsx\nimport { createPost } from './actions'\n\nexport default function NewPost() {\n  return (\n    <form action={createPost}>\n      <input name='title' />\n      <button type='submit'>Publish</button>\n    </form>\n  )\n}\n```\n\nOn submit, the browser (or React) sends a POST to the current route and Next.js calls the function on the server with `FormData`. A Server Action must be `async`, and its arguments and return value must be serializable. If the action calls `revalidatePath`, `updateTag`, `redirect` or changes a cookie, the response immediately carries the updated RSC Payload. The form also works before hydration — as a regular HTML form with POST.",
+      "pitfalls": [
+        "Forgets 'use server' or forgets to make the function async",
+        "Tries to declare an inline Server Action inside a Client Component",
+        "Expects the form to send GET or JSON without FormData"
+      ],
+      "followUps": [
+        {
+          "q": "Does the form have to live in a Server Component?",
+          "a": "No: a Client Component can import a Server Action from a file with `'use server'` and pass it to `action` or call it inside a transition."
+        },
+        {
+          "q": "Does the action response include the updated page?",
+          "a": "If the action called `revalidatePath`, `updateTag`, `refresh` or changed cookies, the response contains both the result and the new RSC Payload."
+        }
+      ],
+      "topic": "A Server Action from a form",
+      "tags": ["server-actions", "forms", "use-server", "mutations"]
+    }
   },
   {
     "id": "next-mutations-route-handler-endpoint",
@@ -66,7 +88,29 @@
       { "title": "Next.js: Route Handlers", "url": "https://nextjs.org/docs/app/getting-started/route-handlers" },
       { "title": "Next.js: route.js", "url": "https://nextjs.org/docs/app/api-reference/file-conventions/route" }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is a Route Handler in the App Router and how is it similar to a regular API endpoint?",
+      "shortAnswer": "A Route Handler is a route.ts file in app/ that exports functions named after HTTP methods (GET, POST and others) and responds to requests like a REST endpoint. It receives a Request, returns a Response or NextResponse, and its URL is determined by the folder path: app/api/posts/route.ts → /api/posts.",
+      "answer": "### What it is\n\n`route.ts` in `app/` is an HTTP endpoint. Unlike `page.tsx`, it does not render UI but exports functions named after HTTP methods:\n\n```ts\n// app/api/posts/route.ts\nimport { NextResponse } from 'next/server'\n\nexport async function GET() {\n  const posts = await db.post.findMany()\n  return NextResponse.json(posts)\n}\n\nexport async function POST(request: Request) {\n  const body = await request.json()\n  await db.post.create({ data: { title: body.title } })\n  return NextResponse.json({ ok: true }, { status: 201 })\n}\n```\n\nThe folder path becomes the URL: `app/api/posts/route.ts` → `/api/posts`. Supported methods are `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`. The handler receives a `Request` and returns a `Response` or `NextResponse`; it can return JSON, text, a file, a stream or a redirect.\n\n### When to use it\n\nRoute Handlers are for webhooks, external and mobile clients, non-standard responses and public APIs. For mutations from your own form in the App Router, Server Actions are more common. You cannot keep `route.ts` and `page.tsx` in the same folder, and Server Components should read data directly rather than making an HTTP request to their own handler.",
+      "pitfalls": [
+        "Puts route.ts in the same folder as page.tsx",
+        "Exports a React component instead of HTTP method functions",
+        "Thinks a Route Handler is required to read data from a Server Component"
+      ],
+      "followUps": [
+        {
+          "q": "When should you choose a Route Handler over a Server Action?",
+          "a": "When you need a public HTTP contract: webhooks, external or mobile clients, non-standard methods, headers, files and status codes."
+        },
+        {
+          "q": "Can a Server Component call its own Route Handler?",
+          "a": "It can, but it shouldn't: that adds an extra network request to itself; call the shared data function directly instead."
+        }
+      ],
+      "topic": "Route Handler as an API endpoint",
+      "tags": ["route-handlers", "api", "app-router", "http"]
+    }
   },
   {
     "id": "next-mutations-react-19-forms-quiz",
@@ -107,7 +151,35 @@
       { "title": "Next.js: Forms with Server Actions", "url": "https://nextjs.org/docs/app/guides/forms" },
       { "title": "React: <form>", "url": "https://react.dev/reference/react-dom/components/form" }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What does <form action={handleSave}> in React 19 give you compared to a manual onSubmit?",
+      "shortAnswer": "React itself passes FormData to action, tracks pending for async actions and resets uncontrolled fields after a successful submit. If action is a Server Action, the form works even before hydration; controlled fields and complex logic still use onSubmit.",
+      "answer": "Correct answer: **React passes `FormData` to `action`, tracks pending and resets uncontrolled fields after a successful submit**.\n\nIn React 19 the `action` prop on `<form>` accepts not only a URL but also a function:\n\n```tsx\nexport function ContactForm() {\n  async function send(formData: FormData) {\n    await subscribe(String(formData.get('email')))\n  }\n  return (\n    <form action={send}>\n      <input name='email' type='email' required />\n      <button type='submit'>Subscribe</button>\n    </form>\n  )\n}\n```\n\n- The function receives `FormData`, not an event or JSON; `preventDefault` is not needed.\n- An async action runs as a transition: a nested component using `useFormStatus` sees `pending`, while `useActionState` holds the result and errors.\n- After a successful action React resets uncontrolled fields; to keep values on error, return them from the action and pass them to `defaultValue`.\n- If action is a Server Action, the form submits even without client JS. A client function in `action` works only after hydration.",
+      "pitfalls": [
+        "Thinks React keeps the entered values after the action",
+        "Confuses <form action> with onSubmit and calls preventDefault",
+        "Believes a client function in action works without JS"
+      ],
+      "followUps": [
+        {
+          "q": "How do you show an error after submission?",
+          "a": "Through `useActionState`: the action returns a state with the error and previous values, and the form reads it."
+        },
+        {
+          "q": "When do you still need onSubmit?",
+          "a": "When you need client-side logic before submitting: confirmation, masks, dependent fields; call `e.preventDefault()` and start the action in a transition."
+        }
+      ],
+      "topic": "Forms in React 19",
+      "tags": ["react-19", "forms", "form-action", "formdata"],
+      "options": [
+        "React passes FormData to action, tracks pending and resets uncontrolled fields after a successful submit; with a Server Action the form works even before hydration",
+        "The form stops reloading the page and always sends JSON to /api",
+        "React disables HTML validation and passes only controlled fields to action",
+        "action only accepts a URL string, functions cannot be passed — you need onSubmit for those"
+      ]
+    }
   },
   {
     "id": "next-mutations-formdata-basics",
@@ -142,7 +214,29 @@
       { "title": "React: <form>", "url": "https://react.dev/reference/react-dom/components/form" },
       { "title": "Next.js: Mutating Data", "url": "https://nextjs.org/docs/app/getting-started/mutating-data" }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How should you read form fields in a Server Action, and why can formData.get('tags') return something unexpected?",
+      "shortAnswer": "FormData.get(name) returns the first value: a string for a text field, a File for a file input, or null if the field is missing. For multiple values with the same name (checkboxes, multiple), use getAll(name); an unchecked checkbox is not included in the form at all, so get returns null rather than 'false'.",
+      "answer": "`FormData` is a set of name → value pairs that the browser collects from form fields. In a Server Action it arrives as the first argument when the form invokes the action via `<form action={...}>`.\n\n```ts\n'use server'\nexport async function savePost(formData: FormData) {\n  const title = String(formData.get('title') ?? '').trim()\n  const tags = formData.getAll('tags').map(String)\n  const file = formData.get('cover')\n\n  if (!title) return { error: 'Title is required' }\n  await db.post.create({ data: { title, tags } })\n  return { ok: true, hasCover: file instanceof File && file.size > 0 }\n}\n```\n\n- `get(name)` returns the first value: a string for text fields, a `File` for a file, or `null` if the field is missing. Casting and validation are up to you.\n- `getAll(name)` is needed for checkboxes with the same `name` or `<select multiple>`; `get` returns only the first item.\n- An unchecked checkbox is not submitted at all, so `get('agree')` returns `null`, not `'false'`.\n- For files, check `instanceof File` and `size > 0`: an empty `<input type='file'>` sends a file with an empty name and zero size.",
+      "pitfalls": [
+        "Passes formData.get(...) straight to the database without casting and validation",
+        "Uses get('tags') for a multi-select and loses the remaining values",
+        "Expects an unchecked checkbox to arrive as 'false'"
+      ],
+      "followUps": [
+        {
+          "q": "What arrives in FormData for input type='file'?",
+          "a": "A `File` object (empty with `size === 0` if nothing is selected); you can upload it to S3 or read it into a buffer."
+        },
+        {
+          "q": "How do you validate the fields?",
+          "a": "Build an object from `FormData` and run it through Zod or Valibot, returning errors as form state."
+        }
+      ],
+      "topic": "FormData in Server Actions",
+      "tags": ["formdata", "server-actions", "forms", "validation"]
+    }
   },
   {
     "id": "next-mutations-use-form-status",
@@ -176,7 +270,29 @@
       { "title": "React: useFormStatus", "url": "https://react.dev/reference/react-dom/hooks/useFormStatus" },
       { "title": "Next.js: Forms with Server Actions", "url": "https://nextjs.org/docs/app/guides/forms" }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is useFormStatus for, and why does it return pending: false even though the form is already submitting?",
+      "shortAnswer": "useFormStatus from react-dom gives a child component of the form access to pending, data, method and action without prop drilling. It returns pending: false if you call the hook in the same component that renders <form> — the hook must live in a separate child component inside the form.",
+      "answer": "`useFormStatus` reads the state of the **nearest parent** form. That's why the hook is called in a component nested inside `<form>`, not in the one that renders that `<form>`:\n\n```tsx\n'use client'\nimport { useFormStatus } from 'react-dom'\n\nfunction SubmitButton() {\n  const { pending } = useFormStatus()\n  return <button disabled={pending}>{pending ? 'Saving…' : 'Save'}</button>\n}\n\nexport function ProfileForm({ save }: { save: (data: FormData) => Promise<void> }) {\n  return (\n    <form action={save}>\n      <input name='name' />\n      <SubmitButton />\n    </form>\n  )\n}\n```\n\nThe hook returns `pending`, `data` (the current `FormData`), `method` (`get`/`post`) and `action`. `pending` becomes `true` while the form's async action is running, so it is easy to disable a button without drilling props through half a dozen components.\n\nIf you need to store the action result and errors, use `useActionState` in the form component, and keep `useFormStatus` for a reusable button or indicator. The hook is imported from `react-dom`, not `react`, and may only be called in a Client Component.",
+      "pitfalls": [
+        "Calls the hook in the component that declares <form> and gets pending: false forever",
+        "Imports useFormStatus from react",
+        "Tries to use the hook in a Server Component"
+      ],
+      "followUps": [
+        {
+          "q": "How does useFormStatus differ from useActionState?",
+          "a": "`useActionState` keeps the returned state and pending flag of a specific action in the form component; `useFormStatus` only reports the status of the nearest parent form and is handy for a button."
+        },
+        {
+          "q": "What else does the hook return?",
+          "a": "`data` (FormData), `method` (`get` or `post`) and `action` — the function or URL passed to `<form action>`."
+        }
+      ],
+      "topic": "useFormStatus",
+      "tags": ["use-form-status", "forms", "pending", "react-dom"]
+    }
   },
   {
     "id": "next-mutations-use-optimistic-output",
@@ -219,7 +335,35 @@
       { "title": "Next.js: Mutating Data", "url": "https://nextjs.org/docs/app/getting-started/mutating-data" },
       { "title": "Next.js: Forms with Server Actions", "url": "https://nextjs.org/docs/app/guides/forms" }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will the list show right after the button is clicked, and after the action finishes with an error?",
+      "shortAnswer": "While the action is running, the list shows the optimistic row “Hello (sending…)”. When the action finishes with an exception, useOptimistic reverts to the real items, so the temporary row disappears.",
+      "answer": "Correct answer: **“Hello (sending…)” appears immediately, and after the error the list reverts to the original `items`**.\n\n`useOptimistic(realState, updateFn)` returns a temporary state and a function that updates it for the duration of the transition:\n\n```tsx\nconst [optimisticItems, addOptimistic] = useOptimistic<string[], string>(\n  items,\n  (state, text) => [...state, `${text} (sending…)`],\n)\n```\n\n- `<form action={async (formData) => ...}>` starts the action as a transition, so `addOptimistic(text)` manages to show the row before the server responds.\n- The optimistic state exists only while the action is running. On an exception React discards it and shows the real `items`; the error goes to an error boundary or is handled in `try/catch`.\n- If `addComment` returns `{ ok: false }` without throwing, the row also disappears at the end of the action, so the error must be stored in state and shown to the user.\n- After success, refresh the base data: return it from the action or call `revalidatePath`/`refresh`, otherwise the row disappears while the real list stays unchanged.",
+      "pitfalls": [
+        "Thinks useOptimistic persists the data on the server itself",
+        "Calls addOptimistic outside a transition or action",
+        "Expects the optimistic row to remain after success without updating the base items"
+      ],
+      "followUps": [
+        {
+          "q": "Why does the optimistic row disappear after a successful response?",
+          "a": "It only lives for the duration of the action; when the action ends React shows the real state, so you need to update it via `revalidatePath`, `refresh` or the action's return value."
+        },
+        {
+          "q": "How do you show an error without crashing the page?",
+          "a": "Return `{ ok: false, error }` from the action, store it in state or `useActionState` and render the message; the optimistic state still rolls back."
+        }
+      ],
+      "topic": "useOptimistic and rollback",
+      "tags": ["use-optimistic", "optimistic-ui", "server-actions", "react-19"],
+      "options": [
+        "“Hello (sending…)” appears immediately, and after the error the list reverts to the original items",
+        "“Hello (sending…)” appears immediately, and after the error it stays in the list forever",
+        "The list does not change until the server responds, and after the error it rolls back",
+        "A plain “Hello” row appears immediately without a suffix, and after the error it remains"
+      ]
+    }
   },
   {
     "id": "next-mutations-errors-validation",
@@ -254,7 +398,29 @@
       { "title": "Next.js: Forms with Server Actions", "url": "https://nextjs.org/docs/app/guides/forms" },
       { "title": "Next.js: Mutating Data", "url": "https://nextjs.org/docs/app/getting-started/mutating-data" }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How should you handle errors in Server Actions: when do you return a value and when do you throw?",
+      "shortAnswer": "Return structured state for expected errors (invalid fields, duplicates) and show it via useActionState; throw exceptions for unexpected failures so that error.tsx catches them. In production the message of a thrown error is hidden from the client, so show users a safe message and log the details.",
+      "answer": "### Expected errors — return them\n\nInvalid fields, lack of permission for a specific action, a duplicate email — these are part of the normal flow. Return state and show it through `useActionState`:\n\n```ts\n'use server'\nimport { z } from 'zod'\nconst schema = z.object({ email: z.string().email('Invalid email') })\n\nexport async function subscribe(_prev: State, formData: FormData): Promise<State> {\n  const email = String(formData.get('email') ?? '')\n  const parsed = schema.safeParse({ email })\n  if (!parsed.success) {\n    return { error: parsed.error.issues[0].message, values: { email } }\n  }\n  await db.subscriber.create({ data: parsed.data })\n  return { ok: true }\n}\n```\n\nThe returned `values` help preserve input in uncontrolled fields. The action's first argument in this case is the previous state.\n\n### Unexpected errors — throw them\n\nDatabase errors, an unavailable service and broken invariants throw an exception: the nearest `error.tsx` (client error boundary) catches it. In production the exception message is replaced with a generic message plus a `digest`, while details stay in server logs. So the message shown to users must be safe.\n\nDo not wrap `redirect()` and `notFound()` calls in a general `try/catch` — they work by throwing; if you catch, rethrow.",
+      "pitfalls": [
+        "Throws validation errors and loses the values the user entered",
+        "Shows the client an error.message from the database or ORM in production",
+        "Catches redirect() and notFound() in try/catch, so the redirect never happens"
+      ],
+      "followUps": [
+        {
+          "q": "What is digest in error.tsx?",
+          "a": "An identifier of the server error for matching with logs; the error message itself is hidden from the client in production."
+        },
+        {
+          "q": "Where should an unexpected error be logged?",
+          "a": "On the server in the action itself or via instrumentation (for example `onRequestError`); return a safe message to the client."
+        }
+      ],
+      "topic": "Errors and validation in actions",
+      "tags": ["server-actions", "error-handling", "validation", "use-action-state"]
+    }
   },
   {
     "id": "next-mutations-route-handler-request-response",
@@ -289,7 +455,29 @@
       { "title": "Next.js: route.js", "url": "https://nextjs.org/docs/app/api-reference/file-conventions/route" },
       { "title": "Next.js: Caching", "url": "https://nextjs.org/docs/app/getting-started/caching" }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you read request parameters and the body in a Route Handler, and return a proper JSON response?",
+      "shortAnswer": "The handler receives Request or NextRequest, and segment params arrive as a Promise. Read query params from request.nextUrl.searchParams or new URL(request.url), read the POST body with await request.json(), and return the response via NextResponse.json(data, { status }).",
+      "answer": "### Signature and parameters\n\nThe handler receives a `Request` (or `NextRequest`) and a context with `params` — a `Promise` in Next.js 15+:\n\n```ts\n// app/api/posts/[id]/route.ts\nimport { NextRequest, NextResponse } from 'next/server'\n\nexport async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {\n  const { id } = await params\n  const body = await request.json().catch(() => null)\n  const title = typeof body?.title === 'string' ? body.title.trim() : ''\n  if (!title) return NextResponse.json({ error: 'title is required' }, { status: 422 })\n  const post = await db.post.update({ where: { id }, data: { title } })\n  return NextResponse.json(post)\n}\n```\n\n- Query params are read from `request.nextUrl.searchParams.get('page')` on `NextRequest` or from `new URL(request.url).searchParams`.\n- Headers — via `request.headers.get('authorization')`.\n- `await request.json()` throws on malformed JSON, so `.catch(() => null)` or `try/catch` is mandatory.\n- `NextResponse.json(data, { status })` sets `Content-Type: application/json`; return `201` for creation, `404` for missing resources, and `400`/`422` for invalid data.\n\n`GET` must not mutate data. In Next.js 15+ GET Route Handlers are not cached by default; with `cacheComponents: true` they follow the route model, and `'use cache'` belongs in a helper function.",
+      "pitfalls": [
+        "Treats params as a plain object and does not await it",
+        "Returns undefined or throws instead of returning a JSON response with a status code",
+        "Performs a mutation in a GET handler"
+      ],
+      "followUps": [
+        {
+          "q": "How is Request different from NextRequest?",
+          "a": "`NextRequest` extends `Request`: it provides `nextUrl` with convenient `searchParams` and `cookies`; either works in the signature, but `Request` is more standard."
+        },
+        {
+          "q": "Do you need to cache a GET Route Handler?",
+          "a": "Not by default in Next.js 15+; in Next.js 16 with `cacheComponents` GET follows the route model, and `'use cache'` goes into a helper rather than the handler body."
+        }
+      ],
+      "topic": "Route Handlers: request and NextResponse",
+      "tags": ["route-handlers", "next-request", "next-response", "http"]
+    }
   },
   {
     "id": "next-mutations-transactions",
@@ -324,7 +512,29 @@
       { "title": "Next.js: after", "url": "https://nextjs.org/docs/app/api-reference/functions/after" },
       { "title": "Next.js: Background Jobs", "url": "https://nextjs.org/docs/app/guides/background-jobs" }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you safely perform several related changes in a Server Action, and why shouldn't you send an email inside a transaction?",
+      "shortAnswer": "Group the changes in a single database transaction so that all writes roll back on failure; check the session, role and validation before starting it. External side effects — emails, webhooks, payments — must not run inside the transaction: they won't roll back with the database, and locks are held for longer.",
+      "answer": "### A transaction around related writes\n\nWrap several changes that must apply together in a database transaction. Check the session and permissions before it, and revalidate after commit:\n\n```ts\n'use server'\nexport async function transfer(formData: FormData) {\n  const session = await auth()\n  if (!session) throw new Error('Unauthorized')\n  const to = String(formData.get('to'))\n\n  await db.$transaction(async (tx) => {\n    const from = await tx.account.findUnique({ where: { id: session.user.id } })\n    if (!from || from.balance < 100) throw new Error('Insufficient funds')\n    await tx.account.update({ where: { id: from.id }, data: { balance: { decrement: 100 } } })\n    await tx.account.update({ where: { id: to }, data: { balance: { increment: 100 } } })\n    await tx.outbox.create({ data: { type: 'transfer', userId: from.id } })\n  })\n\n  updateTag('account-' + session.user.id)\n}\n```\n\n### Why email and payments go outside\n\nAn external call inside a transaction does not roll back with the database, yet it holds locks and a connection for the duration of the network request. So the event is written to an outbox in the same transaction, and a worker or `after()` sends the email after the response. `after()` is best-effort; guaranteed delivery needs a queue.\n\nRepeat calls after a timeout are guarded by idempotency: a unique operation key in the database, otherwise two identical requests withdraw the money twice.",
+      "pitfalls": [
+        "Sends an email or takes a payment inside a transaction and ends up with inconsistent data",
+        "Checks permissions after the transaction starts or trusts userId from the form",
+        "Revalidates before commit and caches stale data"
+      ],
+      "followUps": [
+        {
+          "q": "What should happen to the email after commit?",
+          "a": "Write the event to an outbox in the same transaction, and let a worker or `after()` send the email; guaranteed delivery needs a durable queue."
+        },
+        {
+          "q": "How do you guard against double charging?",
+          "a": "An idempotency key with a unique constraint in the database and an atomic status update; a repeated call returns the first result."
+        }
+      ],
+      "topic": "Transactions in Server Actions",
+      "tags": ["transactions", "server-actions", "outbox", "after"]
+    }
   },
   {
     "id": "next-mutations-long-running-202-after",
@@ -359,6 +569,28 @@
       { "title": "Next.js: Background Jobs", "url": "https://nextjs.org/docs/app/guides/background-jobs" },
       { "title": "Next.js: Route Handlers", "url": "https://nextjs.org/docs/app/getting-started/route-handlers" }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A user starts a report that takes 30 seconds to compute. How do you respond quickly without losing the job: 202 Accepted, streaming or after()?",
+      "shortAnswer": "For a long-running operation, create a job record and immediately return 202 Accepted with a jobId, handing the work to a queue or worker. after() fits lightweight side effects after the response (logs, analytics, emails), but it is best-effort in the same process: the job is lost on restart or timeout.",
+      "answer": "### 202 Accepted\n\nLong-running work must not be held inside an HTTP request: the user waits, and proxies or the platform cut the connection on timeout. The right approach is to create a job, put it in a durable queue and return `202` right away:\n\n```ts\n// app/api/reports/route.ts\nimport { NextResponse, after } from 'next/server'\n\nexport async function POST(request: Request) {\n  const { range } = await request.json()\n  const job = await db.job.create({ data: { range, status: 'queued' } })\n  await queue.add('report', { jobId: job.id, range })\n  after(() => logAudit('report.requested', job.id))\n  return NextResponse.json(\n    { jobId: job.id, statusUrl: `/api/reports/${job.id}` },\n    { status: 202 },\n  )\n}\n```\n\n`202` means \"accepted but not yet completed\": the client polls `statusUrl` or subscribes via SSE/WebSocket. If real-time progress is needed, a `GET` handler can return a `ReadableStream`, but the long-running work is still done by a worker.\n\n### The role of after()\n\n`after()` runs a callback after the response is sent and fits logs, analytics and metrics. It is not a reliable queue: it runs in the same process, is not retried on failure and is lost on restart or when `maxDuration` is reached. In Server Components, `after()` cannot read `cookies()`/`headers()` — capture the values before calling it. Emails, payments and reports need a queue or outbox. In static export `after()` is unavailable.",
+      "pitfalls": [
+        "Expects after() to run reliably after a deploy or restart",
+        "Holds the HTTP request for 30 seconds and hits the platform timeout",
+        "Returns 200 with an empty report before it is ready"
+      ],
+      "followUps": [
+        {
+          "q": "How is 202 different from 200?",
+          "a": "200 means the result is already in the response; 202 means the request has been accepted for processing and the result must be fetched later via jobId or a stream."
+        },
+        {
+          "q": "When is streaming a good fit?",
+          "a": "When the client needs real-time progress and the connection can stay open: SSE or ReadableStream with updates; deferred tasks still need a durable executor."
+        }
+      ],
+      "topic": "Long-running operations: 202 Accepted and after()",
+      "tags": ["after", "background-jobs", "202-accepted", "streaming"]
+    }
   }
 ]
