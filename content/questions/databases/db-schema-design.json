@@ -44,7 +44,34 @@
         "url": "https://www.postgresql.org/docs/current/tutorial-table.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you move from a domain model to a relational schema: what are an entity, an attribute, a relationship, and cardinality?",
+      "shortAnswer": "An entity becomes a table, its attributes become columns with types and constraints, and relationships are enforced by foreign keys. Cardinality (1:1, 1:N, M:N) determines where the foreign key goes, and an M:N relationship is decomposed into a separate junction table.",
+      "answer": "### From words to tables\n1. Identify entities — objects you store data about (customer, order, product); they are usually nouns in the domain.\n2. Entity attributes become columns: name, price, date; each gets a type and constraints such as `NOT NULL`, `DEFAULT`, `UNIQUE`, and `CHECK`.\n3. Relationships become foreign keys. Cardinality answers how many instances of one entity can be associated with one instance of another.\n\n### Cardinality and tables\n- **1:1** — a foreign key with `UNIQUE` in the dependent table (`profiles.user_id`).\n- **1:N** — a foreign key on the “many” side (`orders.customer_id → customers.id`).\n- **M:N** — a separate junction table with two foreign keys and a composite primary key (`order_items(order_id, product_id)`).\n\n```sql\nCREATE TABLE customers (\n  id   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  name text NOT NULL\n);\nCREATE TABLE orders (\n  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  customer_id bigint NOT NULL REFERENCES customers(id),\n  created_at  timestamptz NOT NULL DEFAULT now()\n);\n```\n### Practice\nA table should have a single grain: one row is one order, not “an order together with its item list”. A relationship drawn without cardinality is a source of bugs: cardinality determines where the foreign key goes and whether a junction table is needed.",
+      "pitfalls": [
+        "Storing a list of values in one text column instead of a separate junction table.",
+        "Drawing relationships without cardinality and then guessing where the foreign key belongs.",
+        "Mixing different grains in one table: orders and their items in the same rows."
+      ],
+      "followUps": [
+        {
+          "q": "What is a table's grain?",
+          "a": "The level of detail of one row: for example, one row in order_items represents one order line with a specific product and quantity."
+        },
+        {
+          "q": "How do you know an attribute should be moved to a separate table?",
+          "a": "If it has its own attributes, repeats across many entities, or can take multiple values for one entity, that is a sign it belongs in a separate entity or lookup table."
+        }
+      ],
+      "topic": "ER model and transition to tables",
+      "tags": [
+        "database-design",
+        "er-model",
+        "modeling",
+        "cardinality"
+      ]
+    }
   },
   {
     "id": "db-schema-one-to-many-fk",
@@ -91,7 +118,34 @@
         "url": "https://www.postgresql.org/docs/current/sql-createtable.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you model one-to-many and one-to-one relationships, and where should the foreign key go?",
+      "shortAnswer": "In a 1:N relationship, place the foreign key in the “many” table, referencing the primary key of the “one” table. For 1:1, usually put the foreign key in the dependent table and add UNIQUE to it, optionally making it the primary key.",
+      "answer": "### One-to-many (1:N)\nA customer places many orders; an order belongs to one customer. The foreign key lives on the “many” side:\n```sql\nCREATE TABLE orders (\n  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  customer_id bigint NOT NULL REFERENCES customers(id),\n  created_at  timestamptz NOT NULL DEFAULT now()\n);\n```\nA single `customer_id` can appear in `orders` any number of times, and it can only reference an existing customer.\n\n### One-to-one (1:1)\nNot every user has a profile, or the profile is rarely used and large. Put the foreign key in the dependent table and forbid duplicate links with `UNIQUE`:\n```sql\nCREATE TABLE user_profiles (\n  user_id bigint PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n  bio     text,\n  avatar  text\n);\n```\nHere `user_id` is both primary and foreign key: a user has at most one profile. If every row must have a related row, use `NOT NULL` + `UNIQUE` on the foreign key.\n\n### When 1:1 is justified\nExtracting rarely used or large fields (`bio`, `settings`, binary data), separating access permissions, and different deletion behavior. If the fields always exist and are read together, keeping them in the main table is usually simpler.",
+      "pitfalls": [
+        "Putting the foreign key on the “one” side and thereby allowing a customer to have only one order.",
+        "Forgetting UNIQUE for 1:1 — then it becomes an ordinary 1:N relationship.",
+        "Assuming PostgreSQL indexes a foreign key automatically: create an index on the FK column for JOINs and cascades."
+      ],
+      "followUps": [
+        {
+          "q": "How does an optional 1:1 differ from a mandatory one?",
+          "a": "In the dependent table, a nullable FK + UNIQUE gives an optional relationship (0 or 1), while a PK/FK or NOT NULL + UNIQUE guarantees exactly one row."
+        },
+        {
+          "q": "Why index the foreign key column?",
+          "a": "PostgreSQL does not automatically create an index on the referencing column; without one, JOINs and parent-delete checks or cascades may scan the child table."
+        }
+      ],
+      "topic": "1:N and 1:1 relationships",
+      "tags": [
+        "database-design",
+        "foreign-key",
+        "one-to-many",
+        "one-to-one"
+      ]
+    }
   },
   {
     "id": "db-schema-db-vs-app-validation",
@@ -138,7 +192,34 @@
         "url": "https://www.postgresql.org/docs/current/ddl.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why duplicate validation in the database with constraints if the application already validates data?",
+      "shortAnswer": "The application can be bypassed by another service, a script, a migration, or a race between concurrent requests, so the database is the last line of defense for integrity. NOT NULL, UNIQUE, CHECK, and FOREIGN KEY enforce invariants atomically for all writers, while the application provides friendly errors and checks what the database cannot express.",
+      "answer": "### Two different layers\nApplication validation is about user experience: show an error next to a field, avoid submitting obviously bad data, check formats. Database constraints are about integrity: they apply to every write path — API, background jobs, migrations, manual SQL scripts.\n\n```sql\nCREATE TABLE accounts (\n  id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  email    text NOT NULL UNIQUE,\n  balance  numeric(14,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),\n  owner_id bigint NOT NULL REFERENCES users(id)\n);\n```\n### Why the application alone is not enough\n- **Races**: two requests check that an email is free at the same time and both insert a row. `UNIQUE` lets only one succeed.\n- **Multiple writers**: an admin panel, import, or integration may forget the check performed by the main service.\n- **Relationships**: `CHECK` validates a row and cannot replace a foreign key; only an FK guarantees referential integrity.\n- **Atomicity**: a constraint is checked within the statement, and a violation leaves no partial changes.\n\n### What to remember\nTranslate constraint errors into clear API responses (`unique_violation` → 409). `CHECK` cannot see other rows or tables; cross-row invariants need transactions, FKs, `EXCLUDE`, or triggers.",
+      "pitfalls": [
+        "Relying only on application checks: a race or another service can easily create duplicates and broken references.",
+        "Expecting CHECK to validate a condition across other rows or tables.",
+        "Duplicating all business logic in triggers for no reason — it becomes hidden and hard to debug."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't an application check “email is not taken yet” prevent duplicates?",
+          "a": "Two concurrent requests can both pass the check before inserting; a unique index or constraint in the database lets only one through, and the other gets a unique_violation error."
+        },
+        {
+          "q": "What cannot be expressed with CHECK?",
+          "a": "Conditions that reference other rows or tables and subqueries; use FKs for referential integrity, EXCLUDE for overlaps, and triggers or transactional logic for complex rules."
+        }
+      ],
+      "topic": "Database constraints and application validation",
+      "tags": [
+        "database-design",
+        "constraints",
+        "validation",
+        "integrity"
+      ]
+    }
   },
   {
     "id": "db-schema-nullability-defaults",
@@ -185,7 +266,34 @@
         "url": "https://www.postgresql.org/docs/current/ddl-default.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "When should a column be NOT NULL, when nullable, and how does DEFAULT relate to NULL?",
+      "shortAnswer": "NOT NULL declares the field mandatory and removes unexpected NULL handling from queries, while nullable is kept where missing a value is meaningful. DEFAULT supplies a value only when the column is omitted in INSERT; it does not prevent explicitly inserting NULL unless NOT NULL is also set.",
+      "answer": "### NOT NULL vs nullable\n`NOT NULL` is part of the contract: the field always holds a value. That simplifies queries and helps the planner. Nullable makes sense when a missing value is a normal state: a deletion timestamp, an optional phone number, a completion time.\n\n### DEFAULT\n```sql\nCREATE TABLE tasks (\n  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  title       text NOT NULL,\n  status      text NOT NULL DEFAULT 'todo',\n  assignee_id bigint REFERENCES users(id),      -- may be NULL\n  created_at  timestamptz NOT NULL DEFAULT now()\n);\n```\n- `INSERT INTO tasks (title) VALUES ('...')` — `status` gets `'todo'`, `assignee_id` gets `NULL`.\n- `INSERT INTO tasks (title, status) VALUES ('...', NULL)` — fails because of `NOT NULL`; without it, `NULL` would be stored, not `DEFAULT`.\n- `DEFAULT` is a fallback for an omitted value, not a guarantee of “never NULL”.\n\n### Practice\nDo not make every column nullable “just in case”: adding `NOT NULL` later to a large table requires a check and validation. Avoid using an empty string or zero as a NULL substitute without an explicit convention — otherwise it is unclear where data is missing and where the value is real.",
+      "pitfalls": [
+        "Thinking DEFAULT protects against an explicit NULL in INSERT.",
+        "Making every column nullable by default — queries get unexpected NULLs and INNER JOIN drops rows.",
+        "Confusing NULL, an empty string, and 0: they are different values."
+      ],
+      "followUps": [
+        {
+          "q": "What is stored if you explicitly insert NULL into a column with a DEFAULT?",
+          "a": "NULL, unless NOT NULL is set: DEFAULT applies only when the column is omitted or the DEFAULT keyword is specified."
+        },
+        {
+          "q": "How do you add NOT NULL to a large existing table?",
+          "a": "First backfill NULLs, optionally check the data with CHECK ... NOT VALID and VALIDATE CONSTRAINT, then run ALTER COLUMN ... SET NOT NULL."
+        }
+      ],
+      "topic": "NULL, NOT NULL, and DEFAULT",
+      "tags": [
+        "database-design",
+        "null",
+        "default",
+        "not-null"
+      ]
+    }
   },
   {
     "id": "db-schema-audit-timestamps",
@@ -232,7 +340,34 @@
         "url": "https://www.postgresql.org/docs/current/sql-createtrigger.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Which audit columns are usually added to tables (created_at, updated_at), and who should set them?",
+      "shortAnswer": "Tables usually get created_at and updated_at with type timestamptz and NOT NULL DEFAULT now(): the first records creation, the second the last modification. They can be set by the application or a database trigger; the key is that every write path follows the same rule.",
+      "answer": "### Why and which columns\n`created_at` answers “when did the row appear”, `updated_at` — “when was it last changed”. Both should be `timestamptz NOT NULL DEFAULT now()`: they represent instants, and without a time zone they depend on session settings.\n\n```sql\nCREATE TABLE articles (\n  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  title      text NOT NULL,\n  body       text NOT NULL,\n  created_at timestamptz NOT NULL DEFAULT now(),\n  updated_at timestamptz NOT NULL DEFAULT now()\n);\n```\n### How to update updated_at\n`DEFAULT` fires only on `INSERT`, so on `UPDATE` the value must be changed explicitly or by a trigger:\n```sql\nCREATE FUNCTION set_updated_at() RETURNS trigger AS $$\nBEGIN\n  NEW.updated_at := now();\n  RETURN NEW;\nEND;\n$$ LANGUAGE plpgsql;\n\nCREATE TRIGGER articles_set_updated_at\nBEFORE UPDATE ON articles\nFOR EACH ROW EXECUTE FUNCTION set_updated_at();\n```\nThe application can run `SET updated_at = now()` itself, but then it is easy to forget in a bulk `UPDATE` or in another service. A trigger enforces the rule for all writers; the downside is hidden logic and harder debugging.\n\n### Details\n`now()` returns the transaction start time, so all changes in one transaction get the same timestamp. An index on `created_at` helps with “newest first” sorting and range queries.",
+      "pitfalls": [
+        "Using timestamp without time zone for events: timestamps shift when the TimeZone setting changes or across DST.",
+        "Expecting DEFAULT now() to update updated_at on UPDATE — a default only applies on insert.",
+        "Updating updated_at in only one service: other write paths will not touch it."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't DEFAULT now() update updated_at on UPDATE?",
+          "a": "DEFAULT applies only on INSERT when the column is omitted. For UPDATE, assign now() explicitly or use a BEFORE UPDATE trigger."
+        },
+        {
+          "q": "How is now() different from clock_timestamp()?",
+          "a": "now() is the start time of the current transaction and is the same for all calls in it; clock_timestamp() returns the actual current time at the moment of the call."
+        }
+      ],
+      "topic": "created_at and updated_at audit columns",
+      "tags": [
+        "database-design",
+        "timestamps",
+        "triggers",
+        "audit"
+      ]
+    }
   },
   {
     "id": "db-schema-junction-pk-quiz",
@@ -286,7 +421,40 @@
         "url": "https://www.postgresql.org/docs/current/sql-createtable.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "You have users and projects. You need a memberships table for a many-to-many relationship: a user can belong to several projects, a project can have several users, and the role in a project is single-valued. Which set of constraints is correct?",
+      "shortAnswer": "The correct option uses a composite primary key (user_id, project_id) and foreign keys to both tables: the pair is unique, duplicates are rejected, and role NOT NULL guarantees a role. A surrogate id without UNIQUE (user_id, project_id) would allow adding the same user to the same project twice.",
+      "answer": "### The correct schema\n```sql\nCREATE TABLE memberships (\n  user_id    bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,\n  role       text   NOT NULL CHECK (role IN ('owner', 'editor', 'viewer')),\n  PRIMARY KEY (user_id, project_id)\n);\n```\nThe composite `PRIMARY KEY (user_id, project_id)` guarantees that both columns are populated (NOT NULL) and that the pair is unique: one user cannot join the same project twice. The two FKs guarantee references to both tables.\n\n### Why the other options are wrong\n- A surrogate `id PRIMARY KEY` without `UNIQUE (user_id, project_id)` allows duplicate pairs.\n- Two separate `PRIMARY KEY` constraints in one table are impossible (and would mean a user can belong to only one project).\n- An option without an FK to `projects` allows a `project_id` that points nowhere.\n\nA surrogate `id` is acceptable if other tables will reference `memberships`, but then `UNIQUE (user_id, project_id)` is still required.",
+      "pitfalls": [
+        "Thinking the two foreign keys alone prevent duplicate pairs — you need a PRIMARY KEY or UNIQUE on the pair.",
+        "Adding a surrogate id and forgetting UNIQUE (user_id, project_id).",
+        "Declaring two PRIMARY KEY constraints in one table: a table can have only one primary key (a composite one is allowed)."
+      ],
+      "followUps": [
+        {
+          "q": "Can memberships keep a surrogate id?",
+          "a": "Yes, if other tables will reference it; but then UNIQUE (user_id, project_id) is required, otherwise the relationship stops being unique."
+        },
+        {
+          "q": "How do you prevent two owners (role = 'owner') in one project?",
+          "a": "With a partial unique index: CREATE UNIQUE INDEX ... ON memberships (project_id) WHERE role = 'owner'."
+        }
+      ],
+      "topic": "Many-to-many junction table",
+      "tags": [
+        "database-design",
+        "many-to-many",
+        "primary-key",
+        "quiz"
+      ],
+      "options": [
+        "id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, user_id bigint NOT NULL REFERENCES users(id), project_id bigint NOT NULL REFERENCES projects(id), role text NOT NULL",
+        "user_id bigint NOT NULL REFERENCES users(id), project_id bigint NOT NULL REFERENCES projects(id), role text NOT NULL, PRIMARY KEY (user_id, project_id)",
+        "user_id bigint PRIMARY KEY REFERENCES users(id), project_id bigint PRIMARY KEY REFERENCES projects(id), role text NOT NULL",
+        "PRIMARY KEY (user_id, project_id), user_id bigint NOT NULL REFERENCES users(id), project_id bigint NOT NULL, role text NOT NULL"
+      ]
+    }
   },
   {
     "id": "db-schema-soft-delete",
@@ -333,7 +501,34 @@
         "url": "https://www.postgresql.org/docs/current/ddl-constraints.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "When should you use soft delete (deleted_at) instead of physical deletion, and what schema problems does it bring?",
+      "shortAnswer": "Soft delete keeps the row with a deleted_at marker so data can be restored and history preserved, but it adds a deleted_at IS NULL filter to every query, breaks ordinary UNIQUE constraints and foreign keys, and requires a cleanup policy.",
+      "answer": "### How it looks\n```sql\nALTER TABLE users ADD COLUMN deleted_at timestamptz;\nUPDATE users SET deleted_at = now() WHERE id = 42;\nSELECT * FROM users WHERE deleted_at IS NULL;\n```\nRestoring is `SET deleted_at = NULL`, and references to the row remain intact. This is handy for a trash bin, undo actions, and related entities.\n\n### What breaks\n- **Every query**: one forgotten `WHERE deleted_at IS NULL` and deleted data shows up in results.\n- **Uniqueness**: `UNIQUE (email)` prevents registering again with the same email. The fix is a partial unique index: `CREATE UNIQUE INDEX uq_users_email_active ON users (email) WHERE deleted_at IS NULL;`\n- **Foreign keys**: `ON DELETE CASCADE` does not fire because the row is not physically deleted; child rows must be handled by the application or a trigger.\n- **Size and privacy**: the table grows, and “deleted” personal data still needs real erasure under the retention policy.\n\n### Choosing\nPhysical deletion is simpler when you do not need restore or history. Soft delete is justified for trash bins, audit, and complex relationships; then build the filter and indexes into views or the data-access layer.",
+      "pitfalls": [
+        "Forgetting the deleted_at IS NULL filter in one query — deleted rows become visible again.",
+        "Keeping a regular UNIQUE constraint on email and then being surprised that a user cannot register again.",
+        "Expecting ON DELETE CASCADE to clean up child rows on a soft delete."
+      ],
+      "followUps": [
+        {
+          "q": "How do you make email unique only among active users?",
+          "a": "With a partial unique index: CREATE UNIQUE INDEX ... ON users (email) WHERE deleted_at IS NULL."
+        },
+        {
+          "q": "Why doesn't soft delete trigger ON DELETE CASCADE?",
+          "a": "The row is not physically deleted, so the foreign key cascade does not fire; child rows must be marked or deleted separately."
+        }
+      ],
+      "topic": "Soft delete vs hard delete",
+      "tags": [
+        "database-design",
+        "soft-delete",
+        "partial-index",
+        "data-lifecycle"
+      ]
+    }
   },
   {
     "id": "db-schema-history-audit",
@@ -380,7 +575,34 @@
         "url": "https://debezium.io/documentation/reference/stable/connectors/postgresql.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you design change history for an entity: a separate history table, versioning, or CDC? What are the trade-offs?",
+      "shortAnswer": "Write history to a separate versions table (entity id, version or timestamp, author, snapshot or diff) from the same transaction via the application or a trigger, or capture changes from WAL through CDC. The application gets synchronous history and simple reads; CDC provides an asynchronous stream without write-path overhead.",
+      "answer": "### Three approaches\n1. **A history/audit table in the same database.** When an entity changes, insert a row into `order_history`:\n```sql\nCREATE TABLE order_history (\n  order_id   bigint NOT NULL REFERENCES orders(id),\n  version    int    NOT NULL,\n  changed_at timestamptz NOT NULL DEFAULT now(),\n  changed_by bigint,\n  snapshot   jsonb  NOT NULL,\n  PRIMARY KEY (order_id, version)\n);\n```\nWrite it in the same transaction as `UPDATE orders` (from the application or a trigger): history is consistent with the data, but write volume grows and you need indexes by time and author.\n2. **A row version without history.** A `version int` column on the main table serves optimistic locking, but it does not store past values.\n3. **CDC (Debezium and similar tools).** Changes are read from WAL asynchronously and sent to a store or bus. Writes are not slowed down, but data arrives with a delay and this is separate infrastructure.\n\n### Trade-offs\n- A full snapshot is easier to read but costs more; diffs save space but require schema versioning.\n- History rows must not be cascade-deleted with the entity; personal data needs a retention or anonymization policy.\n- Only writing in the same transaction guarantees “every change is recorded”; CDC depends on replication configuration and WAL retention.",
+      "pitfalls": [
+        "Writing history only in the application: background scripts or direct SQL UPDATEs bypass it.",
+        "Storing diffs without a schema version — a month later it is unclear what the fields mean.",
+        "Putting a foreign key with ON DELETE CASCADE on history — deleting the entity wipes the audit trail."
+      ],
+      "followUps": [
+        {
+          "q": "Why is it better to write history in the same transaction as the change?",
+          "a": "Otherwise data and history diverge on rollback or failure; a trigger or an insert in the application inside the same transaction gives atomicity."
+        },
+        {
+          "q": "How is CDC different from a trigger-based history table?",
+          "a": "CDC reads the change log (WAL) asynchronously and does not load the write transaction, but history arrives with a delay in an external system; a trigger writes synchronously and directly in the database."
+        }
+      ],
+      "topic": "Change history and audit",
+      "tags": [
+        "database-design",
+        "audit",
+        "history",
+        "cdc"
+      ]
+    }
   },
   {
     "id": "db-schema-custom-attributes",
@@ -427,7 +649,34 @@
         "url": "https://www.postgresql.org/docs/current/indexes-expressional.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you store user-defined or frequently changing entity attributes: separate columns, JSONB, or an EAV table? Compare integrity, querying, and migrations.",
+      "shortAnswer": "Separate columns give types, constraints, and indexes, but each new attribute requires a migration; JSONB is flexible and keeps the whole set in one row with expression and GIN indexes, but does not enforce a schema; EAV allows new attributes without ALTER, but turns queries into many JOINs and is hard to constrain.",
+      "answer": "### Comparison\n| Approach | Pros | Cons |\n|---|---|---|\n| Columns | types, `NOT NULL`/`CHECK`, FKs, clear plans | `ALTER TABLE` per attribute; a wide table full of NULLs |\n| `jsonb` | flexible, one row per entity, expression and GIN indexes | no types or FKs, data errors, whole document rewritten on update |\n| EAV | new attributes without migrations, one table | queries via JOINs/aggregates, hard to index and validate |\n\n```sql\nCREATE TABLE products (\n  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  name        text NOT NULL,\n  price       numeric(12,2) NOT NULL CHECK (price >= 0),\n  attributes  jsonb NOT NULL DEFAULT '{}'::jsonb\n);\nCREATE INDEX products_attrs_gin ON products USING gin (attributes);\n```\n### When to use what\nKeep stable fields that you filter, sort, and relate by in columns. `jsonb` is good for metadata, settings, and attributes read together with the entity; validate it with `CHECK` or in the application. Use EAV only for truly arbitrary attribute sets where JOINs are justified. A hybrid “columns + jsonb” is usually more practical than pure EAV.",
+      "pitfalls": [
+        "Choosing EAV for the main product fields and then building reports from a dozen JOINs.",
+        "Storing data in JSONB without CHECK or validation, then getting strings instead of numbers.",
+        "Expecting foreign keys and a strict schema from JSONB — it has neither."
+      ],
+      "followUps": [
+        {
+          "q": "When is JSONB a better fit than EAV?",
+          "a": "When the attribute set is stored and read together with the entity, does not require frequent JOINs per attribute, and is easy to validate in the application."
+        },
+        {
+          "q": "How do you index a specific JSONB field?",
+          "a": "With an expression index: CREATE INDEX ... ON products ((attributes->>'color')); queries must use the same expression, or use GIN for the @> and ? operators."
+        }
+      ],
+      "topic": "Flexible attributes: columns, JSONB, and EAV",
+      "tags": [
+        "database-design",
+        "jsonb",
+        "eav",
+        "modeling"
+      ]
+    }
   },
   {
     "id": "db-schema-polymorphic-relations",
@@ -474,7 +723,34 @@
         "url": "https://www.postgresql.org/docs/current/functions-comparison.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "You need to store comments for different entities: orders, products, articles. How do you model a polymorphic relationship, and what is wrong with (target_type, target_id)?",
+      "shortAnswer": "The target_type and target_id pair is simple but cannot be a regular foreign key, so the database cannot guarantee the target exists and dangling references appear. Alternatives are separate nullable FKs with a CHECK for “exactly one”, a common supertype parent, or separate junction tables.",
+      "answer": "### The polymorphic pair\n```sql\nCREATE TABLE comments (\n  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  target_type text   NOT NULL,\n  target_id   bigint NOT NULL,\n  body        text   NOT NULL\n);\nCREATE INDEX comments_target_idx ON comments (target_type, target_id);\n```\nThe plus is that a new entity type needs no migration. The minuses: you cannot put a foreign key on `target_id`, the database will not notice a deleted order or a typo in `target_type`, and you need application checks and background cleanup.\n\n### Options with integrity\n1. **Several nullable FKs + CHECK**:\n```sql\nALTER TABLE comments\n  ADD COLUMN order_id   bigint REFERENCES orders(id) ON DELETE CASCADE,\n  ADD COLUMN product_id bigint REFERENCES products(id) ON DELETE CASCADE,\n  ADD COLUMN article_id bigint REFERENCES articles(id) ON DELETE CASCADE,\n  ADD CONSTRAINT comments_one_target\n    CHECK (num_nonnulls(order_id, product_id, article_id) = 1);\n```\nThe database guarantees integrity, but each new type adds a column and an index.\n2. **A common parent (supertype)**: a `commentable_entities(id)` table referenced by orders, products, and articles, while `comments.entity_id` references it; a new type does not change `comments`, but adds a JOIN.\n3. **Separate tables** `order_comments`, `product_comments`: strict, but duplicated logic and different queries.\n\nThe polymorphic pair is justified for metadata and events.",
+      "pitfalls": [
+        "Expecting a FK to protect target_id in a polymorphic pair — there is none.",
+        "Forgetting the CHECK for “exactly one” populated FK and getting a comment linked to two entities or none.",
+        "Not creating a composite index on (target_type, target_id) — fetching comments turns into a scan."
+      ],
+      "followUps": [
+        {
+          "q": "How do you express “exactly one of several FKs is populated” in PostgreSQL?",
+          "a": "With CHECK (num_nonnulls(order_id, product_id, article_id) = 1); the columns are nullable, and FKs guarantee that the target exists."
+        },
+        {
+          "q": "When is the polymorphic pair (target_type, target_id) justified?",
+          "a": "For logs, events, metadata, and links to external or heterogeneous entities, where flexibility matters and integrity is handled by the application and background cleanup."
+        }
+      ],
+      "topic": "Polymorphic relationships",
+      "tags": [
+        "database-design",
+        "polymorphic",
+        "foreign-key",
+        "modeling"
+      ]
+    }
   },
   {
     "id": "db-schema-multitenant-isolation",
@@ -521,6 +797,33 @@
         "url": "https://www.postgresql.org/docs/current/sql-createpolicy.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you design a schema for a multi-tenant SaaS: a shared tenant_id in all tables, a schema per tenant, or a database per tenant? How do you guarantee that queries never see other tenants’ data?",
+      "shortAnswer": "In a shared-schema model, add tenant_id to every table, include it in PKs, UNIQUE constraints, and composite foreign keys, and restrict access with an application filter and/or Row-Level Security. Schema-per-tenant and database-per-tenant give stronger isolation and simpler backups and deletion, but make migrations and operating many databases more expensive.",
+      "answer": "### Shared schema: tenant_id everywhere\nAdd `tenant_id` to every table, include it in PKs and UNIQUE constraints (`PRIMARY KEY (tenant_id, id)`, `UNIQUE (tenant_id, email)`), and in composite FKs:\n```sql\nCREATE TABLE tasks (\n  tenant_id  bigint NOT NULL,\n  id         bigint NOT NULL,\n  project_id bigint NOT NULL,\n  PRIMARY KEY (tenant_id, id),\n  FOREIGN KEY (tenant_id, project_id)\n    REFERENCES projects(tenant_id, id)\n);\nALTER TABLE tasks ENABLE ROW LEVEL SECURITY;\nCREATE POLICY tasks_tenant ON tasks\n  USING (tenant_id = current_setting('app.tenant_id')::bigint);\n```\nA composite FK prevents a child row from referencing a project of another tenant, and indexes with a leading `tenant_id` speed up lookups. The application filters by `tenant_id`, and RLS backstops it at the database level. The table owner bypasses RLS unless `FORCE ROW LEVEL SECURITY` is enabled; in a connection pool, set `tenant_id` with `SET LOCAL` inside a transaction.\n\n### Alternatives\n- **Schema per tenant**: stronger isolation and easier tenant deletion, but migrations across many schemas are more expensive.\n- **Database per tenant**: maximum isolation and separate limits, but higher operational and connection costs.\nA shared `tenant_id` is easier to scale and later shard by tenant; the choice is a trade-off between isolation, migrations, and cost.",
+      "pitfalls": [
+        "Using FKs on id alone (project_id → projects.id) in a shared schema: then a tenant A row can reference a project of tenant B.",
+        "Enabling RLS but not FORCE ROW LEVEL SECURITY: the table owner will still see all rows.",
+        "Forgetting SET LOCAL for tenant_id in a connection pool: the value leaks between requests of different tenants."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a composite FK (tenant_id, project_id) mandatory?",
+          "a": "A single FK on project_id only checks that the project exists, not which tenant owns it; the composite key links the pair to projects(tenant_id, id) and rules out cross-tenant references."
+        },
+        {
+          "q": "What does FORCE ROW LEVEL SECURITY do?",
+          "a": "It applies RLS policies to the table owner as well; by default, the owner (and roles with BYPASSRLS) bypass the policies."
+        }
+      ],
+      "topic": "Multi-tenant schema",
+      "tags": [
+        "database-design",
+        "multi-tenant",
+        "row-level-security",
+        "constraints"
+      ]
+    }
   }
 ]

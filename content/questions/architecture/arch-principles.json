@@ -43,7 +43,33 @@
         "url": "https://blog.cleancoder.com/uncle-bob/2020/10/18/Solid-Relevance.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is SOLID and what does each of its five principles mean?",
+      "shortAnswer": "SOLID is five object-oriented design principles that make code easier to understand and cheaper to change. It is not dogma and does not require an interface for every class: each principle answers a distinct question about responsibility, extension, substitution, interfaces, and dependencies.",
+      "answer": "### The five principles\n\n| Letter | Principle | Essence in one phrase |\n|---|---|---|\n| S | Single Responsibility | a module has one reason to change |\n| O | Open/Closed | extend with new code without editing stable code |\n| L | Liskov Substitution | a subtype replaces its base type without surprises |\n| I | Interface Segregation | a client does not depend on unused methods |\n| D | Dependency Inversion | policy and details depend on abstractions |\n\n### TypeScript example\n```ts\ninterface Notifier { send(msg: string): Promise<void>; }\nclass EmailNotifier implements Notifier {\n  async send(msg: string) { /* ... */ }\n}\nclass OrderService {\n  constructor(private readonly notifier: Notifier) {}\n  async complete(id: string) {\n    await this.notifier.send(`Order ${id} is ready`);\n  }\n}\n```\nHere the service does not create `EmailNotifier` itself and knows only the contract: email can be replaced with SMS or a fake in tests.\n\n### How to apply it\nSOLID is heuristics, not a goal. Readability and dependency direction matter more: do not add an interface for every class or split a module just to check boxes. Start with simple code and extract abstractions when a real axis of change or a second consumer appears.",
+      "pitfalls": [
+        "Listing the names of the principles without a short explanation of each.",
+        "Treating SOLID as mandatory for every class and every function.",
+        "Not mentioning that these are heuristics with trade-offs, not rigid rules."
+      ],
+      "followUps": [
+        {
+          "q": "Does SOLID apply only to classes?",
+          "a": "No. The principles work at the level of modules, packages, and service boundaries: SRP is about module responsibility, DIP is about import direction, and ISP is about narrow ports."
+        },
+        {
+          "q": "Which principle is most often violated unnoticed?",
+          "a": "SRP: the class compiles and tests pass, but it is edited concurrently for different roles — accounting, marketing, and infrastructure. Signals include constant merge conflicts and a constructor bloated with dependencies."
+        }
+      ],
+      "topic": "SOLID: principles overview",
+      "tags": [
+        "solid",
+        "design-principles",
+        "oop"
+      ]
+    }
   },
   {
     "id": "arch-principles-law-of-demeter",
@@ -85,7 +111,33 @@
         "url": "https://en.wikipedia.org/wiki/Law_of_Demeter"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Law of Demeter: what does it forbid, what does a violation look like in TypeScript, and where is the sensible boundary?",
+      "shortAnswer": "A module should talk only to \"close\" objects: its own fields, parameters, created objects, and direct dependencies, without reaching through chains of other objects' properties. In practice this forbids chains like `order.customer.address.city`, but not every dot in code.",
+      "answer": "### The idea\nThe Law of Demeter (principle of least knowledge) says an object knows only about its immediate neighbors. If `Checkout` reaches the city through `order.customer.address`, it depends on the structure of three foreign objects and breaks when any link in that chain changes.\n\n### Violation and fix\n```ts\n// Bad: Checkout knows the internals of Order, Customer, and Address\nfunction shippingLabel(order: Order) {\n  return `${order.customer.address.city}, ${order.customer.address.zip}`;\n}\n\n// Better: Order and Customer hide their details\nclass Order {\n  constructor(private customer: Customer) {}\n  shippingCity(): string { return this.customer.shippingCity(); }\n}\nclass Customer {\n  constructor(private address: Address) {}\n  shippingCity(): string { return this.address.city; }\n}\n```\nNow the client calls `order.shippingCity()` and does not know where the address is stored.\n\n### Where the boundary is\n- Fluent API chains (`builder.with(...).build()`) are fine: they are part of the contract, not foreign internals.\n- The law does not require a wrapper method for every getter: if `order.id` is public, reading it is fine.\n- A real violation is when a chain leaks **someone else's structure**: changing `Address` forces edits in `Checkout`. That signals tight coupling and is fixed by delegating behavior to the data owner.",
+      "pitfalls": [
+        "Banning all dot chains, including fluent APIs.",
+        "Not showing how to delegate behavior to the data owner.",
+        "Reducing the law to the number of dots in an expression instead of knowledge about foreign internals."
+      ],
+      "followUps": [
+        {
+          "q": "Does `builder.where(...).limit(10).build()` violate the Law of Demeter?",
+          "a": "No: a fluent API returns the same builder object and is part of its public contract. The problem appears when a client reads and mutates foreign data through a chain of properties."
+        },
+        {
+          "q": "How is the Law of Demeter related to coupling?",
+          "a": "It limits how much a module knows about other modules: the fewer objects and details needed for a call, the fewer reasons to break on change. This reduces coupling and makes internals easier to replace."
+        }
+      ],
+      "topic": "Law of Demeter",
+      "tags": [
+        "demeter",
+        "coupling",
+        "design-principles"
+      ]
+    }
   },
   {
     "id": "arch-principles-postel-law",
@@ -131,7 +183,33 @@
         "url": "https://www.rfc-editor.org/rfc/rfc9413.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Postel's Law: why is \"be strict with yourself and liberal with others\" considered dangerous for APIs, and how can it be applied safely?",
+      "shortAnswer": "Postel's Law urges you to send correct data and interpret incoming data as flexibly as possible. For public APIs this is often harmful: tolerance for garbage input locks in accidental formats and opens security holes, so the modern approach is an explicit strict contract and deliberate migration.",
+      "answer": "### The idea\nThe robustness principle (Postel's Law, RFC 1122): \"be conservative in what you send, and liberal in what you accept.\" Historically it helped different TCP/IP implementations coexist. In an application API this means the client must send a valid request, while the server tolerates minor deviations.\n\n### Where it breaks down\n```ts\n// Looks convenient: accept anything\nfunction parseAmount(input: unknown): number {\n  if (typeof input === \"number\") return input;\n  if (typeof input === \"string\") return Number(input.replace(\",\", \".\"));\n  throw new Error(\"bad amount\");\n}\n```\nAt first it works, then clients start sending `\"1 000,50 ₽\"`, `null`, and `\"\"`, and the server must support every variant. Implicit formats become part of the contract and can no longer be removed without breaking clients.\n\n### How to apply it safely\n- The contract (OpenAPI, JSON Schema, form schema) is the single source of truth; validate input strictly at the boundary.\n- Produce outgoing data uniformly: one format for dates, money, and case.\n- Tolerance is acceptable where explicitly documented and safe: ignore an extra response field or accept an old header name with a warning and a removal plan.\n- Reject ambiguous input with a clear error rather than guessing: for amounts, identifiers, and dates, an error is cheaper than a silent misinterpretation.",
+      "pitfalls": [
+        "Using the principle as an argument for indiscriminate parsing.",
+        "Not mentioning that accidental formats become part of the contract.",
+        "Forgetting about security and ambiguous input data."
+      ],
+      "followUps": [
+        {
+          "q": "Does Postel's Law mean the server should forgive any client error?",
+          "a": "No. Liberality is limited to explicitly documented, safe cases such as ignoring extra fields in a response. For critical data — amounts, ids, dates — strict validation and a clear 4xx error are better."
+        },
+        {
+          "q": "How are Postel's Law and API versioning related?",
+          "a": "If the server guesses old formats for years, they become a de facto contract and hinder evolution. Explicit versions or fields with a removal plan let you support old clients longer and more predictably."
+        }
+      ],
+      "topic": "Postel's Law",
+      "tags": [
+        "postel",
+        "api-design",
+        "robustness"
+      ]
+    }
   },
   {
     "id": "arch-principles-cqs",
@@ -185,7 +263,39 @@
       "Нарушен только `findById`: запрос не должен возвращать `Order`, пока заказ не оплачен."
     ],
     "correctOption": 0,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is wrong with this interface from a CQS (Command-Query Separation) perspective, and how should it be fixed?",
+      "shortAnswer": "CQS splits methods into queries, which return data without changing state, and commands, which change state but do not return data for decisions. Here `save` and `markPaid` both mutate and return a value; make them commands returning `Promise<void>` and fetch the result with a separate query.",
+      "answer": "### The idea of CQS\nBertrand Meyer formulated it: a method is either a **query** — it returns a result and has no observable side effects — or a **command** — it changes state and returns no data. Mixing them makes behavior surprising: a \"read\" call quietly writes to the database or emits an event.\n\n### Analyzing the interface\n```ts\n// Mixed: mutates and returns a result\ninterface OrderRepository {\n  findById(id: string): Promise<Order>; // query\n  save(order: Order): Promise<Order>;   // command + return\n  markPaid(id: string): Promise<Order>; // command + return\n}\n\n// CQS-style variant\ninterface OrderRepository {\n  findById(id: string): Promise<Order>; // query\n  save(order: Order): Promise<void>;    // command\n  markPaid(id: string): Promise<void>;  // command\n}\n```\nIf the client needs the updated order, it calls `findById` separately after the command. This also separates read and write scenarios and simplifies caching.\n\n### Caveats\nCQS is a **method-level** principle, not an architecture. CQRS is a stronger separation of read and write models and does not follow from CQS automatically. A factory `create()` that returns the created object, or `pop()` on a data structure, is not a violation. In a service layer, however, mixing commands and returned data often hides an extra round-trip and obscures where writes happen.",
+      "pitfalls": [
+        "Treating CQS as the same thing as CQRS.",
+        "Banning any return value from mutating methods without exceptions for `create` and `pop`.",
+        "Not analyzing the specific interface from the question."
+      ],
+      "followUps": [
+        {
+          "q": "How does CQS differ from CQRS?",
+          "a": "CQS is about methods on one object: separate queries and commands. CQRS is about architecture: separate models and sometimes separate stores for reads and writes."
+        },
+        {
+          "q": "Does CQS change repository signatures?",
+          "a": "Yes: commands return `Promise<void>`, and the result can be read with a separate `findById` query. Exceptions include `create`, which returns an identifier, and fluent chains."
+        }
+      ],
+      "topic": "CQS: Command-Query Separation",
+      "tags": [
+        "cqs",
+        "cqrs",
+        "api-design"
+      ],
+      "options": [
+        "The `save` and `markPaid` methods both change state and return data. Under CQS they are commands: make them return `Promise<void>` and fetch the updated order with a separate `findById` query when needed.",
+        "All three methods should be merged into a single `execute` so the client does not have to think about whether it is a command or a query.",
+        "CQS requires all repository methods to be synchronous, so `Promise` in the signatures is not allowed.",
+        "Only `findById` violates CQS: a query must not return `Order` until the order is paid."
+      ]
+    }
   },
   {
     "id": "arch-principles-fail-fast",
@@ -227,7 +337,33 @@
         "url": "https://en.wikipedia.org/wiki/Fail-fast"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Fail Fast: where should invariants be checked, and why is \"fail immediately\" not always better than recovery?",
+      "shortAnswer": "Fail Fast means detecting an error as early as possible — at the input boundary or when an invariant is violated — and not continuing with known-bad state. But it applies to programmer errors and contract violations; transient network and external service failures are better handled with retries or graceful degradation.",
+      "answer": "### What it is\nFail Fast does not mean \"throw exceptions everywhere\"; it means never letting the system quietly continue with invalid state. Catching an error at the boundary — in a constructor, request parser, or migration — is cheaper than discovering it an hour later in the database.\n\n### TypeScript example\n```ts\ntype Money = { amountCents: number; currency: \"RUB\" | \"USD\" };\n\nfunction money(amountCents: number, currency: Money[\"currency\"]): Money {\n  if (!Number.isInteger(amountCents) || amountCents < 0) {\n    throw new RangeError(`invalid amount: ${amountCents}`);\n  }\n  return { amountCents, currency };\n}\n```\nAfter `money()` returns, the object is guaranteed valid and the rest of the code does not recheck its fields.\n\n### Where the boundary is\n- **Programmer errors**: impossible state, missing configuration, an invalid order status → fail loudly and early.\n- **Expected failures**: timeout, 503, 429, a busy lock → handle them: retries with backoff, a queue, a circuit breaker, a clear user-facing error.\n- **External data** should be validated at the boundary rather than trusted.\n\nFail Fast speeds up bug discovery, but in production an unhandled exception on one request can turn into a 500 for everyone: the process should stay healthy and let the client receive a 4xx.\n\n### Anti-pattern\nSilent default values (`amountCents || 0`) and swallowed exceptions are the opposite of Fail Fast: the error surfaces later and elsewhere.",
+      "pitfalls": [
+        "Applying Fail Fast to external failures that should be retried.",
+        "Not distinguishing input validation errors from programmer bugs.",
+        "Swallowing exceptions with default values."
+      ],
+      "followUps": [
+        {
+          "q": "Where exactly should domain invariants be checked?",
+          "a": "In value object constructors and domain factory methods: once created, the object is valid. Also validate input format at the HTTP boundary and use database constraints as a safety net."
+        },
+        {
+          "q": "When is recovery better than failing?",
+          "a": "When the error is expected and transient: a network timeout, a 429 response, an unavailable non-critical service. Retries, fallbacks, or feature degradation are appropriate instead of throwing outward."
+        }
+      ],
+      "topic": "Fail Fast",
+      "tags": [
+        "fail-fast",
+        "validation",
+        "reliability"
+      ]
+    }
   },
   {
     "id": "arch-principles-package-stability",
@@ -270,7 +406,34 @@
         "url": "https://en.wikipedia.org/wiki/Package_principles"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Package principles: how do the Acyclic Dependencies Principle and Stable Dependencies Principle help a large TypeScript monolith avoid turning into a tangle?",
+      "shortAnswer": "ADP requires the package dependency graph to be acyclic: cycles make modules inseparable and prevent independent releases. SDP says a package should depend only on more stable packages; together with DIP it directs dependencies from volatile details toward stable abstractions.",
+      "answer": "### Two principles\n- **ADP (Acyclic Dependencies Principle)**: the package/module graph must contain no cycles. A cycle `orders ↔ billing` makes them hard to understand, test, and release independently.\n- **SDP (Stable Dependencies Principle)**: depend only on packages that are more stable than you. Here stability is not code quality; it is the absence of incoming dependencies that force a package to change.\n\n### What it looks like\n```ts\n// ADP violation: a cycle through index files\n// orders/index.ts -> billing/index.ts -> orders/index.ts\n\n// Direction of stability:\n// app -> features/checkout -> domain/orders -> shared/money\n```\nA cycle is broken in three ways: extract shared code into a new package, invert the dependency through an interface (DIP), or merge the packages if they always change together.\n\nInstability metric: `I = Ce / (Ca + Ce)`, where `Ce` is outgoing and `Ca` is incoming dependencies. A stable package has large `Ca` and `I` close to 0. Database and HTTP adapters are unstable and sit higher in the graph, depending on domain ports.\n\n### In practice\n- Check cycles and import rules in CI (dependency-cruiser, ESLint boundaries).\n- Acyclicity is a property of the graph, not folders; if two modules always change together, they are one module.\n- SDP + DIP: the domain declares a port and an unstable adapter depends on it, so the dependency points toward the stable abstraction.",
+      "pitfalls": [
+        "Treating package stability as a synonym for code quality.",
+        "Not distinguishing incoming from outgoing dependencies when calculating instability.",
+        "Proposing only to split the monolith into microservices instead of breaking the cycle."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a cycle between modules a problem?",
+          "a": "Modules in a cycle cannot be changed, tested, or released independently: changing one drags the other along. A cycle also obscures which module is more stable and makes proper dependency direction impossible."
+        },
+        {
+          "q": "How do you break a cycle when two modules genuinely need shared data?",
+          "a": "Extract the shared knowledge into a separate stable module or invert the dependency: one module declares an interface and the other implements it. If changes are always joint, merging the modules is more honest."
+        }
+      ],
+      "topic": "Package principles: ADP and SDP",
+      "tags": [
+        "package-principles",
+        "adp",
+        "sdp",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "arch-principles-overengineering-tradeoffs",
@@ -316,6 +479,32 @@
         "url": "https://en.wikipedia.org/wiki/Overengineering"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "When does following SOLID and design principles start to hurt, and how do you distinguish a healthy abstraction from over-engineering?",
+      "shortAnswer": "Principles are tools for reducing the cost of change, not a goal. Harm starts when interfaces, factories, and layers appear without real variability: code becomes harder to read and change, and tests drown in mocks. A healthy abstraction is backed by several real cases and a change axis confirmed by history.",
+      "answer": "### Signs of principle worship\n- **An interface for every class** and `FactoryProviderFactory` where there is one implementation and no planned second one.\n- **Splitting by SOLID letters**: `OrderValidator`, `OrderSaver`, `OrderNotifier` with one method each — navigation gets worse than in one cohesive module.\n- **Premature flexibility**: plugins, strategies, and layers for a future that never arrived; under YAGNI this is pure cost.\n- **Abstraction for its own sake**: a shared `BaseService` with inheritance, where a base change breaks all subclasses.\n\n### How to tell the difference\n| Question | Healthy abstraction | Over-engineering |\n|---|---|---|\n| How many real implementations? | 2–3 today | 0–1, \"maybe later\" |\n| Where is the change axis? | confirmed by edit history | invented in advance |\n| What gets simpler? | tests, dependency replacement, releases | nothing, only more layers |\n\n### What to do\n1. Start with simple code: a function, a parameter, a `switch`.\n2. Wait for the second or third case before extracting an interface or pattern.\n3. Delete unused abstractions without regret: that is normal evolution, not failure.\n\n### Nearby anti-patterns\nGod Object, Shotgun Surgery (one change across ten files), Feature Envy, and \"architecture astronaut\" are signals that principles were applied formally. Design value is measured by the cost of the next change, not by the number of patterns on a diagram.",
+      "pitfalls": [
+        "Treating any violation of a principle as an automatic bug.",
+        "Not offering a way to verify through change history and real use cases.",
+        "Confusing simplicity with the absence of design."
+      ],
+      "followUps": [
+        {
+          "q": "Does SOLID contradict YAGNI?",
+          "a": "No, as long as you apply SOLID to change axes that already exist. YAGNI reminds you not to build abstractions for hypothetical variations; SOLID helps organize the ones that actually appeared."
+        },
+        {
+          "q": "How do you convince a team not to overcomplicate the design?",
+          "a": "Show the price on concrete changes: how many files and mocks a simple feature requires. Agree on a threshold — for example, extract an abstraction after the second or third real case, not in advance."
+        }
+      ],
+      "topic": "Principle worship and over-engineering",
+      "tags": [
+        "yagni",
+        "overengineering",
+        "trade-offs"
+      ]
+    }
   }
 ]

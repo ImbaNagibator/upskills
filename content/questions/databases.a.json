@@ -44,7 +44,34 @@
     "section": "db-sql-basics",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "What is the relational model, and which keys does it use: PRIMARY KEY, FOREIGN KEY, UNIQUE, composite key? When should you choose a surrogate key and when a natural one?",
+      "shortAnswer": "The relational model represents data as sets of rows in tables with a strictly defined schema: rows are identified by a primary key, and relationships are enforced by foreign keys. A PRIMARY KEY is unique and never NULL, UNIQUE allows NULL by default (multiple ones), and a composite key is a uniqueness constraint over several columns.",
+      "answer": "### Essence\nA table is a relation of tuples with domains; a key forbids duplicate rows.\n\n### Keys\n| Key | Guarantees |\n|---|---|\n| `PRIMARY KEY` | Uniqueness and `NOT NULL`; one per table, may be composite |\n| `UNIQUE` | Uniqueness; NULLs do not conflict by default |\n| `FOREIGN KEY` | References a PK or UNIQUE constraint; checked on write |\n| Composite | Uniqueness over several columns: `PRIMARY KEY (tenant_id, order_no)` |\n\n```sql\nCREATE TABLE orders (\n  tenant_id   bigint      NOT NULL,\n  order_no    bigint      GENERATED ALWAYS AS IDENTITY,\n  customer_id bigint      NOT NULL REFERENCES customers(id),\n  external_id text        NOT NULL,\n  total       numeric(12,2) NOT NULL CHECK (total >= 0),\n  PRIMARY KEY (tenant_id, order_no),\n  UNIQUE (tenant_id, external_id)\n);\n```\n`tenant_id, order_no` numbers orders per tenant; `external_id` is a unique natural key.\n\n### Surrogate vs natural\n- **Surrogate** (`bigint GENERATED ALWAYS AS IDENTITY` or `uuid`) is stable, compact, immutable. UUID helps distributed generation but is wider and worse for index locality; PostgreSQL 18 offers time-ordered `uuidv7()`.\n- **Natural** (email, contract number) carries meaning but may change or be long. If truly immutable and unique, add it as `UNIQUE` next to a surrogate PK.\n\nNULL in `UNIQUE` is not equal to another NULL, so two `email IS NULL` rows pass; use `UNIQUE NULLS NOT DISTINCT` (PostgreSQL 15+) for one NULL. A foreign key references only `PRIMARY KEY` or `UNIQUE` columns.",
+      "topic": "Relational model and keys",
+      "tags": [
+        "relational-model",
+        "primary-key",
+        "foreign-key",
+        "constraints"
+      ],
+      "pitfalls": [
+        "Confusing UNIQUE and PRIMARY KEY: PRIMARY KEY implies NOT NULL, while UNIQUE allows several NULLs by default.",
+        "Using a mutable natural field (email, nickname) as the primary key, which breaks foreign keys and history.",
+        "Treating a composite key as two separate UNIQUE constraints: pair uniqueness and per-column uniqueness are different things."
+      ],
+      "followUps": [
+        {
+          "q": "Can a FOREIGN KEY reference something other than a PRIMARY KEY?",
+          "a": "Yes, any columns with a PRIMARY KEY or UNIQUE constraint; the types must be compatible."
+        },
+        {
+          "q": "Why do you need UNIQUE NULLS NOT DISTINCT?",
+          "a": "So NULLs count as equal and only one row with NULL in that column can exist; by default NULLs are distinct."
+        }
+      ]
+    }
   },
   {
     "id": "db-constraints-integrity",
@@ -95,7 +122,34 @@
     "section": "db-schema-design",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Which integrity constraints does PostgreSQL have, and how do you control foreign key behavior on delete and update? Why are DEFERRABLE constraints, CHECK, and EXCLUDE useful?",
+      "shortAnswer": "Integrity is enforced by NOT NULL, CHECK, UNIQUE/EXCLUDE, PRIMARY KEY, and FOREIGN KEY; a foreign key supports ON DELETE/UPDATE CASCADE, SET NULL, SET DEFAULT, RESTRICT, and NO ACTION. DEFERRABLE constraints are checked at transaction end, CHECK inspects only the current row, and EXCLUDE prevents overlapping ranges.",
+      "answer": "### Integrity levels\n**Column/domain**: types, `NOT NULL`, `CHECK`, `DEFAULT`. **Entity**: `PRIMARY KEY`, `UNIQUE`, `EXCLUDE`. **Referential**: `FOREIGN KEY`.\n\n### Foreign key actions\n```sql\nCREATE TABLE order_items (\n  order_id   bigint NOT NULL REFERENCES orders(id) ON DELETE CASCADE,\n  product_id bigint NOT NULL REFERENCES products(id) ON DELETE RESTRICT\n);\n```\n\n| Action | Behavior |\n|---|---|\n| `CASCADE` | delete or update child rows |\n| `SET NULL` / `SET DEFAULT` | null out or apply default (must satisfy the FK) |\n| `RESTRICT` | reject immediately |\n| `NO ACTION` | reject, but the check can be deferred |\n\n### DEFERRABLE\n```sql\nALTER TABLE employees\n  ADD CONSTRAINT employees_manager_fk\n  FOREIGN KEY (manager_id) REFERENCES employees(id) ON DELETE SET NULL\n  DEFERRABLE INITIALLY DEFERRED;\n```\nThe check runs at `COMMIT`, so manager and subordinate can be inserted in any order. A foreign key from `CREATE TABLE` stays immediate unless made `DEFERRABLE` right away; `SET CONSTRAINTS ... IMMEDIATE` forces an immediate check. `ON CONFLICT` cannot infer a deferred unique index.\n\n### EXCLUDE\n`EXCLUDE` forbids overlapping ranges — classic for bookings:\n```sql\nCREATE EXTENSION IF NOT EXISTS btree_gist;\nCREATE TABLE bookings (\n  room_id int NOT NULL,\n  during  tstzrange NOT NULL,\n  EXCLUDE USING gist (room_id WITH =, during WITH &&)\n);\n```\nOn a large table add `CHECK` as `ADD CONSTRAINT ... CHECK (...) NOT VALID`, then run `VALIDATE CONSTRAINT` separately — gentler on locks.",
+      "topic": "Integrity constraints",
+      "tags": [
+        "constraints",
+        "foreign-key",
+        "check",
+        "exclude"
+      ],
+      "pitfalls": [
+        "Expecting CHECK to validate consistency across tables or the sum of child rows — it sees only one row.",
+        "Confusing NO ACTION and RESTRICT: NO ACTION can be deferred (DEFERRABLE), RESTRICT is checked immediately.",
+        "Building all integrity on ON DELETE CASCADE — an accidental parent delete silently wipes related data."
+      ],
+      "followUps": [
+        {
+          "q": "How do you add CHECK to a large table without a long lock?",
+          "a": "First ADD CONSTRAINT ... CHECK (...) NOT VALID, then run VALIDATE CONSTRAINT separately — writes are not blocked for the whole scan."
+        },
+        {
+          "q": "Can a FOREIGN KEY reference part of a composite PK?",
+          "a": "No, only the full set of PK columns or columns with a UNIQUE constraint or unique index."
+        }
+      ]
+    }
   },
   {
     "id": "db-normal-forms",
@@ -142,7 +196,34 @@
     "section": "db-schema-design",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "What are normal forms 1NF–3NF and BCNF? When is denormalization justified?",
+      "shortAnswer": "Normalization removes duplication and update anomalies: 1NF means atomic values, 2NF removes partial dependencies on a composite key, 3NF removes transitive dependencies, and BCNF requires every determinant to be a superkey. Denormalization is a deliberate trade of integrity for read speed.",
+      "answer": "### Normal forms\n- **1NF** — one atomic value per cell; lists and sets move to separate rows or tables. A `jsonb` array bends 1NF but may be deliberate.\n- **2NF** — 1NF and every non-key attribute depends on the whole composite key, not part of it.\n- **3NF** — 2NF and no transitive dependencies: a non-key attribute does not depend on another non-key attribute.\n- **BCNF** — for every nontrivial `X -> Y`, `X` is a superkey; removes anomalies in rare cases with overlapping candidate keys.\n\n### Example\nBad table `orders(order_id, customer_email, customer_name, product_id, product_name, qty)`: `customer_name` depends on `customer_email`, `product_name` on `product_id`, key `(order_id, product_id)`. Decomposition:\n```sql\ncustomers(id, email UNIQUE, name);\nproducts(id, name);\norders(id, customer_id, created_at);\norder_items(order_id, product_id, qty, price_at_purchase);\n```\n`price_at_purchase` is intentional denormalization: price changes, but the order keeps the historical price.\n\n### When to denormalize\nJustified when reads dominate; aggregates are expensive (counters, materialized views); data is a snapshot (price in an order, shipping address); or you need a profile for a screen or an analytical store (star schema). The cost is drift risk: you need triggers or periodic recalculation.\n\n```sql\nALTER TABLE orders\n  ADD COLUMN items_total numeric(12,2) NOT NULL DEFAULT 0\n  CHECK (items_total >= 0);\n```\nSuch a counter needs a rule that recalculates it when `order_items` changes.",
+      "topic": "Normalization",
+      "tags": [
+        "normalization",
+        "database-design",
+        "denormalization",
+        "bcnf"
+      ],
+      "pitfalls": [
+        "Calling any table with JSONB denormalized without checking functional dependencies.",
+        "Denormalizing just in case before seeing a real workload profile — it complicates writes and migrations.",
+        "Forgetting that an ID list in a row blocks foreign keys and normal JOINs."
+      ],
+      "followUps": [
+        {
+          "q": "How does 3NF differ from BCNF?",
+          "a": "In BCNF every determinant of a functional dependency must be a superkey; 3NF allows a non-key attribute to depend on another non-key attribute that is part of a candidate key."
+        },
+        {
+          "q": "Should an analytical warehouse be normalized?",
+          "a": "Usually not: a DWH stores denormalized facts and dimensions (star schema), because report speed matters more than minimizing duplication."
+        }
+      ]
+    }
   },
   {
     "id": "db-postgres-types",
@@ -194,7 +275,35 @@
     "section": "db-schema-design",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Which PostgreSQL data types do you choose for money, identifiers, time, strings, and statuses? Where are the typical traps?",
+      "shortAnswer": "Money is numeric(p,s), not float; IDs are bigint GENERATED ALWAYS AS IDENTITY or uuid; instants are timestamptz, not timestamp; strings are text (or varchar(n) with a deliberate limit); statuses are enum, CHECK, or a lookup table.",
+      "answer": "### Numbers\n- `numeric(p,s)` — exact decimal for money, rates, taxes. `money` depends on locale and is awkward.\n- `integer`/`bigint` — IDs and counters. `serial` is obsolete: use `GENERATED ALWAYS AS IDENTITY` (or `BY DEFAULT`).\n- `real`/`double precision` — approximate values (geometry, metrics); never for money or equality.\n\n### Strings and IDs\n- `text` and `varchar(n)` store identically; `varchar(n)` only checks length. `char(n)` pads with spaces and is almost always wrong.\n- `uuid`: `id uuid PRIMARY KEY DEFAULT gen_random_uuid()` (since PostgreSQL 13). PostgreSQL 18 adds time-ordered `uuidv7()`.\n- `enum` is compact and checked, but removing or renaming values is painful. For changing reference data use `text` plus a lookup FK or `CHECK`.\n\n### Time\n`timestamptz` stores an instant (UTC internally), not the original zone. `timestamp` is wall-clock time without a zone: working hours, date of birth. `date` is a day, `interval` a duration, `tstzrange` a time range.\n\n### Example schema\n```sql\nCREATE TABLE payments (\n  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n  amount     numeric(12,2) NOT NULL CHECK (amount > 0),\n  currency   text NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),\n  status     text NOT NULL DEFAULT 'pending'\n             CHECK (status IN ('pending', 'paid', 'failed')),\n  created_at timestamptz NOT NULL DEFAULT now()\n);\n```\n`boolean` is only `true`/`false`/`NULL`, never an integer. Use `jsonb` for flexible metadata; `json` keeps text but lacks GIN indexes.",
+      "topic": "PostgreSQL data types",
+      "tags": [
+        "postgresql",
+        "data-types",
+        "numeric",
+        "timestamptz",
+        "uuid"
+      ],
+      "pitfalls": [
+        "Storing money in double precision and later seeing cent discrepancies.",
+        "Using timestamp without time zone for events and comparing it with now() — the result depends on the session TimeZone.",
+        "Applying varchar(255) out of habit: text and varchar(n) are stored the same way, and the extra limit complicates migrations."
+      ],
+      "followUps": [
+        {
+          "q": "Why does timestamptz not preserve the original time zone?",
+          "a": "It stores only the instant; the offset is computed on input and display. If the original zone matters, store it in a separate column."
+        },
+        {
+          "q": "How does json differ from jsonb?",
+          "a": "json keeps the original text and validates syntax, while jsonb stores a parsed binary representation and supports GIN indexes and operators such as @> and ?."
+        }
+      ]
+    }
   },
   {
     "id": "db-left-join-count-output",
@@ -249,7 +358,40 @@
     "section": "db-sql-basics",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "What will the query return: which rows and values of orders_count and all_rows will it output?",
+      "shortAnswer": "The query returns all three users: Anya has orders_count = 2 and all_rows = 2, while Boris and Vera have 0 and 1. LEFT JOIN keeps users without paid orders, COUNT(o.id) ignores NULL, and COUNT(*) counts the result row.",
+      "answer": "### Walkthrough\n`LEFT JOIN` keeps every user, even without matching orders; for them the right side is padded with `NULL`. The condition `o.status = 'paid'` lives in `ON`, so it filters only the joined order rows, not users.\n\n- `COUNT(o.id)` counts only non-NULL values: Boris and Vera have no paid orders → `0`.\n- `COUNT(*)` counts result rows: each user has exactly one row after the LEFT JOIN → `1`.\n\n### Result\n| name | orders_count | all_rows |\n|---|---|---|\n| Anya | 2 | 2 |\n| Boris | 0 | 1 |\n| Vera | 0 | 1 |\n\n### What changes\n- Moving `o.status = 'paid'` to `WHERE` filters out the NULL-extended rows and leaves only Anya: the LEFT JOIN effectively becomes an INNER JOIN.\n- Dropping the status predicate from `ON` gives Boris `1, 1` (his cancelled order) and Vera `0, 1`.\n- The predicate `WHERE o.id IS NULL` after such a LEFT JOIN is the standard way to find users without paid orders.\n\n```sql\n-- users without a single paid order\nSELECT u.id\nFROM users u\nLEFT JOIN orders o\n  ON o.user_id = u.id AND o.status = 'paid'\nWHERE o.id IS NULL;\n```",
+      "topic": "JOINs and aggregates",
+      "tags": [
+        "sql",
+        "left-join",
+        "count",
+        "aggregates"
+      ],
+      "pitfalls": [
+        "Putting a right-table filter in WHERE — the LEFT JOIN turns into an INNER JOIN.",
+        "Using COUNT(*) instead of COUNT(o.id) when only matched rows should be counted.",
+        "Grouping only by name: identical names collapse into one row, so group by u.id (PK) or by u.id, u.name."
+      ],
+      "followUps": [
+        {
+          "q": "How do you find users with no paid order at all?",
+          "a": "SELECT u.id FROM users u LEFT JOIN orders o ON o.user_id = u.id AND o.status = 'paid' WHERE o.id IS NULL, or use NOT EXISTS."
+        },
+        {
+          "q": "Why is GROUP BY u.id without u.name allowed in PostgreSQL?",
+          "a": "PostgreSQL recognizes the functional dependency: u.id is a primary key, so u.name is uniquely determined by the group; many other DBMSs reject this."
+        }
+      ],
+      "options": [
+        "Anya — 2, 2; Boris — 1, 1; Vera — 0, 0",
+        "Anya — 2, 2; Boris — 0, 0; Vera — 0, 0",
+        "Anya — 2, 2; Boris — 0, 1; Vera — 0, 1",
+        "Only Anya — 2, 2"
+      ]
+    }
   },
   {
     "id": "db-joins-types",
@@ -296,7 +438,34 @@
     "section": "db-sql-basics",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Explain the difference between INNER, LEFT, RIGHT, FULL, and CROSS JOIN. How do you write a self join and an anti join?",
+      "shortAnswer": "INNER JOIN keeps only matching pairs; LEFT and RIGHT keep all rows of one side and pad the other with NULL; FULL keeps both sides; CROSS produces the Cartesian product. A self join joins a table to itself via aliases, and an anti join finds rows without a match via LEFT JOIN ... IS NULL or NOT EXISTS.",
+      "answer": "### Join types\n```sql\n-- INNER: only matching pairs\nSELECT o.id, c.name\nFROM orders o JOIN customers c ON c.id = o.customer_id;\n\n-- LEFT: all orders, even without a customer (c.* = NULL)\nSELECT o.id, c.name\nFROM orders o LEFT JOIN customers c ON c.id = o.customer_id;\n\n-- FULL: all rows from both sides, NULL where there is no match\nSELECT c.id, o.id\nFROM customers c FULL JOIN orders o ON o.customer_id = c.id;\n\n-- CROSS: every row x every row\nSELECT s.name, t.name FROM students s CROSS JOIN teachers t;\n```\n`RIGHT` mirrors `LEFT`. Put join conditions in `ON`: for `LEFT JOIN`, a `WHERE` condition discards NULL-extended rows and turns it into an `INNER` join.\n\n### Self join\n```sql\n-- hierarchy: employee and manager\nSELECT e.name AS employee, m.name AS manager\nFROM employees e\nLEFT JOIN employees m ON m.id = e.manager_id;\n\n-- colleague pairs with the same manager, no mirrored duplicates\nSELECT a.name, b.name\nFROM employees a\nJOIN employees b\n  ON a.manager_id = b.manager_id AND a.id < b.id;\n```\nWithout `a.id < b.id`, each pair appears twice and rows self-join.\n\n### Anti join\n```sql\n-- option 1: LEFT JOIN + IS NULL\nSELECT c.*\nFROM customers c\nLEFT JOIN orders o ON o.customer_id = c.id\nWHERE o.id IS NULL;\n\n-- option 2: usually preferred\nSELECT c.*\nFROM customers c\nWHERE NOT EXISTS (\n  SELECT 1 FROM orders o WHERE o.customer_id = c.id\n);\n```\n`NOT IN` is dangerous: if the subquery returns one `NULL`, the condition never holds. `NOT EXISTS` and `LEFT JOIN ... IS NULL` are NULL-safe.",
+      "topic": "JOINs",
+      "tags": [
+        "sql",
+        "joins",
+        "self-join",
+        "anti-join"
+      ],
+      "pitfalls": [
+        "Filtering the right table in WHERE after a LEFT JOIN while expecting all left rows to survive.",
+        "Using NOT IN over a nullable column — the query silently returns zero rows.",
+        "Forgetting the ON clause and getting a Cartesian product instead of a JOIN."
+      ],
+      "followUps": [
+        {
+          "q": "When is FULL JOIN actually needed?",
+          "a": "To reconcile two sources: for example, find records that exist only in the old or only in the new table, or combine data from two systems without losing rows."
+        },
+        {
+          "q": "Why add a.id < b.id in a self join?",
+          "a": "It removes mirrored pairs (a, b) and (b, a) and prevents rows from joining with themselves."
+        }
+      ]
+    }
   },
   {
     "id": "db-aggregates-group-by",
@@ -348,7 +517,35 @@
     "section": "db-sql-basics",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How do GROUP BY and HAVING work? What is FILTER for, and why can't you select arbitrary non-aggregated columns in a GROUP BY query?",
+      "shortAnswer": "GROUP BY collapses rows into groups by key values, aggregates are computed within each group, and HAVING filters the already formed groups. In SELECT you may use only GROUP BY columns (or columns functionally dependent on a primary key), otherwise PostgreSQL raises an error.",
+      "answer": "### Evaluation order\n`FROM -> WHERE -> GROUP BY -> HAVING -> SELECT -> window -> ORDER BY -> LIMIT`. `WHERE` cannot see aggregates, `HAVING` can; filter raw rows in `WHERE` when possible.\n\n```sql\nSELECT customer_id,\n       count(*) AS orders,\n       count(*) FILTER (WHERE status = 'paid') AS paid_orders,\n       sum(total) AS total_amount\nFROM orders\nWHERE created_at >= timestamptz '2026-01-01 00:00+00'\nGROUP BY customer_id\nHAVING count(*) >= 3\nORDER BY total_amount DESC;\n```\n`FILTER (WHERE ...)` is a readable alternative to `count(CASE WHEN ... THEN 1 END)`: only rows where the condition is true enter the aggregate.\n\n### NULL in aggregates\nAll standard aggregates except `count(*)` ignore NULL: `avg(x)` divides by the number of non-NULL values. If NULL should count as zero, use `avg(coalesce(x, 0))`. `count(DISTINCT col)` counts unique non-NULL values; `count(DISTINCT *)` is unsupported.\n\n### Grouping by PK\n```sql\nSELECT c.id, c.name, count(o.id) AS orders\nFROM customers c\nLEFT JOIN orders o ON o.customer_id = c.id\nGROUP BY c.id;\n```\nIn PostgreSQL `c.name` is allowed without an aggregate because `c.id` is a primary key and functionally determines the other columns. Without a PK or unique constraint such a query fails. In portable SQL write `GROUP BY c.id, c.name`.\n\n### Subtotals\nFor subtotals use `GROUP BY ROLLUP (region, city)`, `CUBE`, and `GROUPING SETS`. In subtotal rows keys become NULL, so detect them with `GROUPING(region)` instead of comparing with NULL.",
+      "topic": "Aggregates and GROUP BY",
+      "tags": [
+        "sql",
+        "group-by",
+        "having",
+        "aggregates",
+        "filter"
+      ],
+      "pitfalls": [
+        "Trying to filter an aggregate in WHERE (WHERE count(*) > 3) instead of HAVING.",
+        "Forgetting that avg and count(col) ignore NULL, and getting an unexpected denominator.",
+        "Grouping by too many columns just in case, or selecting a column outside GROUP BY in a DBMS that does not allow it."
+      ],
+      "followUps": [
+        {
+          "q": "When should HAVING be moved to WHERE?",
+          "a": "When the condition does not use aggregates: filtering before grouping reduces the amount of work and is usually faster."
+        },
+        {
+          "q": "How does count(*) differ from count(col)?",
+          "a": "count(*) counts all rows, while count(col) counts only rows where col is not NULL."
+        }
+      ]
+    }
   },
   {
     "id": "db-nulls-order-by-quiz",
@@ -403,7 +600,40 @@
     "section": "db-sql-basics",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "In what order will PostgreSQL output the rows for ORDER BY priority DESC?",
+      "shortAnswer": "The order is B (NULL), C (3), D (2), A (1). PostgreSQL treats NULL as larger than any value: by default ASC gives NULLS LAST and DESC gives NULLS FIRST.",
+      "answer": "### Why\nPostgreSQL treats `NULL` as larger than any value: the default `ASC` order is `NULLS LAST`, and `DESC` is `NULLS FIRST`. So `DESC` starts with NULL, then 3, 2, 1.\n\n```sql\n-- explicit and predictable: NULLs always last\nSELECT name, priority\nFROM tasks\nORDER BY priority DESC NULLS LAST, name;\n```\n| name | priority |\n|---|---|\n| B | NULL |\n| C | 3 |\n| D | 2 |\n| A | 1 |\n\n`NULLS FIRST` and `NULLS LAST` work with any sort direction and are portable across DBMSs. If you omit the direction on tie-breakers, equal values have an undefined order, so add a unique tie-breaker such as `name` for stable pages.\n\n### Not the same as GROUP BY and DISTINCT\n`GROUP BY`, `DISTINCT`, and `UNION` (without `ALL`) treat all NULLs as equal and merge them into one group — unlike `ORDER BY` and the `=` operator. To compare with NULL use `IS NULL`, `IS DISTINCT FROM` (`1 IS DISTINCT FROM NULL` -> `true`), or `coalesce(...)`. Remember that `NULL = NULL` yields `UNKNOWN`, not `true`, and `NULL <> 1` is also `UNKNOWN`, so a row with NULL never passes a `WHERE priority <> 1` filter.",
+      "topic": "ORDER BY and NULL",
+      "tags": [
+        "sql",
+        "order-by",
+        "nulls",
+        "postgresql"
+      ],
+      "pitfalls": [
+        "Expecting NULL to always come last with DESC.",
+        "Comparing NULL with = NULL or <> NULL — the result is UNKNOWN; use IS NULL or IS DISTINCT FROM.",
+        "Forgetting that without a unique tie-breaker the order of rows with equal values is non-deterministic."
+      ],
+      "followUps": [
+        {
+          "q": "How do you distinguish NULL from an empty string?",
+          "a": "Only with IS NULL / IS NOT NULL: '' is an ordinary string, and '' IS NULL returns false."
+        },
+        {
+          "q": "What does count(priority) return?",
+          "a": "3 — the aggregate ignores NULL."
+        }
+      ],
+      "options": [
+        "C (3), D (2), A (1), B (NULL)",
+        "B (NULL), C (3), D (2), A (1)",
+        "A (1), D (2), C (3), B (NULL)",
+        "B (NULL), A (1), D (2), C (3)"
+      ]
+    }
   },
   {
     "id": "db-subqueries-exists",
@@ -451,7 +681,35 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How do scalar subqueries, IN, EXISTS, and correlated subqueries differ? What is the NOT IN trap with NULL, and what should you choose for an anti join?",
+      "shortAnswer": "A scalar subquery returns one value, IN returns a set of values, EXISTS checks only whether a row exists, and a correlated subquery references the current outer row. NOT IN over a subquery containing NULL never evaluates true, so use NOT EXISTS or LEFT JOIN ... IS NULL for an anti join.",
+      "answer": "### Subquery kinds\n```sql\n-- scalar: at most one row and one column\nSELECT (SELECT count(*) FROM orders o WHERE o.customer_id = c.id) AS orders\nFROM customers c;\n\n-- IN: value belongs to a set\nSELECT * FROM products\nWHERE category_id IN (SELECT id FROM categories WHERE active);\n\n-- EXISTS: existence of a row matters, not its values\nSELECT * FROM customers c\nWHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id);\n\n-- correlated: depends on the current outer row\nSELECT * FROM orders o\nWHERE o.total > (\n  SELECT avg(o2.total) FROM orders o2 WHERE o2.customer_id = o.customer_id\n);\n```\nA scalar subquery raises an error if it returns more than one row; if it returns no rows it yields `NULL` (for example, `SELECT max(...)` always returns one row).\n\n### The NOT IN trap\nIf the subquery returns even one NULL, `x NOT IN (1, NULL)` becomes `x <> 1 AND x <> NULL` -> UNKNOWN, and the query returns nothing. Fix it with `NOT NULL` in the subquery or replace it with an anti join:\n```sql\nSELECT c.*\nFROM customers c\nWHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id);\n```\n\n### EXISTS vs IN\n`EXISTS` is a semi join: the planner may run it as a hash semi join and stop at the first matching row. `IN` compares values and needs care with NULL; it is awkward for a multi-column key. A correlated scalar subquery in `SELECT` runs per row — often it is better replaced by a `LEFT JOIN` with aggregation or `LATERAL`.",
+      "topic": "Subqueries",
+      "tags": [
+        "sql",
+        "subqueries",
+        "exists",
+        "anti-join",
+        "nulls"
+      ],
+      "pitfalls": [
+        "Using NOT IN (SELECT ...) without WHERE col IS NOT NULL — a silent empty result.",
+        "Expecting a scalar subquery with multiple rows to return NULL (it raises a more than one row returned error).",
+        "Thinking EXISTS benefits from SELECT * instead of SELECT 1 — the select list in EXISTS is not materialized."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if a scalar subquery returns more than one row?",
+          "a": "A runtime error: more than one row returned by a subquery used as an expression."
+        },
+        {
+          "q": "Is NOT EXISTS always faster than NOT IN?",
+          "a": "It is usually no slower and is safer: the anti join runs as one join, while NOT IN requires correct NULL handling and can be more expensive."
+        }
+      ]
+    }
   },
   {
     "id": "db-window-ranking-output",
@@ -506,7 +764,40 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "What will the query output: which rn, rnk, and drnk values will the players get?",
+      "shortAnswer": "Anya gets 1, 1, 1; Boris 2, 2, 2; Vera 3, 2, 2; Gleb 4, 4, 3. row_number numbers rows consecutively, rank gives equal values the same rank and skips the next one, and dense_rank does not skip.",
+      "answer": "### Walkthrough\n- `row_number()` always yields consecutive numbers 1, 2, 3, 4; the order is deterministic thanks to `score DESC, name`.\n- `rank()` gives equal values the same rank (Boris and Vera both have 80) and **skips** the next place: after two second places comes 4.\n- `dense_rank()` also gives equal values the same rank but **does not skip** places: 1, 2, 2, 3.\n\n| name | score | rn | rnk | drnk |\n|---|---|---|---|---|\n| Anya | 90 | 1 | 1 | 1 |\n| Boris | 80 | 2 | 2 | 2 |\n| Vera | 80 | 3 | 2 | 2 |\n| Gleb | 70 | 4 | 4 | 3 |\n\n### Practice\n```sql\n-- top three (one player per place)\nSELECT *\nFROM (\n  SELECT name, score,\n         row_number() OVER (ORDER BY score DESC, name) AS rn\n  FROM players\n) t\nWHERE rn <= 3;\n```\nWindow functions are computed after `WHERE/GROUP BY/HAVING` and before `ORDER BY/LIMIT`, so you cannot filter on `rn` in the same level — use a subquery or CTE. If all players tied at the cutoff must be included, use `rank()`/`dense_rank()` rather than `row_number()`, which cuts tied players arbitrarily.",
+      "topic": "Window functions: ranking",
+      "tags": [
+        "sql",
+        "window-functions",
+        "rank",
+        "row-number"
+      ],
+      "pitfalls": [
+        "Confusing rank and dense_rank: the first skips numbers after ties, the second does not.",
+        "Using row_number() for top-N with ties — some tied players at the boundary are cut arbitrarily.",
+        "Trying to filter by a window alias in the WHERE of the same SELECT — an outer query is required."
+      ],
+      "followUps": [
+        {
+          "q": "When should you choose rank() over row_number()?",
+          "a": "When equal values must receive the same number: leaderboards, selecting all rows with rank <= N, or finding duplicates."
+        },
+        {
+          "q": "Why does Gleb's rn differ from his rnk?",
+          "a": "Boris and Vera have the same score = 80: rank() leaves a gap after two second places, while row_number() numbers rows consecutively."
+        }
+      ],
+      "options": [
+        "Anya: 1, 1, 1; Boris: 2, 2, 2; Vera: 3, 3, 3; Gleb: 4, 4, 4",
+        "Anya: 1, 1, 1; Boris: 2, 2, 2; Vera: 3, 2, 3; Gleb: 4, 4, 4",
+        "Anya: 1, 1, 1; Boris: 2, 2, 2; Vera: 3, 2, 2; Gleb: 4, 3, 3",
+        "Anya: 1, 1, 1; Boris: 2, 2, 2; Vera: 3, 2, 2; Gleb: 4, 4, 3"
+      ]
+    }
   },
   {
     "id": "db-cte-recursive",
@@ -549,7 +840,34 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "What are CTEs for, and how do you write a recursive CTE to traverse a hierarchy? What does MATERIALIZED control?",
+      "shortAnswer": "A CTE (WITH) is a named subquery for readability and reuse; a recursive CTE consists of an anchor part and a recursive part joined by UNION ALL, and it runs while the recursive step returns rows. MATERIALIZED/NOT MATERIALIZED control whether the CTE is evaluated once or inlined into the query.",
+      "answer": "### Plain CTE\n`WITH paid AS (SELECT customer_id, sum(total) AS amount FROM orders WHERE status = 'paid' GROUP BY customer_id) SELECT ...` is a named subquery for reuse. Since PostgreSQL 12 a side-effect-free non-recursive CTE is inlined by default when referenced once. `AS MATERIALIZED` forces one-time evaluation, `AS NOT MATERIALIZED` forces inlining. Recursive CTEs and CTEs with `INSERT/UPDATE/DELETE ... RETURNING` are always materialized.\n\n### Recursive CTE\n```sql\nWITH RECURSIVE tree AS (\n  SELECT id, parent_id, name, 1 AS depth\n  FROM categories\n  WHERE parent_id IS NULL              -- anchor: roots\n\n  UNION ALL\n\n  SELECT c.id, c.parent_id, c.name, t.depth + 1\n  FROM categories c\n  JOIN tree t ON c.parent_id = t.id    -- recursive step\n)\nSELECT id, depth, repeat('  ', depth - 1) || name AS label\nFROM tree\nORDER BY label;\n```\n- The anchor sets the start; the recursive part references the CTE and runs while it returns rows.\n- `UNION ALL` is the usual choice; `UNION` deduplicates and can stop cycles, but costs more.\n- Cycle protection: a `CYCLE` clause (PostgreSQL 14+), or a path array with a check.\n\n```sql\nWITH RECURSIVE tree AS (\n  SELECT id, parent_id, ARRAY[id] AS path\n  FROM categories WHERE parent_id IS NULL\n  UNION ALL\n  SELECT c.id, c.parent_id, t.path || c.id\n  FROM categories c JOIN tree t ON c.parent_id = t.id\n  WHERE NOT c.id = ANY(t.path)\n)\nSELECT * FROM tree;\n```\nFor a fixed depth a self join or window is simpler; graphs need a recursive CTE.",
+      "topic": "CTEs and recursive CTEs",
+      "tags": [
+        "sql",
+        "cte",
+        "recursive-cte",
+        "with"
+      ],
+      "pitfalls": [
+        "Forgetting the termination condition or allowing a cycle in the data — recursion runs forever.",
+        "Using UNION instead of UNION ALL in the recursive step unnecessarily — extra deduplication at every level.",
+        "Assuming a CTE is always materialized: since PostgreSQL 12 a non-recursive CTE is inlined by default."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if a recursive CTE has no depth limit and the data contains a cycle?",
+          "a": "The query runs forever or until memory is exhausted; fix it with a CYCLE clause (PostgreSQL 14+), a path array, or a depth limit."
+        },
+        {
+          "q": "How does WHERE in the recursive step differ from WHERE in the outer query?",
+          "a": "A condition in the recursive step limits rows at each level and can stop recursion, while the outer WHERE filters the already collected result."
+        }
+      ]
+    }
   },
   {
     "id": "db-window-frames",
@@ -596,7 +914,34 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How do PARTITION BY and a window frame work? How does ROWS differ from RANGE, and how do you compute a running total and the difference from the previous row?",
+      "shortAnswer": "PARTITION BY splits rows into independent groups, ORDER BY defines order within a group, and the frame limits the window around the current row. With ORDER BY the default frame is RANGE UNBOUNDED PRECEDING AND CURRENT ROW, which includes all peers with the same sort key; ROWS counts by physical position.",
+      "answer": "### Syntax\n```sql\nSELECT date,\n       amount,\n       sum(amount) OVER (\n         PARTITION BY account_id\n         ORDER BY date\n         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW\n       ) AS running_total,\n       lag(amount) OVER (PARTITION BY account_id ORDER BY date) AS prev_amount,\n       amount - lag(amount) OVER (PARTITION BY account_id ORDER BY date) AS delta\nFROM operations;\n```\n`lag`/`lead` look at the previous/next row of the window without a self join; the second argument is the offset, the third the default past the boundary.\n\n### Frames\n- Without `ORDER BY` the window is the whole partition.\n- With `ORDER BY` the default is `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`: a running total includes all peers with the same sort key. For a row-by-row total use `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`.\n- `ROWS` counts physical rows: `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW` is a sliding three-row window (a moving average).\n- `RANGE` counts key values: `RANGE BETWEEN interval '6 days' PRECEDING AND CURRENT ROW` is a time window.\n- `EXCLUDE CURRENT ROW / TIES / GROUP` excludes rows from the frame.\n- `last_value` with the default frame returns the current row; extend the frame to `UNBOUNDED FOLLOWING` to get the partition's last value.\n\nWindow functions cannot appear in `WHERE`/`HAVING` — wrap them in a CTE or subquery. `SELECT DISTINCT` with window functions is rejected by PostgreSQL: deduplicate in a subquery first, then apply the window.",
+      "topic": "Window functions: frames",
+      "tags": [
+        "sql",
+        "window-functions",
+        "frames",
+        "lag-lead"
+      ],
+      "pitfalls": [
+        "Expecting sum(...) OVER (ORDER BY ts) to give a row-by-row running total: with equal ts, RANGE includes all peers.",
+        "Using last_value() with the default frame — it returns the current row, not the last row of the partition.",
+        "Filtering by a window function result in WHERE — an outer query is required."
+      ],
+      "followUps": [
+        {
+          "q": "How do you compute a moving average over 7 calendar days?",
+          "a": "Use RANGE BETWEEN interval '6 days' PRECEDING AND CURRENT ROW over a timestamp column (after date_trunc if needed): the window is defined by time, not by row count."
+        },
+        {
+          "q": "Why do ROWS and RANGE give different results with equal sort keys?",
+          "a": "ROWS moves by physical position, while RANGE includes all rows with the same sort key, so the running total changes for all peers at once."
+        }
+      ]
+    }
   },
   {
     "id": "db-set-operations-quiz",
@@ -651,7 +996,40 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Which rows will the query with INTERSECT return?",
+      "shortAnswer": "The query returns 2 and NULL — two rows. INTERSECT keeps unique rows present in both queries, and in set operations NULLs are considered equal to each other.",
+      "answer": "### Why\n`INTERSECT` returns rows present in **both** sets, and the result is deduplicated just like `UNION` (not `UNION ALL`):\n- left query: `1, 1, 2, NULL` -> set `{1, 2, NULL}`;\n- right query: `2, 3, NULL` -> set `{2, 3, NULL}`;\n- intersection: `{2, NULL}`.\n\nThe duplicate `1` is dropped, `3` exists only on the right, and `NULL` in set operations equals `NULL` — unlike the `=` operator, where comparing with NULL yields UNKNOWN.\n\n### Nuances\n- Column counts and compatible types must match; column names come from the first query.\n- `UNION ALL` is cheaper than `UNION` because it does not remove duplicates; use it when duplicates are acceptable or impossible.\n- `INTERSECT ALL` and `EXCEPT ALL` (in modern PostgreSQL) preserve row multiplicity.\n- `ORDER BY` and `LIMIT` apply to the whole result and are written after the last `SELECT`, not inside a branch.\n- When mixing operations, use parentheses and check the plan: precedence and associativity are easy to get wrong.\n\n```sql\nSELECT x FROM (VALUES (1), (1), (2), (NULL)) AS a(x)\nEXCEPT\nSELECT x FROM (VALUES (2), (3), (NULL)) AS b(x);\n-- result: 1\n```",
+      "topic": "UNION, INTERSECT, EXCEPT",
+      "tags": [
+        "sql",
+        "set-operations",
+        "intersect",
+        "union"
+      ],
+      "pitfalls": [
+        "Expecting duplicates from INTERSECT: without ALL it deduplicates the result.",
+        "Assuming NULL behaves as with = (where it is UNKNOWN); in set operations NULLs are equal.",
+        "Putting ORDER BY inside one UNION branch — sorting applies to the whole result and goes at the end."
+      ],
+      "followUps": [
+        {
+          "q": "How does EXCEPT differ from INTERSECT?",
+          "a": "EXCEPT returns unique rows of the left query that are absent from the right; INTERSECT returns rows present in both."
+        },
+        {
+          "q": "Why is UNION ALL preferred for performance?",
+          "a": "There is no need to compare and deduplicate rows: PostgreSQL can stream the result without sorting or hashing."
+        }
+      ],
+      "options": [
+        "2 (1 row)",
+        "2, 2 and NULL (3 rows)",
+        "2 and NULL (2 rows)",
+        "2, 3 and NULL (3 rows)"
+      ]
+    }
   },
   {
     "id": "db-upsert-returning",
@@ -698,7 +1076,34 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How do you do an UPSERT in PostgreSQL and get the inserted or updated rows back in one query? What is RETURNING for, and what is EXCLUDED?",
+      "shortAnswer": "INSERT ... ON CONFLICT (key) DO UPDATE SET ... inserts a row or updates the conflicting one by a unique constraint; EXCLUDED is a pseudo-table with the proposed values, and RETURNING returns rows actually affected by INSERT, UPDATE, or DELETE.",
+      "answer": "### ON CONFLICT\n```sql\nINSERT INTO user_counters (user_id, action, total)\nVALUES ($1, $2, 1)\nON CONFLICT (user_id, action)\nDO UPDATE\n  SET total = user_counters.total + excluded.total,\n      updated_at = now()\nRETURNING user_id, action, total;\n```\n- `ON CONFLICT (user_id, action)` requires a unique index or constraint, including a composite PK.\n- `excluded` is the row proposed for insertion; in `DO UPDATE` the target table is referenced by name or alias.\n- `DO NOTHING` skips conflicting rows; they do not appear in `RETURNING`.\n- `ON CONFLICT ON CONSTRAINT name` binds to a constraint name, not a column set.\n- `DO UPDATE ... WHERE condition` may skip the update; `RETURNING` omits that row.\n- A conflict with another unique constraint not named as the target makes the statement fail.\n\n### RETURNING\n```sql\nUPDATE orders SET status = 'paid'\nWHERE id = $1 AND status = 'pending'\nRETURNING id, status;\n\nDELETE FROM sessions WHERE expires_at < now()\nRETURNING user_id;\n```\n`RETURNING` is a PostgreSQL extension for `INSERT`, `UPDATE`, `DELETE`, and `MERGE`. On `UPDATE` it returns only rows actually changed. For `ON CONFLICT ... DO UPDATE ... RETURNING` both inserted and updated rows come back; to tell them apart people use `(xmax = 0) AS inserted` (an implementation detail).\n\n`RETURNING` also works inside a CTE:\n```sql\nWITH moved AS (\n  DELETE FROM queue WHERE state = 'done' RETURNING id\n)\nINSERT INTO archive (id) SELECT id FROM moved;\n```\nAtomic in one statement, saving a round-trip.",
+      "topic": "UPSERT and RETURNING",
+      "tags": [
+        "sql",
+        "upsert",
+        "on-conflict",
+        "returning"
+      ],
+      "pitfalls": [
+        "Lacking a unique index for ON CONFLICT (cols) — error: there is no unique or exclusion constraint matching the ON CONFLICT specification.",
+        "Expecting DO NOTHING to return rows in RETURNING — skipped rows produce no output.",
+        "Forgetting that total in SET is the old row value before the update, not the new one."
+      ],
+      "followUps": [
+        {
+          "q": "How do you distinguish inserted rows from updated ones in ON CONFLICT ... RETURNING?",
+          "a": "For example, with the system column (xmax = 0) AS inserted or by comparing the value before and after; the first trick relies on PostgreSQL implementation details."
+        },
+        {
+          "q": "Why is INSERT ... ON CONFLICT better than SELECT + INSERT/UPDATE in the application?",
+          "a": "It runs atomically as a single statement: no race between check and write and no extra round-trip; on a concurrent insert PostgreSQL waits for the neighboring transaction to finish."
+        }
+      ]
+    }
   },
   {
     "id": "db-jsonb",
@@ -745,7 +1150,34 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How do you work with JSONB in PostgreSQL: how does it differ from JSON, which operators do you use, and when should data live in JSONB versus regular columns?",
+      "shortAnswer": "jsonb stores the document in a parsed binary form and supports GIN indexes, the ->, ->>, and @> operators, and jsonpath; json keeps the original text. JSONB fits heterogeneous attributes and metadata, but key fields used for filtering and relationships belong in regular columns.",
+      "answer": "### json vs jsonb\n`json` keeps original text and validates syntax. `jsonb` stores a parsed form: whitespace and duplicate keys are lost, key order is not guaranteed, but has GIN indexes and operators.\n\n```sql\nCREATE TABLE events (\n  id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  payload jsonb  NOT NULL\n);\nINSERT INTO events (payload) VALUES\n  ('{\"type\":\"click\",\"user\":{\"id\":42},\"tags\":[\"a\",\"b\"],\"amount\":10}');\n\nSELECT payload ->> 'type'                AS type,       -- text\n       (payload -> 'user' ->> 'id')::int AS user_id,    -- nested field\nFROM events\nWHERE payload @> '{\"type\":\"click\"}'\n  AND (payload ->> 'amount')::numeric > 5;\n```\n\n| Operator | Meaning |\n|---|---|\n| `->` / `->>` | field or element: JSON / text |\n| `#>` / `#>>` | by path `'{a,b}'`: JSON / text |\n| `@>` / `<@` | contains / contained by |\n| `?`, `?\\|`, `?&` | key exists / any / all |\n| `#-` | delete field by path |\n| `\\|\\|` | merge documents |\n\nIndex with `CREATE INDEX ... USING gin (payload);`. `||` merge is shallow: a key on the right replaces the nested object. Cast `->>` text to `::numeric` before numeric comparisons.\n\n### When to use JSONB\n- **Good**: event metadata, settings, external API responses, fields added without migrations, never joined.\n- **Bad**: stable-schema entities, frequently filtered or aggregated fields, relationships. Use typed constrained columns: JSONB lacks a schema without `CHECK` or app checks.\n- `jsonb` loses key order and merges duplicate keys; array order stays.",
+      "topic": "JSONB in PostgreSQL",
+      "tags": [
+        "postgresql",
+        "jsonb",
+        "json",
+        "sql"
+      ],
+      "pitfalls": [
+        "Comparing payload ->> 'amount' > 5 as a number: ->> returns text, so cast with ::numeric.",
+        "Expecting jsonb to preserve key order and formatting — that is what json does.",
+        "Keeping key fields in JSONB and wondering why filters without indexes are slow."
+      ],
+      "followUps": [
+        {
+          "q": "How does the @> operator differ from the ? operator?",
+          "a": "@> checks document containment (that the object contains the given key-value pairs), while ? checks for a top-level key or string array element."
+        },
+        {
+          "q": "Can you enforce uniqueness on a value inside JSONB?",
+          "a": "Yes, with a unique expression index, for example CREATE UNIQUE INDEX ON t ((payload->>'email')), if the extraction is deterministic."
+        }
+      ]
+    }
   },
   {
     "id": "db-arrays",
@@ -792,7 +1224,34 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "When should you use arrays in PostgreSQL? How do you use ANY, unnest, array_agg, and test for overlap?",
+      "shortAnswer": "Arrays are convenient for ordered lists of simple values in one row: you can compare them, search with ANY/ALL, and expand them with unnest. For values that link tables or are frequently updated one by one, a separate relationship table is better.",
+      "answer": "### Declaration and literals\n```sql\nCREATE TABLE posts (\n  id     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  title  text  NOT NULL,\n  tags   text[] NOT NULL DEFAULT '{}'\n);\nINSERT INTO posts (title, tags)\nVALUES ('SQL', ARRAY['postgres','sql']);\n```\nArray indexes start at 1; there are slices `tags[1:2]` and concatenation `||`.\n\n### Operators and functions\n```sql\n-- does the tag exist?\nSELECT * FROM posts WHERE 'sql' = ANY(tags);\nSELECT * FROM posts WHERE tags @> ARRAY['postgres','sql']; -- contains all\nSELECT * FROM posts WHERE tags && ARRAY['pg','node'];      -- overlaps\n\n-- expand an array into rows\nSELECT p.id, t.tag\nFROM posts p\nCROSS JOIN LATERAL unnest(p.tags) AS t(tag);\n\n-- aggregate back\nSELECT p.id, array_agg(t.tag ORDER BY t.tag) AS tags\nFROM posts p\nLEFT JOIN post_tags t ON t.post_id = p.id\nGROUP BY p.id;\n```\n`= ANY(array)` is like `IN`: `WHERE id = ANY($1::bigint[])` is a typical batch query. `array_agg` keeps NULLs and supports `ORDER BY` inside; `string_agg` ignores NULL.\n\n### When an array is a bad fit\n- When elements reference entities (FK, JOIN, aggregation by tag), a link table `post_tags(post_id, tag_id)` gives integrity and indexes.\n- Updating one element rewrites the array and bloats row versions.\n- Good fits: read-only tags, ID sets for batch lookups, `array_agg` results for an API.\n\n### Traps\n`array_length(ARRAY[]::int[], 1)` returns `NULL`, not 0 — use `cardinality(tags)`. `array_position` and `array_remove` compare NULL elements too.",
+      "topic": "Arrays",
+      "tags": [
+        "postgresql",
+        "arrays",
+        "unnest",
+        "array-agg"
+      ],
+      "pitfalls": [
+        "Expecting array_length of an empty array to return 0: it returns NULL, use cardinality().",
+        "Storing relationships between entities in an array and then trying to do a normal JOIN or FK.",
+        "Passing an array to ANY($1) without an explicit cast — the driver may not infer the type, so write $1::text[]."
+      ],
+      "followUps": [
+        {
+          "q": "How does tags @> ARRAY['a','b'] differ from tags && ARRAY['a','b']?",
+          "a": "@> requires the left array to contain every element of the right one, while && checks whether they share at least one element."
+        },
+        {
+          "q": "How do you check that an array is empty?",
+          "a": "cardinality(tags) = 0 or tags = '{}'; array_length on an empty array returns NULL."
+        }
+      ]
+    }
   },
   {
     "id": "db-dates-intervals",
@@ -839,7 +1298,34 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How do you work with dates, instants, and intervals in PostgreSQL: timestamptz vs timestamp, date_trunc, interval arithmetic, and time zones?",
+      "shortAnswer": "For instants use timestamptz: it stores the instant in UTC and compares correctly across time zones; timestamp is wall-clock time without a zone. Use intervals and date_trunc with timestamptz, and express period boundaries as a half-open range [from, to).",
+      "answer": "### Types\n- `date` — a calendar day; `time` — time of day; `timestamp` — date and time without a zone; `timestamptz` — an instant; `interval` — a duration.\n- `timestamptz '2026-12-23 10:00+03'` and `'2026-12-23 07:00+00'` are the same instant. Store events in `timestamptz`; `timestamp` fits a schedule or date of birth.\n- `AT TIME ZONE` converts both ways: `created_at AT TIME ZONE 'Europe/Moscow'` -> `timestamp`, and `timestamp AT TIME ZONE 'Europe/Moscow'` -> `timestamptz`.\n\n### Arithmetic\n```sql\nSELECT now() + interval '7 days'                             AS in_a_week,\n       date '2026-12-31' - date '2026-12-23'                AS days_diff; -- 8\n```\n- `timestamp - timestamp` -> `interval`; `date - date` -> `integer` days.\n- `date '2026-01-31' + interval '1 month'` -> `2026-02-28 00:00:00`: adding months clamps to the last day.\n- `date_trunc('month', created_at)` truncates to the month; with `timestamptz` pass a zone: `date_trunc('day', created_at, 'Europe/Moscow')`.\n- Group by day: `GROUP BY date_trunc('day', created_at AT TIME ZONE 'Europe/Moscow')`.\n\n### Period filters\nThe half-open `[from, to)` is robust to fractional seconds and DST:\n```sql\nWHERE created_at >= timestamptz '2026-12-01 00:00+03'\n  AND created_at <  timestamptz '2027-01-01 00:00+03'\n```\n`BETWEEN` with `23:59:59` loses fractional seconds — use `< next_day`. `now()` is transaction start time; `clock_timestamp()` is actual statement time. Session `TimeZone` affects `current_date` and `current_timestamp`.",
+      "topic": "Dates, time, and intervals",
+      "tags": [
+        "postgresql",
+        "datetime",
+        "timestamptz",
+        "interval"
+      ],
+      "pitfalls": [
+        "Storing event instants in timestamp and comparing with now(): the result depends on the server or session time zone.",
+        "Using BETWEEN with 23:59:59 — fractional seconds and the next-day boundary are lost.",
+        "Confusing timestamp AT TIME ZONE zone with timestamptz AT TIME ZONE zone — the conversion direction is opposite."
+      ],
+      "followUps": [
+        {
+          "q": "Why does now() stay the same inside one transaction?",
+          "a": "now() is transaction_timestamp(), the transaction start time; for the current time use clock_timestamp()."
+        },
+        {
+          "q": "How do you group orders by day in Moscow time?",
+          "a": "GROUP BY date_trunc('day', created_at AT TIME ZONE 'Europe/Moscow') or date_trunc('day', created_at, 'Europe/Moscow')."
+        }
+      ]
+    }
   },
   {
     "id": "db-generate-series",
@@ -886,7 +1372,34 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How do you generate a series of dates or numbers with generate_series, and how do you use it to build a calendar report or find gaps in data?",
+      "shortAnswer": "generate_series(start, stop, step) returns a set of dates, numbers, or timestamps with a step; join it to your data to get a continuous calendar, zeros for empty days, and gaps via LEFT JOIN ... IS NULL.",
+      "answer": "### Generation\n```sql\nSELECT * FROM generate_series(1, 5);                 -- 1..5\nSELECT * FROM generate_series(10, 0, -2);            -- 10, 8, 6, 4, 2, 0\n\nSELECT gs::date AS day\nFROM generate_series(date '2026-12-01', date '2026-12-31', interval '1 day') AS gs;\n\nSELECT gs AS month\nFROM generate_series(\n       timestamptz '2026-01-01 00:00+00',\n       timestamptz '2026-12-01 00:00+00',\n       interval '1 month'\n     ) AS gs;\n```\n`generate_series` with `date` and `interval` returns `timestamp`, hence `::date`.\n\n### Continuous calendar\n```sql\nSELECT d::date AS day, count(o.id) AS orders\nFROM generate_series(date '2026-12-01', date '2026-12-07', interval '1 day') AS d\nLEFT JOIN orders o\n  ON o.created_at >= d::date AT TIME ZONE 'Europe/Moscow'\n AND o.created_at <  (d + interval '1 day')::date AT TIME ZONE 'Europe/Moscow'\nGROUP BY d\nORDER BY d;\n```\nDays with zero orders now appear in the report. Workday boundaries depend on the time zone — choose it explicitly.\n\n### Gaps\n```sql\nWITH days AS (\n  SELECT gs::date AS day\n  FROM generate_series(date '2026-12-01', date '2026-12-31', interval '1 day') gs\n), active AS (\n  SELECT DISTINCT (created_at AT TIME ZONE 'Europe/Moscow')::date AS day\n  FROM orders\n)\nSELECT d.day\nFROM days d\nLEFT JOIN active a ON a.day = d.day\nWHERE a.day IS NULL\nORDER BY d.day;\n```\nThe same trick finds gaps in numbering: `generate_series(min(id), max(id))` plus `LEFT JOIN ... WHERE id IS NULL`, or `lead(id) OVER (ORDER BY id) - id > 1`.",
+      "topic": "Data generation",
+      "tags": [
+        "postgresql",
+        "generate-series",
+        "calendar",
+        "gaps"
+      ],
+      "pitfalls": [
+        "Joining the calendar to created_at with BETWEEN or equality — rows with a time inside the day will not match the report.",
+        "Forgetting LEFT JOIN and getting only days that had orders instead of the full calendar.",
+        "Expecting generate_series(date, date, interval) to return date — it returns timestamp, so cast with ::date."
+      ],
+      "followUps": [
+        {
+          "q": "How do you find gaps in invoice numbering?",
+          "a": "Generate generate_series(min, max) and do LEFT JOIN ... WHERE id IS NULL, or check lead(id) - id > 1 with a window function."
+        },
+        {
+          "q": "What does generate_series with interval '1 month' give for January 31?",
+          "a": "January 31 + 1 month clamps to the last day of February — February 28 or 29; keep this in mind for monthly reports."
+        }
+      ]
+    }
   },
   {
     "id": "db-distinct-on",
@@ -929,7 +1442,34 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How do you use DISTINCT ON to get the latest row per group (for example, each customer's last order), and how does it differ from GROUP BY and ROW_NUMBER()?",
+      "shortAnswer": "DISTINCT ON (col) is a PostgreSQL extension: combined with ORDER BY it keeps the first row for each value of col. To get the latest row per group, sort by ORDER BY customer_id, created_at DESC; this is close to ROW_NUMBER() in a CTE but shorter and can produce a better plan.",
+      "answer": "### How it works\n```sql\nSELECT DISTINCT ON (customer_id)\n       customer_id, id, status, created_at\nFROM orders\nORDER BY customer_id, created_at DESC, id DESC;\n```\nRules:\n1. `DISTINCT ON (expr, ...)` comes right after `SELECT`.\n2. `ORDER BY` must start with the same expressions in the same order, otherwise error `SELECT DISTINCT ON expressions must match initial ORDER BY expressions`.\n3. Remaining sort keys pick the first row in each group: `created_at DESC, id DESC` is the freshest, and the larger `id` breaks ties.\n4. This is `DISTINCT ON`, not `DISTINCT`: the latter deduplicates whole rows.\n\n### Window equivalent\n```sql\nSELECT customer_id, id, status, created_at\nFROM (\n  SELECT o.*,\n         row_number() OVER (\n           PARTITION BY customer_id\n           ORDER BY created_at DESC, id DESC\n         ) AS rn\n  FROM orders o\n) t\nWHERE rn = 1;\n```\nThe window version is portable; `DISTINCT ON` is more concise. `GROUP BY` does not fit when you need many row columns: you would compute `max(created_at)` and join back, and equal maxima would duplicate rows.\n\n### Performance\nWith an index `(customer_id, created_at DESC, id DESC)` PostgreSQL can walk the index and take the first row per group. A window function usually sorts more. Compare with `EXPLAIN (ANALYZE, BUFFERS)`.\n\n`DISTINCT ON` works with expressions too: `DISTINCT ON (customer_id, date_trunc('month', created_at))` gives each customer's last order per month, if the expressions match the start of `ORDER BY`.",
+      "topic": "DISTINCT ON",
+      "tags": [
+        "postgresql",
+        "distinct-on",
+        "top-n",
+        "sql"
+      ],
+      "pitfalls": [
+        "Writing DISTINCT ON (customer_id) with ORDER BY created_at DESC without customer_id first — an error.",
+        "Using DISTINCT instead of DISTINCT ON while expecting one row per customer: deduplication covers all selected columns.",
+        "Forgetting the id DESC tie-breaker — with equal created_at the chosen row is non-deterministic."
+      ],
+      "followUps": [
+        {
+          "q": "Why must ORDER BY customer_id, created_at DESC be in that exact order?",
+          "a": "DISTINCT ON compares the prefix of ORDER BY and takes the first row in each group; if customer_id is not first, groups will be split."
+        },
+        {
+          "q": "Can DISTINCT ON use an expression?",
+          "a": "Yes, for example DISTINCT ON (customer_id, date_trunc('month', created_at)), as long as the same expressions appear at the start of ORDER BY."
+        }
+      ]
+    }
   },
   {
     "id": "db-pagination-keyset",
@@ -976,7 +1516,34 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Compare LIMIT/OFFSET and keyset pagination. How do you write a keyset query for a feed ordered by (created_at, id), and what are the pitfalls of both approaches?",
+      "shortAnswer": "LIMIT/OFFSET is simple, but gets more expensive as the offset grows: the DBMS skips and discards OFFSET rows, and concurrent inserts shift pages. Keyset pagination filters by the last seen row: WHERE (created_at, id) < ($1, $2) ORDER BY created_at DESC, id DESC LIMIT $3 — stable and fast with an index, but it does not allow jumping to an arbitrary page.",
+      "answer": "### LIMIT/OFFSET\n```sql\nSELECT id, created_at, title\nFROM posts\nORDER BY created_at DESC, id DESC\nLIMIT 20 OFFSET 10000;\n```\n- The larger `OFFSET`, the more rows must be read and thrown away; at thousands of rows this is noticeable.\n- Sorting is mandatory and must be deterministic (`id` as a tie-breaker), otherwise pages can repeat or skip rows.\n- A `COUNT(*)` for total page count is a separate expensive query; more often you only need to know whether another page exists via `LIMIT page_size + 1`.\n- Handy in admin panels and small tables where jumping to page N is required.\n\n### Keyset (cursor)\n```sql\n-- first page\nSELECT id, created_at, title\nFROM posts\nORDER BY created_at DESC, id DESC\nLIMIT 20;\n\n-- next page: cursor = (created_at, id) of the last row on the previous page\nSELECT id, created_at, title\nFROM posts\nWHERE (created_at, id) < ($1, $2)\nORDER BY created_at DESC, id DESC\nLIMIT 20;\n```\nThe row comparison `(created_at, id) < ($1, $2)` expands to `created_at < $1 OR (created_at = $1 AND id < $2)` and uses an index `(created_at DESC, id DESC)`. For ascending order use `>` and `ASC`.\n\n- Sort order must be unique: add the PK to the end of the key.\n- For a filtered feed (`user_id = $3`) the index starts with the filter column: `(user_id, created_at DESC, id DESC)`.\n- Pros: stable under inserts, reads only one page, less load.\n- Cons: no jumping to an arbitrary page; the cursor must be encoded opaquely and reset when sorting or filters change.",
+      "topic": "Query pagination",
+      "tags": [
+        "sql",
+        "pagination",
+        "keyset",
+        "limit-offset"
+      ],
+      "pitfalls": [
+        "Sorting only by created_at without id — equal timestamps cause rows to duplicate or disappear at page boundaries.",
+        "Running COUNT(*) on every feed request — unnecessary load; limit + 1 or an estimate is enough.",
+        "Forgetting the index on (created_at DESC, id DESC) — keyset will sort the whole table."
+      ],
+      "followUps": [
+        {
+          "q": "How do you check whether a next page exists without COUNT(*)?",
+          "a": "Request LIMIT page_size + 1: if page_size + 1 rows come back, a next page exists, and the extra row is not shown."
+        },
+        {
+          "q": "Is keyset suitable for jumping to page 50?",
+          "a": "No, a cursor is sequential. For page jumps keep OFFSET (if the depth is acceptable) or cache pages and counts."
+        }
+      ]
+    }
   },
   {
     "id": "db-n-plus-one",
@@ -1028,7 +1595,35 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "What is the N+1 problem at the SQL level, and how do you avoid it: JOIN, json_agg, batching via = ANY($1), and LATERAL?",
+      "shortAnswer": "N+1 is one query for a list of entities followed by a separate query per entity (N queries) for related data. Fix it with one JOIN and aggregation, nested JSON via json_agg, or a batch WHERE parent_id = ANY($1) instead of a query inside a loop.",
+      "answer": "### What it looks like\n```sql\n-- 1 query\nSELECT * FROM posts LIMIT 20;\n-- then 20 queries\nSELECT * FROM comments WHERE post_id = $1; -- for each post\n```\n21 round-trips, each planned separately; latency and index reads multiply. ORM lazy loading (`post.comments` in a loop) is typical.\n\n### How to fix it\n**1. JOIN with aggregation** — counters and flat data:\n```sql\nSELECT p.id, p.title, count(c.id) AS comments_count\nFROM posts p\nLEFT JOIN comments c ON c.post_id = p.id\nWHERE p.id = ANY($1::bigint[])\nGROUP BY p.id;\n```\n\n**2. Nested JSON in one query**:\n```sql\nSELECT p.id, p.title,\n       coalesce(\n         json_agg(json_build_object('id', c.id, 'text', c.text)\n                  ORDER BY c.created_at)\n           FILTER (WHERE c.id IS NOT NULL),\n         '[]'::json\n       ) AS comments\nFROM posts p\nLEFT JOIN comments c ON c.post_id = p.id\nWHERE p.id = ANY($1::bigint[])\nGROUP BY p.id;\n```\n`FILTER (WHERE c.id IS NOT NULL)` gives `[]` instead of `[null]` for posts without comments — a common mistake.\n\n**3. LATERAL** — when each parent needs its own `LIMIT`:\n```sql\nSELECT p.id, p.title, c.id AS comment_id, c.text\nFROM posts p\nLEFT JOIN LATERAL (\n  SELECT id, text FROM comments\n  WHERE post_id = p.id\n  ORDER BY created_at DESC\n  LIMIT 3\n) c ON true\nWHERE p.id = ANY($1::bigint[]);\n```\nWith an index `comments(post_id, created_at DESC)` these are fast lookups in one query.\n\n**4. Batching in the application** (DataLoader): one `WHERE parent_id = ANY($1)` instead of per-row queries.",
+      "topic": "N+1 at the SQL level",
+      "tags": [
+        "sql",
+        "n-plus-one",
+        "json-agg",
+        "lateral",
+        "batching"
+      ],
+      "pitfalls": [
+        "Assuming JOIN is always best: with a one-to-many JOIN the parent is duplicated and LIMIT 20 limits comments, not posts — select 20 parents in a CTE first, then JOIN.",
+        "Forgetting FILTER in json_agg after LEFT JOIN — posts without comments get null in the JSON array.",
+        "Batching 10,000 IDs in one ANY — a huge plan and memory use; limit the batch size."
+      ],
+      "followUps": [
+        {
+          "q": "Why can LEFT JOIN + LIMIT 20 return fewer than 20 posts?",
+          "a": "LIMIT limits JOIN result rows, not parent entities: if one post has many comments, a single post fills 20 rows. Select 20 posts first in a CTE or subquery."
+        },
+        {
+          "q": "When is json_agg worse than a separate batch query?",
+          "a": "When there are many comments, they are paginated themselves, or contain large fields: the response and memory swell. Then two queries with = ANY(parent_ids) are better."
+        }
+      ]
+    }
   },
   {
     "id": "db-transactions-savepoints-quiz",
@@ -1083,7 +1678,40 @@
     "section": "db-transactions",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Which rows will be in the accounts table after the block runs?",
+      "shortAnswer": "The table keeps rows with id = 1 and 3. ROLLBACK TO SAVEPOINT rolls back only changes made after the savepoint (row 2) without ending the transaction, so row 1 and the subsequent row 3 are committed by COMMIT.",
+      "answer": "### Walkthrough\n- `BEGIN` starts a transaction.\n- `INSERT (1, 100)` runs before the savepoint and is not affected by the rollback.\n- `SAVEPOINT sp1` remembers a point inside the transaction.\n- `INSERT (2, 200)` is the insert after the savepoint.\n- `ROLLBACK TO SAVEPOINT sp1` rolls back only changes **after** `sp1`, removing row 2. The transaction stays open and the savepoint survives.\n- `INSERT (3, 300)` runs after the rollback and is committed together with row 1 by `COMMIT`.\n\n| id | balance |\n|---|---|\n| 1 | 100 |\n| 3 | 300 |\n\n### Important differences\n- `ROLLBACK` (without `TO`) ends the transaction and rolls back everything, including row 1.\n- `RELEASE SAVEPOINT sp1` merely removes the rollback point without undoing changes.\n- If an error occurs inside a transaction (for example, `unique_violation`), PostgreSQL puts it into the `aborted` state: until `ROLLBACK` or `ROLLBACK TO`, subsequent commands are rejected. A savepoint lets you roll back only the failed step and continue.\n\n```sql\nBEGIN;\nUPDATE accounts SET balance = balance - 100 WHERE id = 1;\nSAVEPOINT transfer;\nINSERT INTO accounts (id, balance) VALUES (1, 0); -- error: unique_violation\nROLLBACK TO SAVEPOINT transfer;                    -- transaction is usable again\nUPDATE accounts SET balance = balance + 100 WHERE id = 1;\nCOMMIT;\n```\nNote: an `UPDATE` matching no existing `id` is not an error, it affects 0 rows; only a real error (constraint, type, or syntax violation) moves the transaction to `aborted`.",
+      "topic": "Transactions and savepoints",
+      "tags": [
+        "sql",
+        "transactions",
+        "savepoint",
+        "rollback"
+      ],
+      "pitfalls": [
+        "Thinking ROLLBACK TO SAVEPOINT ends the transaction — it keeps running.",
+        "Assuming you can continue after an error without ROLLBACK TO or ROLLBACK: PostgreSQL marks the transaction as aborted.",
+        "Confusing ROLLBACK TO SAVEPOINT with RELEASE SAVEPOINT: the latter only removes the rollback point."
+      ],
+      "followUps": [
+        {
+          "q": "What does RELEASE SAVEPOINT sp1 do?",
+          "a": "It removes the savepoint while keeping all changes; you can no longer roll back to it, and the transaction continues."
+        },
+        {
+          "q": "How do you roll back only part of a transaction in an application?",
+          "a": "Wrap the step in SAVEPOINT (a nested transaction in an ORM) and on error run ROLLBACK TO SAVEPOINT, then continue or finish the transaction."
+        }
+      ],
+      "options": [
+        "Rows with id = 1, 2 and 3",
+        "Rows with id = 1 and 3",
+        "Only the row with id = 1",
+        "The table stays empty: ROLLBACK TO rolls back the whole transaction"
+      ]
+    }
   },
   {
     "id": "db-views-matviews",
@@ -1134,7 +1762,34 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "How does a regular view differ from a materialized view, and when should it be refreshed? What is important to know about REFRESH MATERIALIZED VIEW CONCURRENTLY?",
+      "shortAnswer": "A regular VIEW is a stored query evaluated on every access and always fresh; a materialized view stores the result on disk, reads fast, but becomes stale until REFRESH. CONCURRENTLY refreshes without blocking readers, but requires a unique index and is slower.",
+      "answer": "### VIEW\n```sql\nCREATE VIEW active_customers AS\nSELECT id, name, email\nFROM customers\nWHERE deleted_at IS NULL;\n```\n- Stores only the query definition; each `SELECT` expands it into the plan (view merging).\n- Data is always fresh at query time; there is no separate cache.\n- A simple single-table view without aggregates or `DISTINCT` can be updatable; complex cases use `INSTEAD OF` triggers and `WITH CHECK OPTION`.\n- Useful for encapsulating logic and restricting access through grants.\n\n### MATERIALIZED VIEW\n```sql\nCREATE MATERIALIZED VIEW monthly_sales AS\nSELECT date_trunc('month', created_at) AS month,\n       sum(total) AS revenue\nFROM orders\nWHERE status = 'paid'\nGROUP BY 1\nWITH NO DATA;\n\nREFRESH MATERIALIZED VIEW monthly_sales;\n\nCREATE UNIQUE INDEX ON monthly_sales (month);\nREFRESH MATERIALIZED VIEW CONCURRENTLY monthly_sales;\n```\n- Stores rows and reads like a table; useful for heavy aggregates, dashboards, and reports where data lag is acceptable.\n- `REFRESH` recomputes the query from scratch. Without `CONCURRENTLY` it takes a strong lock and readers wait until the refresh finishes.\n- `CONCURRENTLY` does not block reads, but requires at least one unique index on plain columns (no expressions) and cannot run inside a transaction block. It takes longer and can fail if uniqueness is violated.\n- There is no automatic refresh: schedule it via cron, `pg_cron`, or an application background job; storing the last refresh time helps monitor freshness.",
+      "topic": "Views and materialized views",
+      "tags": [
+        "postgresql",
+        "views",
+        "materialized-views",
+        "refresh"
+      ],
+      "pitfalls": [
+        "Expecting fresh data from a MATERIALIZED VIEW without REFRESH — it is frozen at the last refresh.",
+        "Running REFRESH ... CONCURRENTLY without a unique index — an error; without CONCURRENTLY readers are blocked during the recompute.",
+        "Trying to run REFRESH ... CONCURRENTLY inside a transaction or function — PostgreSQL forbids it."
+      ],
+      "followUps": [
+        {
+          "q": "When should you choose a regular VIEW over a materialized one?",
+          "a": "When data must always be fresh, the query is light or rarely runs, and for encapsulating logic and access rights."
+        },
+        {
+          "q": "How do you refresh a materialized view on a schedule?",
+          "a": "Through an external scheduler (cron, pg_cron) or an application background job calling REFRESH MATERIALIZED VIEW [CONCURRENTLY], only after changes when possible."
+        }
+      ]
+    }
   },
   {
     "id": "db-top-n-per-group",
@@ -1186,6 +1841,34 @@
     "section": "db-sql-advanced",
     "topics": [
       "sql-databases"
-    ]
+    ],
+    "en": {
+      "question": "Write a query: for each department, output the two highest-paid employees. Why can't WHERE rn <= 2 be written in the same SELECT that computes row_number(), and how does LATERAL help?",
+      "shortAnswer": "Number employees within each department using row_number() OVER (PARTITION BY department_id ORDER BY salary DESC, id), then filter rn <= 2 in an outer query or CTE. Alternatively, use CROSS JOIN LATERAL with a correlated ORDER BY salary DESC LIMIT 2 per department; you cannot filter a window in the same SELECT because windows are computed after WHERE.",
+      "answer": "### Window solution\n```sql\nWITH ranked AS (\n  SELECT e.id, e.name, e.department_id, e.salary,\n         row_number() OVER (\n           PARTITION BY e.department_id\n           ORDER BY e.salary DESC, e.id\n         ) AS rn\n  FROM employees e\n)\nSELECT d.name AS department, r.name AS employee, r.salary\nFROM ranked r\nJOIN departments d ON d.id = r.department_id\nWHERE r.rn <= 2\nORDER BY d.name, r.salary DESC, r.id;\n```\nEvaluation order: `FROM -> WHERE -> GROUP BY -> HAVING -> window -> SELECT -> DISTINCT -> ORDER BY -> LIMIT`. A window runs after `WHERE`, so `rn` is unavailable there; use a CTE or subquery. `id` in the window `ORDER BY` is a deterministic tie-breaker.\n\n### LATERAL alternative\n```sql\nSELECT d.name AS department, e.name AS employee, e.salary\nFROM departments d\nCROSS JOIN LATERAL (\n  SELECT e.name, e.salary\n  FROM employees e\n  WHERE e.department_id = d.id\n  ORDER BY e.salary DESC, e.id\n  LIMIT 2\n) e\nORDER BY d.name, e.salary DESC;\n```\n`LATERAL` lets the subquery reference `d.id`. With an index `employees(department_id, salary DESC, id)` these are two fast lookups per department without sorting the whole table. For departments without employees, use `LEFT JOIN LATERAL ... ON true`.\n\n### Which to choose\n- **Window version** — many departments or extra logic: `rank()` with ties, multiple metrics.\n- **LATERAL + LIMIT** — few groups and exactly top-N by index.\n- For ties at the boundary, use `rank()`/`dense_rank()`: `LATERAL` `LIMIT 2` cuts ties.",
+      "topic": "Practical SQL task",
+      "tags": [
+        "sql",
+        "top-n",
+        "window-functions",
+        "lateral",
+        "practice"
+      ],
+      "pitfalls": [
+        "Trying to filter WHERE rn <= 2 in the same query that defines row_number(): the window function is not computed yet at the WHERE step.",
+        "Forgetting a tie-breaker in the window ORDER BY — with equal salaries the choice of two employees is random.",
+        "Using a window function for top-1 per group when DISTINCT ON (department_id) ... ORDER BY department_id, salary DESC, id is enough."
+      ],
+      "followUps": [
+        {
+          "q": "How do you pick exactly one best employee per department?",
+          "a": "DISTINCT ON (department_id) with ORDER BY department_id, salary DESC, id, or row_number() with rn = 1; define the tie criterion explicitly when salaries are equal."
+        },
+        {
+          "q": "Why can't WHERE use a window function alias?",
+          "a": "WHERE is evaluated before window functions in logical evaluation order; filtering by a window happens in an outer query."
+        }
+      ]
+    }
   }
 ]

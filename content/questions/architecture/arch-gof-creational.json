@@ -39,7 +39,33 @@
         "url": "https://refactoring.guru/design-patterns/creational-patterns"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What are creational patterns, and which five patterns belong to this GoF group?",
+      "shortAnswer": "Creational patterns abstract object creation: client code is not tied to concrete classes or complex constructors. The GoF group has five: Factory Method, Abstract Factory, Builder, Prototype, and Singleton.",
+      "answer": "### Why they exist\nA direct `new` in business logic ties code to a class, a constructor, and initialization order. Creational patterns move the decision of \"which object to create and how\" into a separate place so the client works with an abstraction.\n\n### The five patterns\n\n| Pattern | Idea in one line | When to recall it |\n|---|---|---|\n| Factory Method | a method/function creates a product | you do not want `new` in the client and need to choose an implementation |\n| Abstract Factory | a factory creates a family of products | UI themes, drivers, sets of related objects |\n| Builder | step-by-step assembly of a complex object | many options, validation |\n| Prototype | copying an existing instance | expensive initialization, templates |\n| Singleton | a single instance of a class | rarely; usually lifecycle managed by DI |\n\n### Example\n```ts\ninterface Logger { log(message: string): void; }\nclass ConsoleLogger implements Logger { log(m: string) { console.log(m); } }\nfunction createLogger(kind: \"console\" | \"json\"): Logger {\n  return kind === \"console\" ? new ConsoleLogger() : new JsonLogger();\n}\n```\nThis is a simple factory function — a scaled-down Factory Method. In TypeScript, a factory function or a DI container is often simpler than a canonical class hierarchy.\n\n### Important\nCreational patterns are about flexibility of creation, not about \"right\" and \"wrong\". If there is one class and creation is trivial, `new` is a normal choice.",
+      "pitfalls": [
+        "Listing only three patterns or confusing creational patterns with behavioral ones.",
+        "Not explaining that the patterns abstract creation and the choice of class.",
+        "Assuming a class hierarchy is mandatory in TypeScript."
+      ],
+      "followUps": [
+        {
+          "q": "Why does Singleton come with a caveat?",
+          "a": "It solves a narrow task — one instance per process — but hides dependencies and hurts testability. In practice it is often replaced by lifecycle management through DI or a module."
+        },
+        {
+          "q": "Must patterns be implemented with classes?",
+          "a": "No. In TypeScript, a factory function, an options object, or an object of factory functions is often simpler and more type-safe than a canonical class diagram while preserving the same idea."
+        }
+      ],
+      "topic": "Creational patterns: overview",
+      "tags": [
+        "gof",
+        "creational",
+        "design-patterns"
+      ]
+    }
   },
   {
     "id": "arch-creational-factory-method-basic",
@@ -85,7 +111,33 @@
         "url": "https://en.wikipedia.org/wiki/Factory_method_pattern"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is Factory Method and why would a client use a factory function instead of calling `new` directly?",
+      "shortAnswer": "Factory Method moves object creation into a separate method or function so the client depends on the product interface rather than a concrete class. It helps when implementation choice depends on configuration or input data and creation is more complex than a single `new`.",
+      "answer": "### The problem\nIf a client chooses `new S3Storage(process.env.S3_BUCKET!)` or `new LocalStorage(...)` itself, adding a new storage forces edits in the client, and constructor details spread across the codebase.\n\n### The solution\n```ts\ninterface Storage { put(key: string, data: Uint8Array): Promise<void>; }\nclass LocalStorage implements Storage {\n  constructor(private dir: string) {}\n  async put(key: string, data: Uint8Array) { /* ... */ }\n}\nclass S3Storage implements Storage {\n  constructor(private bucket: string) {}\n  async put(key: string, data: Uint8Array) { /* ... */ }\n}\n\ntype Target = \"local\" | \"s3\";\nfunction createStorage(target: Target): Storage {\n  switch (target) {\n    case \"local\": return new LocalStorage(process.env.UPLOAD_DIR!);\n    case \"s3\": return new S3Storage(process.env.S3_BUCKET!);\n  }\n}\n```\nThe client calls `createStorage(target)` and works only with `Storage`.\n\n### What it gives you\n- Implementation choice lives in one place instead of being scattered across the code.\n- The product is easy to substitute in tests: the factory or DI returns a fake.\n- An exhaustive `switch` over a union type: add a target and the compiler reminds you of the missing branch.\n\n### Limitation\nA factory should not grow into a \"god factory\" with every application dependency; if there is only one product, `new` is a normal choice.",
+      "pitfalls": [
+        "Not explaining which dependency on a concrete class the factory removes.",
+        "Letting the factory grow into a \"god factory\" with all application dependencies.",
+        "Introducing a factory where there is one product and no choice to make."
+      ],
+      "followUps": [
+        {
+          "q": "How does a factory function differ from a plain `new`?",
+          "a": "It encapsulates the decision about the concrete class and its configuration in one place. The client depends on the product interface and does not know which implementation is created or with what parameters."
+        },
+        {
+          "q": "Why is a `switch` over a union type convenient here?",
+          "a": "It is exhaustive: if you add a new variant to `Target` and forget a branch, TypeScript reports an error. It is a cheap replacement for a subclass hierarchy when there are only a few variants."
+        }
+      ],
+      "topic": "Factory Method: fundamentals",
+      "tags": [
+        "gof",
+        "factory-method",
+        "typescript"
+      ]
+    }
   },
   {
     "id": "arch-creational-builder-fluent",
@@ -131,7 +183,33 @@
         "url": "https://en.wikipedia.org/wiki/Builder_pattern"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does a Builder with a fluent interface assemble an object, and what should each step return?",
+      "shortAnswer": "Each step method records part of the state and returns `this`, so calls chain naturally. The terminal `build()` creates the final object (often immutable) and validates invariants so an invalid configuration cannot escape.",
+      "answer": "### The idea\nBuilder removes telescoping constructors and makes assembly read left to right:\n```ts\nclass SearchQueryBuilder {\n  private term = \"\";\n  private limit = 20;\n  private filters: string[] = [];\n\n  text(term: string): this { this.term = term; return this; }\n  take(limit: number): this { this.limit = limit; return this; }\n  where(filter: string): this { this.filters.push(filter); return this; }\n\n  build(): SearchQuery {\n    if (!this.term.trim()) throw new Error(\"text is required\");\n    if (this.limit < 1 || this.limit > 100) throw new Error(\"limit out of range\");\n    return Object.freeze({ term: this.term, limit: this.limit, filters: [...this.filters] });\n  }\n}\n\nconst query = new SearchQueryBuilder().text(\"typescript\").take(10).where(\"lang:ru\").build();\n```\n### What matters\n- **`this` as the return type** preserves chaining even in subclasses.\n- **Validation in `build()`**: steps may be incomplete, but only a checked object leaves the builder.\n- **Copying and freezing state**: `filters` is copied so the builder can be reused without breaking earlier results.\n- **A Builder is not necessarily a GoF class**: with a few parameters, an options object is simpler in TypeScript.\n\n### Common mistake\nDo not forget `return this` in every step, and copy arrays in `build()`, otherwise later calls on the builder mutate an already assembled result.",
+      "pitfalls": [
+        "Forgetting to return `this` from a step and breaking the call chain.",
+        "Not validating required fields in `build()`.",
+        "Returning the internal array by reference and allowing the built result to be mutated."
+      ],
+      "followUps": [
+        {
+          "q": "Why use `this` as the return type?",
+          "a": "It preserves the concrete subclass type: if `SearchQueryBuilder` is extended, the methods keep returning the extended type and the chain does not lose its specialized methods."
+        },
+        {
+          "q": "When is Builder an unnecessary layer?",
+          "a": "When there are two or three parameters and all are required: a regular constructor or options object reads shorter. Builder is justified by long configuration, optional steps, or validation before assembly."
+        }
+      ],
+      "topic": "Builder and fluent interface",
+      "tags": [
+        "gof",
+        "builder",
+        "fluent-interface"
+      ]
+    }
   },
   {
     "id": "arch-creational-singleton-basic",
@@ -177,7 +255,33 @@
         "url": "https://en.wikipedia.org/wiki/Singleton_pattern"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is Singleton, and what does its classic TypeScript implementation look like?",
+      "shortAnswer": "Singleton guarantees exactly one instance of a class per process and provides a global access point. Classically it uses a private constructor, a static field, and a static `getInstance()` that lazily creates the object on first access.",
+      "answer": "### Classic implementation\n```ts\nclass AppConfig {\n  private static instance: AppConfig | undefined;\n\n  private constructor(private readonly values: Record<string, string>) {}\n\n  static getInstance(): AppConfig {\n    if (!AppConfig.instance) {\n      AppConfig.instance = new AppConfig({ region: process.env.REGION ?? \"eu\" });\n    }\n    return AppConfig.instance;\n  }\n\n  get(key: string): string | undefined {\n    return this.values[key];\n  }\n}\n\nconst a = AppConfig.getInstance();\nconst b = AppConfig.getInstance();\nconsole.log(a === b); // true\n```\nThe private constructor prevents `new AppConfig()` from outside, and the static field holds the single instance.\n\n### Why people do this\n- Configuration, a connection pool, or a logger that truly should be one per process.\n- Lazy initialization: the object is created on first access, not at startup.\n\n### What to remember\nSingleton is not \"a global variable in a fancy dress\": it complicates tests (state leaks between them) and hides dependencies. In modern TypeScript it is often replaced by a module or a single instance created at the composition root and passed through a constructor. Also, \"one per process\" does not mean \"one per cluster\": each worker or pod gets its own instance.",
+      "pitfalls": [
+        "Forgetting to make the constructor private and allowing a second instance to be created.",
+        "Assuming Singleton guarantees uniqueness in a distributed system.",
+        "Not mentioning the problems with tests and global state."
+      ],
+      "followUps": [
+        {
+          "q": "How does Singleton hurt tests?",
+          "a": "The instance lives in a static field and keeps state between tests, so tests start depending on execution order. Replacing the dependency without patching the module is hard, so tests often reset Singleton manually."
+        },
+        {
+          "q": "How is a module-level instance different from `getInstance()`?",
+          "a": "A module is imported explicitly and is also cached for the lifetime of the module load, but it does not hide the dependency behind a global method. It is easier to replace through DI or a composition root, although process boundaries remain the same."
+        }
+      ],
+      "topic": "Singleton: classic implementation",
+      "tags": [
+        "gof",
+        "singleton",
+        "typescript"
+      ]
+    }
   },
   {
     "id": "arch-creational-pattern-match",
@@ -230,7 +334,39 @@
       "Abstract Factory, Builder, Prototype"
     ],
     "correctOption": 0,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Match the tasks to creational patterns: (1) assemble a complex HTTP request step by step with optional headers; (2) get an independent copy of a ready document template; (3) choose a `Notifier` implementation by the `channel` value without scattering `new` across the code. Which set of patterns fits best?",
+      "shortAnswer": "Step-by-step request assembly calls for Builder, copying a ready template calls for Prototype, and choosing a Notifier implementation by channel calls for Factory Method (often implemented as a simple factory function).",
+      "answer": "### Task-by-task analysis\n1. **HTTP request with optional headers** — Builder: `header()`, `timeout()`, and `build()` methods assemble configuration step by step and validate invariants.\n2. **Copy of a document template** — Prototype: `clone()` or `structuredClone()` produces a new object without repeating expensive template loading. Copy nested structures, not just the top level.\n3. **Choosing `Notifier` by `channel`** — Factory Method / factory function:\n```ts\ntype Channel = \"email\" | \"sms\";\nfunction createNotifier(channel: Channel): Notifier {\n  return channel === \"email\" ? new EmailNotifier() : new SmsNotifier();\n}\n```\nThe client does not know concrete classes and does not instantiate them directly.\n\n### Why not the others\n- **Singleton** solves a different task — a single instance, not class selection or step-by-step assembly.\n- **Abstract Factory** creates a family of related products (for example, a button and an input for one theme), not one implementation selected by a key.\n- **Prototype** is relevant here only for copying, not for choosing a type.\n\n### Conclusion\nPick a pattern for the task, not for its name. In TypeScript, Builder, Prototype, and Factory Method are often expressed more concisely than in canonical GoF diagrams.",
+      "pitfalls": [
+        "Confusing Factory Method with Abstract Factory.",
+        "Treating Singleton as the answer to choosing an implementation.",
+        "Not explaining why Prototype fits copying a template."
+      ],
+      "followUps": [
+        {
+          "q": "How does Abstract Factory differ from Factory Method in this task?",
+          "a": "Factory Method selects one product implementation by a parameter, while Abstract Factory creates a whole consistent family of products. For choosing a single `Notifier`, a family is unnecessary."
+        },
+        {
+          "q": "Why is creating a template copy from scratch a poor fit?",
+          "a": "Creating from scratch repeats expensive initialization and template loading. Prototype copies an already prepared object, but it requires careful deep copying of nested structures."
+        }
+      ],
+      "topic": "Choosing a creational pattern",
+      "tags": [
+        "gof",
+        "creational",
+        "quiz"
+      ],
+      "options": [
+        "Builder, Prototype, Factory Method",
+        "Singleton, Builder, Abstract Factory",
+        "Prototype, Singleton, Factory Method",
+        "Abstract Factory, Builder, Prototype"
+      ]
+    }
   },
   {
     "id": "arch-creational-factory-variants",
@@ -276,7 +412,33 @@
         "url": "https://en.wikipedia.org/wiki/Factory_method_pattern"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "GoF Factory Method, static factory method, and factory function: how do they differ, and which should you choose in TypeScript?",
+      "shortAnswer": "GoF Factory Method is a virtual method that a subclass overrides to supply its own product; a static factory method is a named constructor like `fromJson()` that needs no subclasses; a factory function is a free function choosing an implementation by parameter. In TypeScript, a factory function or static method is usually enough.",
+      "answer": "### Three techniques\n```ts\n// 1. Factory function\nfunction createLogger(target: \"stdout\" | \"file\"): Logger {\n  return target === \"stdout\" ? new ConsoleLogger() : new FileLogger(\"/var/log/app.log\");\n}\n\n// 2. Static factory method\nclass Money {\n  private constructor(readonly cents: number) {}\n  static fromDecimal(amount: number): Money {\n    if (amount < 0) throw new RangeError(\"negative\");\n    return new Money(Math.round(amount * 100));\n  }\n}\n\n// 3. GoF Factory Method: inheritance\nabstract class ReportGenerator {\n  protected abstract createRenderer(): Renderer;\n  generate(data: Row[]): string { return this.createRenderer().render(data); }\n}\nclass PdfReportGenerator extends ReportGenerator {\n  protected createRenderer(): Renderer { return new PdfRenderer(); }\n}\n```\n### The difference\n- **GoF Factory Method** is needed when the algorithm lives in a base class and subclasses choose the product. The cost is a class hierarchy per variant.\n- **A static method** provides a descriptive name (`fromJson`) and can return a cached instance or a subclass.\n- **A factory function** is the simplest: it needs no `this`, is easy to test, and combines well with a `switch` over a union type.\n\n### What to choose\nNeed runtime selection — use a factory function with `switch`. Need controlled creation and validation — use a static method. Use inheritance only when the base class already holds an algorithm skeleton.",
+      "pitfalls": [
+        "Assuming GoF Factory Method is any method that returns an object.",
+        "Not explaining why a static method gets a descriptive name.",
+        "Building a subclass hierarchy where a function is sufficient."
+      ],
+      "followUps": [
+        {
+          "q": "Why is GoF Factory Method rarely needed in TypeScript?",
+          "a": "It requires an abstract class and a subclass for every product. A factory function or static method solves the same selection and validation task without a hierarchy, while DI lets you pass the required implementation from outside."
+        },
+        {
+          "q": "Can a static factory method return a subclass?",
+          "a": "Yes: the signature can return a base type or interface while choosing a concrete subclass internally. This is useful for named constructors and caching, but it does not replace DI for dependencies."
+        }
+      ],
+      "topic": "Factory Method, static factory, and factory function",
+      "tags": [
+        "gof",
+        "factory-method",
+        "typescript"
+      ]
+    }
   },
   {
     "id": "arch-creational-abstract-factory-family",
@@ -322,7 +484,33 @@
         "url": "https://en.wikipedia.org/wiki/Abstract_factory_pattern"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Abstract Factory: how does it guarantee a consistent product family, and why is it often replaced by an object of factory functions or DI?",
+      "shortAnswer": "Abstract Factory is an interface that creates not one product but a consistent family: a button, input, and modal from the same theme. It prevents mixing objects from different families, but costs a class per product; in TypeScript it is often replaced by an object of factory functions passed through DI.",
+      "answer": "### The task\nA light button next to a dark input is a \"Frankenstein\". Abstract Factory creates the whole family consistently.\n```ts\ninterface Button { render(): string; }\ninterface Input { render(): string; }\ninterface UiFactory { button(): Button; input(): Input; }\n\nclass LightButton implements Button { render() { return \"light-btn\"; } }\nclass LightInput implements Input { render() { return \"light-input\"; } }\nclass LightFactory implements UiFactory {\n  button() { return new LightButton(); }\n  input() { return new LightInput(); }\n}\n\nfunction renderForm(f: UiFactory) {\n  return `${f.button().render()} + ${f.input().render()}`;\n}\n```\nThe client receives a `UiFactory` and cannot mix families.\n\n### When it is justified\n- There are **several products**, and they must stay consistent: theme, platform, driver, API version.\n- Families switch as a whole by configuration or environment.\n\n### Criticism and replacement\n- Each new product adds an interface method and edits every factory; this violates OCP along the product axis.\n- In TypeScript, an **object of factory functions** is often enough:\n```ts\ntype UiKit = { button: () => Button; input: () => Input };\nconst lightKit: UiKit = { button: () => new LightButton(), input: () => new LightInput() };\n```\nThe object is easy to pass through DI and replace in a test; Abstract Factory is warranted when the family is large and the contract must be enforced by a type.",
+      "pitfalls": [
+        "Not emphasizing the family and product consistency.",
+        "Not naming the downside: adding a product breaks all factories.",
+        "Not showing the simpler alternative in TypeScript."
+      ],
+      "followUps": [
+        {
+          "q": "How does Abstract Factory differ from Factory Method?",
+          "a": "Factory Method creates one product, while Abstract Factory creates a family of related products. Abstract Factory usually has several creation methods, and the client receives it as a single dependency."
+        },
+        {
+          "q": "When is an object of factory functions better than an interface?",
+          "a": "When there are few products and no need for a separate class hierarchy: an object with `button` and `input` functions is easier to type, replace in tests, and pass through DI. An interface wins with a large family and an explicit contract."
+        }
+      ],
+      "topic": "Abstract Factory: product family",
+      "tags": [
+        "gof",
+        "abstract-factory",
+        "di"
+      ]
+    }
   },
   {
     "id": "arch-creational-step-builder",
@@ -368,7 +556,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/classes.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you make a Builder enforce mandatory steps in TypeScript (step builder), and when are such types justified?",
+      "shortAnswer": "A step builder splits the interface into stages: each method returns the interface for the next step, and `build()` is available only at the last one. The compiler prevents assembling an object without required fields; this pays off for complex configurations, but for simple cases an options object reads more easily.",
+      "answer": "### The idea\nInstead of a runtime `if (!host) throw`, encode step order in types: each method returns the interface for the next stage.\n```ts\ninterface NeedsHost { host(host: string): NeedsUser; }\ninterface NeedsUser { user(user: string): NeedsPassword; }\ninterface NeedsPassword { password(password: string): ReadyToBuild; }\ninterface ReadyToBuild { build(): ConnectionConfig; }\n\nclass ConnectionConfigBuilder implements NeedsHost, NeedsUser, NeedsPassword, ReadyToBuild {\n  private host = \"\";\n  private user = \"\";\n  private password = \"\";\n\n  host(host: string): NeedsUser { this.host = host; return this; }\n  user(user: string): NeedsPassword { this.user = user; return this; }\n  password(pw: string): ReadyToBuild { this.password = pw; return this; }\n\n  build(): ConnectionConfig {\n    if (!this.password) throw new Error(\"password is required\");\n    return { host: this.host, user: this.user, password: this.password };\n  }\n}\n```\nCall: `new ConnectionConfigBuilder().host(\"db\").user(\"app\").password(pw).build()`.\n\n### Pros and cons\n- The compiler enforces order: an incomplete config cannot be built.\n- The idea fits well with `this` polymorphism and fluent APIs.\n- The cost is more types, noisier errors, and a rigid step order; optional steps require extra interfaces.\n- For two or three required fields, a constructor or an options object is simpler.",
+      "pitfalls": [
+        "Not explaining that step order is enforced by types, not at runtime.",
+        "Not showing the cost: more interfaces and worse compiler messages.",
+        "Applying a step builder to a simple two-field configuration."
+      ],
+      "followUps": [
+        {
+          "q": "Can a step builder have optional steps?",
+          "a": "Yes, but it complicates the types: after a required stage you return an interface with optional methods, each returning the same interface, where `build()` is available. Often it is simpler to keep options in a parameters object."
+        },
+        {
+          "q": "What happens if you call the steps out of order?",
+          "a": "The code simply does not compile: after `host()` only the `user()` method from `NeedsUser` is available. That is the goal — an ordering error is visible in the editor rather than at runtime."
+        }
+      ],
+      "topic": "Step builder and types",
+      "tags": [
+        "gof",
+        "builder",
+        "typescript"
+      ]
+    }
   },
   {
     "id": "arch-creational-prototype-shallow-output",
@@ -423,7 +637,40 @@
       "report pdf 2"
     ],
     "correctOption": 0,
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will this code output?",
+      "shortAnswer": "`{ ...template }` copies only the top level, so `options` is the same object in both variables. Changes to `format` and `tags` are visible in `template`, while `name` changes only in the copy; the output is `report csv 2`.",
+      "answer": "### What happens\n```js\nconst template = { name: \"report\", options: { format: \"pdf\", tags: [\"finance\"] } };\nconst copy = { ...template };            // shallow copy\ncopy.name = \"draft\";                     // copy only\ncopy.options.format = \"csv\";             // shared nested object!\ncopy.options.tags.push(\"internal\");      // shared array!\n```\nSpread copies **references** to nested values, not the values themselves. Therefore `copy.options === template.options` is `true`. Changing `format` and `tags` is visible in both places. `template.name` stays `\"report\"` because the primitive was copied by value.\n\nResult: `report csv 2`.\n\n### How to make a deep copy\n- `structuredClone(template)` — for data: objects, arrays, `Date`, `Map`, `Set`; it does not clone functions or DOM nodes and does not preserve custom class prototypes.\n- An explicit `clone()` for domain objects: `{ ...this, options: { ...this.options, tags: [...this.options.tags] } }` or a constructor.\n- `JSON.parse(JSON.stringify(...))` loses `undefined`, turns `Date` into a string, and is rarely suitable.\n\n### Connection to Prototype\nPrototype is specifically about cloning; if nested structures are shared, the \"copy\" behaves like a shared reference — a classic trap when modifying a template.",
+      "pitfalls": [
+        "Thinking spread makes a deep copy.",
+        "Forgetting that `push` mutates the shared array.",
+        "Not knowing the limits of `structuredClone` for functions and prototypes."
+      ],
+      "followUps": [
+        {
+          "q": "Why did `template.name` not change?",
+          "a": "`name` is a primitive string, so a shallow copy copies it by value. Assigning `copy.name` changes the property only on the `copy` object and does not affect `template`."
+        },
+        {
+          "q": "Is `structuredClone` suitable for a domain entity with methods?",
+          "a": "No: it does not preserve the class prototype or methods, and it does not clone functions at all. For domain objects, prefer an explicit `clone()` or a constructor that creates a new instance with the required fields."
+        }
+      ],
+      "topic": "Prototype: shallow copying",
+      "tags": [
+        "gof",
+        "prototype",
+        "output"
+      ],
+      "options": [
+        "report csv 2",
+        "draft pdf 1",
+        "report pdf 1",
+        "draft csv 2",
+        "report pdf 2"
+      ]
+    }
   },
   {
     "id": "arch-creational-singleton-module-scope",
@@ -470,7 +717,34 @@
         "url": "https://en.wikipedia.org/wiki/Singleton_pattern"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why can a module-level singleton in Node.js/TypeScript fail to be unique, and what does that mean for server code?",
+      "shortAnswer": "Uniqueness within a module means uniqueness per loaded module instance and process, not across the system. Duplicate packages in `node_modules`, different module formats, worker threads, cluster mode, and multiple pods create independent instances; therefore shared state should not live in a module variable.",
+      "answer": "### What is usually called a module singleton\n```ts\n// cache.ts — one instance per loaded module\nexport const cache = new Map<string, User>();\n```\nWithin one process and one module instance, this is indeed one object, but the guarantee is local.\n\n### Where uniqueness breaks\n- **Duplicate packages**: two paths or versions in `node_modules` produce two separate modules and two `Map` instances.\n- **ESM vs CJS**: the same file loaded as ESM and as CJS can produce different module instances.\n- **Worker threads and cluster**: every thread or process has its own memory and its own module instance.\n- **Scaling**: several pods behind a load balancer each have their own cache and state.\n- **Tests**: resetting the module cache (`vi.resetModules`, `jest.resetModules`) creates a new instance; state leaks between tests.\n\n### What to do\n- An in-process cache is fine for local acceleration. Shared data needs an external store (Redis, a database) with explicit invalidation.\n- Keep counters, sessions, rate limits, and idempotency outside the process or make the service stateless.\n- Pass dependencies through DI or a composition root: the instance is created explicitly and can be replaced in tests.\n- Business uniqueness needs a unique database index, not a Singleton.\n\nA module is a convenient container for a pool or logger, but not a mechanism for distributed uniqueness.",
+      "pitfalls": [
+        "Treating a module export as globally unique across the whole system.",
+        "Not mentioning duplicate modules, workers/cluster, and test cache resets.",
+        "Storing per-user state or counters in a module variable."
+      ],
+      "followUps": [
+        {
+          "q": "Why does a duplicate package create a second module instance?",
+          "a": "Node.js caches modules by resolved path and loading format. If a package is installed in two places or loaded as both ESM and CJS, there are separate cache entries and independent module instances."
+        },
+        {
+          "q": "What should be used for a shared cache between pods?",
+          "a": "An external store such as Redis or a database table with explicit invalidation and TTL. A local cache can remain as an L1 layer, but data decisions should rely on a shared source of truth."
+        }
+      ],
+      "topic": "Singleton and module scope in Node.js",
+      "tags": [
+        "gof",
+        "singleton",
+        "nodejs",
+        "scaling"
+      ]
+    }
   },
   {
     "id": "arch-creational-factory-evolution",
@@ -517,6 +791,33 @@
         "url": "https://martinfowler.com/articles/injection.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Factory evolution: from `new` to a factory function, Factory Method, Abstract Factory, and DI. Where do factories start to hurt, and which anti-patterns appear?",
+      "shortAnswer": "Start with `new` or a simple factory function; add Factory Method and Abstract Factory when real product or family variation appears. Harm begins with checkbox factories, god factories with every dependency, and `FactoryFactory`; then a DI container or explicit assembly in a composition root is simpler and more transparent.",
+      "answer": "### Evolution stages\n```ts\n// 1. One product — direct construction\nconst repo = new PostgresOrderRepo(pool);\n\n// 2. Selection by config — factory function\nfunction createRepo(kind: \"pg\" | \"memory\"): OrderRepo {\n  return kind === \"pg\" ? new PostgresOrderRepo(pool) : new InMemoryOrderRepo();\n}\n\n// 3. A family — Abstract Factory\ninterface PersistenceFactory {\n  orders(): OrderRepo;\n  outbox(): OutboxRepo;\n}\n```\nA DI container is not the \"next level of a pattern\" but a way to assemble the dependency graph in one place; it pays off when there are many objects.\n\n### Anti-patterns\n- **FactoryFactory** and multi-level factories: layers that decide nothing and only delegate.\n- **God Factory**: one factory knows every class in the application and pulls in every dependency.\n- **Static factory with hidden state**: a global registry that cannot be replaced in a test.\n- **Factory instead of DI**: a service creates its own dependencies, forcing tests to patch modules.\n\n### Selection criteria\nRuntime selection — a factory function with `switch`. Controlled creation and validation — a static factory method. Several consistent products — Abstract Factory or an object of factory functions. No real variation and no second consumer — stay with `new` or DI.\n\nA good factory hides the class but not the dependencies; if it knows too much, assembly belongs in the composition root.",
+      "pitfalls": [
+        "Treating a DI container as the mandatory pinnacle of evolution.",
+        "Not naming anti-patterns such as God Factory and FactoryFactory.",
+        "Not explaining the criterion: real variation and several consumers."
+      ],
+      "followUps": [
+        {
+          "q": "How does a God Factory differ from a normal factory?",
+          "a": "A normal factory encapsulates the choice of one product or family and knows nothing about business scenarios. A God Factory creates the entire application, imports every class and dependency, and therefore becomes a change hotspot that slows down builds."
+        },
+        {
+          "q": "When is a DI container over-engineering?",
+          "a": "When an application has a dozen services with explicit dependencies and manual assembly in a composition root takes a minute to read. A container adds magic, hides the dependency graph, and complicates debugging without giving a benefit."
+        }
+      ],
+      "topic": "Factory evolution and anti-patterns",
+      "tags": [
+        "gof",
+        "factory-method",
+        "di",
+        "anti-patterns"
+      ]
+    }
   }
 ]

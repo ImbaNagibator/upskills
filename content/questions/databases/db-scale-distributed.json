@@ -44,7 +44,34 @@
         "url": "https://www.postgresql.org/docs/current/ddl-partitioning.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does vertical database scaling differ from horizontal, and why does a read replica alone not scale writes?",
+      "shortAnswer": "Vertical scaling means a more powerful server (CPU, RAM, fast disk); horizontal scaling spreads load and data across several nodes. Replicas copy the same data and help reads, but INSERT/UPDATE still go through a single primary, so they do not scale writes.",
+      "answer": "### Two directions\n- **Vertical (scale up)**: a more powerful server — CPU, RAM, fast NVMe. Simple, but expensive and capped by the physical limits of a single node.\n- **Horizontal (scale out)**: load and data are split across nodes: read replicas for reads, sharding for writes, partitioning for maintenance.\n\n### What each step actually gives\n| Technique | What it scales | What it does not do |\n|---|---|---|\n| Read replicas | SELECT across multiple nodes | does not scale writes |\n| Partitioning | maintenance, pruning, dropping old parts | does not split writes across servers |\n| Sharding | writes and data volume | adds cross-shard complexity |\n\n### Why a replica does not save writes\nThe primary stays single: every `INSERT`/`UPDATE` is applied there and only then goes to the WAL and standbys. Replicas provide copies of the data and extra read capacity, but not parallel writes. Writes are scaled by sharding and by reducing the load itself: batches, asynchronous processing, denormalization, fewer synchronous indexes.",
+      "topic": "Database scaling",
+      "pitfalls": [
+        "Thinking that adding read replicas speeds up INSERT/UPDATE: writes still go through a single primary.",
+        "Confusing vertical scaling with sharding: scale up does not split data across servers.",
+        "Expecting partitioning within a single PostgreSQL instance to horizontally scale writes."
+      ],
+      "followUps": [
+        {
+          "q": "When is it time to shard instead of simply growing the server?",
+          "a": "When a single primary hits its write or volume limits, there is a natural access key (tenant_id/user_id), and the team is ready for cross-shard complexity."
+        },
+        {
+          "q": "Why does a read replica not replace a backup?",
+          "a": "A replica repeats even erroneous changes (an accidental DELETE, index corruption), and an asynchronous one also lags behind at the moment of failure."
+        }
+      ],
+      "tags": [
+        "scaling",
+        "replication",
+        "sharding",
+        "postgresql"
+      ]
+    }
   },
   {
     "id": "db-read-replica-quiz",
@@ -98,7 +125,40 @@
         "url": "https://www.postgresql.org/docs/current/runtime-config-replication.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Two asynchronous read replicas were added to PostgreSQL and some SELECTs were routed to them. What changes?",
+      "shortAnswer": "Part of the read traffic is spread across the replicas, but writes still go only through the primary, and replica data may lag. A replica also does not replace a backup.",
+      "answer": "### What replicas give\nAn asynchronous standby receives and replays WAL from the primary with a small delay. The application can route some reads to replicas, but reads are the only thing scaled this way; writes and data volume stay on the primary.\n\n- **Writes stay on the primary**: `INSERT`/`UPDATE`/`DELETE` are not distributed across replicas.\n- **Stale reads are possible**: a lagging replica returns an old state; for read-your-writes, read from the primary or wait for the needed LSN.\n- **A replica is not a backup**: it reproduces erroneous changes too, and under failover an asynchronous replica may not contain the latest transactions.\n\n```sql\n-- replication lag is visible on the primary\nSELECT client_addr, state, replay_lag FROM pg_stat_replication;\n```\n\n### Option breakdown\nThe correct option is about distributing SELECTs while writes go only to the primary and reads from replicas may return stale data. The others credit replicas with sharding writes, automatic consolidation, or acting as a backup — none of which is true.",
+      "topic": "Replication",
+      "pitfalls": [
+        "Thinking that a replica scales writes: all changes still go through the primary.",
+        "Reading from a replica right after a write and expecting up-to-date data.",
+        "Treating an asynchronous replica as a replacement for backups and PITR."
+      ],
+      "followUps": [
+        {
+          "q": "How do you guarantee read-your-writes after a write?",
+          "a": "Route reads to the primary within the session or wait until the replica has applied the required LSN."
+        },
+        {
+          "q": "How does a synchronous replica differ for the client?",
+          "a": "COMMIT waits for standby acknowledgement: more durable, but higher latency and writes depend on replica availability."
+        }
+      ],
+      "options": [
+        "INSERT/UPDATE will be distributed across the primary and replicas, making writes faster",
+        "Part of SELECTs can be routed to replicas, writes still go through the primary, and reads from replicas may return stale data",
+        "PostgreSQL automatically shards tables across replicas, increasing write volume",
+        "Replicas do not need backups or PITR: they are already full copies of the data"
+      ],
+      "tags": [
+        "replication",
+        "read-replica",
+        "consistency",
+        "postgresql"
+      ]
+    }
   },
   {
     "id": "db-time-partitioning-maintenance",
@@ -145,7 +205,34 @@
         "url": "https://www.postgresql.org/docs/current/sql-altertable.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you maintain a time-partitioned table in practice: creating and dropping partitions, why a default partition gets in the way, and what breaks partition pruning?",
+      "shortAnswer": "Partitions are created in advance (cron, pg_partman, migrations) and removed via DETACH/DROP rather than a bulk DELETE. A default partition catches bad inserts but is scanned when a new partition is ATTACHed and blocks DETACH PARTITION CONCURRENTLY; pruning works only when filtering on the partition key without functions.",
+      "answer": "### Why partition by time\nAn events table is split by `RANGE (created_at)`: old data is removed via `DROP`/`DETACH` instantly, indexes are smaller, and queries filtering by date skip unneeded partitions (partition pruning).\n\n```sql\nCREATE TABLE events (\n  id bigint GENERATED ALWAYS AS IDENTITY,\n  created_at timestamptz NOT NULL,\n  payload jsonb\n) PARTITION BY RANGE (created_at);\n\nCREATE TABLE events_2026_12 PARTITION OF events\n  FOR VALUES FROM ('2026-12-01') TO ('2027-01-01');\n```\n\n### Operations\n- Create partitions in advance (cron, `pg_partman`, migrations): without a matching partition `INSERT` fails.\n- Remove them via `DETACH PARTITION ... CONCURRENTLY` (PG 14+; an interrupted detach is finished by `FINALIZE` in PG 16+) or `DROP TABLE`; bulk `DELETE` creates bloat and VACUUM work.\n- The partition key must be part of the PRIMARY KEY and unique indexes.\n- `DEFAULT` partition: on `ATTACH` of a new partition it is scanned for overlapping bounds, and `DETACH CONCURRENTLY` is forbidden while a default exists.\n\n### What breaks pruning\nA filter not on the partition key, a function wrapper (`date_trunc('day', created_at)`), or a type mismatch. Check `EXPLAIN`: only the needed partitions should remain in the plan.",
+      "topic": "Partitioning",
+      "pitfalls": [
+        "Relying on a default partition: it blocks DETACH PARTITION CONCURRENTLY and is scanned when a new partition is created.",
+        "Deleting old data with DELETE instead of DETACH/DROP: you get bloat, a long VACUUM, and replication load.",
+        "Expecting pruning from a predicate wrapped in a function or not matching the partition key."
+      ],
+      "followUps": [
+        {
+          "q": "Why does partitioning not replace sharding?",
+          "a": "All partitions live in one instance: writes and CPU are divided logically, not across servers."
+        },
+        {
+          "q": "How do you safely remove an old partition without blocking writes?",
+          "a": "First DETACH PARTITION CONCURRENTLY (outside a transaction; use FINALIZE on failure), then DROP TABLE; writes to other partitions continue."
+        }
+      ],
+      "tags": [
+        "partitioning",
+        "postgresql",
+        "maintenance",
+        "time-series"
+      ]
+    }
   },
   {
     "id": "db-logical-replication-cdc",
@@ -192,7 +279,34 @@
         "url": "https://www.postgresql.org/docs/current/logical-replication-publication.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do PostgreSQL logical replication and CDC work: why are publication and replication slot needed, how do pgoutput/Debezium differ from physical replication, and where is the trap?",
+      "shortAnswer": "Logical replication decodes WAL into row changes via pgoutput and delivers them to subscribers; CDC tools like Debezium read the same stream into Kafka. A publication defines what to publish, and a slot stores the read position and retains WAL: a forgotten slot fills the disk, and DDL and sequences are not replicated this way.",
+      "answer": "### How it works\nPhysical replication copies WAL byte-for-byte to an identical cluster. Logical replication decodes WAL into a stream of row changes (`INSERT`/`UPDATE`/`DELETE`) and delivers them to subscribers or external consumers. It requires `wal_level = 'logical'` (with a restart).\n\n```sql\nCREATE PUBLICATION app_pub FOR TABLE orders, order_items;\nSELECT pg_create_logical_replication_slot('cdc_orders', 'pgoutput');\n-- on the subscriber:\n-- CREATE SUBSCRIPTION ... CONNECTION '...' PUBLICATION app_pub;\n```\n\nA publication defines what to publish, a subscription defines where to deliver; PostgreSQL creates the slot itself and performs the initial table copy.\n\n### CDC outward and outbox\nDebezium or a custom consumer reads the slot via `pgoutput` (or `pg_logical_slot_get_binary_changes`) and writes events to Kafka. The outbox pattern is built on this: the application writes a business row and an event in one transaction, and CDC delivers the event without dual writes.\n\n### Traps\n- **A slot retains WAL**: if the connector stops reading, `pg_replication_slots` accumulates WAL up to `max_slot_wal_keep_size` and the disk fills.\n- **Not replicated**: DDL, sequences, and large objects; row filters and column lists exist since PG 15, but they are not a substitute for every scenario.\n- The initial copy of a large table loads the primary; monitor slots and drop them when consumers fall behind.",
+      "topic": "Logical replication",
+      "pitfalls": [
+        "Forgetting wal_level = logical: a slot cannot be created without it, and changing it requires a restart.",
+        "Leaving a replication slot with no reading connector: WAL piles up and fills the disk.",
+        "Expecting logical replication to carry DDL and sequence values."
+      ],
+      "followUps": [
+        {
+          "q": "Why is logical replication not a replacement for backups?",
+          "a": "It delivers changes but does not protect against logical errors and provides no point-in-time recovery."
+        },
+        {
+          "q": "Why is WAL-based CDC better than triggers?",
+          "a": "Triggers write to a table in the same transaction and load the primary, while CDC reads WAL and adds no table writes."
+        }
+      ],
+      "tags": [
+        "logical-replication",
+        "cdc",
+        "wal",
+        "postgresql"
+      ]
+    }
   },
   {
     "id": "db-failover-split-brain",
@@ -239,7 +353,34 @@
         "url": "https://www.postgresql.org/docs/current/warm-standby-failover.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does primary failover work in a PostgreSQL cluster (e.g., with Patroni), and how do you prevent split-brain when electing a new leader?",
+      "shortAnswer": "A manager like Patroni holds a leader lock in a quorum-based DCS (etcd/Consul/ZooKeeper): only the node that acquires the lock by majority becomes the new primary. The old primary must be fenced (watchdog, shutdown), otherwise after a network pause it may keep accepting writes and cause split-brain.",
+      "answer": "### Who decides the leader\nPatroni does not elect a leader on its own: it holds a leader key in a quorum-based DCS (etcd, Consul, ZooKeeper). Only a node that writes the key and gets majority confirmation becomes the new primary.\n\nOn failure:\n1. A node stops renewing its lease → the key expires.\n2. One of the remaining nodes acquires leadership in the DCS.\n3. Patroni promotes the freshest replica (`pg_promote`), and the others are switched to read-only.\n4. The returning old primary runs `pg_rewind` and becomes a replica.\n\n### How to avoid split-brain\n- **Fencing**: the old primary must be reliably stopped or cut off from writing (watchdog, `pg_ctl stop`, VIP revocation). If it merely lost contact with the DCS but keeps running, you get two primaries.\n- **Watchdog**: Patroni can shut down PostgreSQL if it cannot renew leadership.\n- **DCS quorum**: a two-node etcd does not survive losing one node; loss of quorum must stop writes rather than elect a new leader.\n\n### Data during failover\nWith an asynchronous replica the new primary may miss the latest commits. For zero data loss, enable synchronous replication (`synchronous_standby_names`) and pay with latency and dependence on the replica. Tune Patroni timeouts (`ttl`, `loop_wait`, `retry_timeout`) to your network.",
+      "topic": "High availability",
+      "pitfalls": [
+        "Assuming Patroni without fencing protects you from an old primary that keeps writing after losing contact with the DCS.",
+        "Building a DCS from two nodes: losing either one strips the cluster of quorum and availability.",
+        "Expecting zero data loss on failover to an asynchronous replica."
+      ],
+      "followUps": [
+        {
+          "q": "Why run pg_rewind when the old primary returns?",
+          "a": "It rolls back the outdated timeline and pulls divergences from the new primary so the node can be reused without a full re-base."
+        },
+        {
+          "q": "Why use a synchronous replica with automatic failover?",
+          "a": "It guarantees the new leader has all acknowledged commits, but increases latency and depends on the synchronous replica being available."
+        }
+      ],
+      "tags": [
+        "failover",
+        "high-availability",
+        "patroni",
+        "split-brain"
+      ]
+    }
   },
   {
     "id": "db-multi-tenant-postgres",
@@ -286,7 +427,34 @@
         "url": "https://www.postgresql.org/docs/current/sql-createpolicy.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What are the approaches to multi-tenant storage in PostgreSQL (a database per tenant, a schema per tenant, shared tables with tenant_id), and how does Row-Level Security help in the shared approach?",
+      "shortAnswer": "A database per tenant gives strict isolation but costs more in migrations and connection pools; a schema per tenant is a similar trade-off. Shared tables with tenant_id are easier to shard, and RLS isolates rows if tenant_id is set from a verified session via SET LOCAL and the role does not own the tables.",
+      "answer": "### Three models\n| Approach | Pros | Cons |\n|---|---|---|\n| Database per tenant | strict isolation, separate backups and limits | many databases, migrations × N, connection pools |\n| Schema per tenant | one instance, object-level isolation | catalog grows, migrations × N schemas |\n| Shared table + `tenant_id` | one schema, easier pooling and sharding | requires query discipline and isolation |\n\n### RLS in a shared table\n```sql\nALTER TABLE orders ENABLE ROW LEVEL SECURITY;\nCREATE POLICY tenant_isolation ON orders\n  USING (tenant_id = current_setting('app.tenant_id')::bigint);\n-- at the start of a transaction:\nSELECT set_config('app.tenant_id', '42', true);  -- true = SET LOCAL\n```\nThe policy adds a filter to every query and checks `WITH CHECK` on writes.\n\nImportant:\n- A table owner bypasses RLS unless `FORCE ROW LEVEL SECURITY` is enabled; the application should connect with a non-owner role.\n- `tenant_id` is set by a trusted layer after validating the token, never by the client in a header.\n- Under transaction pooling use `SET LOCAL`/`set_config(..., true)`: a session-level `SET` leaks to the next client in the pool.\n- Start indexes for frequent queries with `tenant_id`.\n\n### Scaling\nThe shared model allows sharding by tenant and moving large customers to dedicated shards (a hybrid). Watch out for noisy neighbors and per-tenant limits.",
+      "topic": "Multi-tenant data",
+      "pitfalls": [
+        "Trusting tenant_id from a query parameter or header without validating the token.",
+        "Forgetting FORCE ROW LEVEL SECURITY: the table owner sees all rows.",
+        "Setting tenant_id with a session-level SET in a pooler: the value leaks to another client."
+      ],
+      "followUps": [
+        {
+          "q": "Why does a schema per tenant scale poorly to thousands of customers?",
+          "a": "The PostgreSQL catalog bloats, migrations and autovacuum traverse thousands of tables, and planning time grows."
+        },
+        {
+          "q": "How does RLS affect performance?",
+          "a": "The policy predicate is added to every query, so you need an index that supports the tenant_id condition."
+        }
+      ],
+      "tags": [
+        "multi-tenant",
+        "row-level-security",
+        "postgresql",
+        "saas"
+      ]
+    }
   },
   {
     "id": "db-distributed-id-generation",
@@ -333,7 +501,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc9562.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you generate unique IDs in a sharded system: AUTOINCREMENT, UUIDv4, UUIDv7 (uuidv7() in PostgreSQL 18), and Snowflake — what are the trade-offs for indexes and ordering?",
+      "shortAnswer": "A sequence/identity is simple but local to one node and collides across shards. UUIDv4 is unique without coordination, but random insertion order hurts the B-tree; UUIDv7 is time-ordered (PostgreSQL 18 has uuidv7()), while Snowflake gives a compact bigint with time but requires unique worker IDs.",
+      "answer": "### Options\n| Scheme | Size | Globality | Insert order |\n|---|---|---|---|\n| sequence/identity (`bigint`) | 8 bytes | single node only | ideal |\n| UUIDv4 | 16 bytes | no coordination | random |\n| UUIDv7 | 16 bytes | no coordination | time-ordered |\n| Snowflake (64 bits) | 8 bytes | needs worker id | time-ordered |\n\n- **AUTOINCREMENT** collides across shards without a step/range scheme, but it is compact.\n- **UUIDv4** (122 random bits) inserts into random B-tree pages: page splits, more WAL, and a wider index (16 bytes vs 8).\n- **UUIDv7** (RFC 9562): the top 48 bits are Unix time in milliseconds, followed by randomness. PostgreSQL 18 added a built-in function:\n```sql\nCREATE TABLE orders (\n  id uuid PRIMARY KEY DEFAULT uuidv7(),\n  created_at timestamptz NOT NULL DEFAULT now()\n);\n```\nInserts go to the right edge of the index, and sorting by `id` is close to chronological. The creation time is visible — this is not anonymity.\n- **Snowflake**: 41 bits of time + 10 bits of worker/machine + 12 bits of counter (the classic layout) in a 64-bit `bigint`. Unique worker IDs (from a DCS or pre-assigned) and protection against clock rollback are required.\n\n### What to choose\nNeed a short key — Snowflake or bigint with distributed allocation; need node independence and time ordering — UUIDv7; order does not matter — UUIDv4 is fine.",
+      "topic": "ID generation",
+      "pitfalls": [
+        "Using BIGSERIAL on every shard and getting duplicate IDs.",
+        "Choosing UUIDv4 for a large table with heavy inserts without accounting for random order and index size.",
+        "Treating UUIDv7 as anonymous: it exposes the creation timestamp."
+      ],
+      "followUps": [
+        {
+          "q": "Why does a UUID fit a B-tree worse than a bigint?",
+          "a": "The key is wider (16 bytes vs 8): indexes and pages are larger, and v4 also inserts in random order causing page splits."
+        },
+        {
+          "q": "What should you do when the clock rolls back on a node generating Snowflake IDs?",
+          "a": "Do not issue IDs until time recovers or use a logical counter/reserve; otherwise duplicates and ordering violations are possible."
+        }
+      ],
+      "tags": [
+        "uuidv7",
+        "snowflake",
+        "distributed-ids",
+        "postgresql"
+      ]
+    }
   },
   {
     "id": "db-distributed-transactions-2pc-saga",
@@ -380,6 +575,33 @@
         "url": "https://www.postgresql.org/docs/current/sql-prepare-transaction.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why do distributed transactions via 2PC/XA scale poorly, and what alternatives (saga, transactional outbox, idempotency) are used in practice?",
+      "shortAnswer": "2PC holds locks and prepared transactions until the coordinator decides: its failure leaves in-doubt transactions. A saga splits the operation into local transactions with compensations, an outbox writes the event in one local transaction with the data, and idempotency makes redeliveries safe.",
+      "answer": "### How 2PC works\nThe coordinator asks participants: each runs `PREPARE TRANSACTION`, records the decision, and holds locks until `COMMIT PREPARED`/`ROLLBACK PREPARED`. In PostgreSQL `max_prepared_transactions = 0` by default, and stuck transactions are visible in `pg_prepared_xacts`.\n\nWhy it scales poorly:\n- **Locks held across the network**: rows stay locked until the coordinator decides.\n- **In-doubt transactions**: if the coordinator crashes, participants wait for a decision; long prepared transactions hinder VACUUM.\n- **Availability and latency**: synchronous coordination; the more services, the higher the latency and failure risk.\n- **Overhead**: an extra round and journaling on every node.\n\n### Alternatives\n- **Transactional outbox**: in one local transaction write business data and an event into an `outbox` table; a relay or CDC publishes it to the broker. At-least-once delivery → the consumer is idempotent (idempotency key, `ON CONFLICT DO NOTHING`).\n- **Saga**: a chain of local transactions with compensations. No isolation: intermediate states are visible, and compensations must be idempotent.\n- **Design without distributed transactions**: keep aggregate invariants within one shard/service and exchange events between services.\n\n2PC is appropriate in narrow cases — short operations within one cluster where atomicity matters more than scalability.",
+      "topic": "Distributed transactions",
+      "pitfalls": [
+        "Believing 2PC gives scalability: it adds synchronous coordination and locking.",
+        "Leaving prepared transactions hanging: they hold locks and get in the way of maintenance.",
+        "Building an outbox without an idempotent consumer: at-least-once delivery produces duplicates."
+      ],
+      "followUps": [
+        {
+          "q": "How does a saga differ from 2PC in isolation?",
+          "a": "A saga provides neither atomicity nor isolation: intermediate states are visible to others, and rollback is done by compensations."
+        },
+        {
+          "q": "How does a consumer protect itself from event redelivery?",
+          "a": "A unique event/idempotency key and INSERT ... ON CONFLICT DO NOTHING in the same transaction as the processing."
+        }
+      ],
+      "tags": [
+        "2pc",
+        "saga",
+        "outbox",
+        "distributed-transactions"
+      ]
+    }
   }
 ]

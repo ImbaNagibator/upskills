@@ -44,7 +44,40 @@
       "Все методы идемпотентны, если клиент передаёт заголовок Idempotency-Key.",
       "POST тоже идемпотентен, потому что HTTP не гарантирует доставку запроса."
     ],
-    "correctOption": 0
+    "correctOption": 0,
+    "en": {
+      "topic": "HTTP Method Idempotency",
+      "question": "A client retries an HTTP request after a timeout. Which methods are idempotent according to the HTTP specification, and what does that mean in practice?",
+      "shortAnswer": "Idempotency means the same final effect on the server for one or multiple identical requests. In HTTP, GET, HEAD, PUT, DELETE, OPTIONS, and TRACE are idempotent; POST usually is not, so retrying it can create a duplicate unless the server supports an idempotency key.",
+      "answer": "### Definition\nA method is idempotent if **executing the same request multiple times produces the same effect on server state as executing it once** (RFC 9110). This is about the effect, not an identical response: a repeated `DELETE` may return `404` instead of `204`, but the data does not change.\n\n### Which methods are idempotent\n| Method | Idempotent | Why |\n|---|---|---|\n| GET, HEAD | yes | read-only, do not change state |\n| PUT | yes | replaces the resource entirely with the same state |\n| DELETE | yes | deleting an already deleted resource does not change the result |\n| OPTIONS, TRACE | yes | diagnostics without state changes |\n| POST | usually no | creates a new entity on each call |\n| PATCH | usually no | depends on the operation semantics |\n\n### How this is applied\nOn a network error or timeout, a client can safely retry an idempotent request: the result is the same, and the response can be obtained on the second attempt. `POST /orders` without protection creates two orders on retry, so it uses `Idempotency-Key` and server-side deduplication.\n```http\nPOST /orders HTTP/1.1\nIdempotency-Key: 7f1c5a2e-...\n```\n\n### Trade-off\nAn idempotent method is easier to retry, but this does not guarantee a fresh response and does not eliminate races: two concurrent `PUT` requests can overwrite each other. `POST` with a key requires key storage and a TTL, but protects against duplicates.",
+      "pitfalls": [
+        "Assuming idempotency guarantees the same HTTP response rather than only the same effect.",
+        "Retrying POST on timeout without an idempotency key and server-side deduplication.",
+        "Confusing safe methods with idempotent ones: PUT changes state but is idempotent."
+      ],
+      "followUps": [
+        {
+          "q": "Can POST be made idempotent?",
+          "a": "Yes, at the application level: the client sends an Idempotency-Key, the server stores the key's status and result, and on a retry returns the saved response without re-executing the operation; the key must be unique per operation."
+        },
+        {
+          "q": "How does safe differ from idempotent?",
+          "a": "Safe methods (GET, HEAD) only read and do not change state. Idempotent methods (such as PUT, DELETE) may change state, but repeating the same request leads to the same final state."
+        }
+      ],
+      "tags": [
+        "http",
+        "idempotency",
+        "rest",
+        "retry"
+      ],
+      "options": [
+        "GET, HEAD, PUT, DELETE, OPTIONS, and TRACE are idempotent: a retry produces the same final effect on the server, but is not required to return the same response.",
+        "Only GET and HEAD are idempotent; repeating any other method always changes state.",
+        "All methods are idempotent if the client sends an Idempotency-Key header.",
+        "POST is also idempotent because HTTP does not guarantee request delivery."
+      ]
+    }
   },
   {
     "id": "arch-integrations-webhooks-basics",
@@ -84,7 +117,33 @@
         "url": "https://docs.stripe.com/webhooks"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Webhooks and polling",
+      "question": "What is a webhook, how does it differ from periodic polling, and what measures are needed to avoid losing notifications or accepting forged ones?",
+      "shortAnswer": "A webhook is an inbound HTTP call from a provider to your URL when an event occurs, while polling is your periodic requests. Webhooks are faster and more efficient, but require signature verification, idempotent handling of retries, and reconciliation via polling because delivery does not guarantee exactly one call.",
+      "answer": "### The essence\nWith **polling**, you periodically ask the API yourself: \"is there anything new?\". It is simple but introduces latency and wasted requests. With **webhooks**, the provider makes an HTTP request to your public URL when an event occurs: notifications arrive almost immediately, and traffic occurs only when needed.\n\n### What to account for\n- **Fast 2xx response**: verify the request and enqueue the event; do heavy processing in a worker, otherwise a timeout triggers a retry.\n- **Signature verification**: the provider signs the body and timestamp with a secret (usually HMAC); you recompute the signature, compare it in constant time, and reject stale timestamps.\n- **Idempotency**: delivery is at-least-once, and one event may arrive several times; deduplicate by `event id`.\n- **Queue and DLQ**: a processing failure must not lose the event; after retries are exhausted, send it to a DLQ and alert.\n- **Fallback**: periodic polling or reconciliation against the delivery log if a webhook is missed.\n```ts\napp.post(\"/webhooks/payments\", (req, res) => {\n  if (!verifySignature(req)) return res.sendStatus(401);\n  queue.enqueue(req.body); // deduplication by id in the worker\n  res.sendStatus(202);\n});\n```\n\n### Trade-off\nPolling is simpler but adds latency and redundant load. Webhooks are faster but depend on your service's availability and require signatures, retries, and reconciliation. Usually webhooks are the primary channel and polling is the safety net.",
+      "pitfalls": [
+        "Returning 200 before verifying the signature or performing heavy work synchronously in the handler.",
+        "Expecting exactly-once delivery and not making the handler idempotent.",
+        "Not providing a fallback or reconciliation if a webhook is lost."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a webhook arrive multiple times?",
+          "a": "The provider retries delivery on a timeout or error but does not know whether you processed the event: if your 2xx response is lost in the network, a retry with the same event id arrives."
+        },
+        {
+          "q": "How do you verify a webhook's authenticity?",
+          "a": "The provider signs the body and timestamp with a secret (usually HMAC); the receiver recomputes the signature and compares it in constant time, rejecting invalid signatures and timestamps that are too old."
+        }
+      ],
+      "tags": [
+        "webhooks",
+        "integrations",
+        "polling"
+      ]
+    }
   },
   {
     "id": "arch-integrations-api-contract",
@@ -124,7 +183,34 @@
         "url": "https://docs.pact.io/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "API Contract",
+      "question": "What is an API contract and why should it be fixed before implementation — for example, in OpenAPI?",
+      "shortAnswer": "An API contract describes what a client can expect from a service: endpoints, methods, parameters, request and response schemas, status codes, and error format. A formal description (OpenAPI for HTTP, protobuf for gRPC) lets you generate clients and mocks, validate changes automatically, and catch breaking changes before release.",
+      "answer": "### Why a contract is needed\nA contract is the boundary between teams and services. While it lives only in the client's code, a renamed field or changed type is discovered in production. An explicit contract makes expectations verifiable and lets teams work in parallel.\n\n### What to specify\n- Resources, methods, path and query parameters, required fields, and constraints.\n- Body and response format: types, `null`, dates (ISO 8601), money (integer cents), nesting.\n- Status codes and a unified error format.\n- Authentication and permissions, idempotency, retries, versioning, and deprecation policy.\n\n### OpenAPI and contract-first\n```yaml\npaths:\n  /orders/{id}:\n    get:\n      responses:\n        \"200\":\n          content:\n            application/json:\n              schema:\n                $ref: \"#/components/schemas/Order\"\n```\nFrom OpenAPI you generate types, clients, mocks, and tests; the specification is written before code or derived from code and checked in CI. **Consumer-driven contract tests** (Pact) capture which requests and responses a specific consumer needs, while an OpenAPI diff catches removed fields, type changes, and new required fields.\n\n### Trade-off\nA specification takes time and must stay in sync with the code, otherwise it becomes a lie. For a small internal API, examples and tests may suffice, but a contract as an agreement is still needed. The key is CI validation, not a document for its own sake.",
+      "pitfalls": [
+        "Reducing the contract to a list of endpoints without describing errors, nullability, and field semantics.",
+        "Not verifying that code matches the contract in CI — documentation drifts from reality.",
+        "Treating the contract as only the client's concern: the server must honor it too."
+      ],
+      "followUps": [
+        {
+          "q": "How does OpenAPI differ from protobuf?",
+          "a": "Both describe a contract, but OpenAPI is a specification for HTTP/JSON, while protobuf is a language for describing messages and services for gRPC with binary serialization and a strict schema; code is usually generated from both."
+        },
+        {
+          "q": "What is consumer-driven contract testing?",
+          "a": "The consumer captures in a test which requests and responses it needs, and the provider runs these contracts in its CI, learning about a breaking change before release."
+        }
+      ],
+      "tags": [
+        "api",
+        "contract",
+        "openapi",
+        "contract-testing"
+      ]
+    }
   },
   {
     "id": "arch-integrations-adr-basics",
@@ -164,7 +250,33 @@
         "url": "https://adr.github.io/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "ADR: Recording Decisions",
+      "question": "What is an Architecture Decision Record (ADR), and what sections does such a document usually contain?",
+      "shortAnswer": "An ADR is a short record of one significant architectural decision: the context, the chosen decision, and its consequences. It lives next to the code and captures why the choice was made, so months later the team understands the constraints and can consciously revisit the decision instead of re-arguing it.",
+      "answer": "### The essence\nAn ADR (Architecture Decision Record) is a short Markdown document about **one** significant architectural decision; the idea was popularized by Michael Nygard. Files live in the repository: `docs/adr/0007-transactional-outbox.md`. An accepted ADR is not rewritten: when a decision changes, a new one is created and the old one is marked `superseded`.\n\n### Typical structure\n- **Title, status, date**: `proposed`, `accepted`, `superseded`.\n- **Context**: requirements and NFRs, constraints, facts, stakeholders, the reason for the decision.\n- **Decision**: \"We will...\" — short and affirmative.\n- **Alternatives**: 1–2 realistic options and why they were rejected.\n- **Consequences**: pros, cons, new constraints, cost, and follow-up tasks.\n\n```md\n# 7. Order events via transactional outbox\nStatus: accepted, 2026-12-01\nContext: the order and the event are written to different systems...\nDecision: write the event to an outbox table in the same transaction.\nConsequences: + no lost events; − relay and lag monitoring are needed.\n```\n\n### Benefits and boundaries\nAn ADR is not needed for every small change. Write one for decisions that are expensive to reverse or affect several teams, services, or contracts. It does not replace a detailed design document; it captures the key choice and references the details. Trade-off: the time spent writing versus transparency and faster onboarding; without statuses, the archive turns into clutter.",
+      "pitfalls": [
+        "Describing only the chosen option without context and rejected alternatives.",
+        "Writing an ADR for every small change, or conversely only after an incident.",
+        "Rewriting an accepted ADR retroactively instead of creating a new one with status superseded."
+      ],
+      "followUps": [
+        {
+          "q": "Why are ADRs not rewritten?",
+          "a": "A record captures the knowledge and constraints at the time of the decision; when conditions change, a new ADR is added and the old one is marked superseded, preserving the history and the reason for revisiting it."
+        },
+        {
+          "q": "How does an ADR differ from an RFC?",
+          "a": "An RFC is usually longer, goes through review before acceptance, and describes a proposal for discussion; an ADR is a short final record of an already-made decision and its consequences."
+        }
+      ],
+      "tags": [
+        "adr",
+        "architecture-decisions",
+        "documentation"
+      ]
+    }
   },
   {
     "id": "arch-integrations-protocol-choice",
@@ -211,7 +323,40 @@
       "Везде REST/JSON: бинарные протоколы не дают выигрыша и не поддерживают стриминг.",
       "Внутри — REST по HTTP/1.1 с текстовым JSON без схемы, снаружи — gRPC."
     ],
-    "correctOption": 0
+    "correctOption": 0,
+    "en": {
+      "topic": "Choosing REST, gRPC, and GraphQL",
+      "question": "Internal services communicate heavily with each other under high load and strict latency requirements, while the public API serves browsers and partners. Which protocol choice is more reasonable?",
+      "shortAnswer": "Choose protocols by consumer and workload: gRPC fits high-load internal calls with binary protobuf, HTTP/2, and a strict schema; REST/JSON fits simple public APIs and HTTP caching; GraphQL fits flexible client queries over one data graph. In practice, protocols are combined.",
+      "answer": "### Selection criteria\n| Criterion | REST/JSON | gRPC | GraphQL |\n|---|---|---|---|\n| Consumers | browsers, partners | internal services | UIs with varied queries |\n| Format | JSON | protobuf (binary) | JSON |\n| Contract | OpenAPI | `.proto` | SDL schema |\n| Caching | HTTP cache, CDN | limited | harder |\n| Streaming | SSE/WebSocket | bidirectional | subscriptions |\n\n### What matters in practice\ngRPC offers a compact binary protocol, multiplexing and streaming over HTTP/2, and client generation from `.proto`, but is not directly available to browsers (needs grpc-web/a proxy), and binary traffic is harder to debug. REST remains strong for public APIs: it is easy to understand, caches well, and is easy to proxy. GraphQL solves over/under-fetching but adds N+1 in resolvers, query depth and cost limits, field-level authorization, and complex caching.\n```ts\n// Internal contract: strict schema and deadline\nconst reply = await ordersClient.getOrder({ id }, { deadline: Date.now() + 300 });\n```\n\n### Trade-off\nDo not add a protocol for fashion: every transport means a gateway, observability, contract tests, and team training. A workable combination is gRPC inside and REST/BFF outside; GraphQL is justified when there are many screens and clients needing different data slices. Unified contracts, timeouts, idempotency, and tracing matter more than the protocol itself.",
+      "pitfalls": [
+        "Assuming gRPC is fast without caveats about HTTP/2, proxies, and browser support.",
+        "Choosing GraphQL without a plan for N+1, expensive queries, and their cost.",
+        "Not tying the choice to consumers, caching, and team maturity."
+      ],
+      "followUps": [
+        {
+          "q": "When is GraphQL genuinely better than REST?",
+          "a": "When several clients request different sets of related data and need one flexible endpoint, and the team is ready to handle N+1, query complexity limits, field-level authorization, and caching."
+        },
+        {
+          "q": "Why is gRPC convenient for internal services?",
+          "a": "It provides a strict .proto contract with code generation, compact protobuf, multiplexing and streaming over HTTP/2, plus error statuses and deadline propagation."
+        }
+      ],
+      "tags": [
+        "rest",
+        "grpc",
+        "graphql",
+        "api-design"
+      ],
+      "options": [
+        "Inside — gRPC with protobuf and a strict .proto contract; outside — REST/JSON or GraphQL where simplicity, caching, and client convenience matter, with shared contracts, timeouts, and tracing.",
+        "GraphQL everywhere: it solves any integration and removes versioning and caching concerns.",
+        "REST/JSON everywhere: binary protocols offer no benefit and do not support streaming.",
+        "Inside — REST over HTTP/1.1 with untyped JSON; outside — gRPC."
+      ]
+    }
   },
   {
     "id": "arch-integrations-webhook-delivery",
@@ -251,7 +396,34 @@
         "url": "https://docs.stripe.com/webhooks"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Reliable delivery of outgoing webhooks",
+      "question": "You send webhooks to partners. How do you design delivery to survive timeouts, retries, and slow recipients?",
+      "shortAnswer": "Put delivery in a queue and send it from a separate worker with a timeout, exponential backoff and jitter, a retry limit, and a DLQ. Sign every event with HMAC and include a stable id for deduplication, and isolate slow recipients so they do not block others.",
+      "answer": "### Delivery architecture\n1. The intent to deliver an event is written to an outbox/queue in the same transaction as the business change.\n2. A worker picks up the job and sends a POST with a timeout (for example, 5 s), without occupying the user's HTTP handler.\n3. Success is any 2xx. `4xx` except 408/429 is not retried. `5xx`, timeouts, and `429` are retried with exponential delay, jitter, and respect for `Retry-After`.\n4. After N attempts — a DLQ and an alert to the integration owner.\n\n### What is essential\n- **Envelope**: stable `id`, `type`, `createdAt`, schema version; `id` is the same across all retries.\n- **Signature**: HMAC-SHA256 over the timestamp and body, with secret rotation.\n- **Receiver idempotency**: you promise at-least-once, and the partner deduplicates by `id`.\n- **Isolation and limits**: a separate queue and concurrency limit per partner so a slow endpoint does not occupy all workers.\n- **Observability**: success and latency metrics per partner, an attempt log, and the ability to replay.\n```ts\nawait queue.add(\"deliver\", { eventId, url, payload }, {\n  attempts: 8,\n  backoff: { type: \"exponential\", delay: 1000 },\n  timeout: 5000,\n});\n```\n\n### Trade-off\nAggressive retries deliver faster but increase load on a struggling partner. Long retry series preserve events but occupy the queue. Ordering is usually guaranteed only within a single subscriber and key.",
+      "pitfalls": [
+        "Sending the webhook synchronously in the business operation handler and blocking on a slow partner.",
+        "Retrying all errors indiscriminately, including 400, without attempt limits or a DLQ.",
+        "Signing only the body without a timestamp, or not passing a stable id for deduplication."
+      ],
+      "followUps": [
+        {
+          "q": "What should you do with a partner that consistently returns 500?",
+          "a": "After attempts are exhausted, move its deliveries to a DLQ or pause them, raise alerts, and avoid consuming shared workers: isolate a queue and concurrency limit per partner, and recover via replay."
+        },
+        {
+          "q": "Why sign the timestamp along with the body?",
+          "a": "The timestamp protects against replay attacks: the receiver rejects signed requests that are too old, even if an attacker captured a valid request and repeats it."
+        }
+      ],
+      "tags": [
+        "webhooks",
+        "delivery",
+        "reliability",
+        "hmac"
+      ]
+    }
   },
   {
     "id": "arch-integrations-retries-dlq",
@@ -299,7 +471,40 @@
       "ok-1,ok-1,ok-1,ok-2,ok-2,ok-2 | bad",
       "ok-1 | bad,ok-2"
     ],
-    "correctOption": 0
+    "correctOption": 0,
+    "en": {
+      "topic": "Retries, poison messages, and DLQ",
+      "question": "What will the code output and why?",
+      "shortAnswer": "The code outputs `ok-1,ok-2 | bad`: successful events are processed once, while `bad` lands in the DLQ after three failed attempts without blocking the rest. This models at-least-once processing with a retry limit and a dead-letter queue.",
+      "answer": "### Execution walkthrough\n- `ok-1`: the first attempt succeeds, `delivered = true`, the inner loop stops, and there is one entry in `processed`.\n- `bad`: each of the three attempts executes `continue`, `delivered` stays `false`, and after the loop the event goes into `dlq`.\n- `ok-2`: processed after `bad`, because one message's failure does not break the whole loop.\n\nResult: `ok-1,ok-2 | bad`.\n```ts\n// The same loop, but with explicit retry and backoff in a real consumer\nfor (let attempt = 1; attempt <= 3; attempt++) {\n  try {\n    await handle(ev);\n    break;\n  } catch (e) {\n    if (attempt === 3) await dlq.send(ev);\n    else await sleep(2 ** attempt * 100);\n  }\n}\n```\n### Why this matters in integrations\nThis is how a consumer with a retry limit works: a **poison message** must not block the queue or partition forever. Retries use backoff and jitter, and after exhaustion the message is sent to a DLQ for investigation and manual replay. In reality, the handler must be idempotent: a retry after a side-effect failure can process the event twice.\n\n### Trade-off\nA DLQ preserves the stream and data for analysis, but requires monitoring, alerts, and a replay procedure; otherwise nobody notices the \"dead\" messages. Infinite retries stall the queue; immediate DLQ handoff loses transient failures.",
+      "pitfalls": [
+        "Thinking bad will be processed after retries, or that bad blocks ok-2.",
+        "Not mentioning that the handler must be idempotent on retry.",
+        "Not mentioning DLQ monitoring and replay after the root cause is fixed."
+      ],
+      "followUps": [
+        {
+          "q": "What is a poison message?",
+          "a": "A message that consistently crashes the handler on every retry (malformed payload, schema error, code bug); it is isolated in a DLQ so it does not block other messages."
+        },
+        {
+          "q": "Why is backoff needed before a retry?",
+          "a": "It gives the dependency time to recover and reduces load: without delay, retries create a retry storm, and jitter spreads clients out so they do not hit at the same time."
+        }
+      ],
+      "tags": [
+        "retry",
+        "dlq",
+        "queues",
+        "output"
+      ],
+      "options": [
+        "ok-1,ok-2 | bad",
+        "ok-1,bad,ok-2 | ",
+        "ok-1,ok-1,ok-1,ok-2,ok-2,ok-2 | bad",
+        "ok-1 | bad,ok-2"
+      ]
+    }
   },
   {
     "id": "arch-integrations-event-schema-evolution",
@@ -339,7 +544,34 @@
         "url": "https://avro.apache.org/docs/1.12.0/specification/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Event Schema Evolution",
+      "question": "Several services read events from Kafka. How should their schema be changed without breaking existing consumers?",
+      "shortAnswer": "Make only compatible changes and enforce the compatibility mode in Schema Registry: add optional fields with defaults, never remove or rename required fields. Consumers must follow the tolerant reader pattern and ignore unknown fields, while a breaking change ships as a new event version with a period of parallel support.",
+      "answer": "### Schema is a public contract\nIn Kafka, messages live for a long time and consumers lag behind: old and new versions read the same topic. Therefore schema changes are checked for compatibility even when the topic is \"internal\".\n\n### Compatibility directions\n- **Backward**: a new reader can understand data written with the old schema; example — a new field with `default`.\n- **Forward**: an old reader can understand data written with the new schema; example — removing a field with `default`.\n- **Full**: both directions; `FULL_TRANSITIVE` in Schema Registry will reject a breaking change.\n- Breaking changes: changing a field's type or meaning, renaming without an alias, a required field without a default, removing a required field, narrowing an enum.\n\n### Practice\n- Register schemas (Avro, Protobuf) in a **Schema Registry** and check compatibility in CI.\n- Write consumers as **tolerant readers**: ignore unknown fields, have a `default` branch for new enum values, and do not depend on field order.\n- Record the version (`type`, `version`) in the envelope; for a breaking change, create a new type/topic and publish both variants during migration (dual publish).\n```ts\nconst event = orderCreatedSchema.parse(msg.value); // extra fields\n```\n\n### Trade-off\nSchema Registry and dual publish add infrastructure and complexity, but cost less than stopping consumers. Do not proliferate versions: most changes are just a new optional field.",
+      "pitfalls": [
+        "Confusing backward/forward compatibility directions or assuming any added field is safe.",
+        "Forgetting about tolerant readers: an old consumer crashes on a new enum value or unknown field.",
+        "Changing the type or meaning of an existing field under the same name."
+      ],
+      "followUps": [
+        {
+          "q": "How does backward compatibility differ from forward compatibility?",
+          "a": "Backward: a new reader understands data written with the old schema. Forward: an old reader understands data written with the new schema. Full compatibility supports both directions."
+        },
+        {
+          "q": "What should you do with a breaking change?",
+          "a": "Release a new event type or topic version, publish both old and new for a while (dual publish), migrate consumers, and only then disable the old version."
+        }
+      ],
+      "tags": [
+        "kafka",
+        "schema-evolution",
+        "events",
+        "schema-registry"
+      ]
+    }
   },
   {
     "id": "arch-integrations-nfr-requirements",
@@ -379,7 +611,34 @@
         "url": "https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Non-functional requirements and trade-offs",
+      "question": "A customer says: \"The system must be fast and reliable.\" How do you turn that into architectural requirements and use them when choosing a solution?",
+      "shortAnswer": "Translate NFRs into measurable statements: which scenario, under what load, which latency percentile, acceptable error rate, RPO/RTO, cost, and deadlines. Then record priorities and conflicts between them — for example, strict consistency versus latency and availability — and validate the solution against these metrics.",
+      "answer": "### From \"fast\" to numbers\nNFRs are quality attributes of a system: performance, availability, scalability, security, maintainability, cost. Formulate them as scenario, condition, and metric:\n- \"p95 order card reads < 300 ms at 500 RPS peak\";\n- \"payment availability 99.9% per month, 5xx rate < 0.1%\";\n- \"RPO ≤ 5 min and RTO ≤ 30 min on a zone failure\";\n- \"if recommendations fail, catalog and cart keep working\".\n\n### How to use them when choosing a solution\n1. Identify the main scenario and volumes: RPS, data size, growth, peaks.\n2. Define SLIs/SLOs and an error budget, and estimate the cost of meeting them.\n3. List conflicts: with network partitioning, choose availability or consistency; a synchronous call couples availability; a cache speeds up reads but allows staleness.\n4. Set priorities: what matters more under overload — accepting fewer orders or responding slower, and which data loss is acceptable.\n5. Validate the solution with a load test or a pilot.\n```text\nScenario: order payment\nSLO: p95 < 800 ms, errors < 0.5%, availability 99.9%\nConstraint: if fraud-check is down — manual review, not payment failure\n```\n### Trade-off\nMeasurable NFRs cost time to collect and test, but without them \"fast\" turns into endless disputes and overengineering. Optimize the 3–5 business-critical properties and keep the rest as constraints.",
+      "pitfalls": [
+        "Leaving NFRs as \"fast, reliable, scalable\" without a scenario and numbers.",
+        "Not naming requirement conflicts and the priority under degradation.",
+        "Promising 100% availability or zero data loss without estimating the cost."
+      ],
+      "followUps": [
+        {
+          "q": "How do SLI, SLO, and SLA differ?",
+          "a": "An SLI is a measured indicator (successful request ratio, p95 latency), an SLO is the target value of an SLI, and an SLA is a commercial agreement with penalties for breaches; the SLO is usually stricter than the SLA."
+        },
+        {
+          "q": "How does architecture help meet NFRs?",
+          "a": "Through boundaries, asynchronous buffers, replication, caching, timeouts, and degradation, plus an error budget; but every mechanism adds complexity, cost, and a failure point of its own, so it is validated against the requirements."
+        }
+      ],
+      "tags": [
+        "nfr",
+        "slo",
+        "trade-offs",
+        "requirements"
+      ]
+    }
   },
   {
     "id": "arch-integrations-adr-evolution",
@@ -419,7 +678,34 @@
         "url": "https://adr.github.io/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Evolution of Architectural Decisions",
+      "question": "A year after an ADR was accepted, it turned out the chosen database cannot handle the load. How do you properly revisit the decision, and what should remain in the history?",
+      "shortAnswer": "Revisit a decision by writing a new ADR that references the previous one and marks it superseded, not by rewriting the old ADR. The new record captures new data and NFRs, re-evaluates alternatives, migration cost and risks, and defines conditions under which the decision will be revisited again: fitness functions and triggers.",
+      "answer": "### Why not rewrite it\nAn ADR is a log of decisions and constraints at a point in time. Rewriting the record erases the rationale for the previous choice, and the team steps on the same rake again. The old ADR gets status `superseded`, and the new one gets `accepted`.\n\n### What the new ADR should contain\n- **Context and facts**: p99 metrics, data growth, cost, incidents; which assumptions proved wrong.\n- **Re-evaluated alternatives**: not only a \"newfangled database\", but also \"stay and shard, archive, cache\" and a managed service. For each — pros, cons, migration cost, and reversibility.\n- **Decision and consequences**: a migration plan (dual write, backfill, reconciliation, read switchover, rollback), impact on contracts, budget.\n- **Triggers and fitness functions**: for example, p95 > 500 ms for two weeks, cost > X, replication lag > N; an owner and a review date.\n\n### Cost and evolution\nDecisions can be irreversible (cloud provider, public contracts, data schema) or reversible (feature flag, configuration, A/B). Irreversible ones need analysis and a pilot; reversible ones — decide faster and measure. Account for total cost of ownership (TCO): infrastructure, training, support, migrations, and downtime.\n\n### Trade-off\nADRs and reviews take time but reduce the risk of \"accidental architecture\" and repeated debates. Do not turn the process into bureaucracy: one document per significant decision and clear triggers for revisiting it.",
+      "pitfalls": [
+        "Rewriting or deleting the old ADR, hiding the history of the choice.",
+        "Proposing a migration without a transition plan, rollback, and an estimate of cost and risks.",
+        "Not recording the metrics and conditions that would force the decision to be revisited again."
+      ],
+      "followUps": [
+        {
+          "q": "What is a fitness function in architecture?",
+          "a": "It is an automated or regular check that assesses whether the system preserves required properties (p95 latency, forbidden imports between layers, error rate). It signals that the decision no longer meets requirements before a fire starts."
+        },
+        {
+          "q": "Why should reversible decisions be made faster?",
+          "a": "The cost of a mistake is low if the decision can be rolled back (feature flag, config, pilot): a fast experiment provides data and accelerates learning. For irreversible decisions, by contrast, careful validation matters."
+        }
+      ],
+      "tags": [
+        "adr",
+        "architecture-decisions",
+        "evolution",
+        "trade-offs"
+      ]
+    }
   },
   {
     "id": "arch-integrations-shared-db",
@@ -459,6 +745,33 @@
         "url": "https://microservices.io/patterns/data/database-per-service.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Integration via a Shared Database vs APIs and Events",
+      "question": "Two services work with the same tables in a shared database to \"exchange data quickly\". Why is such an integration dangerous, and what alternatives should be chosen?",
+      "shortAnswer": "A shared database couples services through schema and transactions: a table change breaks other services, they cannot be released or scaled independently, and locks and migrations become a shared point of failure. Instead, one service owns the data and exposes an API or publishes events, while others maintain projections and handle them idempotently.",
+      "answer": "### Why a shared DB is tight coupling\n- **Schema as an implicit contract**: a column or enum changes with no versioning, and other services' queries break.\n- **Locks and failure**: a long transaction or `ALTER TABLE` hurts everyone; one DB is a point of failure and a write bottleneck.\n- **Diffuse ownership**: status-change rules are scattered across code, and the owner of invariants is unclear.\n- **Coupled releases**: the schema must change synchronously, and tests and deploys are tied together.\n\n### Alternatives\n1. **API ownership**: the owning service exposes data via REST/gRPC and validates commands; others do not read its tables.\n2. **Events and projections**: the owner publishes domain events (`OrderPaid`), and the consumer builds a local read model; delivery is at-least-once, so idempotency and replay are needed.\n3. **Read-only access**: analytics may read a replica via a view or an ETL contract, but must not write to others' tables.\n```ts\n// Only the owning service writes\nawait ordersDb.tx(async (tx) => {\n  await tx.update(\"orders\", orderId, { status: \"paid\" });\n  await tx.insert(\"outbox\", { type: \"OrderPaid\", orderId });\n});\n```\n### Trade-off\nAn API adds latency and failure modes; events bring eventual consistency and duplicates; a shared DB is fast at the start but expensive as teams grow. For modules of one team in a single deployable, a shared DB is normal; the problem appears when independently deployed services share tables.",
+      "pitfalls": [
+        "Treating a shared DB as a simple, cheap solution without considering locks, migrations, and the implicit schema contract.",
+        "Replacing a shared DB with events but not addressing idempotency, ordering, and eventual consistency.",
+        "Banning all external reads: for analytics, a read-only replica or a data mart is reasonable, not writes to others' tables."
+      ],
+      "followUps": [
+        {
+          "q": "When is a shared database still acceptable?",
+          "a": "When a single component or team owns the tables and others read only through its API or an agreed read-only view; or when several modules are part of one service with a shared deploy and a single owner."
+        },
+        {
+          "q": "How do you verify that data ownership boundaries are respected?",
+          "a": "Restrict database privileges: each service accesses only its own schema, roles disallow cross-schema queries, and imports and direct connections are checked in reviews and architecture tests."
+        }
+      ],
+      "tags": [
+        "shared-database",
+        "integrations",
+        "microservices",
+        "data-ownership"
+      ]
+    }
   }
 ]
