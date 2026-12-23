@@ -1,0 +1,479 @@
+[
+  {
+    "id": "web-events-add-listener",
+    "track": "browser",
+    "topic": "addEventListener и снятие обработчиков",
+    "section": "web-events-dom",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как подписаться на событие и корректно снять обработчик? Чем `addEventListener` лучше `onclick`?",
+    "shortAnswer": "На событие подписываются через `target.addEventListener(type, handler, options)`, а снимают через `removeEventListener` с той же функцией и тем же флагом `capture`. В отличие от `onclick`, можно навесить несколько обработчиков, управлять фазами и опциями `once`, `passive`, `signal`.",
+    "answer": "### Подписка и отписка\n\n```js\nconst btn = document.querySelector('#save');\n\nfunction onSave(event) {\n  console.log('click', event.type, event.currentTarget);\n}\n\nbtn.addEventListener('click', onSave);\nbtn.removeEventListener('click', onSave); // та же ссылка на функцию\n```\n\n`removeEventListener` ищет обработчик по трём признакам: тип события, ссылка на функцию и флаг `capture`. Если подписались с `{ capture: true }`, снимать нужно тоже с `capture: true`; анонимную стрелку при подписке снять нельзя — сохраните ссылку.\n\n### Опции\n\n- `once: true` — обработчик удалится после первого срабатывания.\n- `capture: true` — ловить событие на фазе погружения.\n- `passive: true` — обещание не вызывать `preventDefault()`.\n- `signal` — `AbortController`: `abort()` разом снимает группу слушателей.\n\n```js\nconst controller = new AbortController();\nbtn.addEventListener('click', onSave, { signal: controller.signal });\nbtn.addEventListener('keydown', onKey, { signal: controller.signal });\ncontroller.abort(); // обе подписки сняты\n```\n\n### Почему не `onclick`\n\n`btn.onclick = fn` хранит один обработчик: новая запись затирает предыдущую. `addEventListener` добавляет слушатели в список и вызывает их по порядку регистрации, поэтому удобен для компонентов и делегирования.",
+    "pitfalls": [
+      "Пытаться снять обработчик через `removeEventListener` с новой стрелочной функцией: ссылки разные, слушатель останется.",
+      "Подписаться с `{ capture: true }`, а снять без `capture` — регистрация не совпадёт.",
+      "Считать, что `onclick = fn` добавит второй обработчик, а не заменит первый."
+    ],
+    "followUps": [
+      {
+        "q": "Как снять сразу несколько слушателей?",
+        "a": "Создать один `AbortController`, передать его `signal` во все `addEventListener`, затем вызвать `controller.abort()`."
+      },
+      {
+        "q": "Что делает `once: true`?",
+        "a": "Браузер снимает слушатель после первого срабатывания, поэтому повторные события этот обработчик уже не увидят."
+      }
+    ],
+    "tags": [
+      "events",
+      "addeventlistener",
+      "dom"
+    ],
+    "sources": [
+      {
+        "title": "MDN: EventTarget.addEventListener()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener"
+      },
+      {
+        "title": "MDN: EventTarget.removeEventListener()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/removeEventListener"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-events-input-change-submit",
+    "track": "browser",
+    "topic": "События форм: input, change и submit",
+    "section": "web-events-dom",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем события `input`, `change` и `submit` отличаются и когда какое использовать?",
+    "shortAnswer": "`input` приходит при каждом изменении значения поля, `change` — когда пользователь зафиксировал изменение (например, ушёл с поля или нажал Enter; для select и checkbox — сразу). `submit` срабатывает на форме при отправке; в обработчике обычно вызывают `preventDefault()` и собирают данные через `FormData`.",
+    "answer": "### input\n\nСобытие `input` всплывает и приходит на каждом шаге редактирования текста, вставки из буфера, работы со `range` и `date`. Подходит для живого поиска, счётчика символов, валидации «на лету».\n\n```js\nsearch.addEventListener('input', (e) => {\n  console.log(e.target.value); // каждое изменение значения\n});\n```\n\n### change\n\n`change` у текстового поля срабатывает, когда значение изменено и пользователь зафиксировал его: ушёл фокус или нажал Enter. Если стёр символ, а потом вернул тот же, `change` не будет. Для `select`, `checkbox` и `radio` `change` срабатывает сразу при выборе. Это удобный момент для сохранения черновика или запроса, чтобы не дёргать сервер на каждый символ.\n\n### submit\n\n`submit` отправляется на `<form>`, а не на кнопку: нажатие Enter в поле или клик по `<button type='submit'>` тоже его вызывает. Подписка на `click` кнопки пропустит отправку с клавиатуры и не увидит нативную валидацию.\n\n```js\nform.addEventListener('submit', (e) => {\n  e.preventDefault(); // отменяет переход и перезагрузку\n  const data = new FormData(form);\n  save(Object.fromEntries(data));\n});\n```\n\nПомните: `button` без `type` внутри формы по умолчанию `submit`. Если поля не проходят `required`/`pattern`, браузер блокирует отправку и событие `submit` не приходит; для своей логики проверяйте `form.checkValidity()` или ставьте `novalidate`.",
+    "pitfalls": [
+      "Слушать `click` на кнопке отправки и пропускать отправку по Enter.",
+      "Считать, что `change` срабатывает на каждом символе: это делает `input`.",
+      "Ждать `submit` на невалидной форме: браузер сначала блокирует отправку нативной валидацией."
+    ],
+    "followUps": [
+      {
+        "q": "Порождает ли программное `input.value = 'x'` событие `input`?",
+        "a": "Нет, присваивание значения из кода не генерирует пользовательские события; сработает только реальный ввод или ручной `dispatchEvent`."
+      },
+      {
+        "q": "Почему кнопка без `type` может неожиданно отправить форму?",
+        "a": "Внутри `<form>` у `<button>` по умолчанию `type='submit'`; если нужна обычная кнопка, явно ставьте `type='button'`."
+      }
+    ],
+    "tags": [
+      "events",
+      "forms",
+      "input",
+      "submit"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Element: input event",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Element/input_event"
+      },
+      {
+        "title": "MDN: HTMLFormElement: submit event",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/HTMLFormElement/submit_event"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-events-document-lifecycle",
+    "track": "browser",
+    "topic": "DOMContentLoaded, load и readyState",
+    "section": "web-events-dom",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем `DOMContentLoaded` отличается от `load`? Что такое `document.readyState` и когда можно безопасно работать с DOM?",
+    "shortAnswer": "`DOMContentLoaded` наступает, когда HTML разобран, а синхронные и `defer`-скрипты выполнены; ждать картинки и iframe не обязательно. `load` ждёт ещё и все ресурсы страницы. `document.readyState` проходит `loading` → `interactive` → `complete`: к `DOMContentLoaded` документ уже `interactive`, а после `load` — `complete`.",
+    "answer": "### Два главных события\n\n`DOMContentLoaded` срабатывает на `document`, когда дерево DOM построено и выполнены отложенные скрипты. Он не ждёт изображения, шрифты и `iframe`. `load` срабатывает на `window`, когда загружены все подресурсы страницы, включая картинки.\n\n```js\ndocument.addEventListener('DOMContentLoaded', () => {\n  console.log('DOM готов', document.readyState); // 'interactive'\n});\nwindow.addEventListener('load', () => {\n  console.log('Всё загружено', document.readyState); // 'complete'\n});\n```\n\n### readyState\n\n- `loading` — документ ещё парсится.\n- `interactive` — парсинг завершён, но подресурсы могут грузиться; примерно в этот момент приходит `DOMContentLoaded`.\n- `complete` — все ресурсы загружены, затем приходит `load`.\n\nСкрипт в конце `<body>` с `defer` или как модуль выполняется после построения DOM — подписка на `DOMContentLoaded` ему уже не нужна. Если скрипт может выполниться позже (динамическая загрузка, `async`), проверяйте `readyState`: при `loading` ждите событие, иначе запускайте инициализацию сразу.\n\n### Что не путать\n\n`load` на `window` — не то же самое, что `load` на `<img>` или `<iframe>`. События на ресурсах не всплывают, а `DOMContentLoaded` не ждёт `async`-скрипты и может сработать раньше них. Возврат из bfcache не повторяет ни `DOMContentLoaded`, ни `load` — для него есть `pageshow`.",
+    "pitfalls": [
+      "Ждать `load`, чтобы просто повесить обработчики на существующие элементы: это задерживает инициализацию до загрузки картинок.",
+      "Думать, что `DOMContentLoaded` ждёт все изображения, шрифты и `async`-скрипты.",
+      "Забывать про уже наступившее событие: если скрипт загружен поздно, `DOMContentLoaded` мог уже пройти, и подписка не сработает."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `defer`-скрипт видит DOM, а обычный скрипт в `<head>` — нет?",
+        "a": "`defer` выполняется после разбора документа, а обычный скрипт блокирует парсер и выполняется в момент встречи, пока следующие узлы ещё не построены."
+      },
+      {
+        "q": "Когда `DOMContentLoaded` всё же задерживается?",
+        "a": "Его ждут отложенные скрипты (`defer` и модули) и блокирующие парсер скрипты; тяжёлый `defer`-бандл отложит событие."
+      }
+    ],
+    "tags": [
+      "events",
+      "domcontentloaded",
+      "load",
+      "readystate"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Document: DOMContentLoaded event",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Document/DOMContentLoaded_event"
+      },
+      {
+        "title": "MDN: Document.readyState",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Document/readyState"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-events-pointer-events",
+    "track": "browser",
+    "topic": "Pointer Events и обработка ввода",
+    "section": "web-events-dom",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Зачем нужны Pointer Events, если есть mouse и touch события? Как работают `pointerId`, `setPointerCapture` и `touch-action`?",
+    "shortAnswer": "Pointer Events объединяют мышь, перо и касания одним набором событий (`pointerdown`, `pointermove`, `pointerup`) с `pointerId` и `pointerType`. Через `setPointerCapture` элемент продолжает получать события указателя вне своих границ, а `touch-action` в CSS сообщает, какие жесты браузеру обрабатывать нативно, а какие отдать приложению.",
+    "answer": "### Один API вместо трёх\n\n`pointerdown` → `pointermove` → `pointerup`/`pointercancel` работают для мыши, пера и пальца. В `event.pointerType` лежит `'mouse' | 'pen' | 'touch'`, в `event.pointerId` — идентификатор указателя (несколько пальцев дают разные id). `pointerdown` всплывает, а `pointerenter`/`pointerleave` — нет.\n\n```js\nboard.addEventListener('pointerdown', (e) => {\n  if (e.button !== 0) return;\n  board.setPointerCapture(e.pointerId);\n  drawStart(e);\n});\nboard.addEventListener('pointermove', (e) => {\n  if (board.hasPointerCapture(e.pointerId)) drawTo(e);\n});\nboard.addEventListener('pointerup', (e) => {\n  board.releasePointerCapture(e.pointerId);\n});\n```\n\n### Захват указателя\n\nБез захвата события уходят элементам под курсором. `setPointerCapture(pointerId)` перенаправляет `pointermove` и `pointerup` этому элементу до отпускания — удобно для слайдеров, рисования и drag. При потере захвата приходит `lostpointercapture`, при системной отмене — `pointercancel`.\n\n### touch-action и совместимость\n\nБраузер сам обрабатывает прокрутку и zoom, поэтому для `touch-action: none` на canvas или `touch-action: pan-y` для горизонтального свайпа явно укажите, что забираете жест. Иначе браузер отменит `pointermove` через `pointercancel`. Не смешивайте mouse- и pointer-обработчики: на touch-устройстве будет двойной вызов.",
+    "pitfalls": [
+      "Повесить и `mousedown`, и `pointerdown` на один элемент: на touch-устройстве обработчик вызовется дважды.",
+      "Забыть `touch-action` для жестов и получить `pointercancel` посреди перетаскивания.",
+      "Не вызывать `releasePointerCapture`, когда жест закончен или указатель потерян."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `pointercancel` отличается от `pointerup`?",
+        "a": "`pointercancel` означает, что браузер или система прервали взаимодействие (жест ушёл в прокрутку, звонок, отключение пера); `pointerup` — нормальное завершение."
+      },
+      {
+        "q": "Как обрабатывать несколько касаний одновременно?",
+        "a": "Хранить активные указатели в `Map` по `event.pointerId` и обновлять состояние каждого независимо."
+      }
+    ],
+    "tags": [
+      "events",
+      "pointer",
+      "touch",
+      "dom"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Pointer events",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Pointer_events"
+      },
+      {
+        "title": "MDN: Element.setPointerCapture()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Element/setPointerCapture"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-events-keyboard-ime",
+    "track": "browser",
+    "topic": "Клавиатура, ввод и IME",
+    "section": "web-events-dom",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем `KeyboardEvent.key` отличается от `code`? Почему для текстового ввода используют `beforeinput`/`input`, а для IME проверяют `isComposing`?",
+    "shortAnswer": "`key` — логическое значение клавиши с учётом раскладки и модификаторов (`'a'`, `'Enter'`, `'й'`), `code` — физическая клавиша (`'KeyA'`, `'Enter'`). Текст лучше отслеживать через `beforeinput`/`input`, а при композиции IME (китайский, японский, корейский ввод) проверяют `event.isComposing` или события `compositionstart`/`compositionend`, иначе обработчик сработает на промежуточных символах.",
+    "answer": "### key или code\n\n`event.key` описывает результат нажатия: `'a'`, `'A'` при Shift, `'й'` в русской раскладке, `'Enter'`, `'ArrowLeft'`. `event.code` — физическую позицию: `'KeyA'` на месте латинской A, `'Enter'`. Горячие клавиши проверяют по `key` и модификаторам (`ctrlKey`, `metaKey`, `altKey`), управление по расположению — по `code`; `keyCode` устарел.\n\n```js\ndocument.addEventListener('keydown', (e) => {\n  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {\n    e.preventDefault();\n    openSearch();\n  }\n});\n```\n\n### Текст и IME\n\n`keydown` не подходит для определения введённого текста: символ может не появиться из-за автозамены или композиции, а `keypress` устарел. Слушайте `beforeinput` для валидации и перехвата и `input` для чтения нового значения. При композиции IME (`compositionstart`/`compositionend`) `isComposing === true`, а `keydown` может показывать `key === 'Process'`. Шорткаты должны игнорировать такие события, иначе Enter при выборе иероглифа отправит форму.\n\n```js\ninput.addEventListener('keydown', (e) => {\n  if (e.key === 'Enter' && !e.isComposing) submit();\n});\n```\n\n### Фокус и клавиатура\n\n`focus` и `blur` не всплывают — для делегирования берите `focusin`/`focusout` или capture-фазу. В кастомных виджетах обрабатывайте `Enter`, `Space` и стрелки, но не отменяйте Tab.",
+    "pitfalls": [
+      "Сравнивать `event.key` с латинской буквой и ломать шорткат в русской раскладке или путать `key` с `code`.",
+      "Обрабатывать Enter в `keydown` без проверки `isComposing` и отправлять форму при подтверждении IME.",
+      "Строить введённый текст из `keydown` вместо `input`/`beforeinput`."
+    ],
+    "followUps": [
+      {
+        "q": "Когда удобнее `event.code`?",
+        "a": "Когда важна физическая клавиша независимо от раскладки: WASD-управление, игровые сочетания или биндинг по позиции."
+      },
+      {
+        "q": "Зачем нужен `beforeinput`?",
+        "a": "Он приходит до изменения значения и позволяет отменить нежелательный ввод через `preventDefault()`, например в маске номера телефона."
+      }
+    ],
+    "tags": [
+      "events",
+      "keyboard",
+      "input",
+      "ime"
+    ],
+    "sources": [
+      {
+        "title": "MDN: KeyboardEvent.key",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/key"
+      },
+      {
+        "title": "MDN: KeyboardEvent.code",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/code"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-events-history-navigation",
+    "track": "browser",
+    "topic": "History API и события навигации",
+    "section": "web-events-dom",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как работают `history.pushState`, `popstate` и `hashchange`? Почему `pushState` не вызывает `popstate` и как обрабатывать навигацию в SPA?",
+    "shortAnswer": "`pushState` и `replaceState` меняют URL и запись истории без перезагрузки и не генерируют `popstate`. `popstate` приходит при переходе по истории (назад/вперёд) и содержит `state`; `hashchange` — только при изменении фрагмента `#...`. SPA-роутер сам вызывает рендер при программной навигации и слушает `popstate` для кнопок браузера.",
+    "answer": "### API и события\n\n- `history.pushState(state, '', '/users/42')` добавляет запись в историю и меняет адресную строку; `replaceState` заменяет текущую. Сеть и перезагрузка не происходят, а `state` клонируется structural clone (нельзя хранить функции и DOM-узлы).\n- `popstate` приходит на `window` при возврате или переходе по истории. В `event.state` лежит состояние записи. После `pushState`/`replaceState` событие не приходит: код, который их вызвал, уже знает о навигации.\n- `hashchange` приходит при изменении `location.hash`, но не при `pushState`.\n\n```js\nfunction navigate(path, state = null) {\n  history.pushState(state, '', path);\n  render(location.pathname, state); // программная навигация\n}\n\nwindow.addEventListener('popstate', (e) => {\n  render(location.pathname, e.state); // Назад/Вперёд\n});\n\ndocument.addEventListener('click', (e) => {\n  const link = e.target.closest('a[href^=\"/\"]');\n  if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;\n  e.preventDefault();\n  navigate(link.pathname);\n});\n```\n\n### Ловушки\n\nНачальное состояние текущей записи задают через `replaceState`, а не `pushState`. При перезагрузке `state` может быть `null`, поэтому рендер должен работать по URL. `popstate` не различает «назад» и «вперёд» без собственного индекса в `state`. Для hash-навигации нужен ещё и `hashchange`.",
+    "pitfalls": [
+      "Ждать `popstate` после `history.pushState()` и не вызывать рендер при программной навигации.",
+      "Хранить в `history.state` функции или DOM-узлы: structured clone выбросит ошибку.",
+      "Перехватывать все клики по ссылкам, включая Ctrl/Cmd-клик и среднюю кнопку, и ломать открытие в новой вкладке."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `popstate` отличается от `hashchange`?",
+        "a": "`popstate` приходит при любой навигации по истории и несёт `state`, а `hashchange` — только когда изменился фрагмент URL; при смене только hash могут сработать оба."
+      },
+      {
+        "q": "Почему при перезагрузке страницы `history.state` может быть `null`?",
+        "a": "Новая загрузка не обязана нести сохранённое состояние; роутер должен восстановиться по URL и при необходимости записать состояние через `replaceState`."
+      }
+    ],
+    "tags": [
+      "events",
+      "history",
+      "spa",
+      "navigation"
+    ],
+    "sources": [
+      {
+        "title": "MDN: History API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/History_API"
+      },
+      {
+        "title": "MDN: Window: popstate event",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/popstate_event"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-events-capture-once-output",
+    "track": "browser",
+    "topic": "removeEventListener, capture и once",
+    "section": "web-events-dom",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет консоль после двух вызовов `btn.click()`?",
+    "code": "const btn = document.createElement('button');\nfunction handler() {\n  console.log('clicked');\n}\nbtn.addEventListener('click', handler, true);\nbtn.removeEventListener('click', handler);\nbtn.addEventListener('click', handler, { once: true });\nbtn.click();\nbtn.click();",
+    "shortAnswer": "`clicked` выведется три раза: первый вызов запускает capture-слушатель и `once`-слушатель, второй — только capture-слушатель. `removeEventListener` без `capture` не снял слушатель, зарегистрированный с `capture: true`: флаг фазы входит в идентичность подписки.",
+    "answer": "### Разбор\n\n1. `addEventListener('click', handler, true)` — это `capture: true`; слушатель регистрируется для фазы погружения.\n2. `removeEventListener('click', handler)` без третьего аргумента означает `capture: false`. Слушатель с `capture: true` не удаляется: при снятии учитываются тип, ссылка на функцию и флаг `capture`.\n3. `addEventListener('click', handler, { once: true })` добавляет второй слушатель — на всплытие, с автоматическим удалением после первого вызова.\n4. Первый `btn.click()` синхронно рассылает событие: срабатывают и capture-, и `once`-слушатель → два раза `clicked`. `once`-слушатель удаляется.\n5. Второй `btn.click()` вызывает только оставшийся capture-слушатель → ещё один `clicked`.\n\n```js\n// итог в консоли:\n// clicked\n// clicked\n// clicked\n```\n\n### Что запомнить\n\n`removeEventListener` должен получать ту же функцию и тот же `capture`, что и `addEventListener`; `passive` на идентичность подписки не влияет. Если одна и та же функция добавлена дважды с одинаковыми типом и `capture`, повторная регистрация игнорируется, но здесь `capture` различается, поэтому это две отдельные подписки. `once` снимает только свою регистрацию.",
+    "options": [
+      "clicked, clicked, clicked",
+      "clicked, clicked",
+      "clicked",
+      "Ничего: removeEventListener снял обработчик"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать, что `removeEventListener('click', handler)` снимет слушатель, добавленный с `capture: true`.",
+      "Думать, что два `click()` дадут два вывода: `once`-подписка исчезает после первого срабатывания.",
+      "Ожидать, что `once` снимет и capture-слушатель: это две разные регистрации одной функции."
+    ],
+    "followUps": [
+      {
+        "q": "Как одним вызовом снять оба слушателя?",
+        "a": "Передать один `AbortController` в опцию `signal` обеих подписок и вызвать `controller.abort()`; либо снять capture-слушатель через `removeEventListener('click', handler, true)`."
+      },
+      {
+        "q": "Что будет, если дважды добавить одну функцию с одинаковыми `type` и `capture`?",
+        "a": "Повторная регистрация игнорируется: в списке останется один слушатель, поэтому и вызов будет один."
+      }
+    ],
+    "tags": [
+      "events",
+      "addeventlistener",
+      "removelistener",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "MDN: EventTarget.addEventListener()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener"
+      },
+      {
+        "title": "MDN: EventTarget.removeEventListener()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/removeEventListener"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-events-memory-leaks",
+    "track": "browser",
+    "topic": "Утечки памяти из-за слушателей",
+    "section": "web-events-dom",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как обработчики событий приводят к утечкам памяти в SPA и как организовать их очистку при размонтировании?",
+    "shortAnswer": "Слушатель на `window`, `document`, долгоживущем родителе или внешнем объекте держит замыкание и через него DOM-узлы, пока подписка жива; удалённые из DOM элементы не соберутся, если на них ссылаются обработчики. Очищают через снятие слушателей, `AbortController` с `{ signal }`, `once`, делегирование на контейнер и отписку от внешних источников.",
+    "answer": "### Почему это утечка\n\n`addEventListener` создаёт сильную ссылку от `EventTarget` к обработчику, а замыкание держит переменные из области видимости. Если слушатель висит на `window`, `document` или корневом контейнере, а компонент удалили из DOM, сборщик мусора всё равно видит цепочку `window → handler → closure → DOM`. Слушатель на удаляемом элементе обычно безопасен, но глобальные подписки, таймеры, WebSocket и обсерверы переживают размонтирование.\n\n```js\nfunction mount(panel) {\n  const controller = new AbortController();\n  const { signal } = controller;\n  window.addEventListener('resize', () => updateLayout(panel), { signal });\n  document.addEventListener('keydown', onKey, { signal });\n  observer.observe(panel);\n  return () => {\n    controller.abort();\n    observer.disconnect();\n  };\n}\n```\n\n### Стратегии\n\n- **`AbortController` + `signal`** — снять группу слушателей одним вызовом; сигнал можно передать и в `fetch`.\n- **`once: true`** — для одноразовых событий (`transitionend`, первый клик).\n- **Делегирование** — один слушатель на стабильном контейнере вместо подписок на каждую строку.\n- **Явная очистка** — `removeEventListener` с тем же `capture`, `disconnect()` у наблюдателей, закрытие сокетов и таймеров; в React возвращайте cleanup из `useEffect`.\n\nИщите утечки в DevTools → Memory → Heap snapshot и Detached elements.",
+    "pitfalls": [
+      "Подписываться на `window` или `document` без снятия и считать, что удаления элемента из DOM достаточно.",
+      "Забывать `disconnect()` у обсерверов и `clearInterval`/`close()` у таймеров и сокетов.",
+      "Хранить в замыкании большие массивы или компоненты и не отписываться при каждом перемонтировании."
+    ],
+    "followUps": [
+      {
+        "q": "Почему один слушатель на контейнере надёжнее тысячи слушателей на строках?",
+        "a": "Меньше ссылок и памяти, а при замене содержимого контейнера не нужно снимать обработчики с удаляемых элементов; слушатель живёт столько же, сколько контейнер."
+      },
+      {
+        "q": "Как `AbortSignal` упрощает очистку?",
+        "a": "Передайте `{ signal }` в `addEventListener`; `abort()` снимает все связанные слушатели, а тот же сигнал можно использовать для `fetch` и других API."
+      }
+    ],
+    "tags": [
+      "events",
+      "memory",
+      "performance",
+      "spa"
+    ],
+    "sources": [
+      {
+        "title": "MDN: EventTarget.addEventListener() — signal",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener"
+      },
+      {
+        "title": "MDN: AbortSignal",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-events-postmessage-channels",
+    "track": "browser",
+    "topic": "postMessage, MessageChannel и BroadcastChannel",
+    "section": "web-events-dom",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Когда использовать `postMessage`, `MessageChannel` и `BroadcastChannel`? Какие правила безопасности и что важно знать о structured clone?",
+    "shortAnswer": "`postMessage` передаёт сообщения между окнами, iframe и воркерами и требует явного `targetOrigin` на отправке и проверки `event.origin`/`event.source` на приёме. `MessageChannel` даёт два связанных порта для адресного обмена и передачи владения, а `BroadcastChannel` — широковещание между контекстами одного origin. Данные клонируются structured clone, поэтому функции и DOM-узлы передать нельзя, а `Transferable` переносятся без копирования.",
+    "answer": "### postMessage: границы и проверка\n\n`window.postMessage(message, targetOrigin)` работает между окнами, iframe и воркерами. `targetOrigin` ограничивает получателя; `'*'` допустим только для общедоступных данных. На приёме проверяют `event.origin` и `event.source`: отправить может любой встроивший окно.\n\n```js\niframe.contentWindow.postMessage({ type: 'init' }, 'https://widget.example');\nwindow.addEventListener('message', (e) => {\n  if (e.origin !== 'https://widget.example' || e.data?.type !== 'init') return;\n  render(e.data);\n});\n```\n\n### Каналы\n\n`MessageChannel` создаёт пару портов `port1`/`port2`: один оставляют себе, другой передают через `postMessage(..., [port2])` как transferable — после передачи исходная сторона им владеть не должна. `BroadcastChannel('name')` — широковещание между вкладками, iframe и воркерами **одного origin** (`message`, `messageerror`, `close()`).\n\n### structured clone\n\nДанные клонируются через structured clone: поддерживаются объекты, массивы, Map/Set, Date, ArrayBuffer, Blob, но не функции и DOM-узлы; экземпляры классов теряют прототип. `ArrayBuffer`, `MessagePort` и `ReadableStream` можно передать в transfer list без копирования — исходный буфер станет detached. `SharedArrayBuffer` — только в cross-origin isolated контекстах. `postMessage` не аутентифицирует отправителя — проверяйте origin и права.",
+    "pitfalls": [
+      "Принимать `message` без проверки `event.origin` и `event.source` и выполнять данные как команды.",
+      "Передавать `MessagePort` в `postMessage` без transfer list или продолжать пользоваться портом после передачи.",
+      "Отправлять чувствительные данные с `targetOrigin: '*'` или рассчитывать, что в `postMessage` можно передать функцию или DOM-узел."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `MessageChannel` отличается от `BroadcastChannel`?",
+        "a": "`MessageChannel` — адресная пара портов «один-к-одному» с передачей владения, а `BroadcastChannel` — широковещание по имени между всеми контекстами одного origin."
+      },
+      {
+        "q": "Что происходит с `ArrayBuffer` после передачи в transfer list?",
+        "a": "Он перемещается получателю без копирования, а исходный буфер становится detached: его `byteLength` равен 0, и им нельзя пользоваться."
+      }
+    ],
+    "tags": [
+      "events",
+      "postmessage",
+      "structured-clone",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Window.postMessage()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage"
+      },
+      {
+        "title": "MDN: MessageChannel",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/MessageChannel"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-events-coalesced-pointer",
+    "track": "browser",
+    "topic": "Коалесценция pointer-событий",
+    "section": "web-events-dom",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Почему высокочастотные `pointermove` не успевают обрабатываться покадрово и как рисовать или перетаскивать без потери плавности?",
+    "shortAnswer": "Браузер доставляет часть `pointermove` с задержкой и объединяет несколько аппаратных сэмплов в одно событие, чтобы не перегружать main thread. `event.getCoalescedEvents()` возвращает все промежуточные точки, `getPredictedEvents()` — прогноз; рисование по последней точке без `rAF` теряет кадры, а тяжёлая обработка каждого события ухудшает INP.",
+    "answer": "### Что происходит с потоком событий\n\nСенсор или мышь могут генерировать события чаще, чем браузер отрисовывает кадры. Браузер ставит `pointermove` в очередь и может объединить несколько сырых движений в одно: в `event` остаётся последняя точка, а промежуточные доступны через `getCoalescedEvents()`. `pointerrawupdate` даёт каждый сырой сэмпл, но рисовать прямо в нём без троттлинга не стоит.\n\n```js\nlet pending = null;\ncanvas.addEventListener('pointermove', (e) => { pending = e; });\nfunction frame() {\n  if (pending) {\n    for (const ev of pending.getCoalescedEvents?.() ?? [pending]) {\n      addPoint(ev.clientX, ev.clientY);\n    }\n    pending = null;\n    drawInCanvas();\n  }\n  requestAnimationFrame(frame);\n}\nrequestAnimationFrame(frame);\n```\n\n### Как не терять плавность\n\n- Тяжёлую работу не делайте в `pointermove`: копите точки, а DOM или Canvas обновляйте раз в `requestAnimationFrame`.\n- Не читайте `offsetWidth` или `getBoundingClientRect()` после записи стилей — это forced layout.\n- Для DOM-перетаскивания двигайте `transform`, а не `left`/`top`.\n- Не вызывайте `preventDefault()` без нужды: для скролла есть `touch-action` и `{ passive: true }`.\n- Тяжёлые расчёты — в Web Worker; следите за INP.\n\n### Прогноз и точность\n\n`getPredictedEvents()` предсказывает точки продолжения движения для сглаживания пера, но это лишь прогноз.",
+    "pitfalls": [
+      "Рисовать напрямую в `pointermove` и на каждом событии вызывать layout-чтения.",
+      "Использовать только `event.clientX/Y` и игнорировать `getCoalescedEvents()`, теряя часть траектории на быстрых движениях.",
+      "Считать `getPredictedEvents()` гарантированными точками будущего ввода: это только прогноз."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем браузеру объединять события?",
+        "a": "Чтобы ограничить нагрузку на main thread и не ставить в очередь сотни событий, которые всё равно не успеют отрисоваться между кадрами."
+      },
+      {
+        "q": "Когда `pointerrawupdate` оправдан?",
+        "a": "Когда важна каждая сырая точка пера или высокоточного указателя и обработчик очень лёгкий; обычно достаточно `getCoalescedEvents()` в `pointermove`."
+      }
+    ],
+    "tags": [
+      "events",
+      "pointer",
+      "performance",
+      "inp"
+    ],
+    "sources": [
+      {
+        "title": "MDN: PointerEvent.getCoalescedEvents()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/PointerEvent/getCoalescedEvents"
+      },
+      {
+        "title": "W3C: Pointer Events Level 3",
+        "url": "https://www.w3.org/TR/pointerevents3/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

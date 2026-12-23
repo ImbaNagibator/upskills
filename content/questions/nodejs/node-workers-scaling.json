@@ -1,0 +1,513 @@
+[
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-worker-threads-basics",
+    "topic": "Worker threads: основы",
+    "section": "node-workers-scaling",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое `worker_threads` в Node.js, для каких задач они нужны и как запустить первого воркера?",
+    "shortAnswer": "`worker_threads` позволяют запустить JS-код в отдельном потоке процесса с собственным V8-изолятом и event loop. Их берут для CPU-bound работы — хеширования, обработки изображений, сложных вычислений — чтобы не блокировать главный поток; сетевой и файловый I/O уже асинхронный, и выносить его в воркеры обычно не нужно.",
+    "answer": "### Зачем\nГлавный поток Node выполняет JS и event loop в одном потоке. Если обработчик занят вычислением на секунды, сервер не принимает запросы и не отвечает на health-check. `worker_threads` запускает второй поток внутри того же процесса, но с отдельным V8-изолятом, heap и event loop. Это дешевле по запуску и памяти, чем новый процесс, хотя воркер всё равно «дорогой»: его не создают на каждый запрос, а держат пул.\n\n### Как запустить\n```js\n// main.js\nconst { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');\n\nif (isMainThread) {\n  const worker = new Worker(__filename, { workerData: { n: 21 } });\n  worker.on('message', (result) => {\n    console.log('result:', result);\n    worker.terminate();\n  });\n  worker.on('error', (err) => console.error('worker error:', err));\n} else {\n  parentPort.postMessage(workerData.n * 2);\n}\n```\n`new Worker(path)` принимает путь к JS-файлу, `workerData` копируется в воркер, `parentPort` — канал общения с главным потоком. `isMainThread` помогает понять, где мы находимся.\n\nТипичные задачи: сжатие и парсинг больших данных, криптография на CPU, генерация отчётов, обработка изображений. Для HTTP-запросов к внешним API или чтения файлов достаточно асинхронных API в главном потоке: `worker_threads` там только добавят накладные расходы.",
+    "pitfalls": [
+      "Создавать новый `Worker` на каждый запрос: запуск потока, изолята и загрузка модуля стоят миллисекунды и память.",
+      "Использовать `worker_threads` для обычного сетевого/файлового I/O, который и так неблокирующий.",
+      "Забыть обработать события `error` и `exit` у воркера."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли из воркера обращаться к файловой системе и `process.env`?",
+        "a": "Да, по умолчанию воркер имеет те же привилегии процесса; `env` можно передать свой через опцию `env` или `SHARE_ENV`. Это не песочница безопасности."
+      },
+      {
+        "q": "Как остановить воркер принудительно?",
+        "a": "Вызвать `worker.terminate()` — он вернёт промис с кодом выхода; воркер завершится, даже если ещё выполняет код."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "worker-threads",
+      "concurrency"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Worker threads",
+        "url": "https://nodejs.org/api/worker_threads.html"
+      },
+      {
+        "title": "Node.js: Don't Block the Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-cluster-basics",
+    "topic": "Cluster: основы",
+    "section": "node-workers-scaling",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое модуль `cluster` и как он помогает использовать несколько ядер CPU в Node.js?",
+    "shortAnswer": "`cluster` запускает несколько дочерних процессов-воркеров, которые разделяют один порт: primary принимает соединения и распределяет их между воркерами (по умолчанию по кругу, кроме Windows). Каждый воркер — отдельный Node-процесс со своим event loop и памятью, поэтому это масштабирование по ядрам и изоляция падений, а не общая память.",
+    "answer": "### Модель\n```js\nconst cluster = require('node:cluster');\nconst http = require('node:http');\n\nif (cluster.isPrimary) {\n  for (let i = 0; i < 2; i++) cluster.fork();\n} else {\n  http.createServer((req, res) => res.end(`pid ${process.pid}`))\n    .listen(3000);\n}\n```\n`cluster.fork()` создаёт процесс-воркер (через `child_process.fork`) и заново выполняет текущий файл. В воркерах `cluster.isPrimary` равно `false`, и каждый вызывает `listen(3000)`. Primary слушает порт один раз и передаёт входящие соединения воркерам: по умолчанию в POSIX-системах используется round-robin, а на Windows — режим, где воркеры сами принимают соединения. Поэтому все воркеры могут «слушать» один порт, не получая `EADDRINUSE`.\n\nУ каждого воркера свой event loop, heap и глобальные переменные: объекты JS они не разделяют. Сессии, кеш, счётчики и WebSocket-подписки в памяти одного воркера не видны другим — их выносят в Redis, БД или pub/sub.\n\n`cluster` полезен для утилизации ядер и CPU-bound задач: один Node-процесс исполняет JS в одном потоке. Но он работает в пределах одного хоста или контейнера; между машинами масштабируют репликами за балансировщиком. Число воркеров подбирают по доступным CPU и памяти, а не вслепую по `os.cpus().length`.",
+    "pitfalls": [
+      "Ожидать, что воркеры cluster разделяют память или глобальные переменные.",
+      "Запускать воркеры cluster без обработки `exit`, оставляя сервис без перезапуска упавших процессов.",
+      "Считать, что cluster масштабирует на несколько машин."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `cluster` отличается от `worker_threads` в одном предложении?",
+        "a": "`cluster` — это несколько процессов с изолированной памятью и общим портом, а `worker_threads` — потоки одного процесса, которые могут разделять память через `SharedArrayBuffer`."
+      },
+      {
+        "q": "Почему упавший воркер cluster не перезапускается сам?",
+        "a": "Он не перезапускается: primary должен обработать событие `exit` и снова вызвать `cluster.fork()`, обычно с задержкой и backoff."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "cluster",
+      "scaling"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Cluster",
+        "url": "https://nodejs.org/api/cluster.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-js-threads-count-quiz",
+    "topic": "Потоки и event loop",
+    "section": "node-workers-scaling",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Сколько потоков одновременно исполняют JavaScript-код вашего приложения в обычном процессе Node.js без `worker_threads` и `cluster`?",
+    "options": [
+      "Один",
+      "Два: главный поток и пул потоков libuv",
+      "По одному на каждое ядро CPU",
+      "Четыре — по размеру пула libuv по умолчанию"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "JS-код приложения исполняется в одном главном потоке с одним event loop. Пул потоков libuv (по умолчанию 4) выполняет C++-операции вроде части файловых вызовов, `crypto` и `dns.lookup`, но не исполняет колбэки приложения; фоновые потоки V8 нужны для JIT и сборки мусора.",
+    "answer": "### Что происходит на самом деле\nКогда говорят «Node.js однопоточный», имеют в виду JavaScript-код приложения: он выполняется в одном главном потоке, в одном event loop. Поэтому долгий цикл или синхронный вызов блокирует все запросы процесса.\n\nПри этом внутри процесса есть и другие потоки:\n- **Пул потоков libuv** (по умолчанию 4 потока, настраивается `UV_THREADPOOL_SIZE`) — выполняет блокирующие системные операции, для которых нет асинхронного API: часть `fs`, `crypto.pbkdf2`, `zlib`, `dns.lookup`. Результат возвращается в главный поток через event loop, ваш JS-колбэк всё равно выполняется в нём.\n- **Фоновые потоки V8** — компиляция/JIT, сборка мусора, профилирование. Они не исполняют код вашего приложения.\n- **Потоки `worker_threads`** — если вы явно их создали; каждый исполняет свой JS-код и имеет свой event loop.\n\n`cluster` создаёт отдельные процессы, а не потоки. Поэтому ответ «один» верен именно для потоков, исполняющих JS приложения, а не для общего числа потоков в процессе (его можно увидеть, например, в `process.report` или `/proc/<pid>/status`).",
+    "pitfalls": [
+      "Говорить «Node многопоточный из-за libuv» и путать потоки для C++-операций с потоками исполнения JS.",
+      "Считать, что число потоков по умолчанию равно числу ядер CPU.",
+      "Забывать, что `cluster` — это процессы, а не потоки."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли увеличить пул libuv и когда это помогает?",
+        "a": "Да, переменной `UV_THREADPOOL_SIZE` до старта процесса; помогает при большом числе параллельных `fs`/`crypto`/`dns.lookup` операций, но не ускоряет CPU-bound JS."
+      },
+      {
+        "q": "Почему `dns.lookup` использует пул, а не асинхронный системный вызов?",
+        "a": "Он вызывает `getaddrinfo`, у которой нет переносимого неблокирующего API; `dns.resolve*` использует сетевые запросы и обходится без пула."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "libuv",
+      "threads"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Don't Block the Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop"
+      },
+      {
+        "title": "Node.js: Command-line options",
+        "url": "https://nodejs.org/api/cli.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-worker-messaging-data",
+    "topic": "Обмен данными с worker",
+    "section": "node-workers-scaling",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как главный поток и worker обмениваются данными через `postMessage` и `workerData` и что происходит с объектами при передаче?",
+    "shortAnswer": "`workerData` передаётся при старте воркера, а в рантайме общение идёт через `parentPort.postMessage` и `worker.postMessage`, события `message` по обе стороны. Данные по умолчанию копируются алгоритмом structured clone; `ArrayBuffer` и `MessagePort` можно передать без копии через `transferList`, а настоящая общая память — только `SharedArrayBuffer`.",
+    "answer": "### Два канала\nПри создании `new Worker(file, { workerData })` значение `workerData` копируется в воркер и доступно там как `require('node:worker_threads').workerData`. После старта общение идёт через сообщения:\n\n```js\n// main\nconst { Worker } = require('node:worker_threads');\nconst worker = new Worker('./worker.js');\nworker.on('message', (msg) => console.log('from worker:', msg));\nworker.postMessage({ task: 'sum', values: [1, 2, 3] });\n\n// worker.js\nconst { parentPort } = require('node:worker_threads');\nparentPort.on('message', (msg) => {\n  parentPort.postMessage(msg.values.reduce((a, b) => a + b, 0));\n});\n```\n`parentPort` — `MessagePort` воркера для связи с родителем. У объекта `Worker` в главном потоке тоже есть `postMessage` и событие `message`; доставка асинхронная в обе стороны.\n\n### Что происходит с данными\nПо умолчанию значения сериализуются structured clone: получатель получает глубокую копию. Копируются объекты, массивы, `Map`/`Set`, `Date`, `Buffer` (как `Uint8Array`), но не функции. Большой `ArrayBuffer` можно не копировать, а передать владение через `postMessage(value, [buffer])`; исходный буфер становится отсоединённым (`byteLength === 0`). Для совместного доступа используют `SharedArrayBuffer` и `Atomics`.\n\nИтог: сообщения асинхронные, объекты копируются, попытка передать функцию бросает `DataCloneError`, а `workerData` — стартовый снимок, а не живая ссылка.",
+    "pitfalls": [
+      "Ждать, что `postMessage` передаст объект по ссылке и изменения будут видны с другой стороны.",
+      "Пытаться передать через `postMessage` функцию или класс-инстанс с методами.",
+      "Забыть, что после передачи `ArrayBuffer` в `transferList` он больше не доступен отправителю."
+    ],
+    "followUps": [
+      {
+        "q": "Что будет, если отправить в `postMessage` функцию?",
+        "a": "Structured clone выбросит `DataCloneError`: функции, DOM-узлы и символы не клонируются. Передавайте данные или имя команды, а не код."
+      },
+      {
+        "q": "Чем `workerData` отличается от `postMessage`?",
+        "a": "`workerData` задаётся один раз при создании воркера и копируется при старте, а `postMessage` можно вызывать многократно в обе стороны по ходу работы."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "worker-threads",
+      "messaging"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Worker threads",
+        "url": "https://nodejs.org/api/worker_threads.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-worker-pool-sizing",
+    "topic": "Пул воркеров",
+    "section": "node-workers-scaling",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему `new Worker` на каждый запрос — плохая идея и как построить пул воркеров с правильным размером и очередью?",
+    "shortAnswer": "Создание воркера — это новый V8-изолят, heap, потоки и загрузка модулей, поэтому запуск на каждый запрос добавляет десятки миллисекунд и память. Вместо этого поднимают фиксированный пул воркеров, ставят задачи в очередь с лимитом и берут число воркеров по доступным CPU (`os.availableParallelism()`), оставляя запас для event loop и других процессов.",
+    "answer": "### Почему не на каждый запрос\n`Worker` — не лёгкий «колбэк в другом потоке», а отдельный V8-изолят со своим event loop, heap и стеком. Создание включает запуск потока, инициализацию V8, загрузку и компиляцию модуля, а память измеряется десятками мегабайт на воркер. При 100 запросах/с получите постоянные старты, высокий CPU на инициализацию и риск OOM. Поэтому воркеры переиспользуют.\n\n### Как устроить пул\n1. **Размер.** Ориентир — `os.availableParallelism()` (Node 18.14+), а не физические ядра: для CPU-bound пула обычно не больше доступных CPU, иногда меньше, чтобы главный поток и HTTP-обработчики тоже получали CPU. В контейнере с лимитом 2 CPU не нужны 16 воркеров.\n2. **Очередь с лимитом.** Задачи ждут свободного воркера в очереди с максимумом; при переполнении — быстрый отказ (503/429) или деградация, а не бесконечный рост памяти.\n3. **Протокол.** Главный поток шлёт `{ id, task, payload }`, воркер возвращает `{ id, result, error }`; по `id` промис резолвится или реджектится.\n4. **Ошибки и таймауты.** На задачу — таймаут; упавший или зависший воркер уничтожают и заменяют, а задачу завершают ошибкой.\n5. **Готовое решение.** `piscina` даёт пул, очереди, transferable-задачи и `concurrentTasksPerWorker`.\n\nНе отправляйте в воркеры мелкие задачи на микросекунды: сериализация и IPC съедят выигрыш. Для I/O воркеры не нужны.",
+    "pitfalls": [
+      "Брать `os.cpus().length` без учёта CPU/памяти контейнера и реального параллелизма.",
+      "Делать очередь задач безлимитной: при перегрузке она съест память и добавит часы задержки.",
+      "Не обрабатывать падение или зависание воркера и навсегда оставлять промисы задач висеть."
+    ],
+    "followUps": [
+      {
+        "q": "Что делать, если задачи разные по длительности?",
+        "a": "Разделить пулы или очереди по приоритетам и тяжести, ограничить долгие задачи отдельным пулом и добавить таймауты, чтобы короткие не стояли за длинными."
+      },
+      {
+        "q": "Почему `availableParallelism()` лучше `os.cpus().length` в контейнере?",
+        "a": "Он возвращает оценку доступного параллелизма с учётом ограничений среды (например, affinity), а `os.cpus()` показывает все ядра хоста, которые контейнеру могут быть недоступны."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "worker-threads",
+      "performance",
+      "piscina"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Worker threads",
+        "url": "https://nodejs.org/api/worker_threads.html"
+      },
+      {
+        "title": "Node.js: OS",
+        "url": "https://nodejs.org/api/os.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-sharedarraybuffer-atomics",
+    "topic": "SharedArrayBuffer и Atomics",
+    "section": "node-workers-scaling",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда для обмена данными между воркерами используют `SharedArrayBuffer` и `Atomics` и какие с ними есть ловушки?",
+    "shortAnswer": "`SharedArrayBuffer` даёт воркерам общую память без копирования: изменения видны всем потокам сразу. Но доступ к нему не синхронизирован, поэтому для счётчиков и флагов применяют `Atomics` (add, compareExchange, wait/notify), а для структур данных — свои блокировки или дизайн без разделяемого изменяемого состояния; иначе получаем гонки и порчу данных.",
+    "answer": "### Зачем\nОбычные объекты при `postMessage` копируются, а `transferList` передаёт владение `ArrayBuffer` одному получателю. Чтобы воркеры совместно обрабатывали большой буфер и видели изменения друг друга, создают `SharedArrayBuffer` и передают его через `postMessage`; все воркеры получают ссылки на одни и те же байты.\n\n```js\n// main\nconst sab = new SharedArrayBuffer(4);\nconst worker = new Worker('./w.js', { workerData: sab });\n// w.js\nconst { workerData } = require('node:worker_threads');\nconst view = new Int32Array(workerData);\nAtomics.add(view, 0, 1); // атомарный инкремент\nAtomics.notify(view, 0); // разбудить ожидающих\n```\n### Синхронизация\nБез `Atomics` операция `view[0]++` не атомарна: два воркера могут прочитать одно значение и потерять обновление. `Atomics.add`, `sub`, `compareExchange`, `load`, `store` дают атомарные операции над `Int32Array`/`BigInt64Array`. Для ожидания служат `Atomics.wait` (блокирует поток, запрещён в главном потоке) и `Atomics.notify`.\n\nДля составных структур (очереди, словаря) этого мало: нужны блокировки на основе `Atomics.compareExchange`/`wait` или lock-free алгоритмы, что сложно и чревато deadlock. Часто проще передавать задачи сообщениями, а `SharedArrayBuffer` использовать для больших числовых массивов, где важен zero-copy.\n\n### Ловушки\n- `Atomics.wait` в главном потоке бросает ошибку — иначе можно заморозить event loop.\n- `SharedArrayBuffer` не делает данные потокобезопасными: один забытый `Atomics` ломает инварианты.\n- В браузере для него нужны COOP/COEP; в Node такого ограничения нет, но правила синхронизации те же.",
+    "pitfalls": [
+      "Использовать `SharedArrayBuffer` как обычный массив без `Atomics` и удивляться потерянным инкрементам.",
+      "Вызывать `Atomics.wait` в главном потоке.",
+      "Считать, что `SharedArrayBuffer` передаётся через `transferList`: он не передаётся, а разделяется."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли передать `SharedArrayBuffer` через `postMessage` без копирования?",
+        "a": "Да, он не копируется и не отсоединяется: все потоки получают доступ к одним и тем же байтам. В `transferList` его передавать не нужно."
+      },
+      {
+        "q": "Чем `Atomics.wait` лучше busy-wait цикла?",
+        "a": "`wait` усыпляет поток до `notify` или таймаута и не жжёт CPU, тогда как busy-wait в цикле занимает ядро и может мешать другим потокам."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "worker-threads",
+      "shared-memory",
+      "atomics"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Worker threads",
+        "url": "https://nodejs.org/api/worker_threads.html"
+      },
+      {
+        "title": "MDN: Atomics",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-cluster-rolling-restart",
+    "topic": "Перезапуск воркеров cluster",
+    "section": "node-workers-scaling",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "В `cluster`-приложении нужно обновить код без простоя. Как правильно перезапускать воркеры и почему `worker.kill()` для этого не подходит?",
+    "shortAnswer": "Новые воркеры форкают по одному, а старым дают завершиться через `worker.disconnect()`: он закрывает серверы воркера, дожидается завершения активных соединений и только потом процесс выходит. `worker.kill()` обрывает воркер сразу и роняет in-flight запросы; при рестарте ограничивают темп, следят за `listening`/`exit` и не трогают старые воркеры, пока новые не готовы.",
+    "answer": "### Плавный рестарт\n`worker.disconnect()` перестаёт принимать новые соединения в этом воркере, дожидается закрытия существующих и затем завершает процесс. Это и есть основа rolling restart.\n\n```js\nconst cluster = require('node:cluster');\n\nfunction rollout() {\n  const old = Object.values(cluster.workers);\n  let i = 0;\n  const next = () => {\n    if (i >= old.length) return;\n    const oldWorker = old[i++];\n    const fresh = cluster.fork();\n    fresh.once('listening', () => {\n      oldWorker.disconnect(); // новые запросы идут в fresh\n      const t = setTimeout(() => oldWorker.kill(), 10_000);\n      oldWorker.once('exit', () => {\n        clearTimeout(t);\n        next();\n      });\n    });\n  };\n  next();\n}\n```\nКлючевые моменты:\n- **Сначала новый, потом отключаем старый**, иначе на время старта некому обслуживать трафик.\n- **Один-два воркера за раз**, чтобы не потерять больше ёмкости, чем выдерживает нагрузка.\n- **Ждём `listening`** нового воркера; при ошибке старта не убиваем старые и откатываем деплой.\n- **Drain-таймаут.** Keep-alive соединения могут держать воркер долго; через заданное время допустимо принудительное завершение с логированием.\n- **Long-lived соединения** (WebSocket/SSE) не закроются сами по `disconnect()`; клиенты должны переподключаться, а сервер — уведомлять их или рвать по таймауту.\n- Не перезапускайте воркеры бесконечно в `cluster.on('exit')` во время rollout: различайте плановый рестарт и падение.\n\n`worker.kill()` посылает `SIGTERM` процессу воркера, не дожидаясь соединений; активные запросы обрываются. Он годится как аварийный таймаут, а не штатный способ деплоя.",
+    "pitfalls": [
+      "Убивать старый воркер до того, как новый начал слушать порт, — получить 502 на время рестарта.",
+      "Перезапускать все воркеры разом: сервис теряет всю ёмкость.",
+      "Забыть про длительные keep-alive/WebSocket-соединения и ждать, что `disconnect()` завершится мгновенно."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `cluster.disconnect()` отличается от `worker.disconnect()`?",
+        "a": "`cluster.disconnect()` вызывает `disconnect()` у всех воркеров и ждёт их завершения (с опциональным callback), а `worker.disconnect()` отключает один конкретный воркер."
+      },
+      {
+        "q": "Что делать, если воркер не завершился после `disconnect()` за отведённое время?",
+        "a": "Принудительно завершить его (`worker.kill()`) после таймаута, залогировать это и продолжить rollout, чтобы не застрять навсегда."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "cluster",
+      "deploy",
+      "zero-downtime"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Cluster",
+        "url": "https://nodejs.org/api/cluster.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-worker-message-output",
+    "topic": "Сообщения worker: порядок вывода",
+    "section": "node-workers-scaling",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код и почему события приходят именно в таком порядке?",
+    "code": "const { Worker, isMainThread, parentPort } = require('node:worker_threads');\n\nif (isMainThread) {\n  const worker = new Worker(__filename);\n  worker.on('message', (msg) => {\n    console.log('main:', msg);\n    worker.terminate();\n  });\n  worker.postMessage({ n: 21 });\n  console.log('sent');\n} else {\n  parentPort.on('message', ({ n }) => {\n    console.log('worker:', n);\n    parentPort.postMessage(n * 2);\n  });\n}",
+    "options": [
+      "sent, main: 42, worker: 21",
+      "main: 42, worker: 21, sent",
+      "sent, worker: 21, main: 42",
+      "worker: 21, sent, main: 42"
+    ],
+    "correctOption": 2,
+    "shortAnswer": "Порядок: `sent`, `worker: 21`, `main: 42`. `postMessage` асинхронный, поэтому `console.log('sent')` в главном потоке выполняется до обработки сообщения воркером; воркер печатает `21`, отправляет `42`, и только затем главный поток получает ответ.",
+    "answer": "### Что происходит\n`new Worker(__filename)` запускает тот же файл в отдельном потоке; главный поток не ждёт его инициализации. `worker.postMessage({ n: 21 })` лишь ставит сообщение в очередь, поэтому следующий синхронный `console.log('sent')` выполняется сразу и печатает `sent`.\n\nПосле старта воркер получает сообщение, выполняет обработчик `parentPort.on('message')`, печатает `worker: 21` и вызывает `parentPort.postMessage(42)`. Это сообщение снова асинхронно доставляется в главный поток, где обработчик `worker.on('message')` печатает `main: 42` и вызывает `worker.terminate()`, чтобы процесс завершился.\n\nИтоговый вывод:\n```text\nsent\nworker: 21\nmain: 42\n```\n`worker: 21` не может оказаться раньше `sent`: воркер — отдельный поток, и к моменту его инициализации главный поток уже выполнил синхронный код. `main: 42` не может оказаться раньше `worker: 21`: воркер сначала печатает, потом отправляет ответ. И `main: 42` не может быть раньше `sent`, потому что ответ приходит только после асинхронной доставки в главный поток.\n\nБез `worker.terminate()` процесс не завершится: воркер остаётся жив и слушает `parentPort`. Конструкция `new Worker(__filename)` корректна для CommonJS-файла; в ESM понадобится `new URL(import.meta.url)`.",
+    "pitfalls": [
+      "Считать `postMessage` синхронным вызовом и ожидать `worker: 21` до `sent`.",
+      "Забыть завершить воркер: вывод будет правильным, но процесс зависнет.",
+      "Путать порядок печати воркера с порядком доставки сообщения: ответ `main: 42` приходит позже."
+    ],
+    "followUps": [
+      {
+        "q": "Что изменится, если убрать `worker.terminate()`?",
+        "a": "Вывод останется тем же, но процесс не завершится сам: воркер продолжит слушать сообщения и удерживать event loop."
+      },
+      {
+        "q": "Почему `main: 42` не печатается до `sent`, если воркер уже стартовал?",
+        "a": "`console.log('sent')` и `postMessage` вызываются синхронно в главном потоке; событие `message` от воркера может быть обработано только после того, как главный поток освободит стек."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "worker-threads",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Worker threads",
+        "url": "https://nodejs.org/api/worker_threads.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-fork-vs-worker-threads",
+    "topic": "fork и worker_threads: выбор",
+    "section": "node-workers-scaling",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Когда выбрать `child_process.fork`, а когда `worker_threads`, если задача не помещается в главный поток?",
+    "shortAnswer": "`worker_threads` дешевле по памяти и запуску и дают быстрый обмен через structured clone/SharedArrayBuffer, но делят процесс: падение или OOM воркера может затронуть весь процесс. `fork` — отдельный процесс с изолированной памятью и своим кодом выхода, подходит для нестабильного/нативного кода и независимого перезапуска, но дороже и общается через IPC.",
+    "answer": "### Сравнение\n| | `worker_threads` | `child_process.fork` |\n|---|---|---|\n| Единица | поток внутри процесса | отдельный процесс Node |\n| Память | свой V8-изолят и heap, общий адресный пул | полностью изолирована |\n| Старт | быстрее и дешевле | новый процесс, дороже |\n| Обмен | `postMessage`, transferList, `SharedArrayBuffer` | IPC: `send`/`message`, JSON или advanced-сериализация |\n| Падение | нативный crash/OOM может убить процесс | падение дочернего не роняет родителя |\n| Когда | CPU-bound JS: парсинг, криптография, обработка данных | нестабильный или нативный код, независимый перезапуск |\n\n`worker_threads` выбирают для чистых вычислений, где важен минимальный overhead и объём данных: сжатие, хеширование, разбор больших JSON, пересчёт графа. `fork` — когда нужна процессная изоляция: падение дочернего не должно ронять HTTP-сервер, библиотека течёт или падает в нативном коде, либо задачу нужно перезапускать независимо.\n\nВажно: ни `worker_threads`, ни `fork` не песочница безопасности: оба имеют доступ к файлам, сети и окружению с правами процесса, если не применять ограничения ОС или контейнера.\n\nСтоимость: поток дешевле по запуску и памяти, но делит с процессом лимит памяти и риск падения. Процесс даёт изоляцию и свой `--max-old-space-size`, но платит IPC-сериализацией и дублированием кода. Для «выполнить тяжёлую штуку и вернуть результат» берите пул `worker_threads`/`piscina`; для «запустить изолированный процесс» — `fork`/`spawn`.",
+    "pitfalls": [
+      "Считать `worker_threads` песочницей для недоверенного кода.",
+      "Выбирать `fork` для высокочастотных мелких задач: IPC и запуск процесса дороже потока.",
+      "Забывать, что OOM или нативный crash воркера может уронить весь процесс, в отличие от дочернего процесса."
+    ],
+    "followUps": [
+      {
+        "q": "Как передать данные между родителем и `fork`-процессом?",
+        "a": "Через IPC: `child.send(payload)` и событие `message` у `child`; внутри дочернего процесса — `process.send()` и `process.on('message')`. По умолчанию сериализация JSON, опция `serialization: 'advanced'` включает structured clone."
+      },
+      {
+        "q": "Почему `fork` не гарантирует безопасность?",
+        "a": "Отдельный процесс не ограничивает доступ к файлам, сети и переменным окружения без внешних ограничений (пользователь ОС, контейнер, sandbox); это изоляция сбоев, а не безопасности."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "worker-threads",
+      "child-process",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Worker threads",
+        "url": "https://nodejs.org/api/worker_threads.html"
+      },
+      {
+        "title": "Node.js: Child process",
+        "url": "https://nodejs.org/api/child_process.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-worker-internals-limits",
+    "topic": "Worker threads: внутренности и лимиты",
+    "section": "node-workers-scaling",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как устроен `worker_threads` внутри и какие ограничения — `resourceLimits`, память, падение воркера — важно учитывать в продакшене?",
+    "shortAnswer": "Каждый `Worker` — отдельный V8-изолят со своим event loop, heap и стеком внутри того же процесса; потоки разделяют адресное пространство и обмениваются только через structured clone, transferable-объекты и `SharedArrayBuffer`. `resourceLimits` ограничивает JS-heap воркера, но не внешние буферы и не гарантирует выживание процесса при OOM; воркер не является песочницей безопасности.",
+    "answer": "### Внутреннее устройство\n`Worker` запускает новый поток ОС и новый V8-isolate: у него собственный heap, стек и event loop, но адресное пространство процесса общее. Поэтому:\n- JS-объекты между потоками не разделяются, кроме `SharedArrayBuffer`;\n- `postMessage` использует structured clone (копия) либо `transferList` для `ArrayBuffer`/`MessagePort`;\n- у воркера свои модули, кеш `require`, глобальные объекты и `process.env` (если не передан `SHARE_ENV`).\n\nКаждый воркер стоит памяти (V8 isolate, heap, стек, libuv-структуры): пул из десятков воркеров в контейнере может упереться в память раньше, чем в CPU. Старт включает инициализацию V8 и загрузку модулей.\n\n### `resourceLimits`\nВ `new Worker(file, { resourceLimits: { maxOldGenerationSizeMb, maxYoungGenerationSizeMb, codeRangeSizeMb, stackSizeMb } })` задаются лимиты JS-движка. По документации, при превышении лимита воркер завершается; лимиты не покрывают внешние данные, включая `ArrayBuffer`/`Buffer`. При глобальном исчерпании памяти процесс всё равно может аварийно завершиться. Это способ ограничить воркер, а не контроль памяти всего процесса.\n\n### Эксплуатация\n- Обрабатывайте `error` и `exit`: пересоздавайте воркер и завершайте его задачи ошибкой.\n- Ставьте таймауты на задачи: зависший воркер занимает поток, пока его не `terminate()`.\n- Воркер — не граница безопасности: у него доступ к файлам, сети и окружению; для недоверенного кода нужны процессы или контейнеры с ограничениями ОС.\n- Мониторьте RSS и число воркеров; `--cpu-prof` по умолчанию снимает профиль главного потока.",
+    "pitfalls": [
+      "Считать, что `resourceLimits` ограничивает все буферы и гарантирует, что процесс не упадёт от OOM.",
+      "Ожидать, что воркеры создают песочницу для недоверенного кода.",
+      "Не обрабатывать `exit`/`error` воркера и оставлять пул без живых исполнителей."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли запустить `--cpu-prof` отдельно для воркера?",
+        "a": "Да, через `execArgv` воркера (например, `execArgv: ['--cpu-prof']`), но учитывайте накладные расходы и то, что файлы профиля нужно собрать и сопоставить с главным потоком."
+      },
+      {
+        "q": "Что происходит с воркером при превышении `maxOldGenerationSizeMb`?",
+        "a": "V8 упирается в лимит, воркер завершается с ошибкой и ненулевым кодом; приложение получает события `error`/`exit`, задачу нужно завершить ошибкой, а воркер при необходимости пересоздать."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "worker-threads",
+      "memory",
+      "limits"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Worker threads",
+        "url": "https://nodejs.org/api/worker_threads.html"
+      },
+      {
+        "title": "Node.js: Command-line options",
+        "url": "https://nodejs.org/api/cli.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-worker-pool-overload",
+    "topic": "Пул воркеров под перегрузкой",
+    "section": "node-workers-scaling",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что делать, когда задач для пула воркеров больше, чем он успевает обрабатывать, и как сервис должен вести себя под перегрузкой?",
+    "shortAnswer": "Перегрузка — это проблема отсутствия backpressure: нужна ограниченная очередь, admission control (лимит in-flight задач на процесс/клиента), таймауты и быстрый отказ 429/503 с `Retry-After` вместо бесконечного ожидания. Дальше — приоритеты, деградация необязательной работы, отдельные пулы/очереди для тяжёлых задач и метрики длины очереди и времени ожидания.",
+    "answer": "### Почему пул не спасает от перегрузки\nВоркеров фиксированное число; если задачи приходят быстрее, чем обрабатываются, разница копится в очереди. Очередь в памяти — это не только задержка, но и память на payload'ы (уже скопированные structured clone), таймеры и промисы. Без лимита сервис сначала отвечает медленно, потом падает по памяти, а клиенты уходят в ретраи и усугубляют нагрузку.\n\n### Принципы поведения\n1. **Ограничить число in-flight задач** на пул и на процесс/тенант. Лишние запросы не ждут в бесконечной очереди, а получают быстрый отказ.\n2. **Ограниченная очередь с таймаутом ожидания.** Не начала исполняться за N секунд — отказ.\n3. **Быстрый отказ и ретраи.** Возвращайте `429`/`503` с `Retry-After`; клиенты используют exponential backoff с jitter. Идемпотентность и idempotency key позволяют безопасно повторять.\n4. **Приоритеты и деградация.** Необязательные тяжёлые задачи (отчёты, превью) выносятся в отдельный пул или отключаются feature-флагом.\n5. **Load shedding на входе.** Отбрасывайте запросы на границе, а не внутри пула; следите за event loop lag, длиной очереди и временем ожидания.\n6. **Внешние очереди и автомасштабирование.** Реплики по метрике очереди или вынос тяжёлых задач в отдельные сервисы с очередью (BullMQ/SQS); очередь в памяти не переживёт деплой.\n\n```js\nif (pool.queueSize >= MAX_QUEUE) {\n  res.writeHead(503, { 'Retry-After': '5' });\n  return res.end('busy');\n}\n```\nМетрики: `queue_length`, `queue_wait_seconds` p95/p99, `task_duration`, `rejected_total`, `worker_restarts`. Алерт — на устойчивый рост ожидания и отказов, а не только на CPU.",
+    "pitfalls": [
+      "Ставить безлимитную очередь «чтобы ничего не терять»: получаем рост памяти, таймауты и каскадные ретраи.",
+      "Отвечать 503 без `Retry-After` и без backoff у клиента — получить шторм повторов.",
+      "Считать, что очередь в памяти переживёт деплой или падение процесса."
+    ],
+    "followUps": [
+      {
+        "q": "Почему ретраи могут ухудшить перегрузку и как этого избежать?",
+        "a": "Клиенты повторяют запросы одновременно, увеличивая нагрузку; помогают exponential backoff с jitter, ограничение числа ретраев, `Retry-After`, idempotency key и серверный rate limit."
+      },
+      {
+        "q": "Когда выносить задачи из in-process пула во внешнюю очередь?",
+        "a": "Когда нужны устойчивость к рестартам, независимое масштабирование, длительные задачи, приоритеты или гарантии доставки; тогда API принимает задачу, возвращает 202 и job id, а воркеры-потребители обрабатывают её отдельно."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "worker-threads",
+      "backpressure",
+      "resilience"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Worker threads",
+        "url": "https://nodejs.org/api/worker_threads.html"
+      },
+      {
+        "title": "OWASP API Security: API4 Unrestricted Resource Consumption",
+        "url": "https://owasp.org/API-Security/editions/2023/en/0x11-t10/"
+      }
+    ]
+  }
+]

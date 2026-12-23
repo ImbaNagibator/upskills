@@ -1,0 +1,417 @@
+[
+  {
+    "id": "node-async-unhandled-rejection-default",
+    "track": "nodejs",
+    "topic": "Ошибки промисов",
+    "section": "node-async-errors",
+    "topics": ["nodejs"],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что произойдёт в Node.js, если промис отклонился и для него не установлен обработчик?",
+    "shortAnswer": "Возникнет необработанное отклонение промиса (unhandledRejection). В Node.js 15+ и в LTS-линиях 22/24 по умолчанию оно трактуется как необработанное исключение: процесс завершается с ненулевым кодом, если не установлен обработчик события `unhandledRejection`.",
+    "answer": "### Что происходит\nПромис, отклонённый без `.catch()` или `await` в `try/catch`, не бросает ошибку синхронно. Node узнаёт о проблеме, когда микрозадачи завершены и у промиса всё ещё нет обработчика, и генерирует событие `unhandledRejection`.\n```js\nasync function load() {\n  throw new Error('db is down');\n}\nload(); // промис никто не ждёт и не ловит\n```\nНачиная с Node.js 15 действует режим `--unhandled-rejections=throw`: без слушателя `unhandledRejection` процесс печатает ошибку и завершается с кодом 1.\n\n### Как правильно\n- Обрабатывайте каждый промис: `await` внутри `try/catch`, `.catch()` или `Promise.allSettled`.\n- Для «фоновых» задач сохраняйте промис и обрабатывайте ошибку явно.\n- Глобальный `process.on('unhandledRejection')` — только для логирования перед завершением, не для продолжения работы.\n- Поздний `.catch()`, добавленный после срабатывания события, вызовет `rejectionHandled`, но ошибка уже была зафиксирована.\n\n### Версии\nВ Node.js 22 и 24 поведение по умолчанию то же; режим можно изменить флагом `--unhandled-rejections=warn`, но в продакшене это скрывает баги, а не решает их.",
+    "pitfalls": [
+      "Считать, что отклонённый промис без catch просто игнорируется и не влияет на процесс.",
+      "Пытаться «спасти» процесс глобальным обработчиком unhandledRejection и продолжать обслуживать запросы.",
+      "Добавлять .catch() только к последнему промису в цепочке, забывая про промежуточные ветки."
+    ],
+    "followUps": [
+      {
+        "q": "Чем unhandledRejection отличается от uncaughtException?",
+        "a": "unhandledRejection возникает у отклонённого промиса без обработчика, uncaughtException — у синхронно выброшенной ошибки, не пойманной в try/catch. По умолчанию оба приводят к завершению процесса."
+      },
+      {
+        "q": "Что будет, если добавить .catch() после срабатывания unhandledRejection?",
+        "a": "Событие rejectionHandled сработает, когда обработчик появится, но unhandledRejection уже было зафиксировано, а в режиме по умолчанию процесс уже завершается."
+      }
+    ],
+    "tags": ["promises", "errors", "unhandled-rejection", "node-runtime"],
+    "sources": [
+      {
+        "title": "Node.js: Event 'unhandledRejection'",
+        "url": "https://nodejs.org/api/process.html#event-unhandledrejection"
+      },
+      {
+        "title": "Node.js: CLI --unhandled-rejections=mode",
+        "url": "https://nodejs.org/api/cli.html#--unhandled-rejectionsmode"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-async-error-first-callbacks",
+    "track": "nodejs",
+    "topic": "Error-first колбэки",
+    "section": "node-async-errors",
+    "topics": ["nodejs"],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое error-first callback в Node.js и как такую функцию перевести на промисы и async/await?",
+    "shortAnswer": "Это соглашение, при котором колбэк получает первым аргументом ошибку (`null` при успехе), а вторым — результат: `(err, data)`. Функцию можно обернуть через `util.promisify` и использовать с `await` и `try/catch`; для встроенных модулей уже есть `fs/promises` и `timers/promises`.",
+    "answer": "### Соглашение\n```js\nconst fs = require('node:fs');\n\nfs.readFile('config.json', 'utf8', (err, data) => {\n  if (err) {\n    console.error('read failed:', err.code);\n    return;\n  }\n  console.log(JSON.parse(data));\n});\n```\nПервый аргумент — `Error` или `null`/`undefined`, остальные — результат. Ошибку нужно проверять сразу и либо обрабатывать, либо передавать дальше. Исключение внутри колбэка не поймает внешний `try/catch`.\n\n### Перевод на промисы\n```js\nconst { promisify } = require('node:util');\nconst readFile = promisify(fs.readFile);\n\nasync function loadConfig(path) {\n  try {\n    return JSON.parse(await readFile(path, 'utf8'));\n  } catch (err) {\n    throw new Error(`config ${path} is invalid`, { cause: err });\n  }\n}\n```\nДля стандартной библиотеки чаще берут готовые API: `require('node:fs/promises')`, `require('node:timers/promises')`. `promisify` полезен для своих функций по соглашению `(err, result)`, а вот не все колбэки ему следуют — проверяйте сигнатуру и то, что колбэк вызывается один раз.\n\n### Важно помнить\n`util.promisify` умеет работать с функциями, у которых есть `util.promisify.custom`. Для методов, принимающих `this`, используйте `promisify(fn).bind(obj)` или `util.promisify` на прототипе.",
+    "pitfalls": [
+      "Забыть return после обработки ошибки и продолжить работу с undefined-результатом.",
+      "Ловить исключение колбэка внешним try/catch вокруг асинхронного вызова — оно туда не попадёт.",
+      "Оборачивать через promisify функции, которые не следуют соглашению (err, result) или вызывают колбэк несколько раз."
+    ],
+    "followUps": [
+      {
+        "q": "Почему ошибка в колбэке не ловится внешним try/catch?",
+        "a": "Колбэк выполняется позже, уже вне стека вызова исходной функции, поэтому исключение в нём становится uncaughtException."
+      },
+      {
+        "q": "Что вернёт promisify для функции с несколькими результатами?",
+        "a": "По умолчанию промис разрешится только первым результатом; остальные аргументы доступны через опцию { multiArgs: true } — массив значений."
+      }
+    ],
+    "tags": ["callbacks", "promises", "promisify", "errors"],
+    "sources": [
+      {
+        "title": "Node.js: util.promisify()",
+        "url": "https://nodejs.org/api/util.html#utilpromisifyoriginal"
+      },
+      {
+        "title": "Node.js: File system — Promises API",
+        "url": "https://nodejs.org/api/fs.html#promises-api"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-async-output-await-order",
+    "track": "nodejs",
+    "topic": "async/await",
+    "section": "node-async-errors",
+    "topics": ["nodejs"],
+    "level": "junior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код и в каком порядке?",
+    "shortAnswer": "Сначала синхронно выполняются `1`, затем внешний `4`: вызов `run()` запускает функцию до первого `await` и возвращает промис. После `await Promise.resolve()` в микрозадаче печатается `2`, затем бросается ошибка, и её ловит `.catch()` — `3 boom`. Итого: `1, 4, 2, 3 boom`.",
+    "code": "async function run() {\n  console.log('1');\n  await Promise.resolve();\n  console.log('2');\n  throw new Error('boom');\n}\n\nrun().catch((err) => console.log('3', err.message));\nconsole.log('4');",
+    "options": [
+      "1, 2, 3 boom, 4",
+      "1, 4, 2, 3 boom",
+      "1, 4, 2, 3, boom",
+      "1, 2, 4, 3 boom"
+    ],
+    "correctOption": 1,
+    "answer": "### Пошагово\n1. `run()` вызывается синхронно: печатает `1`, доходит до `await Promise.resolve()` и возвращает управление вызывающему коду вместе с pending-промисом.\n2. Пока `run` приостановлена, синхронно печатается `4`.\n3. `Promise.resolve()` уже выполнен, поэтому продолжение `run` ставится в очередь микрозадач и выполняется до перехода к следующей макрозадаче: печатается `2`, затем `throw new Error('boom')` отклоняет промис, возвращённый `run()`.\n4. Обработчик `.catch()` печатает `3 boom`.\n\n### Важно\n`await` приостанавливает только текущую async-функцию, но не поток и не весь процесс. Код после вызова `run()` выполняется сразу, а продолжение после `await` — всегда асинхронно, даже если промис уже разрешён. Ошибка после `await` не исчезает: она становится отклонением возвращённого промиса, поэтому `.catch()` или `try/catch` вокруг `await` обязательны. Если убрать `.catch()`, получим `unhandledRejection` и падение процесса.\n\nПроверка: `node file.js` → `1 4 2 3 boom`.",
+    "pitfalls": [
+      "Поставить `2` раньше `4`, забыв, что await всегда приостанавливает функцию до возврата в вызывающий код.",
+      "Ожидать, что `throw` после await выбросит синхронное исключение и его поймает try/catch вокруг вызова run().",
+      "Считать, что await Promise.resolve() выполняет продолжение синхронно."
+    ],
+    "followUps": [
+      {
+        "q": "Изменится ли порядок, если заменить await Promise.resolve() на await new Promise((r) => setTimeout(r, 0))?",
+        "a": "Да: продолжение уйдёт в фазу timers, поэтому 2 и 3 выполнятся позже, после всех микрозадач и, возможно, других макрозадач."
+      },
+      {
+        "q": "Что выведет код, если убрать .catch()?",
+        "a": "1, 4, 2, а затем unhandledRejection с ошибкой boom; в Node 15+ процесс завершится с кодом 1."
+      }
+    ],
+    "tags": ["async-await", "promises", "microtasks", "output"],
+    "sources": [
+      {
+        "title": "MDN: async function",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function"
+      },
+      {
+        "title": "MDN: await",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-async-timers-promises",
+    "track": "nodejs",
+    "topic": "Таймеры и паузы",
+    "section": "node-async-errors",
+    "topics": ["nodejs"],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как сделать асинхронную паузу в Node.js и чем `node:timers/promises` удобнее ручной обёртки setTimeout в промис?",
+    "shortAnswer": "Используйте `setTimeout` из `node:timers/promises`: `await setTimeout(100)` ждёт указанное время, не блокируя event loop, и не требует оборачивать колбэк в `new Promise`. Он поддерживает `AbortSignal` и возвращает переданное значение, а отмена приходит как отклонение промиса.",
+    "answer": "### Проблема ручной обёртки\n```js\n// работает, но каждый раз заново\nconst sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\nawait sleep(200);\n```\nТакая обёртка не умеет отменяться, и в проекте легко появляется несколько своих копий `sleep`.\n\n### Встроенный вариант\n```js\nconst { setTimeout: sleep } = require('node:timers/promises');\n\nawait sleep(200);\nconst value = await sleep(100, 'done');\nconsole.log(value); // 'done'\n\ntry {\n  await sleep(500, undefined, { signal: AbortSignal.timeout(100) });\n} catch (err) {\n  console.log(err.name); // 'TimeoutError'\n}\n```\n`timers/promises` содержит `setTimeout`, `setImmediate` и `setInterval` (последний возвращает async-итератор). Задержка отсчитывается в event loop: таймер сработает не раньше указанного времени, а для задержек меньше 1 мс (включая 0) действует минимальный порог. Пауза не блокирует поток — другие запросы и I/O продолжают обрабатываться.\n\n### Когда что использовать\nДля ретраев, троттлинга и poll-интервалов `timers/promises` вместе с `AbortSignal` дают отмену и единый стиль. В тестах помните, что таймер по умолчанию удерживает event loop живым, — отменяйте его или используйте `{ ref: false }`.",
+    "pitfalls": [
+      "Использовать busy-wait или синхронный цикл вместо таймера — это блокирует event loop.",
+      "Оборачивать setTimeout в new Promise без обработки отмены и без очистки, плодя дубли sleep в кодовой базе.",
+      "Считать, что setTimeout(fn, 0) выполнится сразу же: это макрозадача в фазе timers с минимальной задержкой."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `setImmediate` из timers/promises отличается от `setTimeout(0)`?",
+        "a": "Промис `setImmediate()` разрешается в фазе check после poll, а `setTimeout(0)` — в фазе timers на следующей итерации; для yield в I/O-колбэке setImmediate предсказуемее."
+      },
+      {
+        "q": "Что произойдёт при отмене signal, пока ожидается sleep?",
+        "a": "Промис отклонится с ошибкой отмены (AbortError или причиной signal), а таймер будет снят; обработайте это через try/catch."
+      }
+    ],
+    "tags": ["timers", "promises", "async-await", "abort"],
+    "sources": [
+      {
+        "title": "Node.js: timers/promises setTimeout",
+        "url": "https://nodejs.org/api/timers.html#timerspromisessettimeoutdelay-value-options"
+      },
+      {
+        "title": "MDN: AbortSignal.timeout()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-async-await-loops-parallel",
+    "track": "nodejs",
+    "topic": "Параллельные запросы",
+    "section": "node-async-errors",
+    "topics": ["nodejs"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Когда `await` в цикле тормозит сервис и как параллелить асинхронные вызовы с контролем ошибок и нагрузки?",
+    "shortAnswer": "`await` в цикле выполняет операции последовательно: суммарное время растёт как сумма задержек. Независимые вызовы запускают одновременно через `Promise.all` (упадёт на первой ошибке) или `Promise.allSettled` (соберёт все результаты), а для большого числа задач ограничивают параллелизм пулом из N воркеров, чтобы не перегрузить БД и не получить OOM.",
+    "answer": "### Проблема последовательного await\n```js\n// последовательно: 2 × 200 мс\nconst user = await getUser(id);\nconst orders = await getOrders(id);\n\n// параллельно: ~200 мс\nconst [u, o] = await Promise.all([getUser(id), getOrders(id)]);\n```\nПромисы стартуют сразу при вызове функций; `Promise.all` лишь ждёт их завершения. В цикле `for...of await` каждая итерация ждёт предыдущую.\n\n### Ошибки и частичные результаты\n- `Promise.all` отклоняется при первой ошибке, но остальные операции не отменяются автоматически — нужен общий `AbortSignal`.\n- `Promise.allSettled` дожидается всех и возвращает `{ status: 'fulfilled' | 'rejected' }` — когда сбой одного элемента не должен ронять батч.\n- `Promise.any` вернёт первый успех, а при всех ошибках отклонится с `AggregateError`.\n\n### Ограничение параллелизма\n`items.map(process)` на 10 000 элементов создаст 10 000 одновременных операций и очередь в БД. Ограничьте пул:\n```js\nasync function mapLimit(items, limit, worker) {\n  const results = new Array(items.length);\n  let next = 0;\n  const run = async () => {\n    while (next < items.length) {\n      const i = next++;\n      results[i] = await worker(items[i], i);\n    }\n  };\n  await Promise.all(Array.from({ length: limit }, run));\n  return results;\n}\n```\nВ продакшене берите `p-limit` или `piscina` для CPU-задач.",
+    "pitfalls": [
+      "Ждать последовательно там, где вызовы независимы, и умножать задержку на количество элементов.",
+      "Считать, что `Promise.all` отменяет остальные операции при первой ошибке: отмена требует AbortController.",
+      "Запускать `items.map(async ...)` и складывать промисы в массив «чтобы потом await» — все запросы стартуют сразу."
+    ],
+    "followUps": [
+      {
+        "q": "Когда выбрать Promise.allSettled вместо Promise.all?",
+        "a": "Когда нужно обработать все элементы и получить отчёт по каждому, даже если часть упала: например, рассылка уведомлений или импорт с ошибками по строкам."
+      },
+      {
+        "q": "Как отменить оставшиеся запросы при первой ошибке Promise.all?",
+        "a": "Создать AbortController, передать его signal во все операции и вызвать controller.abort(reason) в catch; операции должны уметь отменяться по signal."
+      }
+    ],
+    "tags": ["promises", "async-await", "concurrency", "error-handling"],
+    "sources": [
+      {
+        "title": "MDN: Promise.all()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all"
+      },
+      {
+        "title": "MDN: Promise.allSettled()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-async-custom-error-cause",
+    "track": "nodejs",
+    "topic": "Кастомные ошибки",
+    "section": "node-async-errors",
+    "topics": ["nodejs"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как проектировать ошибки в Node-сервисе: кастомные классы, `cause`, коды и `AggregateError`?",
+    "shortAnswer": "Заведите базовый класс ошибки с полями `code`, `statusCode` и флагом `retryable`, наследуйте от него доменные ошибки и передавайте исходную ошибку через `{ cause }`. Ловите по типу или коду, а не по тексту сообщения; не теряйте стек и причину, но не отдавайте внутренние детали клиенту.",
+    "answer": "### Зачем свои классы\nТекст `message` — для человека и логов, а код должен различать ошибки программно. Системные ошибки уже имеют `code` (`ENOENT`, `ECONNRESET`), доменные классы дают предсказуемую обработку в HTTP-слое и ретраях.\n```js\nclass AppError extends Error {\n  constructor(message, { code = 'INTERNAL', statusCode = 500, cause, retryable = false } = {}) {\n    super(message, { cause });\n    this.name = this.constructor.name;\n    this.code = code;\n    this.statusCode = statusCode;\n    this.retryable = retryable;\n  }\n}\n\nclass NotFoundError extends AppError {\n  constructor(resource, id) {\n    super(`${resource} ${id} not found`, { code: 'NOT_FOUND', statusCode: 404 });\n  }\n}\n```\n### Причина и агрегация\nПередавайте `{ cause }` во второй аргумент `super`: исходная ошибка сохранится в `err.cause`, а стеки останутся у обеих. Так обёртка не прячет настоящую причину от логов.\n```js\ntry {\n  await db.query(sql);\n} catch (err) {\n  throw new AppError('order lookup failed', { code: 'DB_ERROR', cause: err, retryable: true });\n}\n```\n`Promise.any` при неудаче всех веток бросает `AggregateError` с массивом `errors`.\n\n### Практика\n- Разделяйте операционные ошибки (404, валидация, таймаут) и программные баги (500).\n- В лог пишите `name`, `message`, `stack`, `cause`, `code` и request id; клиенту — только безопасный код и сообщение.",
+    "pitfalls": [
+      "Сравнивать ошибки по тексту message или парсить его регуляркой — сообщения меняются и локализуются.",
+      "Делать `throw new Error(err.message)` и терять `cause`, стек и код исходной ошибки.",
+      "Отдавать клиенту `err.stack`, `err.cause` и текст SQL при ответе 500."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем в конструктор Error передавать { cause }?",
+        "a": "Это стандартный способ сохранить исходную ошибку при обёртке: она доступна как err.cause, не разрывает цепочку и попадает в сериализацию логгеров."
+      },
+      {
+        "q": "Почему системные ошибки нельзя надёжно проверять через instanceof?",
+        "a": "Ошибки из разных контекстов или копий модулей могут быть экземплярами разных классов; надёжнее проверять err.code (например, 'ENOENT')."
+      }
+    ],
+    "tags": ["errors", "custom-errors", "error-cause", "aggregate-error"],
+    "sources": [
+      {
+        "title": "MDN: Error cause",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/cause"
+      },
+      {
+        "title": "MDN: AggregateError",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AggregateError"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-async-abort-composition",
+    "track": "nodejs",
+    "topic": "Отмена операций",
+    "section": "node-async-errors",
+    "topics": ["nodejs"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как объединить таймаут и отмену пользователем в один `AbortSignal` и корректно передать его в асинхронные операции?",
+    "shortAnswer": "Создайте сигнал через `AbortSignal.any([AbortSignal.timeout(ms), userController.signal])`: он отменится по первой причине — таймауту или действию пользователя. Передайте его в fetch, `timers/promises`, `stream.pipeline` и `events.once`, а в catch различайте причину отмены по `signal.reason`.",
+    "answer": "### Композиция сигналов\n```js\nasync function loadWithDeadline(url, userSignal) {\n  const timeout = AbortSignal.timeout(3000);\n  const signal = AbortSignal.any([timeout, userSignal]);\n  try {\n    const res = await fetch(url, { signal });\n    if (!res.ok) throw new Error(`HTTP ${res.status}`);\n    return await res.json();\n  } catch (err) {\n    if (timeout.aborted) throw new Error('upstream timeout', { cause: err });\n    if (userSignal.aborted) throw new Error('cancelled by user', { cause: err });\n    throw err;\n  }\n}\n```\n`AbortSignal.timeout(ms)` отменяется через ms с причиной `TimeoutError`. `AbortSignal.any([...])` есть в Node 20.3+ и LTS 22/24: сигнал отменяется по любому входному и получает его `reason`.\n\n### Куда передавать signal\n- `fetch(url, { signal })`, `timers/promises` `setTimeout(..., { signal })`.\n- `stream.pipeline(..., { signal })`, `events.once(emitter, 'event', { signal })`.\n- `signal.throwIfAborted()` — проверка в контрольных точках.\n\n### Причины и очистка\n`controller.abort(new Error('client gone'))` задаёт причину; `fetch` отклонится с `AbortError` или этой причиной. Не путайте таймаут и отмену: клиенту — 499/408, метрики и ретраи их различают. Свои обработчики снимайте в `finally` или вешайте с `{ once: true }`. Для нескольких попыток нужен общий дедлайн, а не отдельный таймер на каждую.",
+    "pitfalls": [
+      "Передавать в fetch только AbortSignal.timeout и не различать таймаут и отмену пользователем.",
+      "Создавать `AbortSignal.timeout` на каждую попытку без общего дедлайна — суммарное время ретраев не ограничено.",
+      "Ловить AbortError и повторять запрос, хотя пользователь уже отменил операцию."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `controller.abort()` без аргумента отличается от `abort(new Error('timeout'))`?",
+        "a": "Без аргумента reason будет стандартным AbortError (DOMException), а с аргументом signal.reason вернёт переданное значение, что удобно для классификации причин."
+      },
+      {
+        "q": "Почему AbortSignal.timeout не удерживает процесс от завершения?",
+        "a": "Таймер для timeout-сигнала слабый (unref), поэтому сам по себе не продлевает жизнь event loop; но выполняемая операция может удерживаться своими ресурсами."
+      }
+    ],
+    "tags": ["abortcontroller", "abortsignal", "cancellation", "timeouts"],
+    "sources": [
+      {
+        "title": "MDN: AbortSignal.any()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static"
+      },
+      {
+        "title": "MDN: AbortSignal.timeout()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-async-quiz-bounded-concurrency",
+    "track": "nodejs",
+    "topic": "Параллельные запросы",
+    "section": "node-async-errors",
+    "topics": ["nodejs"],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Нужно обработать 200 URL, выполняя не более 5 запросов одновременно, и не прерывать весь батч из-за одного сбоя. Какой подход корректен?",
+    "shortAnswer": "Нужен пул воркеров: фиксированное число одновременных задач (5), общий индекс очереди и локальный try/catch вокруг каждого вызова, чтобы ошибка одного URL попала в результат, а не отклонила весь батч. `Promise.all` запустит все 200 сразу, последовательный цикл медленный, а `Promise.race` не ограничивает параллелизм и вернёт только первый результат.",
+    "options": [
+      "Запустить `await Promise.all(urls.map(fetchJson))`: встроенный лимит одновременных запросов не даст уйти в перегрузку.",
+      "В цикле `for (const url of urls) { try { await fetchJson(url); } catch {} }`: запросы идут последовательно, а частичные ошибки собираются.",
+      "Запустить 5 асинхронных воркеров, которые берут URL из общего индекса, а ошибку каждого вызова ловить локально и сохранять результат по индексу.",
+      "Использовать `await Promise.race(urls.map(fetchJson))` внутри цикла: race ограничивает число одновременных вызовов пятью."
+    ],
+    "correctOption": 2,
+    "answer": "### Почему не другие варианты\n- `Promise.all(urls.map(fetchJson))` создаёт 200 промисов и запускает все запросы немедленно: `Promise.all` не является пулом и не ограничивает параллелизм. Первая ошибка отклонит весь батч, хотя остальные запросы продолжат работать.\n- Последовательный `for...of await` корректен по ошибкам, но выполняет 200 запросов по одному — время растёт линейно.\n- `Promise.race` возвращает результат первого завершившегося промиса и не управляет числом запущенных операций; все переданные промисы уже стартовали.\n\n### Рабочий шаблон\n```js\nasync function mapLimit(items, limit, worker) {\n  const results = new Array(items.length);\n  let next = 0;\n  async function runner() {\n    while (next < items.length) {\n      const i = next++;\n      try {\n        results[i] = { ok: true, value: await worker(items[i]) };\n      } catch (error) {\n        results[i] = { ok: false, error };\n      }\n    }\n  }\n  await Promise.all(Array.from({ length: limit }, runner));\n  return results;\n}\n```\nЗдесь одновременно работают ровно `limit` воркеров, каждый после завершения запроса берёт следующий индекс, а ошибка не обрывает остальных. В продакшене добавьте общий `AbortSignal` и таймаут, а для тяжёлых вычислений используйте пул worker_threads или `piscina`.",
+    "pitfalls": [
+      "Считать, что Promise.all автоматически ограничивает параллелизм числом ядер или лимитом встроенного пула.",
+      "Ловить ошибку только снаружи Promise.all и терять результаты успешных запросов.",
+      "Запускать `urls.map(fetchJson)` до создания пула — промисы стартуют сразу при вызове map."
+    ],
+    "followUps": [
+      {
+        "q": "Чем этот шаблон отличается от `Promise.allSettled(urls.map(fetchJson))`?",
+        "a": "allSettled соберёт все ошибки, но запустит все 200 запросов одновременно. Пул ограничивает конкурентность, а локальный try/catch даёт похожий на allSettled результат."
+      },
+      {
+        "q": "Почему для ошибок лучше хранить индекс элемента?",
+        "a": "Порядок завершения не совпадает с порядком входного массива; индекс позволяет разложить результаты и ошибки по исходным URL."
+      }
+    ],
+    "tags": ["concurrency", "promises", "quiz", "rate-limiting"],
+    "sources": [
+      {
+        "title": "MDN: Promise.all()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all"
+      },
+      {
+        "title": "MDN: Promise.race()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/race"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-async-retry-backoff-design",
+    "track": "nodejs",
+    "topic": "Ретраи и таймауты",
+    "section": "node-async-errors",
+    "topics": ["nodejs"],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как спроектировать ретраи асинхронных вызовов в Node-сервисе, чтобы не устроить retry storm и не нарушить идемпотентность?",
+    "shortAnswer": "Повторяйте только идемпотентные операции или запросы с ключом идемпотентности и только по ретраибельным ошибкам (сетевые, 429, 502/503/504). Ограничивайте число попыток и общий дедлайн через AbortSignal, используйте экспоненциальную задержку с full jitter и уважайте Retry-After, а на уровне сервиса — retry budget и circuit breaker.",
+    "answer": "### Что и когда повторять\nРетрай безопасен для идемпотентных операций (GET, PUT, обработчик с ключом идемпотентности). Нельзя вслепую повторять POST или списание денег: таймаут не значит, что операция не выполнилась. Ретраибельны сетевые ошибки, таймауты, 429 и 502/503/504; 400/401/403/404/409/422 — нет.\n\n### Задержка и дедлайн\n```js\nconst { setTimeout: sleep } = require('node:timers/promises');\n\nasync function withRetry(fn, { attempts = 4, deadline = 5000 } = {}) {\n  const signal = AbortSignal.timeout(deadline);\n  for (let attempt = 0; attempt < attempts; attempt++) {\n    try {\n      return await fn({ signal, attempt });\n    } catch (err) {\n      const retryable = err.retryable ?? ['ECONNRESET', 'ETIMEDOUT'].includes(err.code);\n      if (!retryable || attempt === attempts - 1 || signal.aborted) throw err;\n      const backoff = Math.min(2000, 100 * 2 ** attempt);\n      await sleep(Math.random() * backoff, undefined, { signal }); // full jitter\n    }\n  }\n}\n```\n- **Full jitter** (`random * backoff`) разводит клиентов по времени: без jitter реплики бьют синхронно.\n- **Общий дедлайн**: один signal на все попытки, иначе сумма задержек превысит SLA.\n- **Retry-After** у 429/503 — минимальная задержка; **retry budget** и **circuit breaker** не дают одному сервису утянуть кластер.\n- Долгие операции в очередь с идемпотентным консьюмером.",
+    "pitfalls": [
+      "Повторять любые ошибки, включая 400/401/422, и умножать нагрузку на бесполезные вызовы.",
+      "Ретраить неидемпотентный POST без ключа идемпотентности и создавать дубли заказов.",
+      "Делать фиксированную задержку или jitter только сверху, не ограничивая общий дедлайн и число попыток."
+    ],
+    "followUps": [
+      {
+        "q": "Почему full jitter лучше фиксированного экспоненциального backoff?",
+        "a": "Случайная задержка в [0, backoff] разносит повторные попытки множества клиентов во времени и снижает пиковую нагрузку на восстанавливающийся сервис."
+      },
+      {
+        "q": "Как обработать 429 от внешнего API?",
+        "a": "Повторить позже с учётом Retry-After, ограничить число попыток и общий дедлайн, а на уровне клиента снизить конкурентность и добавить queue/rate limiter."
+      }
+    ],
+    "tags": ["retries", "backoff", "jitter", "idempotency"],
+    "sources": [
+      {
+        "title": "MDN: AbortSignal.timeout()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static"
+      },
+      {
+        "title": "Node.js: Timers (timers/promises)",
+        "url": "https://nodejs.org/api/timers.html#timers-promises-api"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-async-cancellation-leaks",
+    "track": "nodejs",
+    "topic": "Отмена и утечки",
+    "section": "node-async-errors",
+    "topics": ["nodejs"],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какие утечки и ошибки возникают при отмене асинхронных операций через AbortSignal и как организовать отмену без них?",
+    "shortAnswer": "Долгоживущие сигналы и `AbortSignal.any` в цикле накапливают слушателей и ссылки, пока живы входные сигналы; отменённые операции могут не освободить сокеты, файлы и таймеры. Нужны `{ once: true }` или снятие слушателей в finally, явная очистка ресурсов, проверка `signal.aborted` в контрольных точках и единый владелец жизненного цикла запроса.",
+    "answer": "### Где возникают утечки\n`AbortSignal` — это `EventTarget`: каждый `addEventListener('abort', fn)` держит ссылку на fn и замыкание. На долгоживущем сигнале слушатели, добавленные на каждый запрос и не снятые, копят память. `AbortSignal.any([longLived, perRequest])` в цикле тоже накапливает производные сигналы — документация Node предупреждает об этой утечке. Вешайте обработчики с `{ once: true }` или снимайте через `removeEventListener` в `finally`.\n\n### Ошибки при отмене\n- **Проглоченная отмена**: пустой `catch {}` скрывает AbortError; различайте отмену, таймаут и сбой.\n- **Недовыключенные ресурсы**: `fetch` отменяет запрос, но тело ответа и файлы нужно закрывать; `stream.pipeline(..., { signal })` уничтожает всю цепочку, а ручной `pipe()` — нет.\n- **Поздние записи**: после abort фоновый код может писать в закрытый ответ, БД или логгер; проверяйте `signal.throwIfAborted()` перед побочными эффектами.\n- **Гонка с завершением**: отмена не делает начавшуюся операцию атомарной; для БД-транзакций нужны таймауты, откат и идемпотентность.\n\n### Кто владеет отменой\nСоздавайте `AbortController` на границе запроса (HTTP-обработчик, job), передавайте signal внутрь и отменяйте при disconnect клиента, таймауте или shutdown. Не переиспользуйте отменённый сигнал: на каждую итерацию периодической задачи нужен новый контроллер.",
+    "pitfalls": [
+      "Добавлять слушатель abort на долгоживущий сигнал и не снимать его после завершения операции.",
+      "Использовать `AbortSignal.any` с долгоживущим сигналом на каждый запрос без ограничения времени жизни производного сигнала.",
+      "Считать, что abort автоматически закрывает файлы, тела ответов и ручные цепочки pipe()."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `AbortSignal.timeout` в цикле на каждую итерацию — не всегда хорошая идея?",
+        "a": "Каждый сигнал создаёт таймер и связи; если операция не завершается, сигналы и подписки живут дольше нужного. Лучше один контроллер на итерацию с явным завершением и очисткой."
+      },
+      {
+        "q": "Что делать с AbortError в обработчике ошибок HTTP-фреймворка?",
+        "a": "Трактовать как отмену клиентом: не логировать как 500, не ретраить, не писать ответ, если соединение закрыто, и корректно завершить очистку."
+      }
+    ],
+    "tags": ["abortcontroller", "cancellation", "memory-leaks", "errors"],
+    "sources": [
+      {
+        "title": "MDN: AbortSignal.any()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static"
+      },
+      {
+        "title": "Node.js: Stream",
+        "url": "https://nodejs.org/api/stream.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

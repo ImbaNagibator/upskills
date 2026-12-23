@@ -1,0 +1,487 @@
+[
+  {
+    "id": "web-cookie-document-cookie",
+    "track": "browser",
+    "topic": "document.cookie: чтение и запись",
+    "section": "web-storage-privacy",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как читать и записывать cookies из JavaScript? Почему `document.cookie` ведёт себя не как обычное свойство-строка?",
+    "shortAnswer": "`document.cookie` возвращает строку всех доступных cookie через `; `, а запись добавляет или обновляет одну cookie, не заменяя остальные. Прочитать можно только cookie без `HttpOnly`; при записи передают `name=value` и атрибуты вроде `Path`, `SameSite` и `Secure`.",
+    "answer": "```js\ndocument.cookie = 'theme=dark; Path=/; SameSite=Lax';\ndocument.cookie = 'lang=ru; Path=/; Max-Age=2592000';\n\nconsole.log(document.cookie); // \"theme=dark; lang=ru\"\n```\n\n### Почему это не обычное свойство\n\nЧтение возвращает конкатенацию пар `ключ=значение` для текущего origin и пути; атрибуты (`Path`, `Domain`, `Expires`, `HttpOnly`) в строку чтения не попадают. Присваивание не перезаписывает всю строку, а ставит или обновляет одну cookie с указанным именем. Чтобы удалить cookie, задают `Max-Age=0` или прошедший `Expires` с тем же именем и путём.\n\nЗначение нужно кодировать, иначе `;`, `=` и пробелы сломают парсер:\n\n```js\nconst value = encodeURIComponent('a;b=c');\ndocument.cookie = `prefs=${value}; Path=/; Secure; SameSite=Lax`;\n```\n\n### Ограничения\n\n- `HttpOnly`-cookie не видны в `document.cookie` — это защита от XSS.\n- Cookie с `Path=/app` не попадут в `document.cookie` на `/`.\n- `Secure`-cookie работают в HTTPS-контексте; в обычном HTTP браузер их не запишет.\n- Cookie автоматически уходят с каждым запросом, поэтому большие данные там не держат — для них есть Web Storage и IndexedDB.",
+    "pitfalls": [
+      "Ждать, что запись через `document.cookie` сотрёт остальные cookie.",
+      "Пытаться прочитать `HttpOnly`-cookie или cookie с другим `Path` из JS.",
+      "Не кодировать значение и ломать строку точкой с запятой."
+    ],
+    "followUps": [
+      {
+        "q": "Как удалить cookie из JavaScript?",
+        "a": "Записать cookie с тем же именем и путём, но с `Max-Age=0` или истёкшим `Expires`; без совпадения `Path`/`Domain` удалится другая cookie."
+      },
+      {
+        "q": "Почему атрибуты не видны при чтении `document.cookie`?",
+        "a": "Браузер возвращает только пары имя=значение; срок, путь, домен и флаги остаются метаданными cookie-хранилища."
+      }
+    ],
+    "tags": [
+      "cookies",
+      "javascript",
+      "document-cookie",
+      "storage"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Document: cookie property",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Document/cookie"
+      },
+      {
+        "title": "MDN: Using HTTP cookies",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-localstorage-string-coercion",
+    "track": "browser",
+    "topic": "localStorage и приведение типов",
+    "section": "web-storage-privacy",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет консоль?",
+    "shortAnswer": "`localStorage` хранит только строки: число `1` превращается в `'1'`, поэтому `typeof count` — `string`, а `'1' + 1` даёт `'11'`. JSON сохраняется строкой и парсится обратно, а для отсутствующего ключа `getItem` возвращает `null`.",
+    "code": "localStorage.clear();\nlocalStorage.setItem('count', 1);\nlocalStorage.setItem('user', JSON.stringify({ name: 'Ada' }));\n\nconst count = localStorage.getItem('count');\nconsole.log(typeof count, count + 1);\nconsole.log(JSON.parse(localStorage.getItem('user')).name);\nconsole.log(localStorage.getItem('missing'));",
+    "options": [
+      "string 11\nAda\nnull",
+      "number 2\nAda\nnull",
+      "string 11\nAda\nundefined",
+      "number 2\n[object Object]\nnull"
+    ],
+    "correctOption": 0,
+    "answer": "### По шагам\n\n1. `setItem('count', 1)` приводит значение к строке `'1'` — Web Storage хранит только строки.\n2. `getItem('count')` возвращает `'1'`; `typeof count === 'string'`, а `count + 1` — конкатенация `'11'`, не `2`.\n3. Объект сохраняют через `JSON.stringify`, иначе получится строка `'[object Object]'`; при чтении его разбирают через `JSON.parse`.\n4. Для несуществующего ключа возвращается `null`, а не `undefined`.\n\n```js\nconst n = Number(localStorage.getItem('count') ?? 0);\nlocalStorage.setItem('count', String(n + 1));\n```\n\n### Что ещё помнить\n\n`localStorage` синхронный и блокирует main thread на больших объёмах. `clear()` очищает всё хранилище origin, а не только ваши ключи. Отсутствующий ключ не бросает исключение — возвращается `null`. Ключи, как и значения, всегда строки. В приватных окнах и при переполнении обращение может выбросить `QuotaExceededError`, поэтому запись стоит оборачивать в `try/catch`.",
+    "pitfalls": [
+      "Ждать, что число вернётся числом: нужен явный `Number()`.",
+      "Забывать `JSON.stringify` для объектов и получать `[object Object]`.",
+      "Путать `null` у `getItem` с `undefined` и падать на `JSON.parse(null)`."
+    ],
+    "followUps": [
+      {
+        "q": "Что вернёт `JSON.parse(null)`?",
+        "a": "`null` — это валидный JSON, поэтому исключения не будет; но обращение к полю упадёт с `TypeError`."
+      },
+      {
+        "q": "Почему `localStorage` может бросить исключение при записи?",
+        "a": "При переполнении квоты, в приватном режиме или при отключённом хранилище — бросается `QuotaExceededError` или `SecurityError`."
+      }
+    ],
+    "tags": [
+      "localstorage",
+      "storage",
+      "output",
+      "javascript"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Web Storage API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API"
+      },
+      {
+        "title": "MDN: Window: localStorage property",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-storage-event-tabs",
+    "track": "browser",
+    "topic": "Событие storage между вкладками",
+    "section": "web-storage-privacy",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Вкладка A записала значение в `localStorage`. Когда сработает событие `storage`?",
+    "shortAnswer": "Событие `storage` приходит в других вкладках и окнах того же origin и не срабатывает в контексте, который сам изменил хранилище. В событии есть `key`, `oldValue`, `newValue` и `storageArea`.",
+    "answer": "`storage` — механизм синхронизации вкладок одного origin. Когда вкладка A вызывает `localStorage.setItem('theme', 'dark')`, вкладка B получит событие, а вкладка A — нет (иначе легко получить цикл и лишнюю работу).\n\n```js\nwindow.addEventListener('storage', (event) => {\n  if (event.key === 'theme' && event.storageArea === localStorage) {\n    applyTheme(event.newValue ?? 'light');\n  }\n});\n```\n\nПоля события:\n\n- `key` — изменённый ключ (`null` при `clear()`);\n- `oldValue` и `newValue` — старое и новое значения (`null`, если ключа не было или его удалили);\n- `storageArea` — `localStorage` или `sessionStorage`;\n- `url` — документ, который сделал изменение.\n\nДля `sessionStorage` в другой вкладке события нет, потому что хранилище привязано к вкладке; в той же вкладке, сделавшей запись, событие тоже не приходит. Для более сложных сценариев есть `BroadcastChannel` и Web Locks, но для синхронизации темы или настроек `storage` достаточно. Учтите, что вкладки могут быть в bfcache или спать, поэтому при `visibilitychange` перечитывайте актуальное состояние.",
+    "options": [
+      "В других вкладках того же origin, но не в той вкладке, которая сделала запись",
+      "Во всех вкладках того же origin, включая ту, что сделала запись",
+      "Только в той вкладке, которая сделала запись",
+      "Только после перезагрузки страницы"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Ждать `storage` в той же вкладке, которая записала значение.",
+      "Считать, что `storage` работает для `sessionStorage` между разными вкладками.",
+      "Не проверять `event.key`: при `clear()` приходит `key === null`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему в `storage` нельзя передать объект?",
+        "a": "Событие несёт строковые `oldValue` и `newValue` из Web Storage; объект нужно сериализовать через `JSON.stringify`."
+      },
+      {
+        "q": "Когда `BroadcastChannel` удобнее `storage`-события?",
+        "a": "Когда нужны произвольные сообщения, бинарные данные и явные каналы между вкладками или воркерами, а не только факт изменения строки в хранилище."
+      }
+    ],
+    "tags": [
+      "storage",
+      "localstorage",
+      "events",
+      "tabs"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Window: storage event",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/storage_event"
+      },
+      {
+        "title": "MDN: Web Storage API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-cookie-jar-limits",
+    "track": "browser",
+    "topic": "Лимиты и производительность cookies",
+    "section": "web-storage-privacy",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие ограничения у cookie-хранилища накладывает браузер и почему десятки cookie на каждый запрос — проблема? Как её решают?",
+    "shortAnswer": "Одна cookie обычно ограничена примерно 4 КБ, а на домен браузеры держат лимит в несколько десятков или сотен cookie и вытесняют старые. Каждая cookie автоматически уходит в каждом подходящем запросе, раздувая заголовки; крупные данные переносят в IndexedDB, а cookie оставляют для идентификатора и настроек.",
+    "answer": "### Лимиты браузера\n\n- Размер одной cookie — около 4 КБ вместе с именем и атрибутами.\n- На домен действует лимит по числу cookie (в Chrome порядка 180 на домен; в других браузерах иначе).\n- При переполнении браузер вытесняет самые старые cookie — приложение может внезапно потерять сессию или настройки.\n- `Path` и `Domain` определяют, какие cookie попадут в запрос; cookie с другим путём не видны на текущей странице.\n\n### Стоимость на каждый запрос\n\nCookie отправляются автоматически на все подходящие запросы к домену, включая картинки, скрипты, XHR и запросы на API-поддомен при широком `Domain`. Тридцать cookie по 1 КБ — это 30 КБ заголовков в каждом запросе, что бьёт по задержке и лимитам заголовков на прокси (обычно 8–16 КБ на весь запрос).\n\n```js\n// плохо: сериализовать весь профиль в cookie\ndocument.cookie = `profile=${encodeURIComponent(JSON.stringify(bigProfile))}; Path=/`;\n\n// лучше: в cookie только id сессии, данные — в IndexedDB\nawait db.put('profiles', bigProfile);\n```\n\n### Практика\n\nДля сессии достаточно одной короткой `HttpOnly; Secure; SameSite=Lax` cookie. Если cookie много, проверяйте размер заголовка `Cookie` в DevTools → Network и объединяйте однотипные значения. Не храните в cookie токены больше нужного: заголовок увидят серверные логи и промежуточные прокси.",
+    "pitfalls": [
+      "Класть в cookie целый JSON-профиль и раздувать заголовки всех запросов.",
+      "Ставить `Domain=.example.com` без необходимости: cookie начнут уходить на все поддомены.",
+      "Забывать про вытеснение cookie и внезапную потерю сессии у пользователей."
+    ],
+    "followUps": [
+      {
+        "q": "Почему cookie на 5 КБ может не сохраниться?",
+        "a": "Браузер отклоняет cookie, превышающую его лимит на размер (обычно около 4 КБ), без явной ошибки для JS."
+      },
+      {
+        "q": "Помогает ли HTTP/2 с большими cookie?",
+        "a": "Сжатие заголовков уменьшает передачу, но не снимает лимиты на размер и вытеснение cookie, а также накладные расходы на обработку."
+      }
+    ],
+    "tags": [
+      "cookies",
+      "performance",
+      "limits",
+      "storage"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Using HTTP cookies",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies"
+      },
+      {
+        "title": "RFC 6265: HTTP State Management Mechanism",
+        "url": "https://www.rfc-editor.org/rfc/rfc6265.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-indexeddb-transactions",
+    "track": "browser",
+    "topic": "IndexedDB: транзакции и версии",
+    "section": "web-storage-privacy",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как устроены транзакции и версионирование в IndexedDB? Почему транзакция может закрыться до завершения асинхронной операции?",
+    "shortAnswer": "IndexedDB работает через версионированные базы и object store; изменения выполняются в транзакциях с режимом `readonly` или `readwrite`. Транзакция автокоммитится, когда опустела очередь запросов, поэтому `await` на посторонний `fetch` или таймер внутри неё приводит к `TransactionInactiveError`.",
+    "answer": "### Схема и версии\n\nПри `indexedDB.open(name, version)` срабатывает `onupgradeneeded`: здесь создают object store и индексы.\n\n```js\nconst request = indexedDB.open('app', 2);\nrequest.onupgradeneeded = () => {\n  const db = request.result;\n  if (!db.objectStoreNames.contains('notes')) {\n    const store = db.createObjectStore('notes', { keyPath: 'id' });\n  }\n};\n```\n\nВерсию увеличивают при каждом изменении схемы, а на `onversionchange` старое соединение закрывают.\n\n### Транзакции\n\n```js\nconst tx = db.transaction('notes', 'readwrite');\nconst store = tx.objectStore('notes');\nstore.put({ id: 1, text: 'hi', updatedAt: Date.now() });\n\ntx.oncomplete = () => console.log('готово');\ntx.onerror = () => console.error(tx.error);\n```\n\nТранзакция живёт, пока есть запросы в очереди. Если внутри `tx` сделать `await fetch(...)` или `await new Promise(r => setTimeout(r, 0))`, событийный цикл опустеет, транзакция закроется, и следующий `store.put` упадёт с `TransactionInactiveError`. Поэтому:\n\n- Сначала получите данные по сети, затем открывайте транзакцию.\n- Промисы над запросами стройте на `onsuccess`/`onerror`, а не ждите посторонние `await`.\n\n### Ошибки и производительность\n\nОшибка запроса отменяет всю транзакцию, если не вызвать `event.preventDefault()` в `onerror`. Для массовой записи используют один `readwrite`-цикл, а индексы ускоряют чтение.",
+    "pitfalls": [
+      "Делать `await fetch()` внутри открытой IndexedDB-транзакции и получать `TransactionInactiveError`.",
+      "Менять схему без увеличения версии или без обработки `onupgradeneeded`.",
+      "Открывать отдельную транзакцию на каждую запись в цикле и терять производительность."
+    ],
+    "followUps": [
+      {
+        "q": "Что такое `TransactionInactiveError`?",
+        "a": "Ошибка возникает, когда запрос пытаются выполнить в транзакции, которая уже завершилась или находится в неподходящем состоянии — часто из-за `await` вне очереди запросов."
+      },
+      {
+        "q": "Как обернуть IndexedDB-запрос в промис?",
+        "a": "Создать `new Promise`, где в `onsuccess` вызывается `resolve(request.result)`, а в `onerror` — `reject(request.error)`; для завершения транзакции слушать `tx.oncomplete`."
+      }
+    ],
+    "tags": [
+      "indexeddb",
+      "storage",
+      "transactions",
+      "async"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Using IndexedDB",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API/Using_IndexedDB"
+      },
+      {
+        "title": "MDN: IndexedDB API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-storage-multi-tab-sync",
+    "track": "browser",
+    "topic": "Синхронизация вкладок",
+    "section": "web-storage-privacy",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как синхронизировать состояние между несколькими вкладками приложения: `storage`, `BroadcastChannel` или Web Locks? Где возникают гонки?",
+    "shortAnswer": "`storage`-событие подходит для простых изменений `localStorage`, `BroadcastChannel` — для сообщений и синхронизации состояния, а Web Locks сериализует критичные операции между вкладками. Любой механизм асинхронен, поэтому нужны версионирование данных и проверка актуальности перед записью.",
+    "answer": "### Три инструмента\n\n- **`storage` event** — срабатывает в других вкладках при изменении `localStorage`; несёт только строки и легко даёт циклы.\n- **`BroadcastChannel`** — именованный канал между вкладками и воркерами одного origin; состояние не хранит.\n- **Web Locks API** — эксклюзивная блокировка между вкладками через `navigator.locks.request(name, cb)`: удобно, когда только одна вкладка обновляет токен или кеш.\n\n```js\nconst channel = new BroadcastChannel('cart');\nchannel.onmessage = (event) => {\n  if (event.data.type === 'updated') renderCart(event.data.cart);\n};\n\nawait navigator.locks.request('cart-write', async () => {\n  const cart = await readCart();\n  await writeCart({ ...cart, items: [...cart.items, newItem] });\n  channel.postMessage({ type: 'updated', cart });\n});\n```\n\n### Где гонки\n\nКлассическая ошибка — read-modify-write без блокировки: две вкладки читают корзину, обе добавляют товар, последняя запись затирает первую. `BroadcastChannel` доставляет сообщения асинхронно и не гарантирует порядок между отправителями, а вкладка может быть заморожена или закрыта в любой момент. Поэтому данные лучше хранить с версией и `updatedAt`, применять merge, а критичные изменения оборачивать в Web Lock или выполнять на сервере. После `pageshow` из bfcache и при `visibilitychange` перечитывайте состояние.",
+    "pitfalls": [
+      "Делать read-modify-write в `localStorage` без блокировки и терять изменения из соседней вкладки.",
+      "Ждать, что `BroadcastChannel` сохранит сообщения для закрытой или спящей вкладки: он их не буферизует.",
+      "Обновлять токен авторизации одновременно в нескольких вкладках."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `BroadcastChannel` отличается от `postMessage`?",
+        "a": "`BroadcastChannel` вещает всем контекстам того же origin с этим именем канала, а `postMessage` требует ссылку на конкретное окно или воркер и работает между origin с проверкой `event.origin`."
+      },
+      {
+        "q": "Что будет с блокировкой Web Locks, если вкладка закроется?",
+        "a": "Браузер освободит блокировку автоматически, когда контекст завершится или упадёт."
+      }
+    ],
+    "tags": [
+      "storage",
+      "broadcastchannel",
+      "web-locks",
+      "concurrency"
+    ],
+    "sources": [
+      {
+        "title": "MDN: BroadcastChannel",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/BroadcastChannel"
+      },
+      {
+        "title": "MDN: Web Locks API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-privacy-gpc-dnt",
+    "track": "browser",
+    "topic": "Global Privacy Control и Do Not Track",
+    "section": "web-storage-privacy",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем `Sec-GPC` отличается от старого `DNT` и как веб-приложению корректно обрабатывать сигнал отказа от продажи или шеринга данных?",
+    "shortAnswer": "`DNT: 1` был добровольным сигналом, который почти никто не соблюдал, а `Sec-GPC: 1` (Global Privacy Control) браузеры отправляют как юридически значимый сигнал отказа от продажи и шеринга персональных данных в некоторых юрисдикциях. Приложение должно читать его на сервере и в JS и отключать соответствующую передачу данных.",
+    "answer": "### Что такое GPC\n\nGlobal Privacy Control — механизм, через который пользователь сообщает сайтам о предпочтении не продавать и не передавать его данные третьим лицам. Браузер отправляет заголовок:\n\n```http\nSec-GPC: 1\n```\n\nи выставляет JS-свойство `navigator.globalPrivacyControl === true`. В отличие от `DNT: 1` (Do Not Track), оставшегося добровольной рекомендацией без принуждения, GPC поддерживается законодательством ряда штатов США (например, CCPA/CPRA) как валидный запрос на отказ. Поэтому сигнал нужно уважать, а не просто логировать.\n\n### Как обрабатывать\n\n```js\nconst gpcEnabled = navigator.globalPrivacyControl === true;\nif (gpcEnabled) {\n  analytics.optOut();\n  ads.disablePersonalization();\n}\n```\n\nНадёжнее проверять и на сервере по `Sec-GPC: 1`: клиентский JS может не выполниться. При наличии сигнала отключайте продажу и шеринг данных, персонализированную рекламу и необязательные трекеры; необходимые для работы cookie и антифрод можно оставить, описав это в политике приватности.\n\n### Нюансы\n\n- GPC не заменяет consent-баннер: обязательства зависят от юрисдикции и типа данных.\n- Нельзя «переспорить» сигнал всплывающим окном или считать, что согласие на cookie отменяет отказ от продажи данных.\n- Храните признак отказа в настройках аккаунта, чтобы не полагаться только на заголовок при серверных интеграциях.",
+    "pitfalls": [
+      "Считать `DNT` обязательным к исполнению: это добровольный, почти не поддержанный сигнал.",
+      "Читать GPC только в клиентском JS и не проверять заголовок на сервере.",
+      "Отключать только рекламные cookie, но продолжать продавать данные через серверные интеграции."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `Sec-GPC: 1` отличается от `DNT: 1`?",
+        "a": "GPC признан юридически значимым сигналом в ряде юрисдикций и поддерживается браузерами и расширениями, а DNT остался необязательной рекомендацией без механизма принуждения."
+      },
+      {
+        "q": "Где ещё встречается этот сигнал, кроме HTTP-заголовка?",
+        "a": "В свойстве `navigator.globalPrivacyControl` и в настройках браузера или расширения; сервер всё равно должен проверять заголовок как основной источник."
+      }
+    ],
+    "tags": [
+      "privacy",
+      "gpc",
+      "dnt",
+      "consent"
+    ],
+    "sources": [
+      {
+        "title": "W3C: Global Privacy Control (GPC)",
+        "url": "https://www.w3.org/TR/gpc/"
+      },
+      {
+        "title": "MDN: Sec-GPC header",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-GPC"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-storage-persist-eviction",
+    "track": "browser",
+    "topic": "Квота, вытеснение и persist",
+    "section": "web-storage-privacy",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как браузер управляет квотой хранилища и когда вытесняет данные? Чем помогает `navigator.storage.persist()` и почему офлайн-данные всё равно могут исчезнуть?",
+    "shortAnswer": "Origin получает общую квоту на `localStorage`, IndexedDB, Cache API и другие хранилища; при нехватке места браузер может вытеснить best-effort данные по эвристикам вроде LRU. `persist()` переводит origin в persistent-режим и снижает риск вытеснения, но пользователь и браузер всё ещё могут очистить данные, а приватные режимы и Safari ограничивают хранение.",
+    "answer": "### Квота\n\nОбъём считается на **origin** и суммируется по всем хранилищам: IndexedDB, Cache API, localStorage. Браузеры дают долю свободного места на диске, а не фиксированные 5 МБ. Оценка:\n\n```js\nconst { usage, quota } = await navigator.storage.estimate();\nconsole.log(`занято ${(usage / 1e6).toFixed(1)} МБ из ${(quota / 1e6).toFixed(0)} МБ`);\n\nif (await navigator.storage.persisted()) {\n  console.log('хранилище persistent');\n} else {\n  console.log('persist:', await navigator.storage.persist());\n}\n```\n\n`persist()` — это запрос, а не гарантия: браузер решает сам, часто по вовлечённости пользователя (закладка, установленная PWA).\n\n### Вытеснение\n\nBest-effort хранилище по умолчанию может быть очищено при нехватке места: браузер выбирает origin'ы по алгоритму, близкому к LRU. Persistent-хранилище не вытесняется автоматически под давлением диска, но:\n\n- пользователь может очистить данные сайта вручную или в режиме инкогнито;\n- Safari с ITP очищает script-writable storage после 7 дней без взаимодействия с сайтом;\n- очистка cookie часто очищает и связанные хранилища; в приватном окне всё удаляется после закрытия.\n\n### Что делать\n\nКритичные данные держите в IndexedDB, запрашивайте `persist()` осознанно, обрабатывайте `QuotaExceededError` и всегда дублируйте их на сервер. Кеш ассетов версионируйте и очищайте старые Cache-хранилища.",
+    "pitfalls": [
+      "Считать `persist()` абсолютной гарантией сохранности данных.",
+      "Хранить единственную копию пользовательских данных в IndexedDB без синхронизации.",
+      "Забывать, что квота общая на origin и Cache API конкурирует с IndexedDB."
+    ],
+    "followUps": [
+      {
+        "q": "Что возвращает `navigator.storage.estimate()`?",
+        "a": "Промис с приблизительными `usage` и `quota` в байтах; значения оценочные и могут учитывать не все данные."
+      },
+      {
+        "q": "Почему Safari может удалить IndexedDB через несколько дней?",
+        "a": "ITP ограничивает срок жизни script-writable storage для сайтов без активного взаимодействия; для установленных PWA действуют исключения."
+      }
+    ],
+    "tags": [
+      "storage",
+      "quota",
+      "eviction",
+      "indexeddb"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Storage quotas and eviction criteria",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria"
+      },
+      {
+        "title": "MDN: StorageManager",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/StorageManager"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-privacy-fingerprinting",
+    "track": "browser",
+    "topic": "Фингерпринтинг браузера",
+    "section": "web-storage-privacy",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое браузерный фингерпринтинг и почему блокировка сторонних cookie его не решает? Какие техники используют и как браузеры и приложения ему противодействуют?",
+    "shortAnswer": "Фингерпринтинг собирает устойчивые характеристики устройства и браузера — canvas/WebGL, шрифты, экран, аудио, часовой пояс, число ядер — и строит идентификатор без cookie. Он работает в first-party контексте, поэтому блокировки сторонних cookie недостаточно; защита строится на рандомизации и нормализации API, снижении энтропии, partitioning и ограничении трекерных скриптов.",
+    "answer": "### Что собирают\n\n| Сигнал | Источник |\n| --- | --- |\n| Canvas и WebGL | хеш отрисовки с учётом GPU, драйверов и шрифтов |\n| Шрифты | набор установленных шрифтов и `measureText` |\n| Экран и медиа | разрешение, `devicePixelRatio`, `colorDepth`, аудиоконтекст |\n| Окружение | часовой пояс, язык, `hardwareConcurrency`, `platform`, `userAgentData` |\n\nКомбинация признаков часто уникальна для устройства, а стабильность во времени делает её аналогом cookie, который сложно сбросить. Идентификатор может храниться и на сервере — по совокупности признаков.\n\n### Почему блокировка cookie не спасает\n\nFingerprint-скрипты работают как first-party JS на странице и читают публичные API; SOP и блокировка сторонних cookie им не мешают. Браузеры борются иначе:\n\n- Safari и Firefox рандомизируют или нормализуют отдельные API (canvas-шум, ограничение шрифтов, округление метрик, `resistFingerprinting` в Firefox).\n- Chrome снижает энтропию источников (ограничение `userAgent`, Client Hints, `hardwareConcurrency`) и развивает partitioning.\n- Расширения и Tor Browser минимизируют отпечаток, но полностью уникальность не убирают.\n\n### Что делать приложению\n\nНе собирайте fingerprint без необходимости и правового основания: для антифрода опирайтесь на серверный риск-скоринг, уважайте GPC/DNT и проверяйте сторонние теги.",
+    "pitfalls": [
+      "Считать, что блокировка сторонних cookie останавливает фингерпринтинг.",
+      "Использовать скрытый canvas-хеш для антифрода без правового основания и прозрачности.",
+      "Думать, что рандомизация API делает отпечаток полностью уникальным или нулевым: комбинация признаков остаётся."
+    ],
+    "followUps": [
+      {
+        "q": "Почему IP-адрес считают частью отпечатка?",
+        "a": "Он устойчив для домашней сети и связывает запросы даже без cookie; NAT и мобильные сети частично размывают, но не отменяют этот сигнал."
+      },
+      {
+        "q": "Чем fingerprinting вреден для пользователя?",
+        "a": "Его сложно сбросить и заметить: приватный режим и очистка cookie не всегда помогают, а отслеживание происходит без явного согласия."
+      }
+    ],
+    "tags": [
+      "privacy",
+      "fingerprinting",
+      "tracking",
+      "browser"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Fingerprinting",
+        "url": "https://developer.mozilla.org/en-US/docs/Glossary/Fingerprinting"
+      },
+      {
+        "title": "MDN: Privacy on the web",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Privacy"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-privacy-referrer-policy",
+    "track": "browser",
+    "topic": "Referrer-Policy и утечка URL",
+    "section": "web-storage-privacy",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как браузер выбирает `Referer` при переходе и запросе ресурсов? Какие значения `Referrer-Policy` безопасны и что ломается при `no-referrer`?",
+    "shortAnswer": "Браузер по умолчанию применяет `strict-origin-when-cross-origin`: полный URL отправляется только на тот же origin, только origin — при HTTPS-переходе между сайтами, ничего — при понижении до HTTP. `no-referrer` и `same-origin` защищают чувствительные пути и query, но лишают аналитику и внешние сервисы источника перехода.",
+    "answer": "### Как формируется Referer\n\nЗаголовок `Referer` сообщает серверу, с какой страницы пришёл запрос. Браузер определяет его по политике и типу запроса: переход между документами, подзагрузка ресурсов (`<img>`, `<script>`, `fetch`) или `referrerpolicy` у элемента.\n\nПо умолчанию действует `strict-origin-when-cross-origin`:\n\n- same-origin → полный URL с путём и query;\n- cross-origin, но HTTPS→HTTPS → только origin (`https://site.example/`);\n- HTTPS→HTTP (down-grade) → заголовок не отправляется.\n\n### Опасность утечки\n\nЕсли токен сброса пароля, e-mail или id заказа попал в URL (`/reset?token=...`), он уйдёт в `Referer` на сторонние домены — аналитику, CDN, рекламу — и осядет в логах. Поэтому токены в query — плохая практика, а для чувствительных страниц ставят:\n\n```http\nReferrer-Policy: no-referrer\n```\n\nБолее мягкие варианты: `same-origin` шлёт полный URL только внутри origin, `strict-origin` — только origin, `unsafe-url` — всегда полный URL (опасно). Политику задают заголовком, `<meta name=\"referrer\">` или атрибутом `referrerpolicy`; приоритет у элемента.\n\n### Trade-offs\n\n`no-referrer` и `same-origin` ломают атрибуцию переходов, реферальную аналитику и партнёрские проверки. `unsafe-url` отправляет полный URL даже на HTTP — используйте осознанно. Для внешних ссылок помогает `rel=\"noopener noreferrer\"`.",
+    "pitfalls": [
+      "Класть токены сброса пароля в query-строку и рассчитывать, что Referer их не выдаст.",
+      "Ставить `unsafe-url` ради аналитики и сливать пути на сторонние домены.",
+      "Забывать, что `no-referrer` ломает реферальную аналитику и партнёрские проверки."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `no-referrer` отличается от `same-origin`?",
+        "a": "`no-referrer` не отправляет заголовок вообще, а `same-origin` отправляет полный URL только запросам на тот же origin."
+      },
+      {
+        "q": "Можно ли переопределить политику для одной ссылки?",
+        "a": "Да, атрибутом `referrerpolicy` на `<a>` или `<img>`; он действует на конкретный запрос и перекрывает политику документа."
+      }
+    ],
+    "tags": [
+      "privacy",
+      "referrer-policy",
+      "headers",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Referrer-Policy",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy"
+      },
+      {
+        "title": "W3C: Referrer Policy",
+        "url": "https://www.w3.org/TR/referrer-policy/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

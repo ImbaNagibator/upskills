@@ -36,7 +36,7 @@ test.describe("PWA, офлайн и настройки", () => {
 
     await page.goto(appUrl("/settings/"));
     const downloadButtons = page.getByRole("button", { name: /^Скачать$/ });
-    // Скачиваем компактный трек Tailwind (18 вопросов), чтобы не гонять 477 страниц.
+    // Скачиваем трек Tailwind (100 вопросов) и проверяем офлайн-доступ к его страницам.
     const rows = page.locator("section").filter({ hasText: "Скачать треки на устройство" }).locator("div.rounded-xl.border");
     const count = await rows.count();
     let tailwindIndex = -1;
@@ -47,7 +47,7 @@ test.describe("PWA, офлайн и настройки", () => {
     expect(await downloadButtons.count()).toBe(count);
     await rows.nth(tailwindIndex).getByRole("button", { name: /Скачать/ }).click();
     await expect(page.getByText(/Трек сохранён для офлайна/)).toBeVisible({ timeout: 90_000 });
-    await expect(rows.nth(tailwindIndex).getByText(/Скачано · 18 страниц/)).toBeVisible();
+    await expect(rows.nth(tailwindIndex).getByText(/Скачано · 100 страниц/)).toBeVisible();
 
     const tailwind = JSON.parse(
       fs.readFileSync(path.join(process.cwd(), "content", "questions", "tailwind.json"), "utf8"),

@@ -1,0 +1,580 @@
+[
+  {
+    "id": "web-dom-tree-nodes",
+    "track": "browser",
+    "topic": "DOM: дерево и узлы",
+    "section": "web-rendering",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое DOM и из каких узлов он состоит? Чем DOM-дерево отличается от исходного HTML?",
+    "shortAnswer": "DOM — объектная модель документа: дерево узлов, которое браузер строит при парсинге HTML и через которое JS читает и меняет страницу. Узлы бывают разных типов — элементы, текст, комментарии, документ, — а DOM может отличаться от исходной разметки после исправления ошибок парсером и изменений из скриптов.",
+    "answer": "### Модель документа\n\nDOM (Document Object Model) — живое дерево объектов. Верхний узел — `document`, его потомки — узлы (`Node`): элементы (`Element`), текстовые узлы (`Text`), комментарии (`Comment`) и другие. У элемента есть тег, атрибуты и дети; у текстового узла — только текст.\n\n```html\n<p class='lead'>Привет, <b>мир</b>!</p>\n```\n\nВ дереве у `p` три ребёнка: текстовый узел `'Привет, '`, элемент `b` с текстом `'мир'` и текстовый узел `'!'`.\n\n### DOM ≠ HTML\n\nHTML — исходный текст, DOM — построенная из него модель в памяти. Парсер исправляет невалидную разметку (добавляет `<tbody>`, закрывает теги), а скрипты меняют дерево уже после загрузки. Поэтому `document.body.innerHTML` не обязан совпадать с файлом. Работа с DOM из JS — это работа с деревом узлов, а не со строкой разметки.\n\nУ каждого узла есть `nodeType`, `nodeName`, `parentNode` и `childNodes`, а у элементов — `children` и `querySelector`. Навигация по этим связям и изменение дерева — основа всех DOM API.",
+    "pitfalls": [
+      "Считать, что DOM — это строка HTML или что `innerHTML` всегда совпадает с исходником.",
+      "Забывать про текстовые узлы: `childNodes` включает пробелы и переносы, а `children` — только элементы.",
+      "Думать, что DOM бывает только у HTML-страницы: та же модель используется для XML и других документов."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `children` отличается от `childNodes`?",
+        "a": "`children` содержит только дочерние элементы, а `childNodes` — все узлы, включая текстовые и комментарии."
+      },
+      {
+        "q": "Почему `document.documentElement` — не то же самое, что `document.body`?",
+        "a": "`documentElement` — корневой `<html>`, а `body` — один из его потомков; в XML-документе или SVG `body` может не быть вовсе."
+      }
+    ],
+    "tags": [
+      "dom",
+      "nodes",
+      "html"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Document Object Model (DOM)",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Document_Object_Model"
+      },
+      {
+        "title": "WHATWG DOM Standard",
+        "url": "https://dom.spec.whatwg.org/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-dom-query-collections",
+    "track": "browser",
+    "topic": "querySelector и живые коллекции",
+    "section": "web-rendering",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем `querySelectorAll` отличается от `getElementsByClassName` и почему это важно при изменении DOM?",
+    "shortAnswer": "`querySelectorAll` возвращает статическую NodeList: она не меняется после вызова. `getElementsByClassName` и `getElementsByTagName` возвращают живую HTMLCollection, которая автоматически отражает изменения DOM, поэтому цикл по ней во время удаления или вставки может пропустить элементы или стать бесконечным.",
+    "answer": "### Статическая NodeList\n\n`document.querySelectorAll('.item')` и `element.querySelector('.item')` возвращают срез на момент вызова. Если потом добавить или удалить подходящие элементы, старая коллекция не изменится. NodeList поддерживает `forEach`, но не все методы массива: для `map`/`filter` преобразуйте её через `Array.from(list)` или `[...list]`.\n\n### Живая HTMLCollection\n\n`getElementsByClassName`, `getElementsByTagName` и `element.children` возвращают HTMLCollection, связанную с документом. Добавили элемент — `length` сразу вырос, удалили — уменьшился. Это удобно для чтения, но опасно в цикле:\n\n```js\nconst list = document.getElementsByClassName('row');\nfor (let i = 0; i < list.length; i++) {\n  list[i].remove(); // length уменьшается, часть строк пропускается\n}\n// надёжнее: [...list].forEach((el) => el.remove());\n```\n\n### Что выбрать\n\n`querySelector`/`querySelectorAll` — универсальный вариант: CSS-селекторы и явная статическая семантика. `getElementById` быстрее для поиска по id, а живые коллекции полезны, когда нужен актуальный счётчик без повторного запроса.",
+    "pitfalls": [
+      "Удалять или добавлять элементы в цикле по живой HTMLCollection: индексы и `length` меняются на ходу.",
+      "Вызывать `map` или `filter` прямо на NodeList: это не массив, нужен `Array.from` или spread.",
+      "Думать, что `querySelectorAll` обновляется сам: это статический снимок."
+    ],
+    "followUps": [
+      {
+        "q": "Изменится ли NodeList, полученный из `querySelectorAll`, после добавления нового подходящего элемента?",
+        "a": "Нет, это статический снимок; чтобы увидеть новый элемент, вызовите `querySelectorAll` ещё раз."
+      },
+      {
+        "q": "Когда живая HTMLCollection удобна?",
+        "a": "Когда нужен актуальный список без ручного перезапроса, например счётчик строк, но не для мутаций во время обхода."
+      }
+    ],
+    "tags": [
+      "dom",
+      "queryselector",
+      "nodelist",
+      "htmlcollection"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Document.querySelectorAll()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Document/querySelectorAll"
+      },
+      {
+        "title": "MDN: NodeList",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/NodeList"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-dom-text-innerhtml",
+    "track": "browser",
+    "topic": "textContent, innerText и innerHTML",
+    "section": "web-rendering",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем `textContent`, `innerText` и `innerHTML` отличаются и когда какой использовать?",
+    "shortAnswer": "`textContent` читает и записывает текст всех узлов без разметки и не зависит от CSS, `innerText` учитывает отображение и стили, а `innerHTML` парсит строку как HTML. Для пользовательских данных безопаснее `textContent`; `innerHTML` оставляют для доверенной разметки или после санитайзинга.",
+    "answer": "### Три способа работать с содержимым\n\n- **`textContent`** — весь текст внутри узла, включая скрытый (`display: none`), а запись заменяет потомков одним текстовым узлом.\n- **`innerText`** — «видимый» текст с учётом CSS и переносов строк; чтение может заставить браузер пересчитать стили.\n- **`innerHTML`** — сериализованная разметка потомков. При записи строка парсится как HTML и создаёт новые узлы.\n\n```js\nconst el = document.querySelector('#msg');\nel.textContent = userInput;      // безопасно: < > & остаются текстом\nel.innerHTML = '<b>Готово</b>';  // разметка создаст элемент <b>\n```\n\n### Почему это важно для безопасности\n\nСтрока `<img src=x onerror=alert(1)>`, попавшая в `innerHTML`, выполнится как HTML и даст XSS. `textContent` покажет её буквально. Если нужен ограниченный HTML (ссылки или списки из редактора), его пропускают через санитайзер с белым списком тегов и атрибутов.\n\n### Сравнение\n\n| Свойство | Разметка | Учитывает CSS | Риск XSS при записи |\n|---|---|---|---|\n| `textContent` | нет | нет | нет |\n| `innerText` | нет | да | нет |\n| `innerHTML` | да | нет | да, без санитайзера |",
+    "pitfalls": [
+      "Писать пользовательский ввод в `innerHTML`: он выполнится как разметка и откроет путь к XSS.",
+      "Считать `innerText` и `textContent` взаимозаменяемыми: `innerText` зависит от стилей и скрытых элементов.",
+      "Читать `innerText` или `innerHTML` в горячем цикле и провоцировать лишний пересчёт стилей и сериализацию."
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт с дочерними элементами при `el.textContent = 'x'`?",
+        "a": "Все они удаляются, вместо них появляется один текстовый узел со значением `x`; обработчики на удалённых узлах больше не вызываются."
+      },
+      {
+        "q": "Когда `innerHTML` всё же оправдан?",
+        "a": "Для доверенного шаблона или разметки после санитайзинга, когда важна скорость массовой вставки; обработчики потом навешивают делегированием."
+      }
+    ],
+    "tags": [
+      "dom",
+      "textcontent",
+      "innerhtml",
+      "xss"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Node.textContent",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Node/textContent"
+      },
+      {
+        "title": "MDN: Element.innerHTML",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Element/innerHTML"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-dom-attributes-properties",
+    "track": "browser",
+    "topic": "Атрибуты и DOM-свойства",
+    "section": "web-rendering",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем HTML-атрибут отличается от DOM-свойства? Как связаны `getAttribute`, `.value`, `dataset` и `classList`?",
+    "shortAnswer": "Атрибут — часть HTML-разметки, доступная через `getAttribute`/`setAttribute`; свойство — поле DOM-объекта. Обычно они связаны, но живут по-разному: у `input` атрибут `value` задаёт значение по умолчанию, а свойство `.value` — текущее. Для `data-*` есть `dataset`, для классов — `classList`.",
+    "answer": "### Два мира: разметка и объект\n\nHTML-атрибуты пишутся в разметке: `id`, `href`, `disabled`, `data-id`. DOM-свойства — поля объекта-элемента: `el.id`, `el.href`, `el.disabled`. Часто имена совпадают и значения синхронизируются, но не всегда.\n\n```html\n<input id='name' value='Аня' data-role='admin' class='field'>\n```\n\n```js\nconst input = document.querySelector('#name');\ninput.getAttribute('value'); // 'Аня' — исходное значение\ninput.value = 'Борис';       // свойство меняется\ninput.getAttribute('value'); // всё ещё 'Аня'\ninput.dataset.role;          // 'admin'\ninput.classList.add('field--error');\n```\n\n### Где ловушки\n\n- **`value` vs `defaultValue`**: после ввода `.value` — текущее значение, а `getAttribute('value')` — начальное; у `checked` и `selected` есть `defaultChecked`/`defaultSelected`.\n- **`href`**: свойство `el.href` возвращает абсолютный URL, а `getAttribute('href')` — строку как в разметке.\n- **Булевы атрибуты**: `disabled`, `checked`, `hidden` важны фактом наличия; `setAttribute('disabled', 'false')` всё равно отключит кнопку, а `el.disabled = false` включит.\n- **`dataset` и `classList`**: `data-user-id` доступен как `el.dataset.userId`; `classList` умеет `add`, `remove`, `toggle` и не затирает остальные классы.",
+    "pitfalls": [
+      "Сравнивать `input.value` с `getAttribute('value')` после ввода пользователя: это разные значения.",
+      "Отключать кнопку через `setAttribute('disabled', 'false')`: атрибут всё равно присутствует.",
+      "Ожидать, что `el.href` вернёт относительную строку: свойство отдаёт абсолютный URL."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `el.className = ''` хуже `classList`?",
+        "a": "Он затирает все классы целиком; `classList` позволяет точечно добавить, удалить или переключить класс."
+      },
+      {
+        "q": "Как прочитать `data-user-id` из JS?",
+        "a": "Через `el.dataset.userId` или `el.getAttribute('data-user-id')`; запись в `dataset` меняет соответствующий атрибут."
+      }
+    ],
+    "tags": [
+      "dom",
+      "attributes",
+      "properties",
+      "dataset"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Element.setAttribute()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Element/setAttribute"
+      },
+      {
+        "title": "MDN: HTMLElement.dataset",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/dataset"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-dom-create-update-remove",
+    "track": "browser",
+    "topic": "Создание, вставка и удаление узлов",
+    "section": "web-rendering",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как создать элемент, вставить его в DOM и удалить? Чем `append` отличается от `appendChild` и `prepend`?",
+    "shortAnswer": "Элемент создают через `document.createElement`, наполняют через `textContent` и вставляют через `append`/`prepend`/`before`/`after` или `appendChild`. `append` принимает несколько узлов и строк и не возвращает узел, а `appendChild` — один узел и возвращает его; удаляют элементы через `remove()` или `replaceChildren()`.",
+    "answer": "### Создать и вставить\n\n```js\nconst card = document.createElement('article');\ncard.className = 'card';\ncard.textContent = 'Новый товар';\n\nconst list = document.querySelector('#list');\nlist.append(card);            // в конец; принимает несколько узлов\nlist.append(' — текст');      // строка станет текстовым узлом, не HTML\nlist.prepend(card);           // в начало\n// appendChild(card) — только один узел, возвращает его\n```\n\n`append` и `prepend` есть у `Element`, `Document` и `DocumentFragment`: они принимают несколько аргументов, строки превращают в текстовые узлы, а не парсят как HTML. Для вставки разметки из строки используют `insertAdjacentHTML` или создают узлы вручную.\n\n### Перемещение и удаление\n\nВставка уже существующего узла перемещает его, а не копирует. Удалить элемент: `el.remove()`; заменить всех детей: `parent.replaceChildren(...)`; заменить сам узел: `el.replaceWith(newNode)`. Вставить перед конкретным потомком помогает `parent.insertBefore(newNode, referenceNode)` или `referenceNode.before(newNode)`.\n\nЕсли на удалённые элементы не осталось ссылок из JS и на них нет внешних слушателей, сборщик мусора освободит и узлы, и их обработчики. Для копии элемента нужен явный `cloneNode(true)` — иначе вы переместите оригинал.",
+    "pitfalls": [
+      "Думать, что `append('<b>x</b>')` создаст элемент `<b>`: строка вставляется как текст, для разметки нужен `insertAdjacentHTML` или создание узлов.",
+      "Ожидать, что `append` скопирует существующий узел: он перемещается из старого места.",
+      "Считать, что `append` возвращает вставленный узел: это делает `appendChild`, а `append` возвращает `undefined`."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `append` отличается от `appendChild`?",
+        "a": "`append` принимает несколько узлов и строк и возвращает `undefined`; `appendChild` принимает один узел и возвращает его."
+      },
+      {
+        "q": "Как вставить элемент перед конкретным потомком?",
+        "a": "Через `parent.insertBefore(newNode, referenceNode)` или `referenceNode.before(newNode)`."
+      }
+    ],
+    "tags": [
+      "dom",
+      "createelement",
+      "append",
+      "remove"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Document.createElement()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Document/createElement"
+      },
+      {
+        "title": "MDN: Element.append()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Element/append"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-dom-append-move-output",
+    "track": "browser",
+    "topic": "append и перемещение узла",
+    "section": "web-rendering",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет консоль после выполнения скрипта?",
+    "code": "<ul id=\"list\">\n  <li>1</li>\n  <li>2</li>\n</ul>\n<script>\n  const list = document.getElementById('list');\n  const first = list.firstElementChild;\n  list.append(first);\n  console.log(list.children.length, list.firstElementChild.textContent, first === list.lastElementChild);\n</script>",
+    "shortAnswer": "Будет выведено `2 2 true`. `append` не копирует существующий узел, а перемещает его в конец списка, поэтому элементов остаётся два, первым становится `2`, а перемещённый `first` — последним.",
+    "answer": "### Пошагово\n\n1. `list` — список с двумя `<li>`; `first` ссылается на `<li>1</li>`.\n2. `list.append(first)` берёт уже существующий узел и **перемещает** его в конец: один узел не может находиться в DOM в двух местах, поэтому из начала он исчезает.\n3. Итог: `<li>2</li>`, `<li>1</li>`. `list.children.length` → `2`.\n4. `list.firstElementChild` теперь `<li>2</li>`, его `textContent` → `'2'`.\n5. `first === list.lastElementChild` → `true`: перемещённый узел и есть последний.\n\n```js\n[...list.children].map((li) => li.textContent); // ['2', '1']\n```\n\n### Почему не 3\n\nЕсли бы `append` клонировал узел, получилось бы `3 1 false`: три `<li>`, первым остался бы `1`. Но методы вставки (`append`, `appendChild`, `prepend`, `insertBefore`) работают с узлами по ссылке и переносят их. Скопировать элемент можно только явно через `cloneNode(true)`, и тогда получится новый объект.\n\n`children` возвращает только элементы, поэтому пробелы и переносы строк в разметке на длину не влияют — в отличие от `childNodes`.",
+    "options": [
+      "2 2 true",
+      "3 1 false",
+      "2 1 true",
+      "3 2 true"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать, что `append` копирует узел и в списке станет три элемента.",
+      "Забывать, что вставка существующего узла удаляет его с прежнего места.",
+      "Путать `children` с `childNodes` и считать текстовые узлы между `<li>` элементами списка."
+    ],
+    "followUps": [
+      {
+        "q": "Как всё-таки вставить копию элемента?",
+        "a": "Создать клон через `el.cloneNode(true)` и вставить его: клон не разделяет ссылку с оригиналом."
+      },
+      {
+        "q": "Что вернёт `list.append(first)`?",
+        "a": "`undefined`; в отличие от `appendChild`, метод `append` не возвращает вставленный узел."
+      }
+    ],
+    "tags": [
+      "dom",
+      "append",
+      "output",
+      "children"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Element.append()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Element/append"
+      },
+      {
+        "title": "MDN: Node.appendChild()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Node/appendChild"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-dom-batch-insert",
+    "track": "browser",
+    "topic": "Массовая вставка и DocumentFragment",
+    "section": "web-rendering",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Нужно добавить 1000 строк в таблицу или список. Почему вставка по одной в цикле медленная и как сделать это эффективно?",
+    "shortAnswer": "Каждая вставка меняет DOM и инвалидирует стили, а чтение геометрии внутри цикла вызывает принудительный layout. Сначала собирают строки в `DocumentFragment` или одну строку разметки, затем вставляют одним `append`/`replaceChildren`, а измерения выносят до или после записи.",
+    "answer": "### Почему цикл с append дорогой\n\nКаждая вставка меняет дерево и помечает стили и раскладку грязными. Сам по себе layout не всегда считается сразу — браузер батчит его до кадра. Проблема начинается, когда в цикле между записями есть чтения (`offsetHeight`, `getBoundingClientRect`) или сложные селекторы: тогда layout считается синхронно на каждой итерации (**layout thrashing**).\n\n```js\n// плохо: запись и чтение в одной итерации\nfor (const item of items) {\n  const li = document.createElement('li');\n  li.textContent = item.name;\n  list.append(li);\n  total += li.offsetHeight; // forced layout\n}\n```\n\n### Как вставлять массово\n\n```js\nconst fragment = document.createDocumentFragment();\nfor (const item of items) {\n  const li = document.createElement('li');\n  li.textContent = item.name;\n  fragment.append(li);\n}\nlist.replaceChildren(fragment); // одна вставка в живой DOM\n```\n\n`DocumentFragment` — легковесный контейнер без родителя: узлы внутри него не связаны с документом до вставки. Альтернатива — собрать HTML-строку и вставить через `innerHTML`: для больших объёмов это быстрее, но требует экранирования или санитайзинга.\n\n### Что измерить\n\nСобирайте измерения после вставки или в `requestAnimationFrame`. Профилируйте Performance-панелью: ищите Recalculate Style, Layout и Long Tasks.",
+    "pitfalls": [
+      "Читать `offsetHeight` или `getBoundingClientRect()` внутри цикла вставки и получать принудительный layout на каждой строке.",
+      "Думать, что `DocumentFragment` ускоряет любую работу: он сокращает мутации живого DOM, но не стоимость создания самих элементов.",
+      "Собирать HTML конкатенацией пользовательских данных без экранирования и получать XSS."
+    ],
+    "followUps": [
+      {
+        "q": "Почему вставка фрагмента дешевле 1000 отдельных `append`?",
+        "a": "В живое дерево добавляется один узел с готовыми потомками: меньше мутаций и уведомлений наблюдателей, а layout не форсируется между итерациями."
+      },
+      {
+        "q": "Когда `innerHTML` быстрее `DocumentFragment`?",
+        "a": "При вставке большого объёма простой разметки: браузер парсит строку целиком; но для пользовательских данных это требует санитайзинга."
+      }
+    ],
+    "tags": [
+      "dom",
+      "performance",
+      "documentfragment",
+      "batching"
+    ],
+    "sources": [
+      {
+        "title": "MDN: DocumentFragment",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/DocumentFragment"
+      },
+      {
+        "title": "web.dev: Avoid large, complex layouts and layout thrashing",
+        "url": "https://web.dev/articles/avoid-large-complex-layouts-and-layout-thrashing"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-render-raf",
+    "track": "browser",
+    "topic": "requestAnimationFrame",
+    "section": "web-rendering",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Зачем нужен `requestAnimationFrame` и чем он лучше `setTimeout(fn, 16)` для анимаций и визуальных обновлений?",
+    "shortAnswer": "`requestAnimationFrame` просит браузер вызвать колбэк перед следующей отрисовкой кадра и передаёт метку времени. Он синхронизирован с частотой обновления экрана, не выполняется в фоновых вкладках и позволяет батчить чтения и записи DOM в одном кадре, тогда как таймер не привязан к кадрам и легко даёт пропуски и лишнюю работу.",
+    "answer": "### Как работает\n\n`requestAnimationFrame(callback)` ставит колбэк в очередь на следующий кадр. Браузер вызывает его перед style/layout/paint и передаёт `DOMHighResTimeStamp`. Частота следует за дисплеем: 60 Гц — примерно каждые 16,7 мс, 120 Гц — 8,3 мс; на неактивной вкладке колбэки обычно приостанавливаются.\n\n```js\nlet rafId;\nfunction tick(now) {\n  const t = now / 1000;\n  box.style.transform = `translateX(${Math.sin(t) * 50}px)`;\n  rafId = requestAnimationFrame(tick);\n}\nrafId = requestAnimationFrame(tick);\n// при остановке или размонтировании:\ncancelAnimationFrame(rafId);\n```\n\n### Почему не `setTimeout`\n\nТаймер не знает о кадре: он может сработать сразу после предыдущей отрисовки или посреди обработки событий, а при 120 Гц «16 мс» уже не попадает в ритм. Несколько таймеров запускают несколько независимых обновлений стилей в разных задачах. `rAF` собирает работу в один колбэк на кадр и автоматически подстраивается под устройство.\n\n### Практика\n\n- В `rAF` пишите стили и анимируйте `transform`/`opacity`, но не делайте тяжёлых вычислений и синхронных чтений после записей.\n- Для анимаций, которые можно описать CSS, используйте transitions/keyframes или Web Animations API — они могут идти в compositor-потоке.\n- `rAF` не гарантирует 60 fps: длинная задача в основном потоке задержит и колбэк, и кадр.",
+    "pitfalls": [
+      "Считать, что `requestAnimationFrame` выполняется ровно каждые 16 мс: интервал зависит от дисплея и загрузки main thread.",
+      "Запускать тяжёлые вычисления или синхронные layout-чтения внутри `rAF` и всё равно терять кадры.",
+      "Забывать `cancelAnimationFrame` при остановке цикла или размонтировании компонента."
+    ],
+    "followUps": [
+      {
+        "q": "Что происходит с `rAF` в фоновой вкладке?",
+        "a": "Браузер приостанавливает или сильно замедляет колбэки, чтобы не тратить CPU и батарею; при возврате пользователя цикл продолжается."
+      },
+      {
+        "q": "Почему анимации на `transform` и `opacity` предпочтительнее `left` и `top`?",
+        "a": "Они часто обрабатываются композитором без layout и paint на главном потоке, поэтому дешевле для кадра."
+      }
+    ],
+    "tags": [
+      "dom",
+      "performance",
+      "requestanimationframe",
+      "animation"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Window.requestAnimationFrame()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame"
+      },
+      {
+        "title": "MDN: Web Animations API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Animations_API"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-html-parsing-errors",
+    "track": "browser",
+    "topic": "HTML-парсер и восстановление после ошибок",
+    "section": "web-rendering",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как браузер разбирает HTML и что происходит с невалидной разметкой вроде `<table><div>` или незакрытого `<p>`?",
+    "shortAnswer": "HTML-парсер работает в два этапа: токенизация и построение дерева по правилам HTML Standard, а не по строгому синтаксису. Ошибки он исправляет сам: неявно добавляет обязательные элементы (`html`, `body`, `tbody`), закрывает `<p>` перед блочными тегами и выносит неподходящие узлы из таблиц (foster parenting). Поэтому DOM может сильно отличаться от исходного текста.",
+    "answer": "### Токены и дерево\n\nПарсер читает поток символов, превращает его в токены (стартовый тег, текст, комментарий) и строит дерево по стеку открытых элементов. В отличие от XML, HTML-парсер обязан восстановиться после любой ошибки: исключения «невалидный документ» для HTML нет, есть определённые правилами исправления.\n\n```html\n<p>Первый\n<div>Второй</div>\n<table><div>текст</div><tr><td>A</td></tr></table>\n```\n\nРезультат:\n- `<p>` закрывается перед `<div>`: получается `<p>Первый</p><div>Второй</div>`.\n- В таблице неявно появляется `<tbody>`: дерево — `table > tbody > tr > td`.\n- `<div>` внутри `<table>` недопустим, поэтому срабатывает **foster parenting** — узел выносится перед таблицей.\n\n### Что ещё полезно знать\n\n- `<template>` хранит содержимое в отдельном `DocumentFragment`, поэтому оно не отрисовывается и не выполняется, пока его не вставят в документ.\n- `<script>` без `async`/`defer` останавливает парсер, чтобы скрипт увидел уже построенный DOM и мог вызвать `document.write`.\n- Парсер инкрементальный: куски HTML приходят по сети, а preload scanner параллельно ищет ресурсы.\n- Исправленное дерево видно в DevTools → Elements, а исходный HTML — во вкладке Sources или View Source.",
+    "pitfalls": [
+      "Думать, что браузер выбрасывает невалидные теги или бросает ошибку парсинга HTML.",
+      "Считать, что DOM в DevTools совпадает с исходной разметкой: парсер добавляет `tbody`, закрывает теги и переставляет узлы.",
+      "Ожидать, что `<div>` внутри `<table>` останется внутри таблицы: сработает foster parenting."
+    ],
+    "followUps": [
+      {
+        "q": "Почему в DevTools у таблицы всегда есть `<tbody>`, хотя в разметке его нет?",
+        "a": "HTML-парсер неявно создаёт `tbody` по правилам построения таблицы; это часть алгоритма, а не ошибка инструмента."
+      },
+      {
+        "q": "Выполняется ли содержимое `<template>` сразу?",
+        "a": "Нет: оно лежит в отдельном `DocumentFragment` и активируется только после клонирования и вставки в документ."
+      }
+    ],
+    "tags": [
+      "html",
+      "parsing",
+      "dom",
+      "errors"
+    ],
+    "sources": [
+      {
+        "title": "WHATWG HTML Standard: Parsing HTML documents",
+        "url": "https://html.spec.whatwg.org/multipage/parsing.html"
+      },
+      {
+        "title": "MDN: <template>",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-dom-clone-node-quiz",
+    "track": "browser",
+    "topic": "cloneNode и копирование узлов",
+    "section": "web-rendering",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Что верно про `node.cloneNode(true)`?",
+    "shortAnswer": "`cloneNode(true)` делает глубокую копию: копируются потомки и атрибуты, включая обработчик из атрибута `onclick`. Слушатели, добавленные через `addEventListener`, и пользовательские свойства объекта не копируются — их нужно навесить или перенести отдельно.",
+    "answer": "### Что копируется\n\n`cloneNode(deep)` создаёт новый узел того же типа. При `deep = true` рекурсивно копируются все потомки и атрибуты элемента — в том числе `id`, `class` и контентные обработчики вроде `onclick='...'`.\n\n```js\nconst card = document.querySelector('.card');\ncard.addEventListener('click', onCardClick);\ncard._state = 'draft'; // пользовательское поле объекта\n\nconst copy = card.cloneNode(true);\n// copy.querySelectorAll('*') — потомки на месте\n// копируются id, class и onclick-атрибут\n// onCardClick через addEventListener НЕ скопирован\n// copy._state === undefined: expando-свойства не копируются\n```\n\n### Что не копируется\n\nСлушатели `addEventListener` и их опции (`capture`, `once`, `passive`), пользовательские поля, присвоенные элементу как объекту, и замыкания, не отражённые в атрибутах. У некоторых элементов свои правила клонирования: например, у `<input>` копируется и текущее значение. Не полагайтесь на это — задавайте состояние явно.\n\n### Практические выводы\n\n`cloneNode(false)` (значение по умолчанию) копирует только сам узел без потомков. Глубокая копия полезна для шаблонов: `<template>` → `content.cloneNode(true)` → заполнить данными → вставить. Дубликаты `id` в копии нужно менять или удалять, а обработчики навешивать заново либо использовать делегирование.",
+    "options": [
+      "Клон получит потомков и атрибуты, включая onclick из разметки, но не слушатели addEventListener",
+      "Клон получит потомков, атрибуты и все слушатели, добавленные через addEventListener",
+      "cloneNode(true) копирует только сам узел: аргумент true разрешает копировать текст внутри",
+      "Клон потеряет атрибуты class и id, но сохранит слушатели addEventListener"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Ожидать, что клик по клону вызовет слушатель, добавленный на оригинал через `addEventListener`.",
+      "Забывать, что `cloneNode()` по умолчанию неглубокий и не копирует потомков без `true`.",
+      "Оставлять в клоне исходные `id` и получать дубликаты в документе."
+    ],
+    "followUps": [
+      {
+        "q": "Почему слушатели `addEventListener` не копируются?",
+        "a": "Они хранятся в отдельном списке EventTarget, а не в атрибутах узла; клонирование копирует структуру и атрибуты, но не этот список."
+      },
+      {
+        "q": "Как перенести обработчики на клон?",
+        "a": "Навесить их заново на клон или использовать делегирование на родителе, чтобы обработчик работал для клонов автоматически."
+      }
+    ],
+    "tags": [
+      "dom",
+      "clonenode",
+      "quiz",
+      "events"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Node.cloneNode()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Node/cloneNode"
+      },
+      {
+        "title": "WHATWG DOM Standard: Cloning nodes",
+        "url": "https://dom.spec.whatwg.org/#concept-clone"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-render-content-visibility",
+    "track": "browser",
+    "topic": "CSS containment и content-visibility",
+    "section": "web-rendering",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как `contain` и `content-visibility: auto` помогают рендерить длинные страницы и какие у них подводные камни?",
+    "shortAnswer": "`contain` сообщает браузеру, что элемент изолирован для layout, paint, size или style, поэтому изменения внутри не пересчитывают наружу. `content-visibility: auto` пропускает рендер содержимого за пределами экрана, пока элемент не станет видимым, а `contain-intrinsic-size` резервирует его размер, чтобы не прыгал скроллбар. Взамен нужно следить за размерами-заглушками, поиском по странице и доступностью.",
+    "answer": "### Containment как граница инвалидации\n\n`contain: layout paint` создаёт границу: изменения внутри не пересчитывают layout и paint снаружи, а сам контейнер становится containing block для absolute/fixed потомков и новым stacking context. `contain: size` заставляет элемент не зависеть от содержимого, `contain: strict` включает всё.\n\n```css\n.card { contain: layout paint; }\n\n.section {\n  content-visibility: auto;\n  contain-intrinsic-size: auto 500px; /* резерв до рендера */\n}\n```\n\n### content-visibility\n\n`content-visibility: auto` позволяет браузеру пропустить style/layout/paint потомков, пока они вне viewport и не найдены поиском или фокусом. Это ускоряет первую отрисовку длинных лент, но:\n\n- Без `contain-intrinsic-size` невидимые секции имеют нулевую высоту → скроллбар и позиции «прыгают» по мере раскрытия.\n- `content-visibility: hidden` скрывает содержимое и от рендера, и от поиска/доступности; у `auto` содержимое остаётся доступным для find-in-page и скринридеров.\n- `contain: size` без явного размера схлопывает элемент; вложенные `position: sticky`/`fixed` и overflow могут вести себя иначе.\n\n### Когда применять\n\nДля больших списков, длинных статей и секций ниже первого экрана. Проверяйте DevTools → Layers/Paint flashing и замеряйте CLS и INP: выигрыш на рендере не должен превращаться в сдвиги.",
+    "pitfalls": [
+      "Ставить `content-visibility: auto` без `contain-intrinsic-size` и получать скачки скролла и CLS.",
+      "Путать `content-visibility: hidden` с `auto`: hidden скрывает содержимое от скринридеров и поиска до переключения.",
+      "Ждать, что `contain: size` безопасен без явных размеров: элемент схлопнется до нуля."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `contain: paint` помогает анимациям?",
+        "a": "Он обрезает отрисовку потомков границами контейнера и изолирует paint, поэтому изменения внутри не заставляют перерисовывать остальную страницу."
+      },
+      {
+        "q": "Почему `content-visibility: auto` не всегда ускоряет скролл?",
+        "a": "Когда секции быстро попадают в viewport, браузеру всё равно нужно рассчитать их layout и paint при появлении; эффект зависит от длины страницы и размера заглушек."
+      }
+    ],
+    "tags": [
+      "rendering",
+      "css",
+      "containment",
+      "content-visibility"
+    ],
+    "sources": [
+      {
+        "title": "MDN: content-visibility",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/content-visibility"
+      },
+      {
+        "title": "web.dev: content-visibility",
+        "url": "https://web.dev/articles/content-visibility"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-shadow-dom-internals",
+    "track": "browser",
+    "topic": "Shadow DOM: инкапсуляция и компромиссы",
+    "section": "web-rendering",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как Shadow DOM инкапсулирует стили и DOM? Что такое слоты, retargeting событий и declarative shadow DOM, и какие компромиссы это создаёт?",
+    "shortAnswer": "Shadow DOM создаёт отдельное поддерево с собственным корнем (`ShadowRoot`): стили снаружи не проникают внутрь, а внутренние не протекают наружу; контент передаётся через `<slot>`. События ретаргетируются на хост снаружи, если не включены `composed`, а объявление в HTML поддерживается declarative shadow DOM (`<template shadowrootmode>`). Компромиссы — сложнее отладка, стилизация только через CSS-переменные, `::part` и слоты.",
+    "answer": "### Границы и стили\n\n`el.attachShadow({ mode: 'open' })` создаёт `ShadowRoot`: отдельное дерево узлов, привязанное к хосту. Внутренние селекторы не видят внешний DOM, а внешние стили не применяются к внутренним узлам (наследуемые свойства и CSS-переменные проходят через границу). `open` даёт доступ к `el.shadowRoot`, `closed` скрывает его из JS, но от XSS не защищает.\n\n```js\nconst host = document.querySelector('my-card');\nconst root = host.attachShadow({ mode: 'open' });\nroot.innerHTML = `\n  <style>:host { display: block; } ::slotted(b) { color: crimson; }</style>\n  <slot name='title'></slot>\n  <slot></slot>`;\n```\n\n### Слоты и события\n\n`<slot>` — точка проекции: light-DOM дети хоста отображаются внутри shadow-дерева, сохраняя логического родителя и слушателей. Событие изнутри всплывает к хосту, но `event.target` снаружи подменяется на хост (**retargeting**); чтобы выйти за границу, нужно `composed: true`. `event.composedPath()` внутри показывает реальный путь.\n\n### Declarative Shadow DOM и цена\n\n`<template shadowrootmode='open'>` позволяет серверу отдать готовый shadow root без JS — полезно для SSR и гидрации. Обратная сторона: стилизация только через `:host`, `::part()`, CSS-переменные и слоты; фокус, формы (`ElementInternals`) и ARIA требуют аккуратности; глобальные стили и тесты нужно адаптировать.",
+    "pitfalls": [
+      "Думать, что `mode: 'closed'` защищает от XSS: это лишь ограничение API, а не граница безопасности.",
+      "Ждать, что внешние CSS-селекторы вроде `.card button` достанут кнопку внутри Shadow DOM.",
+      "Забыть `composed: true` у кастомного события, которое должно выйти из shadow-дерева."
+    ],
+    "followUps": [
+      {
+        "q": "Как стилизовать внутренний элемент компонента снаружи?",
+        "a": "Через CSS-переменные, `::part()` с атрибутом `part` на внутреннем элементе или слоты, а не через глобальные селекторы."
+      },
+      {
+        "q": "Почему `event.target` для клика внутри Shadow DOM снаружи равен хосту?",
+        "a": "Событие ретаргетируется при пересечении shadow-границы: снаружи виден хост, а реальный источник доступен внутри или через `composedPath()`."
+      }
+    ],
+    "tags": [
+      "shadow-dom",
+      "dom",
+      "web-components",
+      "events"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Using shadow DOM",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM"
+      },
+      {
+        "title": "MDN: ShadowRoot",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/ShadowRoot"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

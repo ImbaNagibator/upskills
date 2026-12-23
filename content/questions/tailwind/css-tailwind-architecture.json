@@ -1,0 +1,471 @@
+[
+  {
+    "id": "css-arch-reuse-utility-component",
+    "track": "tailwind",
+    "topic": "Переиспользование утилит в компонентах",
+    "section": "css-tailwind-architecture",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как переиспользовать повторяющийся набор Tailwind-классов в React-приложении и почему не стоит превращать его в `@apply`-класс?",
+    "shortAnswer": "Повторяющиеся классы оборачивают в компонент (`Button`, `Card`), который принимает пропсы и пробрасывает `className`. `@apply`-класс прячет стили в CSS, лишает вариантов и конфликтует с утилитами, поэтому остаётся точечным инструментом для legacy или писем.",
+    "answer": "### Компонент как единица переиспользования\n```tsx\nfunction Button({ className, ...props }: React.ComponentProps<\"button\">) {\n  return (\n    <button\n      className={cn(\n        \"inline-flex items-center rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700\",\n        className,\n      )}\n      {...props}\n    />\n  );\n}\n```\nНабор классов живёт в одном месте, а вызывающий код может добавить свои классы через `className`. Конфликты вроде `px-2` вместо `px-4` мержит `tailwind-merge` внутри `cn`.\n\n### Почему не @apply\n- `@apply` переносит стили в CSS-файл: варианты, пропсы и состояния всё равно придётся описывать отдельно.\n- Класс попадает в бандл, даже если перестал использоваться, а утилиты генерируются только для встреченных классов.\n- Такой класс конкурирует с утилитами по каскаду: переопределить `px-4` на `px-2` без `!` уже не выйдет.\n- В CSS Modules, Vue и Svelte для `@apply` понадобится `@reference` на главный CSS.\n\n### Когда @apply всё же нужен\nБазовые стили тегов, сторонние виджеты, email-шаблоны и единичный legacy-класс, который нельзя переписать на компонент.",
+    "pitfalls": [
+      "Делать @apply-класс на каждую кнопку и получать вторую систему классов поверх Tailwind.",
+      "Не пробрасывать className и не давать потребителю компонента менять отступы или размер.",
+      "Забывать про конфликты классов: без tailwind-merge последний по атрибуту класс не гарантирует победу."
+    ],
+    "followUps": [
+      {
+        "q": "Чем @utility лучше @apply для собственной утилиты?",
+        "a": "@utility создаёт настоящую утилиту в слое utilities: она работает с вариантами и генерируется только при использовании, а @apply-класс — обычный статический CSS-класс."
+      },
+      {
+        "q": "Когда компонент лучше не создавать?",
+        "a": "Для одноразовой вёрстки и локальной раскладки вроде flex items-center gap-2: оборачивать каждый набор классов в компонент — лишняя абстракция."
+      }
+    ],
+    "tags": [
+      "components",
+      "apply",
+      "reuse",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Styling with utility classes",
+        "url": "https://tailwindcss.com/docs/styling-with-utility-classes"
+      },
+      {
+        "title": "Tailwind CSS: Adding custom styles",
+        "url": "https://tailwindcss.com/docs/adding-custom-styles"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-arch-class-sorting-tooling-quiz",
+    "track": "tailwind",
+    "topic": "Сортировка классов и тулинг",
+    "section": "css-tailwind-architecture",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Что делает официальный Prettier-плагин для Tailwind (`prettier-plugin-tailwindcss`) и влияет ли порядок классов на применяемые стили?",
+    "options": [
+      "Сортирует классы в `class`/`className` по рекомендуемому порядку; на итоговые стили это не влияет, потому что каскад определяет порядок правил в сгенерированном CSS, а не в атрибуте",
+      "Сортирует классы так, чтобы последние в списке перекрывали остальные, — без плагина конфликты классов не работают",
+      "Удаляет неиспользуемые классы из разметки, чтобы уменьшить CSS-бандл",
+      "Заменяет длинные наборы классов на `@apply`-классы"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "Плагин приводит классы в разметке к единому порядку (утилиты, варианты, брейкпоинты). На каскад это не влияет: итоговые стили определяются порядком правил в сгенерированном CSS, а не позицией класса в атрибуте. Неиспользуемые классы и так не попадают в CSS.",
+    "answer": "### Что делает плагин\n`prettier-plugin-tailwindcss` сортирует классы в `class` и `className` по порядку, в котором Tailwind генерирует утилиты: базовые свойства, варианты состояний, брейкпоинты. Это только форматирование: diff'ы чище, длинные строки проще читать, порядок одинаков у всей команды. Набор классов плагин не меняет и ничего не удаляет.\n\n### Почему порядок в атрибуте не важен для стилей\nКаскад сравнивает позицию правил в таблице стилей, а не порядок токенов в `class`. `class=\"grid flex\"` всё равно даст `display: grid`, если `.grid` сгенерирован позже `.flex`. Поэтому перестановка классов плагином не может «сломать» или «починить» перекрытие.\n\n### Что действительно помогает\n- ESLint-плагин ловит несуществующие классы и подсказывает канонические.\n- IntelliSense дополняет классы и показывает CSS.\n- Конфликты, приходящие из пропсов, решают `cn` и `tailwind-merge`.\n- Сканер ищет цельные имена классов в исходниках; на него сортировка не влияет.",
+    "pitfalls": [
+      "Думать, что плагин сортирует классы по каскаду и обеспечивает победу нужной утилиты.",
+      "Ждать, что Prettier-плагин уменьшит итоговый CSS: он не анализирует использование классов.",
+      "Пытаться починить конфликт p-2 и px-4 перестановкой классов в атрибуте."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем тогда сортировать классы?",
+        "a": "Для читаемости и стабильных диффов: порядок одинаковый в файлах и на ревью, проще сравнивать и искать нужный класс."
+      },
+      {
+        "q": "Плагин сортирует кастомные классы вроде `btn`?",
+        "a": "Кастомные классы обычно остаются в начале списка, а утилиты Tailwind сортируются после них; детали зависят от настроек плагина."
+      }
+    ],
+    "tags": [
+      "prettier",
+      "tooling",
+      "quiz",
+      "sorting"
+    ],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Editor setup",
+        "url": "https://tailwindcss.com/docs/editor-setup"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-arch-cn-tailwind-merge",
+    "track": "tailwind",
+    "topic": "cn: clsx и tailwind-merge",
+    "section": "css-tailwind-architecture",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Зачем в Tailwind-проекте хелпер `cn`, что в нём делают `clsx` и `tailwind-merge` и когда он не спасает?",
+    "shortAnswer": "`clsx` собирает классы по условиям, а `tailwind-merge` разрешает конфликты по CSS-свойствам, оставляя последний класс из конфликтующей группы. Вместе они дают `cn`, который безопасно мержит пропсы компонента с внешним `className`. Но он не знает о ваших кастомных классах из `@layer components` и не нужен для статичных строк.",
+    "answer": "### Разделение ролей\n```ts\nimport { clsx, type ClassValue } from \"clsx\";\nimport { twMerge } from \"tailwind-merge\";\n\nexport function cn(...inputs: ClassValue[]) {\n  return twMerge(clsx(inputs));\n}\n```\n- `clsx` разворачивает условия: `cn(\"px-4\", isError && \"text-red-600\", { \"opacity-50\": disabled })`.\n- `tailwind-merge` ищет конфликтующие классы из одной группы и оставляет последний: `twMerge(\"px-4 py-2\", \"px-6\")` → `py-2 px-6`. Он понимает варианты (`hover:bg-*`), брейкпоинты и модификаторы.\n\n```tsx\n<Button className=\"px-6\" /> // cn(\"px-4 py-2 ...\", className) → px-6 выигрывает\n```\nБез мержа `class=\"px-4 px-6\"` тоже даст `px-6`, но только потому, что `.px-6` идёт позже в CSS, а не потому что класс последний.\n\n### Где cn не поможет\n- **Кастомные классы** из `@layer components` (`.btn`, `.card`): tailwind-merge не знает, что `.btn` задаёт `padding`, и не удалит его при `px-6`.\n- **Кастомные утилиты** из `@utility` и произвольные значения требуют расширения конфига tailwind-merge, иначе конфликт не распознается.\n- **Конфликты с CSS Modules** лежат в каскаде и слоях, а не в именах классов.\n- Для статичной строки без пропсов `cn` не нужен.",
+    "pitfalls": [
+      "Думать, что cn решает конфликты за счёт порядка классов в атрибуте, а не за счёт удаления классов.",
+      "Ждать, что tailwind-merge распознает ваши кастомные компонентные классы без настройки.",
+      "Оборачивать в cn каждый элемент, включая статичные строки без пропсов и условий."
+    ],
+    "followUps": [
+      {
+        "q": "Почему нельзя заменить cn простой конкатенацией строк?",
+        "a": "Конкатенация оставит оба конфликтующих класса; победит тот, что позже в CSS, и результат будет зависеть от сортировки Tailwind, а не от вашего намерения."
+      },
+      {
+        "q": "Что делать с кастомным классом, который конфликтует с утилитой?",
+        "a": "Описать его как @utility, чтобы он попадал в слой utilities и учитывался в конфиге tailwind-merge, либо не смешивать компонентные классы с утилитами в одном элементе."
+      }
+    ],
+    "tags": [
+      "tailwind-merge",
+      "clsx",
+      "conflicts",
+      "components"
+    ],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Styling with utility classes",
+        "url": "https://tailwindcss.com/docs/styling-with-utility-classes"
+      },
+      {
+        "title": "Tailwind CSS: Adding custom styles",
+        "url": "https://tailwindcss.com/docs/adding-custom-styles"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-arch-cva-variants",
+    "track": "tailwind",
+    "topic": "CVA: варианты компонента",
+    "section": "css-tailwind-architecture",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как Class Variance Authority (CVA) помогает описать варианты компонента и как подружить её с `className` и `tailwind-merge`?",
+    "shortAnswer": "CVA превращает набор вариантов (`intent`, `size`) в функцию, которая по пропсам возвращает строку классов с учётом `defaultVariants` и `compoundVariants`. Допустимые варианты выводятся из конфига через `VariantProps`, а входящий `className` и результат `cva` мержат через `cn`, чтобы внешние классы могли переопределять стили.",
+    "answer": "### Как выглядит\n```ts\nconst button = cva(\n  \"inline-flex items-center justify-center rounded-lg font-medium focus-visible:outline-2 disabled:opacity-50\",\n  {\n    variants: {\n      intent: {\n        primary: \"bg-brand-600 text-white hover:bg-brand-700\",\n        ghost: \"bg-transparent text-ink hover:bg-gray-100\",\n      },\n      size: { sm: \"h-8 px-3 text-sm\", md: \"h-10 px-4 text-sm\" },\n    },\n    compoundVariants: [{ intent: \"primary\", size: \"sm\", class: \"tracking-wide\" }],\n    defaultVariants: { intent: \"primary\", size: \"md\" },\n  },\n);\n\ntype ButtonProps = VariantProps<typeof button> & React.ComponentProps<\"button\">;\n\nfunction Button({ intent, size, className, ...props }: ButtonProps) {\n  return <button className={cn(button({ intent, size }), className)} {...props} />;\n}\n```\n- Базовые классы и дефолты живут в одном месте, а не в тернарниках.\n- `VariantProps<typeof button>` выводит допустимые варианты из конфига.\n- `compoundVariants` описывают комбинации без дублирования условий в JSX.\n- `cn` мержит `className` последним, поэтому `px-6` перекроет `px-4`.\n\n### Трейд-оффы\nCVA — только генератор строк: она не разрешает конфликты классов (это делает `tailwind-merge`) и не заменяет `@utility`. В маленьком проекте хватит объекта-мапы; CVA окупается, когда вариантов и переопределений становится много.",
+    "pitfalls": [
+      "Ожидать, что CVA сама разрешит конфликт px-4 и className=\"px-6\" — для этого нужен tailwind-merge.",
+      "Забывать передать defaultVariants или не прокинуть тип VariantProps.",
+      "Описывать через CVA десятки уникальных компонентов, где хватило бы простых пропсов."
+    ],
+    "followUps": [
+      {
+        "q": "Чем CVA отличается от простого объекта с классами?",
+        "a": "CVA добавляет варианты, значения по умолчанию, compoundVariants и вывод типов, но по-прежнему возвращает строку — без рантайма стилей."
+      },
+      {
+        "q": "Где здесь место tailwind-merge?",
+        "a": "На границе компонента: cn(button({ intent, size }), className) — результат CVA мержится с внешними классами."
+      }
+    ],
+    "tags": [
+      "cva",
+      "variants",
+      "components",
+      "typescript"
+    ],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Styling with utility classes",
+        "url": "https://tailwindcss.com/docs/styling-with-utility-classes"
+      },
+      {
+        "title": "Tailwind CSS: Adding custom styles",
+        "url": "https://tailwindcss.com/docs/adding-custom-styles"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-arch-data-state-contract",
+    "track": "tailwind",
+    "topic": "Состояния через data- и aria-атрибуты",
+    "section": "css-tailwind-architecture",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Почему в больших Tailwind-приложениях состояния компонента часто выражают через `data-*`/`aria-*`-атрибуты, а не через отдельные классы, и как это связать с вариантами Tailwind?",
+    "shortAnswer": "`data-*` и `aria-*` — это контракт состояния в DOM, который одновременно видят CSS, JS и доступность. Tailwind v4 умеет стилизовать их вариантами `data-[state=open]:`, `aria-expanded:`, `group-data-*`, поэтому компоненты могут не синхронизировать классы вручную, а состояние и стили не расходятся.",
+    "answer": "### Один источник состояния\nЕсли компонент уже выставляет `data-state=\"open\"` или `aria-expanded=\"true\"` (Radix UI, Base UI, нативные `[open]` и `aria-*`), стили можно привязать прямо к атрибуту:\n\n```html\n<div class=\"group\" data-state=\"closed\">\n  <button\n    aria-expanded=\"false\"\n    class=\"aria-expanded:rotate-180 transition-transform\"\n  >…</button>\n  <div class=\"hidden group-data-[state=open]:block\">…</div>\n</div>\n```\nВстроенные варианты: `data-open:`, `aria-expanded:`, `aria-invalid:`, `disabled:`, `open:`. Произвольные: `data-[state=open]:`, `aria-[invalid=true]:`, `group-data-[...]:`, `peer-data-[...]:`, `has-data-[state=open]:`. Для булевых `data-*` работает короткая форма `data-active:`.\n\n### Почему это лучше ручных классов\n- Нет рассинхрона: состояние в `data-state`/`aria-*` и стили читают один и тот же атрибут.\n- Headless-библиотеки уже управляют атрибутами — Tailwind просто их читает.\n- Специфичность предсказуема: `group-data-[state=open]:block` компилируется в `:is(:where(.group)[data-state=\"open\"] *)`.\n\n### Границы\n- Атрибуты должны совпадать: если библиотека ставит `data-state=\"expanded\"`, вариант `data-[state=open]:` не сработает.\n- `group` и `peer` требуют правильного родства в DOM.\n- Динамические значения (ширина прогресса) передают через `style` с CSS-переменной, а не через атрибуты.",
+    "pitfalls": [
+      "Пытаться стилизовать состояние через group-data-*, когда атрибут на самом элементе, а не на предке с group.",
+      "Писать кастомный CSS для состояний, которые уже покрыты data-/aria-вариантами.",
+      "Забывать, что peer-* работает только для следующих соседей, а group-* — для потомков."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `data-[state=open]:` отличается от `aria-expanded:`?",
+        "a": "Первый проверяет произвольный data-атрибут, второй — встроенный aria-атрибут со значением true; оба работают с group/peer-префиксами."
+      },
+      {
+        "q": "Как стилизовать родителя по открытому состоянию потомка?",
+        "a": "Через has-вариант: has-data-[state=open]:shadow-lg или has-[[data-state=open]]:shadow-lg на родителе."
+      }
+    ],
+    "tags": [
+      "data-variants",
+      "aria-variants",
+      "state",
+      "components"
+    ],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Hover, focus, and other states",
+        "url": "https://tailwindcss.com/docs/hover-focus-and-other-states"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-arch-component-boundary",
+    "track": "tailwind",
+    "topic": "Граница между утилитами и компонентами",
+    "section": "css-tailwind-architecture",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Где в большом Tailwind-приложении проходит граница между «просто утилитами в разметке» и отдельным компонентом и как не превратить разметку в кашу из классов?",
+    "shortAnswer": "Утилиты оставляют в разметке для одноразовой вёрстки и раскладки, а в компонент выносят то, что повторяется или несёт варианты и состояния: кнопки, поля, карточки. Повторяющиеся паттерны раскладки оформляют в примитивы (`Stack`, `Container`), а не в `@apply`-классы.",
+    "answer": "### Сигналы, что пора выносить компонент\n- Набор классов повторяется во втором-третьем месте: кнопка, бейдж, поле ввода.\n- У элемента есть варианты (`primary/ghost`, `sm/md`) и состояния — проще описать их пропсами или CVA.\n- Комбинации классов собираются условиями в JSX — это уже API компонента, а не вёрстка.\n- Нужны a11y-обёртки (фокус, `aria-*`, клавиатура) и единые отступы.\n\n### Что оставлять утилитами\nОдноразовую раскладку (`flex items-center gap-2`, `grid md:grid-cols-3`), отступы-обёртки и точечные размеры. Для частых паттернов полезны примитивы:\n\n```tsx\nfunction Stack({ className, ...props }: React.ComponentProps<\"div\">) {\n  return <div className={cn(\"flex flex-col gap-4\", className)} {...props} />;\n}\n```\nОни не прячут стили в CSS, а дают читаемый API и композицию.\n\n### Чего избегать\n- **@apply-«компоненты»**: возвращают скрытые глобальные классы и конфликты со слоями.\n- **Компонент на каждый набор классов**: `FlexRowGap2` плодит бессмысленные абстракции; примитив должен выражать намерение (`Stack`, `Cluster`, `Container`).\n- **Копипаста вместо данных**: если это список, используйте `map`, а не дублирование разметки.\n\nБаланс простой: компонент — для смысла и поведения, утилита — для локальной раскладки и точечных исключений.",
+    "pitfalls": [
+      "Выносить в компонент каждый набор из трёх классов и плодить WrapperWrapper.",
+      "Прятать варианты в @apply-классы вместо пропсов или CVA.",
+      "Терпеть копипасту одной и той же карточки в пяти местах, пока она не разъедется."
+    ],
+    "followUps": [
+      {
+        "q": "Когда компонент лучше оставить с className-пропом, а не плодить варианты?",
+        "a": "Когда элемент используется в одном-двух местах с уникальными отступами; для API дизайн-системы лучше явные пропсы вариантов."
+      },
+      {
+        "q": "Чем Stack лучше @apply-класса .stack?",
+        "a": "Stack остаётся React-компонентом с пропсами и className: его утилиты видны в DevTools и легко переопределяются, а @apply-класс прячется в CSS и конфликтует с утилитами."
+      }
+    ],
+    "tags": [
+      "components",
+      "composition",
+      "architecture",
+      "reuse"
+    ],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Styling with utility classes",
+        "url": "https://tailwindcss.com/docs/styling-with-utility-classes"
+      },
+      {
+        "title": "Tailwind CSS: Adding custom styles",
+        "url": "https://tailwindcss.com/docs/adding-custom-styles"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-arch-css-size-performance",
+    "track": "tailwind",
+    "topic": "Размер CSS и производительность сборки",
+    "section": "css-tailwind-architecture",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как в большом приложении контролировать размер и производительность Tailwind-CSS: что реально влияет на бандл и скорость сборки?",
+    "shortAnswer": "В продакшене Tailwind генерирует правила только для классов, найденных сканером, а размер зависит от разнообразия утилит: произвольные значения, `@source inline(...)` с диапазонами и `@theme static` раздувают CSS. На скорость сборки влияют количество и размер сканируемых файлов, число CSS-энтрипоинтов и инкрементальность Oxide.",
+    "answer": "### Что попадает в CSS\n- Сканер извлекает из исходников цельные токены-классы; всё, чего нет в коде или `@source inline`, в бандл не попадает.\n- `@source inline(\"...\")` с фигурными диапазонами вроде `bg-red-{50,{100..900..100},950}` разворачивается в десятки правил — только для конечного безопасного списка.\n- `@theme static` эмитит все переменные блока, даже неиспользованные: нужен для значений, которые читает JS или инлайн-стили.\n- Кастомные `@layer components` и `@apply`-классы живут в CSS всегда, даже если класс больше не используется в разметке.\n\n### Сборка и производительность\n- Oxide (ядро на Rust) сканирует проект и пересобирает CSS инкрементально.\n- Один общий CSS-энтрипоинт с `@import \"tailwindcss\"` экономит дубли: каждый дополнительный энтрипоинт со своим импортом генерирует свой набор утилит и переменных темы.\n- Сканируются все файлы проекта, кроме `.gitignore`, `node_modules`, бинарников и CSS. Огромные ненужные каталоги исключают через `@source not \"../legacy\";`, внешние пакеты подключают через `@source`.\n- Разнообразие произвольных значений (`grid-cols-[...]`, `text-[...]`) увеличивает итоговый CSS.\n\n### Чек-лист\n1. Смотрите на итоговый размер CSS и число правил в продакшене.\n2. Ищите `@source inline` и `@theme static` — первых кандидатов на раздувание.\n3. Не плодите отдельные энтрипоинты без необходимости.",
+    "pitfalls": [
+      "Считать, что CSS растёт линейно от числа компонентов: растёт разнообразие классов, а не их повторы.",
+      "Оставлять @source inline с огромными диапазонами как safelist «на всякий случай».",
+      "Подключать @import \"tailwindcss\" в каждый ленивый чанк и получать дубли утилит и темы."
+    ],
+    "followUps": [
+      {
+        "q": "Как проверить, какие классы раздувают CSS?",
+        "a": "Сравнить размер и число правил до и после, поискать @source inline, @theme static, большие произвольные значения и дублирующиеся энтрипоинты."
+      },
+      {
+        "q": "Почему @apply-класс может остаться в CSS, даже если его удалили из разметки?",
+        "a": "Потому что это обычное CSS-правило в вашем файле: Tailwind не удаляет ваши стили, в отличие от утилит, которые генерирует только по использованию."
+      }
+    ],
+    "tags": [
+      "performance",
+      "css-size",
+      "build",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Detecting classes in source files",
+        "url": "https://tailwindcss.com/docs/detecting-classes-in-source-files"
+      },
+      {
+        "title": "Tailwind CSS: Theme variables",
+        "url": "https://tailwindcss.com/docs/theme"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-arch-monorepo-design-system",
+    "track": "tailwind",
+    "topic": "Дизайн-система в монорепозитории",
+    "section": "css-tailwind-architecture",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как организовать общую дизайн-систему на Tailwind v4 для монорепозитория с несколькими приложениями и брендами?",
+    "shortAnswer": "Токены и общие компоненты выносят в пакеты: тема — отдельный CSS-файл с `@theme` (и семантикой через `@theme inline` + `:root`/`[data-brand]`), компоненты — в UI-пакет, чьи исходники подключают к сканеру через `@source`. Каждое приложение импортирует тему и Tailwind в одном корневом CSS, а не собирает собственные копии.",
+    "answer": "### Структура пакетов\n```\npackages/\n  tokens/theme.css        /* тема и брейкпоинты */\n  ui/src/Button.tsx       /* компоненты на утилитах */\napps/\n  web/app.css             /* @import \"tailwindcss\"; @import \"@acme/tokens/theme.css\"; */\n```\n```css\n/* packages/tokens/theme.css */\n@theme { --color-brand-500: oklch(0.62 0.19 250); --font-display: \"Inter\", sans-serif; }\n@theme inline { --color-surface: var(--surface); --color-ink: var(--ink); }\n:root { --surface: oklch(0.98 0 0); --ink: oklch(0.2 0.01 250); }\n.dark { --surface: oklch(0.18 0.01 250); --ink: oklch(0.96 0 0); }\n```\n\n### Что важно настроить\n1. **Порядок импортов**: `@import \"tailwindcss\";` и тема — в корневом CSS приложения; `@theme` работает и из отдельного файла.\n2. **Сканирование UI-пакета**: `node_modules` игнорируется по умолчанию — добавьте `@source \"../../../packages/ui/src\";` или публикуйте готовый CSS.\n3. **Одна версия Tailwind** в workspace: для UI-пакета — `peerDependencies`.\n4. **Семантика и бренды**: примитивы — в `@theme`, семантика — через `@theme inline` и `[data-brand]`.\n5. **Компоненты**: общий `cn` с `tailwind-merge`, без глобальных `@apply`-классов.\n\n### Трейд-оффы\nОбщий `theme.css` — единый источник правды, но изменения токенов сразу видны всем приложениям и требуют версионирования и визуальных тестов. При независимом деплое фиксируйте версию пакета токенов в каждом приложении.",
+    "pitfalls": [
+      "Подключить UI-пакет из node_modules и удивляться, что его классы не сгенерированы: нужен @source или готовый CSS из пакета.",
+      "Иметь несколько версий tailwindcss в workspace и разные наборы токенов.",
+      "Описывать бренд через @theme внутри [data-brand]: директива допустима только на верхнем уровне."
+    ],
+    "followUps": [
+      {
+        "q": "Как публиковать UI-пакет: исходниками или собранным CSS?",
+        "a": "Если приложения сами собирают Tailwind, достаточно отдать исходники и подключить их через @source; если пакет поставляет готовый CSS, версии Tailwind и токенов должны совпадать с приложением."
+      },
+      {
+        "q": "Что делать, если бренд-темы должны быть разными в двух приложениях?",
+        "a": "Приложения импортируют общий theme.css с примитивами и переопределяют семантические переменные в своём :root/[data-brand]; альтернатива — отдельные файлы темы на бренд и разные энтрипоинты."
+      }
+    ],
+    "tags": [
+      "monorepo",
+      "design-system",
+      "theme",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Theme variables",
+        "url": "https://tailwindcss.com/docs/theme"
+      },
+      {
+        "title": "Tailwind CSS: Detecting classes in source files",
+        "url": "https://tailwindcss.com/docs/detecting-classes-in-source-files"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-arch-tradeoffs-boundaries",
+    "track": "tailwind",
+    "topic": "Границы применимости Tailwind и альтернативы",
+    "section": "css-tailwind-architecture",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда Tailwind в большом приложении даёт больше вреда, чем пользы, и какие архитектурные альтернативы стоит рассмотреть?",
+    "shortAnswer": "Tailwind проигрывает, когда команда воюет с ограничениями токенов, строит сложную динамическую темизацию или типизированную дизайн-систему, а большая часть стилей — уникальные сложные компоненты и анимации. Тогда уместнее CSS Modules, vanilla-extract, CSS-in-JS или гибрид: Tailwind для раскладки и утилит, другой инструмент — для сложных частей.",
+    "answer": "### Где Tailwind начинает мешать\n- **Сложные динамические стили**: значения из API, произвольные варианты цветов и размеров, темы, которые нельзя свести к конечному набору токенов. Костыли вроде `@source inline` быстро превращают CSS в неподдерживаемый.\n- **Строгий контракт дизайн-системы**: нужны типизированные пропсы и запрет любых «левых» значений. Tailwind можно ограничить линтером и CVA, но vanilla-extract или CSS Modules с токенами дают это из коробки.\n- **Много кастомного CSS**: сложные анимации, `@keyframes`, `@property`, градиенты — в Tailwind их всё равно пишут руками.\n- **Большая legacy-база**: частичная миграция может не окупиться.\n\n### Как сравнивать альтернативы\n| Подход | Сильная сторона | Цена |\n| --- | --- | --- |\n| Tailwind | скорость вёрстки, токены, статический CSS | длинные классы, границы токенов |\n| CSS Modules | локальность, привычный CSS, простая миграция | имена классов, дублирование |\n| vanilla-extract | типизированные токены, статические CSS-файлы | порог входа, экосистема |\n| CSS-in-JS | динамические стили и темы | рантайм или гидратация, размер JS |\n\n### Гибрид — нормальный ответ\nЗрелые команды редко выбирают «или-или»: Tailwind — для раскладки, отступов, типографики и состояний; CSS Modules или отдельные CSS-файлы — для сложных анимаций и виджетов; `@theme` — источник токенов для обоих слоёв.",
+    "pitfalls": [
+      "Считать Tailwind универсальной заменой любому CSS и тащить в него анимации с динамикой.",
+      "Выбирать инструмент по хайпу без оценки типа стилей и размера legacy.",
+      "Делать гибрид без границ: одни и те же свойства описаны и утилитами, и CSS-модулями без порядка слоёв."
+    ],
+    "followUps": [
+      {
+        "q": "Как совместить CSS Modules и Tailwind в одном компоненте?",
+        "a": "Через @reference в CSS Modules для @apply или просто комбинируя классы: модули — для сложной части, утилиты — для раскладки; следите за порядком слоёв."
+      },
+      {
+        "q": "Когда стоит остаться на Tailwind и просто ужесточить правила?",
+        "a": "Когда проблема в дисциплине: запрет произвольных значений, ограничение @source inline, CVA для вариантов и линтер обычно дешевле смены подхода."
+      }
+    ],
+    "tags": [
+      "tradeoffs",
+      "architecture",
+      "css-modules",
+      "vanilla-extract"
+    ],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Styling with utility classes",
+        "url": "https://tailwindcss.com/docs/styling-with-utility-classes"
+      },
+      {
+        "title": "Tailwind CSS: Compatibility",
+        "url": "https://tailwindcss.com/docs/compatibility"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-arch-v4-migration-pitfalls",
+    "track": "tailwind",
+    "topic": "Миграция на v4 в большом приложении",
+    "section": "css-tailwind-architecture",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие изменения Tailwind v4 больнее всего бьют по большому существующему приложению и как спланировать миграцию?",
+    "shortAnswer": "Главные риски — не синтаксис, а изменившиеся дефолты: цвет границ стал `currentColor`, толщина `ring` — 1px, переименованы утилиты теней, скруглений, blur и градиентов, изменился `space-x` и поведение `hover` на тач-устройствах. Миграцию ведут через `@config`, официальный upgrade guide и визуальную регрессию на ключевых страницах.",
+    "answer": "### Что ломается чаще всего\n- **Preflight**: `border-*` и `divide-*` теперь по умолчанию `currentColor`; `ring` стал 1px (`ring` → `ring-3`); `outline-none` переименован в `outline-hidden`.\n- **Переименования**: `shadow-sm` → `shadow-xs`, `rounded-sm` → `rounded-xs`, `blur-sm` → `blur-xs`, `bg-gradient-*` → `bg-linear-*`.\n- **Селекторы**: `space-x-*`/`space-y-*` теперь используют `:not(:last-child)` с `margin-bottom`/`margin-inline-end`.\n- **Hover**: `hover:` теперь только при `@media (hover: hover)`.\n- **Important**: модификатор теперь суффиксный: `bg-red-500!`.\n- **@apply** в Vue, Svelte, Astro и CSS Modules требует `@reference`.\n- **Каскад и браузеры**: нативные слои конфликтуют с неслойным legacy-CSS; нужен современный baseline (Safari 16.4+, Chrome 111+, Firefox 128+).\n\n### План миграции\n1. Прогнать проект по upgrade guide.\n2. Стартовать на `@config` и `@plugin` для старых конфига и плагинов.\n3. Починить переименования утилит и `!`-модификатор.\n4. Проверить preflight: бордеры, `ring`, placeholder, кнопки, `space-x` на реальных страницах.\n5. Прогнать визуальную регрессию (Playwright, Storybook) в светлой и тёмной темах.\n6. Перенести токены в `@theme`, плагины — в `@plugin`/`@utility`, наметить дату удаления `@config`.\n\nБыстрый старт через `@config` снижает риск, но слой совместимости не должен стать постоянным.",
+    "pitfalls": [
+      "Начать с переписывания всех классов, не проверив изменения preflight и дефолтов border/ring.",
+      "Оставить @config навсегда и не переносить плагины и темы в CSS-first.",
+      "Не проверять hover на тач-устройствах и поведение space-x-* после смены селектора."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `outline-none` переименовали в `outline-hidden`?",
+        "a": "В v4 outline-hidden сохраняет старую семантику скрытия outline с сохранением доступности, а outline-none теперь действительно задаёт outline-style: none."
+      },
+      {
+        "q": "Что делать с плагинами вроде typography?",
+        "a": "Подключить через @plugin \"@tailwindcss/typography\"; в CSS; если плагин ещё не обновлён, временно подключить его через @config."
+      }
+    ],
+    "tags": [
+      "migration",
+      "tailwind-v4",
+      "preflight",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Upgrade guide to v4",
+        "url": "https://tailwindcss.com/docs/upgrade-guide"
+      },
+      {
+        "title": "Tailwind CSS: Compatibility",
+        "url": "https://tailwindcss.com/docs/compatibility"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

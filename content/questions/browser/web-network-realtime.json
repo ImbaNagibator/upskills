@@ -1,0 +1,487 @@
+[
+  {
+    "id": "web-fetch-http-error",
+    "track": "browser",
+    "topic": "fetch и HTTP-ошибки",
+    "section": "web-network-realtime",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет консоль, если сервер отвечает на запрос статусом `500` и телом `{\"error\":\"db\"}`?",
+    "shortAnswer": "`fetch` отклоняет промис только при сетевой ошибке или отмене, а HTTP-статусы `4xx` и `5xx` считает успешно полученным ответом. Поэтому выведется `false 500`, затем `db`, а блок `catch` не выполнится.",
+    "code": "try {\n  const res = await fetch('/api/orders', {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json' },\n    body: JSON.stringify({ itemId: 7 }),\n  });\n  console.log(res.ok, res.status);\n  const data = await res.json();\n  console.log(data.error);\n} catch (err) {\n  console.log('caught', err.name);\n}",
+    "options": [
+      "false 500\ndb",
+      "true 500\ndb",
+      "caught Error",
+      "false 500\ncaught SyntaxError"
+    ],
+    "correctOption": 0,
+    "answer": "### Почему так\n\n`fetch` завершается успешно, как только получил HTTP-ответ: даже `404` или `500` — это валидный ответ. Признак ошибки проверяют вручную через `res.ok` (истинно для `200–299`) или диапазон `res.status`:\n\n```js\nconst res = await fetch('/api/orders', { method: 'POST', body: '{}' });\nif (!res.ok) {\n  const problem = await res.json().catch(() => null);\n  throw new Error(`HTTP ${res.status}: ${problem?.error ?? 'unknown'}`);\n}\n```\n\nВ примере `res.ok === false`, `res.status === 500`, тело читается как JSON и печатает `db`. Исключения нет, поэтому `catch` не срабатывает. `catch` сработал бы при обрыве сети, CORS-блокировке, DNS-ошибке или `AbortError`, а также если бы тело не было валидным JSON и `res.json()` выбросил `SyntaxError`.\n\n### Важно\n\n- Тело ответа можно прочитать только один раз; `res.json()` потребляет поток.\n- Сетевые ошибки приходят как `TypeError: Failed to fetch` без деталей статуса.\n- Для таймаута и отмены используют `AbortSignal.timeout(ms)` или `AbortController`.\n- Помните про `204 No Content`: тела там нет, и `res.json()` упадёт.",
+    "pitfalls": [
+      "Ждать, что `fetch` отклонится на 404 или 500, и не проверять `res.ok`.",
+      "Читать тело дважды и получать `TypeError: body used already`.",
+      "Вызывать `res.json()` на `204 No Content`."
+    ],
+    "followUps": [
+      {
+        "q": "Когда `fetch` всё-таки отклоняет промис?",
+        "a": "При сетевой ошибке, нарушении CORS, отмене сигналом или ошибке редиректа — но не при HTTP-статусе 4xx или 5xx."
+      },
+      {
+        "q": "Как получить текст ошибки при неуспешном статусе?",
+        "a": "Проверить `res.ok`, затем прочитать тело один раз (`res.json()` или `res.text()`) и выбросить собственное исключение с кодом и деталями."
+      }
+    ],
+    "tags": [
+      "fetch",
+      "http",
+      "output",
+      "errors"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Using the Fetch API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch"
+      },
+      {
+        "title": "MDN: Response.ok",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Response/ok"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-fetch-body-once",
+    "track": "browser",
+    "topic": "Тело ответа fetch и clone",
+    "section": "web-network-realtime",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Почему `res.json()`, а затем `res.text()` на одном ответе падают? Как прочитать тело ответа дважды?",
+    "shortAnswer": "Тело `Response` — одноразовый `ReadableStream`: после первого чтения `bodyUsed` становится `true`, и повторный вызов `json()` или `text()` отклоняется с `TypeError`. Чтобы прочитать дважды, заранее клонируют ответ через `res.clone()` или читают тело один раз и переиспользуют результат.",
+    "answer": "```js\nconst res = await fetch('/api/user');\nconst copy = res.clone();       // клонировать до чтения\n\nconst data = await res.json();  // читает оригинал\nconst raw = await copy.text();  // копия ещё доступна\nconsole.log(res.bodyUsed, copy.bodyUsed); // true, true\n```\n\n### Почему один раз\n\n`Response.body` — поток байт (`ReadableStream`), который потребляется при чтении: `json()`, `text()`, `blob()` и `arrayBuffer()` читают его до конца. Второй вызов видит `bodyUsed === true` и бросает `TypeError: Body has already been consumed`. Это сделано намеренно: тело может быть огромным или приходить по сети потоково, его нельзя бесконечно перечитывать.\n\n### Практические варианты\n\n- **`res.clone()`** до любого чтения — если тело нужно в двух местах, например для логирования сырого ответа и парсинга JSON. Клонирование буферизует поток и расходует память, поэтому не клонируйте большие ответы без нужды.\n- **Прочитать один раз и сохранить**: `const text = await res.text();`, затем `JSON.parse(text)`, если нужны и сырой текст, и объект.\n- **Для потоковой обработки** не вызывать `json()` и `text()`, а работать с `res.body.getReader()`; тогда повторное чтение не нужно.\n- Проверить `res.bodyUsed` до чтения, если ответ мог быть уже использован промежуточным слоем.",
+    "pitfalls": [
+      "Вызывать `res.json()` и `res.text()` подряд без `clone()`.",
+      "Клонировать ответ после чтения — это уже поздно, поток потреблён.",
+      "Клонировать гигантские ответы без необходимости и удваивать память."
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт при `res.clone()` после `await res.text()`?",
+        "a": "Клонирование упадёт с `TypeError`, потому что тело уже использовано; клонировать нужно до первого чтения."
+      },
+      {
+        "q": "Чем `res.text()` отличается от `res.json()`?",
+        "a": "`text()` возвращает строку без разбора, а `json()` читает текст и сразу вызывает `JSON.parse`, отклоняя промис при невалидном JSON."
+      }
+    ],
+    "tags": [
+      "fetch",
+      "response",
+      "streams",
+      "javascript"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Response.clone()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Response/clone"
+      },
+      {
+        "title": "MDN: Using the Fetch API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-navigator-online-quiz",
+    "track": "browser",
+    "topic": "navigator.onLine и offline-события",
+    "section": "web-network-realtime",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Что гарантирует `navigator.onLine === true` в браузере?",
+    "shortAnswer": "Почти ничего: `navigator.onLine` отражает приблизительную оценку браузера о наличии сетевого подключения. `true` может быть при captive portal, мёртвом DNS или недоступном сервере, поэтому реальную доступность проверяют запросом.",
+    "answer": "### Что на самом деле означает onLine\n\nСпецификация намеренно оставляет определение размытым: браузер сообщает, есть ли у него сетевой интерфейс или подключение, а не доступен ли интернет. На практике:\n\n- В локальной сети без выхода в интернет `onLine` может быть `true`.\n- При captive portal (Wi-Fi в кафе с формой входа) интерфейс подключён, но запросы к вашему API не проходят.\n- При отключённом интерфейсе значение обычно `false`, но частичная недоступность сети оставляет `true`.\n\n### События\n\nБраузер шлёт `online` и `offline` на `window`:\n\n```js\nwindow.addEventListener('offline', () => showBanner('Нет сети'));\nwindow.addEventListener('online', () => revalidate());\n```\n\nСобытия тоже эвристичны: `online` пришёл — не значит, что сервер ожил. Поэтому после `online` делайте реальный запрос (health-check или повторный `fetch` с таймаутом) и только по его результату убирайте баннер.\n\n### Как проверять надёжно\n\n- Держите флаг доступности по фактическим результатам `fetch`: успешный ответ или сетевой `TypeError`.\n- Используйте `AbortSignal.timeout()` для быстрых проверок.\n- Не блокируйте критичные действия только по `onLine`; ставьте запросы в очередь и повторяйте с backoff.\n- Network Information API (`navigator.connection`) помогает оценить качество сети, но поддерживается ограниченно и не заменяет проверку сервера.",
+    "options": [
+      "Почти ничего: браузер считает, что сетевой интерфейс подключён, но доступа к интернету или серверу может не быть",
+      "Сервер приложения гарантированно доступен",
+      "Любой `fetch` завершится успешно",
+      "Устройство подключено именно по Wi-Fi, а не по кабелю"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать `navigator.onLine === true` гарантией интернета.",
+      "Доверять событию `online` без повторной проверки запросом.",
+      "Строить на `navigator.connection` критичную логику без fallback: API поддерживается не везде."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `online` может сработать, хотя сервер недоступен?",
+        "a": "Событие означает появление сетевого подключения у устройства, а не доступность конкретного сервера; проверять нужно реальным запросом."
+      },
+      {
+        "q": "Как показать пользователю, что сеть пропала, без ложных срабатываний?",
+        "a": "Ориентироваться на ошибки реальных запросов и health-check с таймаутом, а событие `offline` использовать лишь как ранний сигнал."
+      }
+    ],
+    "tags": [
+      "network",
+      "navigator-online",
+      "events",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Navigator.onLine",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Navigator/onLine"
+      },
+      {
+        "title": "MDN: Window: offline event",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/offline_event"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-formdata-upload",
+    "track": "browser",
+    "topic": "FormData и загрузка файлов",
+    "section": "web-network-realtime",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как отправить файл и поля формы через `fetch`? Почему нельзя вручную выставлять `Content-Type: multipart/form-data` и как показать прогресс загрузки?",
+    "shortAnswer": "Собирают `FormData`, добавляют файлы из `input.files` и передают в `fetch` как `body`; браузер сам задаёт `Content-Type: multipart/form-data` с уникальным boundary. Ручной `Content-Type` без boundary ломает разбор, а прогресс загрузки получают через `XMLHttpRequest` (`upload.onprogress`).",
+    "answer": "### FormData и fetch\n\n```js\nconst form = new FormData();\nform.append('title', 'Отчёт');\nform.append('file', fileInput.files[0]); // File или Blob\nform.append('tags', 'a');\nform.append('tags', 'b');\n\nconst res = await fetch('/api/upload', { method: 'POST', body: form });\n```\n\n`FormData` кодирует поля и файлы в `multipart/form-data`. Браузер сам добавляет заголовок вида:\n\n```http\nContent-Type: multipart/form-data; boundary=----WebKitFormBoundaryX7\n```\n\nЕсли задать `Content-Type` вручную, boundary не совпадёт с разделителями в теле, и сервер не сможет разобрать запрос (обычно `400` или `422`). Поэтому заголовок не трогают; `Authorization` добавлять можно. Вручную `Content-Type` ставят только для не-`FormData` тела, например JSON-строки.\n\n### Файлы и ограничения\n\n- Несколько файлов: `<input type=\"file\" multiple>` и цикл по `files`.\n- `FormData` принимает `Blob`/`File` и строки; вложенные объекты сериализуют в JSON-поле.\n- Большие файлы лучше грузить напрямую в объектное хранилище по подписанному URL.\n- `fetch` не даёт события прогресса загрузки; для него используют `XMLHttpRequest`:\n\n```js\nconst xhr = new XMLHttpRequest();\nxhr.open('POST', '/api/upload');\nxhr.upload.onprogress = (e) => {\n  if (e.lengthComputable) setProgress(Math.round((e.loaded / e.total) * 100));\n};\nxhr.onload = () => console.log(xhr.status);\nxhr.send(form);\n```",
+    "pitfalls": [
+      "Вручную ставить `Content-Type: multipart/form-data` и терять boundary.",
+      "Ждать от `fetch` события `upload.onprogress`: его нет.",
+      "Грузить большие файлы через свой API вместо подписанного URL в хранилище."
+    ],
+    "followUps": [
+      {
+        "q": "Почему boundary должен быть уникальным?",
+        "a": "Он отделяет части multipart-тела; браузер генерирует строку, которой не должно быть в содержимом полей, иначе разбор сломается."
+      },
+      {
+        "q": "Как отправить JSON вместо FormData?",
+        "a": "Сериализовать объект через `JSON.stringify` и явно указать `Content-Type: application/json`."
+      }
+    ],
+    "tags": [
+      "fetch",
+      "formdata",
+      "upload",
+      "multipart"
+    ],
+    "sources": [
+      {
+        "title": "MDN: FormData",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/FormData"
+      },
+      {
+        "title": "MDN: Using FormData Objects",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest_API/Using_FormData_Objects"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-fetch-streaming-response",
+    "track": "browser",
+    "topic": "Потоковое чтение ответа",
+    "section": "web-network-realtime",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как читать потоковый ответ `fetch` по частям, не дожидаясь загрузки всего тела? Где это полезно и как не блокировать UI?",
+    "shortAnswer": "Берут `res.body.getReader()`, читают `Uint8Array` в цикле и декодируют через `TextDecoder` или `TextDecoderStream`, обрабатывая чанки по мере прихода. Подход нужен для стриминга текста, логов и ответов LLM; отмена делается через `reader.cancel()` или `AbortController`, а строки парсят с буфером для разрезанных границ.",
+    "answer": "### Чтение по чанкам\n\n```js\nconst res = await fetch('/api/stream');\nconst reader = res.body.getReader();\nconst decoder = new TextDecoder();\nlet buffer = '';\n\nwhile (true) {\n  const { value, done } = await reader.read();\n  if (done) break;\n  buffer += decoder.decode(value, { stream: true });\n\n  const lines = buffer.split('\\n');\n  buffer = lines.pop() ?? ''; // неполная строка остаётся на следующий чанк\n  for (const line of lines) {\n    if (line.trim()) handleEvent(JSON.parse(line));\n  }\n}\n```\n\n`value` — `Uint8Array` произвольного размера: одна строка или JSON могут прийти разрезанными на несколько чанков, поэтому нужен буфер и `{ stream: true }` у декодера (он корректно обрабатывает многобайтовые символы UTF-8 на границе). После `done` вызывают `decoder.decode()` без аргументов, чтобы сбросить остаток.\n\n### Где полезно\n\n- **Стриминг текста от LLM**: показывать ответ по мере генерации, а не ждать целиком.\n- **NDJSON-потоки**: сервер отдаёт события строками с `Content-Type: application/x-ndjson`.\n\n### Отмена и backpressure\n\n`fetch` с `signal` от `AbortController` прерывает и чтение; дополнительно можно вызвать `reader.cancel()`. Цикл `await reader.read()` создаёт естественное обратное давление: браузер не буферизует тело бесконечно. Тяжёлый парсинг выносите в Web Worker, а обновления UI батчите через `requestAnimationFrame`.",
+    "pitfalls": [
+      "Считать, что каждый чанк — целая строка или целый JSON.",
+      "Декодировать без `{ stream: true }` и получать битые символы UTF-8 на границе чанков.",
+      "Обновлять DOM на каждый маленький чанк и ухудшать INP."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `TextDecoderStream` удобнее ручного цикла?",
+        "a": "Он оборачивает `ReadableStream<Uint8Array>` в поток строк и сам обрабатывает многобайтовые символы на границах: `for await (const text of res.body.pipeThrough(new TextDecoderStream()))`."
+      },
+      {
+        "q": "Как отменить потоковое чтение?",
+        "a": "Передать `AbortSignal` в `fetch` или вызвать `reader.cancel()`; чтение завершится, и соединение будет сброшено."
+      }
+    ],
+    "tags": [
+      "fetch",
+      "streams",
+      "readablestream",
+      "async"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Using readable streams",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Streams_API/Using_readable_streams"
+      },
+      {
+        "title": "MDN: Streams API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Streams_API"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-websocket-reconnect",
+    "track": "browser",
+    "topic": "Жизненный цикл WebSocket и переподключение",
+    "section": "web-network-realtime",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как построить надёжное переподключение WebSocket: нужны ли backoff, heartbeat и очередь сообщений? Что делать с сообщениями, отправленными во время разрыва?",
+    "shortAnswer": "Соединение может оборваться в любой момент, поэтому клиент отслеживает `open` и `close`, переподключается с экспоненциальной задержкой и jitter, шлёт heartbeat и сбрасывает его по таймауту. Сообщения, отправленные в `CONNECTING` или `CLOSING`, буферизуют в очереди либо отклоняют, а после реконнекта пересинхронизируют состояние и помечают запросы идентификаторами.",
+    "answer": "### Почему недостаточно `onclose → new WebSocket`\n\nСеть, сон ноутбука или таймаут прокси закрывают сокет, а мгновенный реконнект создаёт шторм запросов. Нужна стратегия:\n\n- Экспоненциальный backoff с jitter: 1s → 2s → 4s… и сброс после `open`.\n- Коды закрытия: `1000`/`1001` — норма, `1006` — авария (повтор), `4xxx` — ошибка приложения или авторизации (повтор бессмыслен).\n\n### Heartbeat\n\nПрокси и NAT могут молча убить idle-соединение, а браузер будет считать его открытым. Клиент шлёт ping каждые 25–30 секунд и при отсутствии ответа переподключается.\n\n```js\nlet attempt = 0;\nfunction connect() {\n  const ws = new WebSocket(url);\n  ws.onopen = () => { attempt = 0; flushQueue(ws); startHeartbeat(ws); };\n  ws.onclose = (e) => {\n    stopHeartbeat();\n    if (e.code === 1000 || e.code === 1001) return;\n    const delay = Math.min(30_000, 1000 * 2 ** attempt++) * (0.5 + Math.random());\n    setTimeout(connect, delay);\n  };\n  ws.onmessage = (e) => handle(JSON.parse(e.data));\n}\n```\n\n### Очередь и идемпотентность\n\nВ `CONNECTING`/`CLOSING` вызов `ws.send()` не гарантирует доставку, поэтому сообщения кладут в очередь до восстановления связи. Но сервер мог получить сообщение до разрыва без подтверждения: для важных действий используют `clientMessageId`, подтверждения и дедупликацию, а после реконнекта запрашивают снапшот.",
+    "pitfalls": [
+      "Переподключаться в бесконечном цикле без задержки и jitter.",
+      "Считать, что `ws.send()` в `CONNECTING` поставит сообщение в очередь автоматически.",
+      "Полагаться только на `onclose`: при тихом обрыве прокси он может не прийти без heartbeat."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен jitter в backoff?",
+        "a": "Он разводит переподключения множества клиентов по времени после массового сбоя сервера, предотвращая синхронный шторм."
+      },
+      {
+        "q": "Почему код 1006 требует переподключения, а 1008 — нет?",
+        "a": "`1006` — аварийное закрытие без Close-кадра (сеть, сбой), его устраняют повтором; `1008 Policy Violation` — сервер осознанно отклонил клиента, и повтор без изменений не поможет."
+      }
+    ],
+    "tags": [
+      "websocket",
+      "realtime",
+      "reconnect",
+      "reliability"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Writing WebSocket client applications",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API/Writing_WebSocket_client_applications"
+      },
+      {
+        "title": "MDN: CloseEvent",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/CloseEvent"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-sendbeacon-keepalive",
+    "track": "browser",
+    "topic": "sendBeacon и fetch keepalive",
+    "section": "web-network-realtime",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как надёжно отправить аналитику или лог при закрытии вкладки? Сравни `navigator.sendBeacon` и `fetch(..., { keepalive: true })`.",
+    "shortAnswer": "Оба позволяют запросу пережить выгрузку страницы: `sendBeacon` шлёт POST с телом (Blob, FormData, строка) и не требует ответа, а `fetch` с `keepalive: true` поддерживает методы и заголовки и возвращает промис. Лимит тела — около 64 КБ на незавершённые keepalive-запросы, а отправлять лучше на `visibilitychange` или `pagehide`, а не на `unload`.",
+    "answer": "### Проблема\n\nПри уходе со страницы `fetch` и XHR обрываются. `unload` ненадёжно и мешает bfcache; слушайте `visibilitychange` (переход в `hidden`) и `pagehide`.\n\n### sendBeacon\n\n```js\nwindow.addEventListener('pagehide', () => {\n  const payload = new Blob([JSON.stringify({ event: 'leave', ts: Date.now() })], {\n    type: 'application/json',\n  });\n  navigator.sendBeacon('/api/analytics', payload);\n});\n```\n\n- Всегда `POST`; возвращает `true`, если запрос лишь поставлен в очередь.\n- Тело: `Blob`, `FormData`, `URLSearchParams` или строка, обычно до ~64 КБ.\n- Не даёт прочитать ответ и не поддерживает кастомные заголовки; cookies уходят как обычно.\n- Кросс-оригин `Blob` с `application/json` может потребовать preflight, который не успеет завершиться; шлите на свой origin или `URLSearchParams`.\n\n### fetch с keepalive\n\n```js\nfetch('/api/log', {\n  method: 'POST',\n  headers: { 'Content-Type': 'application/json' },\n  body: JSON.stringify({ event: 'leave' }),\n  keepalive: true,\n});\n```\n\n- Поддерживает заголовки (`Content-Type`, `Authorization`) и возвращает промис.\n- Общий лимит тела для незавершённых keepalive-запросов — около 64 КБ; при превышении `fetch` отклонится.\n\n### Практика\n\nНе отправляйте критичные операции только на `pagehide`: используйте его для best-effort телеметрии, а важные данные сохраняйте локально до подтверждения.",
+    "pitfalls": [
+      "Ждать от `sendBeacon` ответа сервера или гарантии доставки.",
+      "Отправлять больше ~64 КБ keepalive-тела и получать отклонение запроса.",
+      "Вешать отправку на `unload` вместо `visibilitychange` и `pagehide`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `visibilitychange` предпочтительнее `unload`?",
+        "a": "Он срабатывает и при переключении вкладки, и при уходе, не блокирует bfcache и работает в мобильных браузерах, где `unload` ненадёжен."
+      },
+      {
+        "q": "Что делать, если лимит keepalive превышен?",
+        "a": "Уменьшить полезную нагрузку, отправлять события заранее или батчами, а критичные данные сохранять локально и досылать при следующем открытии."
+      }
+    ],
+    "tags": [
+      "fetch",
+      "sendbeacon",
+      "keepalive",
+      "analytics"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Navigator.sendBeacon()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Navigator/sendBeacon"
+      },
+      {
+        "title": "MDN: Request.keepalive",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Request/keepalive"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-webrtc-architecture",
+    "track": "browser",
+    "topic": "WebRTC: сигнализация, ICE и data channels",
+    "section": "web-network-realtime",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как устанавливается WebRTC-соединение между двумя браузерами? Зачем нужны signaling, SDP, ICE/STUN/TURN и когда без TURN не обойтись?",
+    "shortAnswer": "WebRTC не задаёт сигнальный протокол: браузеры обмениваются SDP (медиа- и data-параметры) и ICE-кандидатами (адреса и протоколы) через собственный канал — WebSocket или HTTP. ICE проверяет пары кандидатов, STUN узнаёт внешний адрес, а TURN ретранслирует трафик, когда прямое P2P-соединение невозможно; сам поток защищён DTLS/SRTP.",
+    "answer": "### Сигнализация\n\nБраузеры не находят друг друга: нужен signaling-канал (WebSocket, HTTP long-poll), где стороны обмениваются:\n\n- **SDP offer/answer** — медиа-секции, кодеки, параметры DTLS и data channel; создаётся через `createOffer()`/`createAnswer()` и `set*Description()`.\n- **ICE-кандидатами** — адресами и портами из `onicecandidate`; их передают другой стороне и добавляют через `addIceCandidate()`.\n\nСигнализация — ответственность приложения.\n\n### ICE, STUN, TURN\n\n```js\nconst pc = new RTCPeerConnection({\n  iceServers: [\n    { urls: 'stun:stun.example.com:3478' },\n    { urls: 'turn:turn.example.com:3478', username: 'u', credential: 'p' },\n  ],\n});\nconst dc = pc.createDataChannel('chat');\n```\n\n- **STUN** узнаёт публичный адрес за NAT, а **ICE** собирает кандидатов (host, srflx, relay), проверяет связность пар и выбирает маршрут, предпочитая прямое соединение.\n- **TURN** ретранслирует трафик через сервер, когда прямой путь невозможен (симметричный NAT, файрвол). Надёжный, но дорогой fallback: TURN разворачивают в регионах и считают ёмкость.\n\n### Медиа и данные\n\nМедиа-дорожки (`addTrack`) идут через SRTP, а `RTCDataChannel` — через SCTP поверх DTLS (надёжная или ненадёжная доставка). В групповых звонках используют SFU (пересылка) или MCU (микширование): P2P-сетка упирается в upload. На iOS/Safari есть ограничения автозапуска.",
+    "pitfalls": [
+      "Думать, что WebRTC сам обменивается SDP и ICE без signaling-сервера.",
+      "Ограничиться только STUN и не предусмотреть TURN-fallback: часть пользователей не соединится.",
+      "Считать TURN бесплатным по ресурсам: ретрансляция трафика дорогая."
+    ],
+    "followUps": [
+      {
+        "q": "Почему TURN нужен, если есть STUN?",
+        "a": "STUN лишь сообщает внешний адрес; при симметричном NAT или блокировке UDP прямой путь не устанавливается, и трафик приходится ретранслировать через TURN."
+      },
+      {
+        "q": "Чем SFU отличается от mesh-топологии?",
+        "a": "В mesh каждый участник шлёт поток всем остальным (N² соединений и высокая нагрузка на upload), а SFU принимает потоки и пересылает их участникам, масштабируя групповой звонок."
+      }
+    ],
+    "tags": [
+      "webrtc",
+      "realtime",
+      "ice",
+      "p2p"
+    ],
+    "sources": [
+      {
+        "title": "MDN: WebRTC API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API"
+      },
+      {
+        "title": "MDN: WebRTC connectivity",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Connectivity"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-realtime-state-resync",
+    "track": "browser",
+    "topic": "Пересинхронизация состояния после разрыва",
+    "section": "web-network-realtime",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Клиент потерял realtime-соединение на 30 секунд и пропустил часть событий. Как восстановить состояние без дублей и потери обновлений?",
+    "shortAnswer": "После переподключения клиент сообщает последний известный курсор или sequence, и сервер досылает пропущенные события либо отдаёт полный снапшот с новым курсором. События идемпотентны по `eventId`, применяются по порядку версий, а устаревший курсор или разрыв журнала обрабатываются сбросом к снапшоту.",
+    "answer": "### Проблема\n\nСоединение рвётся: мобильная сеть, прокси, сон ноутбука. За время разрыва сервер мог изменить состояние, поэтому простое переподключение даёт дыру, дубли или устаревший UI.\n\n### Схема восстановления\n\n1. **Курсор**: у событий монотонный `sequence`/`eventId` (в SSE — `id:`); клиент помнит последний.\n2. **Подключение с курсором**: `Last-Event-ID` или `since=seq` в query либо первом сообщении.\n3. **Resume или snapshot**: сервер досылает события после курсора; если журнал обрезан — приходит `reset` со снапшотом и курсором.\n4. **Идемпотентность**: уже виденные `eventId` игнорируются, устаревшие версии отбрасываются.\n\n```js\nsocket.on('connect', () => socket.emit('subscribe', { roomId, sinceSeq: lastSeq }));\nsocket.on('events', (batch) => {\n  for (const ev of batch.sort((a, b) => a.seq - b.seq)) {\n    if (ev.seq <= lastSeq || seen.has(ev.eventId)) continue;\n    apply(ev); lastSeq = ev.seq; seen.add(ev.eventId);\n  }\n});\nsocket.on('reset', (s) => { replaceState(s.state); lastSeq = s.seq; });\n```\n\n### Trade-offs\n\nЖурнал на сервере — хранилище и retention: короткий чаще гонит на снапшот, длинный растит память. Для больших комнат применяют дельты с чекпоинтами. Курсор — общий для истории, а не номер сообщения в новом сокете. Проверяйте авторизацию при подписке с `since`.",
+    "pitfalls": [
+      "После реконнекта перерисовать UI только по новым событиям, потеряв пропущенные.",
+      "Не дедуплицировать события и получать двойное применение операций.",
+      "Забывать перепроверить права доступа при возобновлении подписки с курсором."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен полный снапшот, если есть журнал событий?",
+        "a": "Журнал не хранится бесконечно и может быть обрезан; снапшот даёт актуальное состояние и новый курсор, когда клиент отстал сильнее retention."
+      },
+      {
+        "q": "Как избежать дублей при повторной доставке at-least-once?",
+        "a": "Присваивать каждому событию уникальный `eventId`, хранить последние обработанные ID или курсор и не применять уже виденные события повторно."
+      }
+    ],
+    "tags": [
+      "realtime",
+      "websocket",
+      "sse",
+      "resync"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Server-sent events",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events"
+      },
+      {
+        "title": "HTML Standard: Server-sent events",
+        "url": "https://html.spec.whatwg.org/multipage/server-sent-events.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-web-push-api",
+    "track": "browser",
+    "topic": "Web Push и Service Worker",
+    "section": "web-network-realtime",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как работает Web Push в браузере: подписка, VAPID, шифрование payload и доставка через Service Worker? Какие ограничения у push на iOS/Safari и чем это отличается от WebSocket?",
+    "shortAnswer": "Страница запрашивает разрешение, подписывается через `PushManager.subscribe()` с VAPID-ключом и отправляет endpoint на сервер; сервер шлёт зашифрованный payload на push-сервис браузера, а Service Worker просыпается на событие `push` и показывает уведомление. Push работает без открытой страницы, но требует HTTPS и разрешения, а на iOS доступен только установленным на домашний экран PWA.",
+    "answer": "### Цепочка доставки\n\n1. Страница по действию пользователя запрашивает разрешение и регистрирует Service Worker.\n2. В Service Worker вызывается `registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKey })`; браузер возвращает подписку с `endpoint` и ключами `p256dh`, `auth`.\n3. Сервер хранит подписку, шифрует payload (RFC 8291) и шлёт POST на `endpoint` с VAPID-подписью (RFC 8292).\n4. Push-сервис доставляет сообщение браузеру; Service Worker просыпается на `push` и показывает уведомление.\n\n```js\n// sw.js\nself.addEventListener('push', (event) => {\n  const data = event.data ? event.data.json() : {};\n  event.waitUntil(\n    self.registration.showNotification(data.title ?? 'Сообщение', {\n      body: data.body,\n      data: { url: data.url },\n    })\n  );\n});\n```\n\n`userVisibleOnly: true` обязателен в Chromium: push должен приводить к видимому уведомлению. Payload — лишь несколько КБ, поэтому передают сигнал и минимум данных, а остальное подтягивают запросом.\n\n### Ограничения\n\n- Push — доставка через инфраструктуру браузера: дешевле для сервера, чем держать сокеты, но не гарантирована и асинхронна.\n- На iOS push работает только для PWA на домашнем экране.\n- Нужен HTTPS; на `404`/`410` от push-сервиса подписку удаляют.\n- Для realtime-диалога push не подходит — остаются WebSocket и SSE.",
+    "pitfalls": [
+      "Ждать от Web Push гарантированной доставки и мгновенности, как от WebSocket.",
+      "Запрашивать разрешение сразу при загрузке страницы без объяснения и получать блокировку.",
+      "Не удалять подписки, на которые push-сервис вернул 404 или 410."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен VAPID?",
+        "a": "Он подписывает запрос на push-сервис ключом приложения, чтобы сервис принял отправку только от владельца ключа и связал её с нужным приложением."
+      },
+      {
+        "q": "Почему push payload шифруется, если используется HTTPS?",
+        "a": "Push-сервис браузера — посредник; шифрование ключами подписки не даёт посреднику прочитать содержимое уведомления."
+      }
+    ],
+    "tags": [
+      "push",
+      "service-worker",
+      "notifications",
+      "realtime"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Push API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Push_API"
+      },
+      {
+        "title": "RFC 8030: Generic Event Delivery Using HTTP Push",
+        "url": "https://www.rfc-editor.org/rfc/rfc8030.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

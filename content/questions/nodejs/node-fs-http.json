@@ -1,0 +1,460 @@
+[
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-fs-api-styles",
+    "topic": "Файловая система (fs)",
+    "section": "node-fs-http",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какие три стиля API есть у модуля `node:fs` и когда какой использовать?",
+    "shortAnswer": "`fs` предоставляет синхронный API (`readFileSync`), callback-API (`readFile`) и промис-API (`fs.promises`/`node:fs/promises`) с теми же операциями. Sync блокирует event loop, callback и promises — асинхронные; в серверном коде обычно берут promises, а sync — для скриптов и инициализации до старта сервера.",
+    "answer": "### Три стиля\n| Стиль | Пример | Поведение |\n|---|---|---|\n| Sync | `fs.readFileSync(p, 'utf8')` | блокирует поток до завершения |\n| Callback | `fs.readFile(p, (err, data) => {})` | асинхронно, ошибка первым аргументом |\n| Promises | `await fs.promises.readFile(p, 'utf8')` | асинхронно, ошибки через reject/throw |\n\n`fs.promises` — тот же набор операций; в ESM удобнее импорт `import { readFile } from 'node:fs/promises'`. Callback- и promise-вызовы выполняются в пуле потоков libuv и не блокируют event loop, пока идёт I/O.\n\n```js\nimport { readFile } from 'node:fs/promises';\n\nconst text = await readFile('./config.json', 'utf8'); // внутри async-функции\n```\n\nSync-версии допустимы в CLI-скриптах, при чтении конфига до старта сервера или в тестовых хелперах. В обработчике HTTP-запроса `readFileSync` заморозит все соединения процесса: цикл не сможет принять новые запросы и выполнить таймеры. Для больших файлов вместо `readFile` берут потоки `createReadStream`, чтобы не держать файл целиком в памяти. Ошибки асинхронных вызовов обязательны: без `await`/`.catch`/проверки `err` в callback получится unhandled rejection или необработанная ошибка.",
+    "pitfalls": [
+      "Использовать `fs.readFileSync` в hot path HTTP-сервера: он блокирует event loop для всех запросов.",
+      "Смешивать callback- и promise-стили без обработки ошибок: забытый `await` или непроверенный `err` приводят к unhandled rejection.",
+      "Читать через `readFile` файл на гигабайты вместо `createReadStream`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `fs.readFile` не блокирует event loop, хотя чтение на уровне ОС синхронное?",
+        "a": "Чтение выполняется в пуле потоков libuv, а JS-колбэк возвращается в event loop после завершения операции."
+      },
+      {
+        "q": "Чем `fs.promises` отличается от `util.promisify(fs.readFile)`?",
+        "a": "Первый — нативный промис-API с единым поведением и дополнительными методами вроде `open`→`FileHandle`; второй — обёртка над callback-версией, где reject получается из `err`."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "fs",
+      "async",
+      "file-system"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: File system",
+        "url": "https://nodejs.org/api/fs.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-http-create-server-basics",
+    "topic": "HTTP-сервер",
+    "section": "node-fs-http",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как создать HTTP-сервер на встроенном модуле `node:http` и что происходит при каждом входящем запросе?",
+    "shortAnswer": "`http.createServer((req, res) => ...)` создаёт сервер; после `server.listen(port)` Node принимает TCP-соединения и на каждый HTTP-запрос вызывает обработчик с объектами `IncomingMessage` (`req`) и `ServerResponse` (`res`). Ответ завершается `res.end(...)`, иначе клиент будет ждать.",
+    "answer": "### Минимальный сервер\n```js\nconst http = require('node:http');\n\nconst server = http.createServer((req, res) => {\n  if (req.method === 'GET' && req.url === '/health') {\n    res.writeHead(200, { 'Content-Type': 'application/json' });\n    res.end(JSON.stringify({ ok: true }));\n    return;\n  }\n  res.writeHead(404, { 'Content-Type': 'text/plain' });\n  res.end('Not found');\n});\n\nserver.listen(3000, () => console.log('http://localhost:3000'));\n```\n`createServer` создаёт `http.Server`, `listen` привязывает его к порту и начинает принимать соединения. Обработчик вызывается на каждый запрос в том же процессе и потоке; отдельный процесс или поток на запрос не создаётся. `req` — это `Readable`-поток с `method`, `url`, `headers`, а `res` — `Writable` с `writeHead`, `setHeader`, `write`, `end`.\n\nПорядок простой: разобрать метод и путь, прочитать тело (если оно есть), выставить статус и заголовки, записать тело и вызвать `res.end()`. Один сервер обслуживает много соединений одновременно за счёт неблокирующего I/O, но долгая синхронная работа в обработчике останавливает всех. Для нескольких ядер запускают несколько процессов (`cluster` или реплики), а не надеются на один event loop.\n\nВстроенный `http` работает по HTTP/1.1: для HTTP/2 есть отдельный модуль `node:http2`, а для TLS — `node:https` или терминация на прокси.",
+    "pitfalls": [
+      "Забыть `res.end()`: ответ не завершится, и клиент будет висеть до таймаута.",
+      "Писать заголовки после `res.write()`/`res.end()` и получать `ERR_HTTP_HEADERS_SENT`.",
+      "Ожидать, что `createServer` создаёт новый поток или процесс на каждый запрос."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `req.url` в `node:http` отличается от полного URL?",
+        "a": "Там только путь и query-строка из строки запроса; схема и хост — в заголовке `Host` (или в `X-Forwarded-*`, которым нужно доверять только от известного прокси)."
+      },
+      {
+        "q": "Что даёт `server.listen(0)` и зачем это нужно в тестах?",
+        "a": "Сервер занимает свободный порт; после события `listening` берут `server.address().port` и обращаются к случайному порту без конфликтов."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "http",
+      "http-server"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: HTTP",
+        "url": "https://nodejs.org/api/http.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-http-response-end-quiz",
+    "topic": "HTTP-сервер: жизненный цикл ответа",
+    "section": "node-fs-http",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Обработчик `http.createServer` выставляет статус и заголовки для GET-запроса, но забывает вызвать `res.end()`. Что увидит клиент?",
+    "options": [
+      "Ответ 200 с пустым телом: Node завершит ответ автоматически, когда обработчик вернёт управление",
+      "Ответ 500 Internal Server Error от встроенного обработчика ошибок Node",
+      "Ответ не завершится: соединение останется открытым, пока клиент или сервер не оборвут его по таймауту",
+      "Соединение немедленно закроется без HTTP-ответа, и клиент получит сетевую ошибку"
+    ],
+    "correctOption": 2,
+    "shortAnswer": "Возврат из обработчика не завершает ответ: заголовки уходят в сеть при первой записи, а без `res.end()` сообщение остаётся незавершённым. Клиент будет ждать до собственного таймаута или `requestTimeout` сервера.",
+    "answer": "### Почему ответ не завершится\n`ServerResponse` — это `Writable`-поток. Заголовки могут уйти в сеть при `writeHead`/`setHeader` только в момент первой записи или `flushHeaders()`; завершение потока — отдельное событие, которое инициирует `res.end()`. Node не вызывает его сам после возврата из колбэка: функция может запустить асинхронную работу и завершить ответ позже.\n\nПока `end()` не вызван, HTTP-сообщение не имеет завершающего чанка (для chunked) или не соответствует заявленному `Content-Length`, поэтому клиент не может считать ответ полным. Таймаут клиента (fetch, браузер, прокси) или `server.requestTimeout` (по умолчанию 300 000 мс в Node 22/24) в итоге оборвут запрос, но пользователь получит ошибку или зависание.\n\n### Как правильно\nЗавершайте ответ во всех ветках и в `finally` для асинхронного кода; при ошибке до отправки заголовков отдавайте 500, после — уничтожайте ответ.\n\n```js\ntry {\n  const data = await load();\n  res.writeHead(200, { 'Content-Type': 'application/json' });\n  res.end(JSON.stringify(data));\n} catch (err) {\n  if (!res.headersSent) res.writeHead(500);\n  res.end();\n}\n```\nПроверить, что заголовки уже ушли, помогает `res.headersSent`; для потоков — `stream.pipeline` с `res`.",
+    "pitfalls": [
+      "Считать, что `return` из обработчика или `res.writeHead()` завершают HTTP-ответ.",
+      "Не предусмотреть ветку ошибки и оставить ответ незавершённым.",
+      "Пытаться отдать 500 через `writeHead` после того, как заголовки уже отправлены."
+    ],
+    "followUps": [
+      {
+        "q": "Когда `res.headersSent` станет `true`?",
+        "a": "После `res.writeHead()`, `res.flushHeaders()` или первой записи/завершения ответа, которые отправляют заголовки в сокет."
+      },
+      {
+        "q": "Что произойдёт, если вызвать `res.end()` дважды?",
+        "a": "Второй вызов не отправит второе сообщение; Node может проигнорировать его или сообщить об ошибке записи после завершения потока, поэтому завершать ответ нужно один раз."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "http",
+      "response"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: HTTP",
+        "url": "https://nodejs.org/api/http.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-http-request-body-json",
+    "topic": "Тело запроса и JSON",
+    "section": "node-fs-http",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "В сервисе на чистом `node:http` нужно принять JSON в POST-запросе. Как прочитать тело и какие статусы и проверки предусмотреть?",
+    "shortAnswer": "Тело `req` — это `Readable`-поток; его читают через `for await` в буфер с ограничением размера, проверяя `Content-Type`, а затем `JSON.parse` в try/catch. Неподходящий тип — 415, превышение лимита — 413, битый JSON — 400; ошибки чтения потока обрабатываются отдельно.",
+    "answer": "### Чтение тела\n`IncomingMessage` — поток, поэтому `req.body` не существует. Собираем чанки, считая байты, и ограничиваем размер до того, как буфер разрастётся. После превышения чтение прекращают, отвечают 413 и закрывают соединение.\n\n```js\nconst MAX = 100 * 1024; // 100 KiB\n\nasync function readJson(req) {\n  if (!req.headers['content-type']?.startsWith('application/json')) {\n    throw Object.assign(new Error('Unsupported Media Type'), { status: 415 });\n  }\n  let size = 0;\n  const chunks = [];\n  for await (const chunk of req) {\n    size += chunk.length;\n    if (size > MAX) {\n      throw Object.assign(new Error('Payload Too Large'), { status: 413 });\n    }\n    chunks.push(chunk);\n  }\n  try {\n    return JSON.parse(Buffer.concat(chunks).toString('utf8'));\n  } catch {\n    throw Object.assign(new Error('Bad JSON'), { status: 400 });\n  }\n}\n```\n### Что учесть\n- `Content-Length` можно проверить заранее, но он не обязателен (chunked-запросы), поэтому фактический подсчёт байтов всё равно нужен.\n- `JSON.parse` на большом теле блокирует event loop; лимит защищает и от этого, и от OOM.\n- Ошибки чтения потока (`req` оборвался) обрабатывайте отдельно от ошибок парсинга; после ответа 413/400 не продолжайте читать тело.\n- В обработчике маппьте `err.status` в код ответа; для JSON включайте `charset=utf-8`.",
+    "pitfalls": [
+      "Верить `Content-Length` и не считать реально прочитанные байты — chunked-запрос обойдёт лимит.",
+      "Парсить JSON в `try/catch` без проверки `Content-Type` и без лимита размера.",
+      "Ловить только ошибки `JSON.parse`, но не ошибки самого потока `req`."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем проверять `Content-Type`, если JSON всё равно проверит `JSON.parse`?",
+        "a": "Чтобы по контракту вернуть 415 и не тратить ресурсы на парсинг неподходящего формата; к тому же form-urlencoded или текст нельзя молча трактовать как JSON."
+      },
+      {
+        "q": "Что делать с оставшимся телом после решения вернуть 413?",
+        "a": "Не буферизовать его дальше; ответить 413 с `Connection: close` или уничтожить запрос, чтобы не тратить память и время на чтение лишних данных."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "http",
+      "json",
+      "request-body"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: HTTP",
+        "url": "https://nodejs.org/api/http.html"
+      },
+      {
+        "title": "Node.js: Stream",
+        "url": "https://nodejs.org/api/stream.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-http-serve-file-stream",
+    "topic": "Отдача файлов по HTTP",
+    "section": "node-fs-http",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как правильно отдать файл через `node:http` потоком и что произойдёт с соединением при ошибке на разных этапах?",
+    "shortAnswer": "Открывают `fs.createReadStream` и передают его в `res` через `stream.pipeline`, предварительно выставив `Content-Type` и `Content-Length` по `fs.stat`. Если ошибка случилась до заголовков — отдают 404/500; после начала ответа остаётся только уничтожить поток и соединение, иначе клиент получит обрезанный файл с кодом 200.",
+    "answer": "### Отдача файла потоком\nСначала получаем метаданные (`stat`), проверяем, что это обычный файл и путь уже прошёл валидацию, затем отдаём поток. `pipeline` важен: он закрывает оба потока при ошибке и уничтожает `res` при обрыве соединения.\n\n```js\nconst fs = require('node:fs');\nconst { pipeline } = require('node:stream');\n\nasync function sendFile(res, filePath, contentType) {\n  let stat;\n  try {\n    stat = await fs.promises.stat(filePath);\n  } catch {\n    res.writeHead(404).end('Not found');\n    return;\n  }\n  const stream = fs.createReadStream(filePath);\n  res.writeHead(200, {\n    'Content-Type': contentType || 'application/octet-stream',\n    'Content-Length': stat.size,\n  });\n  pipeline(stream, res, (err) => {\n    if (err) console.error('stream failed', err.code);\n  });\n}\n```\n### Ошибки и жизненный цикл\n`createReadStream` открывает дескриптор лениво, поэтому ошибка `ENOENT`/`EACCES` может прийти уже после `writeHead` и начала ответа. Надёжнее сначала открыть файл (`fs.promises.open` или дождаться события `open`) и только потом отправлять заголовки. Если ошибка чтения пришла в середине, корректный HTTP-статус уже не отправить: `pipeline` уничтожает `res`, соединение рвётся, и клиент видит неполный ответ, а не «битый файл с 200». Без `pipeline` нужно вручную следить за закрытием потоков при любой ошибке, что легко забыть.",
+    "pitfalls": [
+      "Отправлять заголовки 200 до открытия файла: `ENOENT` прилетит, когда статус уже не изменить.",
+      "Слушать `error` на `createReadStream`, но не закрывать `res` и не рвать соединение при ошибке в середине.",
+      "Не ставить `Content-Length` или вычислять его по строке вместо размера файла в байтах."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `res.end(fileBuffer)` хуже `pipeline(createReadStream(...), res)` для больших файлов?",
+        "a": "Буферный вариант держит весь файл в памяти и читает его целиком до ответа; поток передаёт данные чанками с backpressure и начинает отправку раньше."
+      },
+      {
+        "q": "Что означает аргумент `err` у `pipeline` и нужно ли после него вызывать `res.end()`?",
+        "a": "Ошибка означает обрыв потока; `pipeline` уже уничтожил потоки, поэтому `res.end()` не нужен и может привести к записи в уничтоженный поток."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "http",
+      "fs",
+      "streams"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: HTTP",
+        "url": "https://nodejs.org/api/http.html"
+      },
+      {
+        "title": "Node.js: Stream",
+        "url": "https://nodejs.org/api/stream.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-fs-atomic-write",
+    "topic": "Файлы: атомарная запись",
+    "section": "node-fs-http",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как безопасно обновить JSON-файл состояния из Node-сервиса, чтобы читатель никогда не увидел наполовину записанный файл?",
+    "shortAnswer": "Пишут новое содержимое во временный файл в том же каталоге, при необходимости делают `fsync`, закрывают дескриптор и атомарно переименовывают через `fs.rename` поверх целевого файла. Прямой `writeFile` сначала обрезает файл и пишет поверх, поэтому параллельный читатель может увидеть пустой или частичный JSON.",
+    "answer": "### Почему `writeFile` недостаточно\n`writeFile` открывает целевой файл с усечением и пишет по частям. Между усечением и окончанием записи другой обработчик или процесс прочитает пустой либо неполный JSON. Даже в одном процессе с несколькими асинхронными вызовами возникнет гонка.\n\n### Паттерн temp + rename\n```js\nconst fs = require('node:fs/promises');\nconst path = require('node:path');\nconst { randomUUID } = require('node:crypto');\n\nasync function writeJsonAtomic(file, value) {\n  const dir = path.dirname(file);\n  const tmp = path.join(dir, `.${path.basename(file)}.${randomUUID()}.tmp`);\n  const fh = await fs.open(tmp, 'wx', 0o600);\n  try {\n    await fh.writeFile(JSON.stringify(value, null, 2), 'utf8');\n    await fh.sync(); // сброс на диск до rename\n  } finally {\n    await fh.close();\n  }\n  try {\n    await fs.rename(tmp, file); // атомарная замена\n  } catch (err) {\n    await fs.rm(tmp, { force: true });\n    throw err;\n  }\n}\n```\n`rename` в POSIX атомарен: читатель увидит либо старую, либо новую версию. Временный файл кладут рядом с целевым, чтобы попасть на ту же ФС; иначе `rename` вернёт `EXDEV`. `fh.sync()` защищает от потери данных при падении машины, но для атомарности видимости не обязателен. Для нескольких писателей rename не решает lost update: нужна блокировка (lock-файл) или один владелец записи.",
+    "pitfalls": [
+      "Писать `JSON.stringify(...)` через `writeFile` прямо в целевой файл: читатель поймает частичную запись.",
+      "Класть временный файл в `/tmp`, а цель — на другой файловой системе: `rename` упадёт с `EXDEV`.",
+      "Считать, что temp+rename защищает от одновременной записи нескольких процессов: последний перезапишет чужой результат."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем временный файл создаётся с флагом `wx` и уникальным именем?",
+        "a": "Флаг `wx` не даёт перезаписать чужой временный файл, а уникальное имя исключает гонку между параллельными записями."
+      },
+      {
+        "q": "Нужно ли синхронизировать каталог после `rename`?",
+        "a": "Для строгой гарантии сохранности после внезапного отключения питания да — открывают и синхронизируют каталог; для большинства приложений достаточно `fh.sync()` перед `rename`."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "fs",
+      "atomic-write",
+      "files"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: File system",
+        "url": "https://nodejs.org/api/fs.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-fs-readstream-output",
+    "topic": "Потоки и fs",
+    "section": "node-fs-http",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код и почему чанки имеют именно такой размер?",
+    "code": "const fs = require('node:fs');\nconst os = require('node:os');\nconst path = require('node:path');\n\nconst file = path.join(os.tmpdir(), 'node-read-stream.txt');\nfs.writeFileSync(file, 'abcdefgh');\n\nlet out = '';\nfs.createReadStream(file, { encoding: 'utf8', highWaterMark: 3 })\n  .on('data', (chunk) => { out += `[${chunk}]`; })\n  .on('end', () => {\n    console.log(out);\n    fs.unlinkSync(file);\n  });",
+    "options": [
+      "[abcdefgh]",
+      "[abc][def][gh]",
+      "[abc][def][gh][]",
+      "[ab][cd][ef][gh]"
+    ],
+    "correctOption": 1,
+    "shortAnswer": "Выведется `[abc][def][gh]`: `highWaterMark: 3` задаёт размер буфера чтения, поэтому поток отдаёт файл по три байта (три символа ASCII). Пустой чанк в конце не приходит: `end` сигнализирует конец файла, а не дополнительное `data`-событие.",
+    "answer": "### Разбор\n`fs.createReadStream` читает файл кусками размером с `highWaterMark`; по умолчанию это 64 KiB, а здесь явно заданы 3 байта. Файл содержит 8 ASCII-символов, каждый занимает 1 байт, поэтому поток эмитит три события `data`: `abc`, `def`, `gh`. Колбэк получает их как строки, потому что указан `encoding: 'utf8'`; без него это были бы `Buffer`. После последнего куска приходит `end`, и `out` печатается как `[abc][def][gh]`.\n\n`highWaterMark` — не «прочитать ровно столько и всё», а верхний предел буфера одного чтения. При большом файле поток продолжит читать, пока не дойдёт до EOF, соблюдая backpressure. На практике размер `data`-чанка не гарантируется: ОС может вернуть меньше байт. Здесь для локального обычного файла и буфера в 3 байта поведение детерминировано.\n\n`end` не приходит с пустым `data`-событием, поэтому лишнего `[]` нет. `unlinkSync` выполняется только после вывода. Кодировка задаёт строковый тип чанков, а не меняет размер буфера.",
+    "pitfalls": [
+      "Думать, что `highWaterMark` ограничивает общий объём чтения: поток прочитает весь файл до конца.",
+      "Ожидать пустой `data`-чанк в конце: конец потока приходит событием `end`.",
+      "Считать байты символами для не-ASCII текста: `highWaterMark` измеряется в байтах, и кириллица в UTF-8 займёт два байта на символ."
+    ],
+    "followUps": [
+      {
+        "q": "Что изменится, если убрать `encoding: 'utf8'`?",
+        "a": "В `data` будут приходить `Buffer`-объекты; при конкатенации они преобразуются в строки, для ASCII результат тот же, но для многобайтового UTF-8 границы чанков могут разрезать символ — понадобится `setEncoding` или `StringDecoder`."
+      },
+      {
+        "q": "Какое значение `highWaterMark` по умолчанию у `fs.createReadStream`?",
+        "a": "64 KiB; он задаёт размер внутреннего буфера чтения и влияет на число `data`-событий и потребление памяти, но не меняет общий объём данных."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "fs",
+      "streams",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: File system",
+        "url": "https://nodejs.org/api/fs.html"
+      },
+      {
+        "title": "Node.js: Stream",
+        "url": "https://nodejs.org/api/stream.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-http-headers-lifecycle",
+    "topic": "HTTP-заголовки",
+    "section": "node-fs-http",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда в `node:http` можно менять заголовки ответа, чем `setHeader` отличается от `writeHead` и что делать с заголовками после начала ответа?",
+    "shortAnswer": "Заголовки копятся в `res` и уходят в сеть при первом `writeHead`, `write`/`end` или `flushHeaders`. После этого `setHeader`/`removeHeader` бросают `ERR_HTTP_HEADERS_SENT`, а `writeHead` уже не может изменить отправленные заголовки. `headersSent` показывает, можно ли ещё отдать статус ошибки.",
+    "answer": "### Два способа задать заголовки\n- `res.setHeader('X-Request-Id', id)` — добавляет или заменяет заголовок в буфере; можно вызывать несколько раз, поддерживает массивы для повторяющихся заголовков.\n- `res.writeHead(200, { 'Content-Type': 'application/json' })` — задаёт статус и (опционально) заголовки; они уходят в сеть при первой записи.\n\nДо отправки заголовков можно свободно менять статус: `res.statusCode = 201`. После `res.writeHead()`, `res.flushHeaders()` или первого `res.write()`/`res.end()` заголовки уже в сокете. `res.headersSent` становится `true`; попытка вызвать `setHeader`/`removeHeader` приводит к ошибке `ERR_HTTP_HEADERS_SENT`, а `writeHead` после отправки уже не исправит статус.\n\n```js\nres.setHeader('Content-Type', 'application/json');\nres.setHeader('Cache-Control', 'no-store');\nif (!res.headersSent) {\n  res.statusCode = 400;\n  res.end(JSON.stringify({ error: 'bad request' }));\n}\n```\n\nНа практике сначала соберите все данные для ответа и только потом отправляйте заголовки. При потоковой отдаче ошибки до `writeHead` обрабатывают как HTTP-ошибку, а после — только обрывом соединения. Для trailers после chunked-ответа в Node есть `res.addTrailers()`, но их поддержка клиентами ограничена. Помните, что объект в `writeHead` переопределяет ранее заданные `setHeader` с теми же именами.",
+    "pitfalls": [
+      "Вызывать `res.setHeader` после `res.write()`/`res.end()` и получать `ERR_HTTP_HEADERS_SENT`.",
+      "Думать, что `writeHead` можно вызвать повторно и поменять статус уже начатого ответа.",
+      "Смешивать `setHeader` и объект в `writeHead`, забывая, что одноимённые заголовки перезапишутся."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен `res.flushHeaders()`?",
+        "a": "Он принудительно отправляет заголовки в сокет, не дожидаясь тела; полезен для SSE и долгоживущих потоков, но после него менять заголовки уже нельзя."
+      },
+      {
+        "q": "Как отличить, можно ли ещё отправить 500?",
+        "a": "Проверить `res.headersSent`: если `false` — выставить статус и завершить ответ; если `true` — уничтожить ответ/соединение и залогировать ошибку."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "http",
+      "headers"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: HTTP",
+        "url": "https://nodejs.org/api/http.html"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-http-range-etag",
+    "topic": "HTTP: Range и кеширование",
+    "section": "node-fs-http",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как отдавать файлы по HTTP с поддержкой `Range` и условных запросов (`ETag`, `If-None-Match`) и какие здесь подводные камни?",
+    "shortAnswer": "Сначала отвечают на условные запросы: совпал `If-None-Match` с ETag — 304 без тела; затем парсят `Range: bytes=start-end`, валидируют границы, отдают 206 с `Content-Range`, `Accept-Ranges: bytes` и нужным `Content-Length`, либо 416 при некорректном диапазоне. ETag должен быть стабильным для версии файла, а для Range не подходит сжатие и слабый ETag.",
+    "answer": "### Порядок обработки\n1. Вычислите валидатор версии файла: `ETag` из `mtimeMs` + размера + inode (или хеш) и `Last-Modified`.\n2. Если `If-None-Match` содержит текущий ETag (или `If-Modified-Since` не новее), верните `304 Not Modified` без тела.\n3. Разберите `Range: bytes=start-end`: поддерживайте `bytes=0-499`, `bytes=500-`, `bytes=-500` (суффикс). Несколько диапазонов требуют `multipart/byteranges`; часто проще ответить `200`, чем склеивать части.\n4. Для валидного диапазона верните `206 Partial Content`: `Content-Range: bytes start-end/size`, `Content-Length: end - start + 1`, `Accept-Ranges: bytes` и поток `fs.createReadStream(path, { start, end })`.\n5. Если диапазон вне файла или `start > end` — `416 Range Not Satisfiable` с `Content-Range: bytes */size`.\n\n```js\nconst { size } = await fs.promises.stat(file);\nconst m = /^bytes=(\\d*)-(\\d*)$/.exec(req.headers.range ?? '');\n```\n### Подводные камни\n- Условные запросы проверяйте до Range; `If-Range` с несовпавшим ETag означает «отдай файл целиком», а не 206.\n- `Content-Length` должен быть точным; для `HEAD` тело не отправляют, но заголовки те же.\n- Сжатие (`Content-Encoding`) ломает байтовые диапазоны: либо отключайте gzip для Range-ответов, либо считайте Range по сжатому представлению.\n- Для `If-Range` нужен сильный ETag; слабый `W/` не подходит.",
+    "pitfalls": [
+      "Отдавать 206 без `Content-Range` и с неверным `Content-Length` — клиент не сможет собрать файл.",
+      "Проверять Range раньше `If-None-Match`, теряя кеширование и 304.",
+      "Забывать, что сжатие и Range несовместимы без пересчёта диапазона."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен `Accept-Ranges: bytes` в ответе?",
+        "a": "Он сообщает клиенту, что сервер поддерживает байтовые диапазоны, и клиент может докачивать файл после обрыва или запрашивать куски видео."
+      },
+      {
+        "q": "Когда вернуть 412 вместо 206?",
+        "a": "При `If-Match`/`If-Unmodified-Since` на изменяющих запросах; для GET с `If-Range` при несовпадении ETag по спецификации возвращают полный 200, а не 412."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "http",
+      "etag",
+      "range"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: HTTP",
+        "url": "https://nodejs.org/api/http.html"
+      },
+      {
+        "title": "MDN: Range",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Range"
+      }
+    ]
+  },
+  {
+    "track": "nodejs",
+    "verifiedAt": "2026-12",
+    "id": "node-fs-emfile-descriptors",
+    "topic": "Файловые дескрипторы",
+    "section": "node-fs-http",
+    "topics": [
+      "nodejs"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему Node-сервис под нагрузкой падает с `EMFILE: too many open files` и как управлять файловыми дескрипторами?",
+    "shortAnswer": "Каждый открытый файл, сокет и pipe занимает файловый дескриптор, а лимит на процесс задаёт ОС (`ulimit -n`/лимиты контейнера). Если сервис одновременно открывает много потоков или не закрывает `FileHandle`/соединения, `open`/`accept` начинают падать с `EMFILE`. Лечится ограничением параллелизма, гарантированным закрытием в `finally`, `pipeline` и запасом по лимиту.",
+    "answer": "### Откуда берётся EMFILE\nДескриптор нужен не только файлам: его занимают TCP-сокеты, `fs.createReadStream`, `FileHandle`, пайпы, stdio дочерних процессов и сокеты `net.Server`. ОС ограничивает число дескрипторов на процесс (`RLIMIT_NOFILE`, в контейнерах — свой лимит). Когда они заканчиваются, `open`/`accept` возвращают `EMFILE`/`ENFILE`. Ошибка может прилететь в колбэке `createReadStream` и без обработчика уронить процесс как uncaught exception.\n\n### Типичные причины\n- Поток на каждый запрос без ограничения: 5000 скачиваний — 5000 дескрипторов.\n- `fs.promises.open()` без `finally { await fh.close(); }`.\n- `createReadStream` без `pipeline`: при обрыве клиента поток может не закрыться.\n- Утечка сокетов из-за необработанных ошибок `http`-сервера.\n- `EMFILE` в `accept`: новые соединения не принимаются, хотя лимит заняли файлы.\n\n### Как защититься\n1. Ограничивать параллельную отдачу файлов семафором.\n2. Закрывать ресурсы: `try/finally` для `FileHandle`, `stream.pipeline` для потоков, `server.close()` при остановке.\n3. Поднять лимит с запасом (`ulimit -n`) и мониторить открытые дескрипторы (`/proc/<pid>/fd` на Linux).\n4. Слушать `error` у каждого потока и сервера, чтобы ошибка не стала uncaught.\n\n```js\nconst fh = await fs.promises.open(file, 'r');\ntry {\n  const buf = Buffer.alloc(1024);\n  await fh.read(buf, 0, buf.length, 0);\n} finally {\n  await fh.close();\n}\n```",
+    "pitfalls": [
+      "Обрабатывать `EMFILE` только для файлов, забывая, что сокеты и пайпы тоже расходуют дескрипторы.",
+      "Открывать `FileHandle` без `finally` и терять его при исключении.",
+      "Бесконечно увеличивать `ulimit`, не ограничивая параллелизм и не закрывая потоки."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `EMFILE` отличается от `ENFILE`?",
+        "a": "`EMFILE` — исчерпан лимит дескрипторов конкретного процесса, `ENFILE` — общесистемный лимит открытых файлов в ядре."
+      },
+      {
+        "q": "Что делать, если `EMFILE` пришёл в `server` при `accept` новых соединений?",
+        "a": "Не падать: обработать ошибку сервера, временно придержать или отклонять новые соединения и снизить потребление дескрипторов (закрыть лишние файлы, уменьшить лимит параллелизма), иначе сервер перестанет принимать запросы."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "fs",
+      "file-descriptors",
+      "reliability"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: File system",
+        "url": "https://nodejs.org/api/fs.html"
+      }
+    ]
+  }
+]
