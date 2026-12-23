@@ -12,11 +12,12 @@ import {
   CheckCircle2,
   Gauge,
   Mic,
+  Star,
   Target,
   TrendingDown,
 } from "lucide-react";
 import { LevelBadge, PageHeader, ProgressBar, TrackDot, pluralRu } from "@/components/bits";
-import { getDb, type ActivityRecord, type AssessmentRecord } from "@/lib/db";
+import { getDb, type ActivityRecord, type AssessmentRecord, type BookmarkRecord } from "@/lib/db";
 import { DAY_MS, calculateStreak, formatDueLabel, startOfDay } from "@/lib/srs";
 import { TRACKS, getTrack } from "@/lib/tracks";
 import type { QuestionMeta } from "@/lib/types";
@@ -77,6 +78,7 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
     undefined,
   );
   const mocks = useLiveQuery(() => getDb().mocks.orderBy("finishedAt").reverse().limit(5).toArray(), [], undefined);
+  const bookmarks = useLiveQuery(() => getDb().bookmarks.toArray(), [], undefined);
 
   const loading =
     !now ||
@@ -85,7 +87,8 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
     taskProgress === undefined ||
     english === undefined ||
     assessments === undefined ||
-    mocks === undefined;
+    mocks === undefined ||
+    bookmarks === undefined;
 
   const progressList = useMemo(() => progress ?? [], [progress]);
   const questionMap = useMemo(() => new Map(questions.map((item) => [item.id, item])), [questions]);
@@ -119,6 +122,18 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
         .slice(0, 8)
         .map(({ record }) => ({ record, question: questionMap.get(record.id) })),
     [progressList, questionMap],
+  );
+
+  const importantItems = useMemo(
+    () =>
+      (bookmarks ?? [])
+        .filter((item) => item.important === 1)
+        .map((item) => ({ record: item, question: questionMap.get(item.id) }))
+        .filter(
+          (entry): entry is { record: BookmarkRecord; question: QuestionMeta } => Boolean(entry.question),
+        )
+        .sort((a, b) => b.record.updatedAt - a.record.updatedAt),
+    [bookmarks, questionMap],
   );
 
   const latestAssessment = assessments?.[0];
@@ -382,6 +397,60 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
               )}
             </div>
           </div>
+
+          {/* Important */}
+          <section id="important" className="card-flat mt-4 scroll-mt-24 p-5 sm:p-6">
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="kicker mb-1">Личные ориентиры</p>
+                <h2 className="display text-2xl font-bold">Важное для себя</h2>
+                <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted">
+                  Вопросы, которые вы отметили как важные или трудные. Сюда стоит возвращаться перед собеседованием
+                  и после ошибок — независимо от расписания повторений.
+                </p>
+              </div>
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-warn/30 bg-warn-soft px-3 py-1.5 text-xs font-bold text-fg">
+                <Star size={14} className="fill-warn text-warn" />
+                {importantItems.length}{" "}
+                {pluralRu(importantItems.length, ["вопрос", "вопроса", "вопросов"])}
+              </span>
+            </div>
+
+            {importantItems.length === 0 ? (
+              <div className="flex items-start gap-3 rounded-xl border border-dashed border-line-strong px-4 py-5 text-sm leading-relaxed text-muted">
+                <Star size={18} className="mt-0.5 shrink-0 text-faint" />
+                <span>
+                  Пока ничего не отмечено. На странице вопроса, в режиме повторения или на карточке задачи нажмите{" "}
+                  <b className="font-semibold text-fg">«Отметить важным»</b> — и материал появится здесь. Отметка не
+                  меняет интервалы повторения: это ваш личный список того, что далось труднее всего.
+                </span>
+              </div>
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {importantItems.map(({ record, question }) => (
+                  <Link
+                    key={record.id}
+                    href={`/questions/${question.id}/`}
+                    className="group flex items-start gap-3 rounded-xl border border-line bg-surface p-3.5 transition-colors hover:border-warn/40 hover:bg-warn-soft/30"
+                  >
+                    <Star size={15} className="mt-1 shrink-0 fill-warn text-warn" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+                        <TrackDot track={question.track} />
+                        <span className="font-semibold text-fg">{getTrack(question.track)?.navTitle}</span>
+                        <span className="text-faint">·</span>
+                        <span className="truncate">{question.topic}</span>
+                        <LevelBadge level={question.level} />
+                      </span>
+                      <span className="mt-1 block text-sm font-semibold leading-snug text-fg group-hover:text-accent">
+                        {question.question}
+                      </span>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
 
           {/* Diagnostics */}
           <section id="diagnostics" className="card-flat mt-4 scroll-mt-24 p-5 sm:p-6">

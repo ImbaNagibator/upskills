@@ -20,6 +20,7 @@ import {
 } from "@/components/bits";
 import { Markdown } from "@/components/markdown";
 import { CheckableQuiz } from "@/components/checkable-quiz";
+import { ImportantButton } from "@/components/important-button";
 import { BookmarkButton, QuestionActions } from "@/components/question-actions";
 import { getAllQuestions, getQuestionById } from "@/lib/content.server";
 import { getTrack } from "@/lib/tracks";
@@ -112,6 +113,7 @@ export default async function QuestionPage({ params }: QuestionPageProps) {
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <BookmarkButton id={question.id} />
+          <ImportantButton itemKey={question.id} />
           {question.tags.map((tag) => (
             <span key={tag} className="chip !py-1 !text-[11px]">
               #{tag}

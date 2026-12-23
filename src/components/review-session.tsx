@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { LevelBadge, PageHeader, ProgressBar, TrackBadge, TypeBadge } from "@/components/bits";
 import { Markdown } from "@/components/markdown";
+import { ImportantButton } from "@/components/important-button";
 import { QuizOptions } from "@/components/quiz-options";
 import type { Question } from "@/lib/content-schema";
 import { DEFAULT_SETTINGS, getDb, reviewQuestion } from "@/lib/db";
@@ -587,6 +588,7 @@ export function ReviewSession() {
               </span>
             )}
             <span className="ml-auto text-[11px] text-faint">{current.topic}</span>
+            <ImportantButton itemKey={current.id} compact />
           </div>
 
           <h1 className="display mt-4 text-[24px] font-bold leading-[1.2] sm:text-[32px]">

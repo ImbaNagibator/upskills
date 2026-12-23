@@ -22,6 +22,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { ImportantButton } from "@/components/important-button";
 import { Markdown } from "@/components/markdown";
 import type { EditorLanguage } from "@/components/code-editor";
 import type { Task } from "@/lib/content-schema";
@@ -38,6 +39,7 @@ import {
   markTaskAttempt,
   saveTaskDraft,
 } from "@/lib/db";
+import { flagKey } from "@/lib/flags";
 
 const CodeEditor = dynamic(() => import("./code-editor").then((module) => module.CodeEditor), {
   ssr: false,
@@ -419,6 +421,7 @@ export function TaskWorkspace({ task }: { task: Task }) {
                   {savedState === "saving" ? "Сохраняем…" : "Черновик сохранён"}
                 </span>
               )}
+              <ImportantButton itemKey={flagKey("task", task.slug)} compact />
               <button type="button" onClick={resetCode} className="btn btn-ghost btn-sm !px-2.5" title="Сбросить код">
                 <RotateCcw size={14} /> <span className="hidden sm:inline">Сбросить</span>
               </button>

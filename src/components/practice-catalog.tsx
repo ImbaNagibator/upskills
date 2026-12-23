@@ -14,11 +14,13 @@ import {
   Layers,
   ListChecks,
   Search,
+  Star,
   X,
 } from "lucide-react";
 import { PageHeader, pluralRu } from "@/components/bits";
 import type { Task } from "@/lib/content-schema";
 import { getDb } from "@/lib/db";
+import { flagKey } from "@/lib/flags";
 import { matchScore, normalizeSearch } from "@/lib/search";
 
 const KIND_LABELS: Record<Task["kind"], string> = {
@@ -54,8 +56,14 @@ export function PracticeCatalog({ tasks }: { tasks: Task[] }) {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | Task["kind"]>("all");
   const [status, setStatus] = useState<"all" | "todo" | "solved">("all");
+  const [importantOnly, setImportantOnly] = useState(false);
   const progress = useLiveQuery(() => getDb().taskProgress.toArray(), [], undefined);
+  const bookmarks = useLiveQuery(() => getDb().bookmarks.toArray(), [], undefined);
   const progressMap = useMemo(() => new Map((progress ?? []).map((item) => [item.id, item])), [progress]);
+  const importantKeys = useMemo(
+    () => new Set((bookmarks ?? []).filter((item) => item.important === 1).map((item) => item.id)),
+    [bookmarks],
+  );
 
   const counts = useMemo(() => {
     const byKind = new Map<string, number>();
@@ -73,6 +81,7 @@ export function PracticeCatalog({ tasks }: { tasks: Task[] }) {
       const isSolved = progressMap.get(task.slug)?.status === "solved";
       if (status === "solved" && !isSolved) return;
       if (status === "todo" && isSolved) return;
+      if (importantOnly && !importantKeys.has(flagKey("task", task.slug))) return;
       const score = matchScore(
         [
           { text: task.title, weight: 5 },
@@ -87,7 +96,7 @@ export function PracticeCatalog({ tasks }: { tasks: Task[] }) {
     const hasQuery = normalizedQuery.length > 0;
     rows.sort((a, b) => (hasQuery ? b.score - a.score : a.index - b.index));
     return rows.map((row) => row.task);
-  }, [tasks, kind, status, query, progressMap]);
+  }, [tasks, kind, status, query, progressMap, importantOnly, importantKeys]);
 
   return (
     <div>
@@ -167,6 +176,20 @@ export function PracticeCatalog({ tasks }: { tasks: Task[] }) {
                 {label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setImportantOnly((value) => !value)}
+              aria-pressed={importantOnly}
+              className={clsx(
+                "inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors",
+                importantOnly
+                  ? "bg-warn-soft text-fg"
+                  : "text-muted hover:bg-surface-2 hover:text-fg",
+              )}
+            >
+              <Star size={13} className={importantOnly ? "fill-warn text-warn" : ""} />
+              Важное
+            </button>
           </div>
           <span className="text-xs text-muted">
             {filtered.length} {pluralRu(filtered.length, ["задача", "задачи", "задач"])}
@@ -186,6 +209,7 @@ export function PracticeCatalog({ tasks }: { tasks: Task[] }) {
           {filtered.map((task) => {
             const record = progressMap.get(task.slug);
             const isSolved = record?.status === "solved";
+            const isImportant = importantKeys.has(flagKey("task", task.slug));
             const Icon = KIND_ICONS[task.kind];
             return (
               <Link
@@ -215,6 +239,9 @@ export function PracticeCatalog({ tasks }: { tasks: Task[] }) {
                       {task.title}
                     </h2>
                   </div>
+                  {isImportant && (
+                    <Star size={16} className="mt-1 shrink-0 fill-warn text-warn" aria-label="Важное" />
+                  )}
                   {isSolved ? (
                     <CheckCircle2 size={19} className="mt-0.5 shrink-0 text-good" aria-label="Решено" />
                   ) : (

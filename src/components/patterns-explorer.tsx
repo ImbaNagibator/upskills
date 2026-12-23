@@ -1,10 +1,14 @@
 "use client";
 
 import { useDeferredValue, useMemo, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import clsx from "clsx";
-import { ChevronDown, Lightbulb, Search, ShieldAlert, Wrench, X } from "lucide-react";
+import { ChevronDown, Lightbulb, Search, ShieldAlert, Star, Wrench, X } from "lucide-react";
 import { PageHeader, pluralRu } from "@/components/bits";
+import { ImportantButton } from "@/components/important-button";
 import type { Pattern } from "@/lib/content-schema";
+import { getDb } from "@/lib/db";
+import { flagKey } from "@/lib/flags";
 import { matchScore } from "@/lib/search";
 
 const CATEGORY_LABELS: Record<Pattern["category"], string> = {
@@ -32,6 +36,13 @@ export function PatternsExplorer({ patterns }: { patterns: Pattern[] }) {
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [category, setCategory] = useState<"all" | Pattern["category"]>("all");
+  const [importantOnly, setImportantOnly] = useState(false);
+  const bookmarks = useLiveQuery(() => getDb().bookmarks.toArray(), [], undefined);
+  const importantKeys = useMemo(
+    () => new Set((bookmarks ?? []).filter((item) => item.important === 1).map((item) => item.id)),
+    [bookmarks],
+  );
+  const importantCount = patterns.filter((pattern) => importantKeys.has(flagKey("pattern", pattern.id))).length;
 
   const categoryCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -43,6 +54,7 @@ export function PatternsExplorer({ patterns }: { patterns: Pattern[] }) {
     const rows: Array<{ pattern: Pattern; score: number; index: number }> = [];
     patterns.forEach((pattern, index) => {
       if (category !== "all" && pattern.category !== category) return;
+      if (importantOnly && !importantKeys.has(flagKey("pattern", pattern.id))) return;
       const score = matchScore(
         [
           { text: `${pattern.name} ${pattern.ru}`, weight: 5 },
@@ -58,7 +70,7 @@ export function PatternsExplorer({ patterns }: { patterns: Pattern[] }) {
     const hasQuery = deferredQuery.trim().length > 0;
     rows.sort((a, b) => (hasQuery ? b.score - a.score : a.index - b.index));
     return rows.map((row) => row.pattern);
-  }, [patterns, category, deferredQuery]);
+  }, [patterns, category, deferredQuery, importantOnly, importantKeys]);
 
   return (
     <div>
@@ -113,6 +125,13 @@ export function PatternsExplorer({ patterns }: { patterns: Pattern[] }) {
                   color={CATEGORY_COLORS[item]}
                 />
               ))}
+              <FilterChip
+                active={importantOnly}
+                onClick={() => setImportantOnly((value) => !value)}
+                label={importantOnly ? "Только важные" : "Важное"}
+                count={importantCount}
+                color="#c9971c"
+              />
             </div>
           </div>
 
@@ -131,7 +150,11 @@ export function PatternsExplorer({ patterns }: { patterns: Pattern[] }) {
           ) : (
             <div className="grid items-start gap-3 lg:grid-cols-2">
               {filtered.map((pattern) => (
-                <PatternCard key={pattern.id} pattern={pattern} />
+                <PatternCard
+                  key={pattern.id}
+                  pattern={pattern}
+                  important={importantKeys.has(flagKey("pattern", pattern.id))}
+                />
               ))}
             </div>
           )}
@@ -172,7 +195,7 @@ function FilterChip({
   );
 }
 
-function PatternCard({ pattern }: { pattern: Pattern }) {
+function PatternCard({ pattern, important }: { pattern: Pattern; important: boolean }) {
   const color = CATEGORY_COLORS[pattern.category];
   return (
     <details className="reveal card-flat group overflow-hidden open:border-line-strong open:shadow-[var(--shadow-card)]">
@@ -191,6 +214,7 @@ function PatternCard({ pattern }: { pattern: Pattern }) {
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-semibold text-fg group-hover:text-accent">{pattern.name}</span>
             <span className="text-sm text-muted">· {pattern.ru}</span>
+            {important && <Star size={14} className="fill-warn text-warn" aria-label="Важное" />}
           </span>
           <span className="mt-1.5 block text-sm leading-relaxed text-muted">{pattern.essence}</span>
           <span className="mt-2.5 flex flex-wrap gap-1.5">
@@ -211,12 +235,21 @@ function PatternCard({ pattern }: { pattern: Pattern }) {
       </summary>
 
       <div className="border-t border-line px-4 pb-5 pt-5 sm:px-5">
-        <div className="flex items-start gap-2.5">
-          <Lightbulb size={16} className="mt-0.5 shrink-0 text-accent" />
-          <div>
-            <p className="kicker mb-1">Проблема</p>
-            <p className="text-sm leading-relaxed">{pattern.problem}</p>
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Lightbulb size={16} className="mt-0.5 shrink-0 text-accent" />
+            <div>
+              <p className="kicker mb-1">Проблема</p>
+              <p className="text-sm leading-relaxed">{pattern.problem}</p>
+            </div>
           </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/45 px-3.5 py-2.5">
+          <p className="text-xs leading-relaxed text-muted">
+            Трудно даётся или хотите вернуться? Отметьте паттерн как важный — его можно отфильтровать.
+          </p>
+          <ImportantButton itemKey={flagKey("pattern", pattern.id)} />
         </div>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">

@@ -17,10 +17,12 @@ import {
   RotateCcw,
   Shuffle,
   Sparkles,
+  Star,
   Volume2,
   X,
 } from "lucide-react";
 import { PageHeader, ProgressBar, pluralRu } from "@/components/bits";
+import { ImportantButton } from "@/components/important-button";
 import { withBase } from "@/lib/base-path";
 import type { PhraseEntry, VocabEntry } from "@/lib/content-schema";
 import { getDb, reviewEnglish } from "@/lib/db";
@@ -149,6 +151,7 @@ export function EnglishTrainer() {
   const [deck, setDeck] = useState<DeckFilter>(initialDeck);
   const [category, setCategory] = useState<string>("all");
   const [direction, setDirection] = useState<Direction>("en-ru");
+  const [importantOnly, setImportantOnly] = useState(false);
   const [phase, setPhase] = useState<Phase>("setup");
   const [queue, setQueue] = useState<EnglishItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -164,6 +167,7 @@ export function EnglishTrainer() {
   );
 
   const progress = useLiveQuery(() => getDb().englishProgress.toArray(), [], undefined);
+  const bookmarks = useLiveQuery(() => getDb().bookmarks.toArray(), [], undefined);
 
   useEffect(() => {
     let cancelled = false;
@@ -196,6 +200,10 @@ export function EnglishTrainer() {
     () => new Map((progress ?? []).map((item) => [item.id, item])),
     [progress],
   );
+  const importantKeys = useMemo(
+    () => new Set((bookmarks ?? []).filter((item) => item.important === 1).map((item) => item.id)),
+    [bookmarks],
+  );
 
   const deckItems = useMemo(
     () => allItems.filter((item) => deck === "all" || item.kind === deck),
@@ -213,8 +221,13 @@ export function EnglishTrainer() {
   const effectiveCategory = categories.some((item) => item.value === category) ? category : "all";
 
   const filtered = useMemo(
-    () => deckItems.filter((item) => effectiveCategory === "all" || item.category === effectiveCategory),
-    [deckItems, effectiveCategory],
+    () =>
+      deckItems.filter(
+        (item) =>
+          (effectiveCategory === "all" || item.category === effectiveCategory) &&
+          (!importantOnly || importantKeys.has(item.progressId)),
+      ),
+    [deckItems, effectiveCategory, importantOnly, importantKeys],
   );
 
   const dueItems = useMemo(
@@ -233,7 +246,7 @@ export function EnglishTrainer() {
     [filtered, progressMap],
   );
 
-  const loading = !now || !data || progress === undefined;
+  const loading = !now || !data || progress === undefined || bookmarks === undefined;
   const plannedDue = Math.min(dueItems.length, 20);
   const plannedNew = Math.min(unseenItems.length, 10);
   const randomCount = Math.min(filtered.length, 20);
@@ -494,14 +507,29 @@ export function EnglishTrainer() {
               {" · "}
               {direction === "en-ru" ? "перевод на русский" : "перевод на английский"}
             </div>
-            <button
-              type="button"
-              disabled={randomCount === 0}
-              onClick={() => startQueue(shuffle(filtered).slice(0, 20))}
-              className="btn btn-secondary btn-sm shrink-0"
-            >
-              <Shuffle size={14} /> Случайные {randomCount}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setImportantOnly((value) => !value)}
+                aria-pressed={importantOnly}
+                className={clsx(
+                  "btn btn-sm shrink-0",
+                  importantOnly ? "!border-warn/45 !bg-warn-soft !text-fg" : "btn-secondary",
+                )}
+                title="Оставить только карточки, отмеченные как важные"
+              >
+                <Star size={14} className={importantOnly ? "fill-warn text-warn" : ""} />
+                Только важное
+              </button>
+              <button
+                type="button"
+                disabled={randomCount === 0}
+                onClick={() => startQueue(shuffle(filtered).slice(0, 20))}
+                className="btn btn-secondary btn-sm shrink-0"
+              >
+                <Shuffle size={14} /> Случайные {randomCount}
+              </button>
+            </div>
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-muted">
@@ -644,6 +672,7 @@ export function EnglishTrainer() {
             <span className="ml-auto text-[11px] text-faint">
               {promptEnglish ? "Переведите на русский" : "Скажите по-английски"}
             </span>
+            <ImportantButton itemKey={current.progressId} compact />
           </div>
 
           <div className="mt-6 text-center">

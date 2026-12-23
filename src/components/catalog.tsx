@@ -12,6 +12,7 @@ import {
   FilterX,
   Search,
   SlidersHorizontal,
+  Star,
   X,
 } from "lucide-react";
 import {
@@ -57,6 +58,7 @@ export function Catalog({ questions }: CatalogProps) {
   const [status, setStatus] = useState<StatusFilter>("all");
   const [mustKnowOnly, setMustKnowOnly] = useState(false);
   const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
+  const [importantOnly, setImportantOnly] = useState(false);
   const [visible, setVisible] = useState(36);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const now = useNow();
@@ -69,6 +71,10 @@ export function Catalog({ questions }: CatalogProps) {
   );
   const bookmarkSet = useMemo(
     () => new Set((bookmarks ?? []).filter((item) => item.bookmarked === 1).map((item) => item.id)),
+    [bookmarks],
+  );
+  const importantSet = useMemo(
+    () => new Set((bookmarks ?? []).filter((item) => item.important === 1).map((item) => item.id)),
     [bookmarks],
   );
 
@@ -86,6 +92,7 @@ export function Catalog({ questions }: CatalogProps) {
       if (level !== "all" && question.level !== level) return;
       if (mustKnowOnly && !question.mustKnow) return;
       if (bookmarkedOnly && !bookmarkSet.has(question.id)) return;
+      if (importantOnly && !importantSet.has(question.id)) return;
 
       const record = progressMap.get(question.id);
       if (status === "new" && record) return;
@@ -118,9 +125,11 @@ export function Catalog({ questions }: CatalogProps) {
     status,
     mustKnowOnly,
     bookmarkedOnly,
+    importantOnly,
     deferredQuery,
     progressMap,
     bookmarkSet,
+    importantSet,
     now,
   ]);
 
@@ -131,6 +140,7 @@ export function Catalog({ questions }: CatalogProps) {
     status !== "all" ||
     mustKnowOnly ||
     bookmarkedOnly ||
+    importantOnly ||
     query.trim().length > 0;
 
   const resetFilters = () => {
@@ -141,6 +151,7 @@ export function Catalog({ questions }: CatalogProps) {
     setStatus("all");
     setMustKnowOnly(false);
     setBookmarkedOnly(false);
+    setImportantOnly(false);
     setVisible(36);
   };
 
@@ -321,6 +332,23 @@ export function Catalog({ questions }: CatalogProps) {
               <Bookmark size={13} className={bookmarkedOnly ? "fill-accent text-accent" : ""} />
               Избранное
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setImportantOnly((value) => !value);
+                setVisible(36);
+              }}
+              aria-pressed={importantOnly}
+              className={clsx(
+                "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors",
+                importantOnly
+                  ? "border-warn/45 bg-warn-soft text-fg"
+                  : "border-line bg-surface text-muted hover:text-fg",
+              )}
+            >
+              <Star size={13} className={importantOnly ? "fill-warn text-warn" : ""} />
+              Важное
+            </button>
           </div>
 
           <div className="ml-auto flex items-center gap-2">
@@ -361,6 +389,7 @@ export function Catalog({ questions }: CatalogProps) {
             {shown.map((question) => {
               const record = progressMap.get(question.id);
               const isBookmarked = bookmarkSet.has(question.id);
+              const isImportant = importantSet.has(question.id);
               const isDue = Boolean(record && now && record.dueAt <= now);
               return (
                 <li key={question.id}>
@@ -384,6 +413,9 @@ export function Catalog({ questions }: CatalogProps) {
                         </span>
                         <span className="text-faint">·</span>
                         <span>{question.topic}</span>
+                        {isImportant && (
+                          <Star size={12} className="fill-warn text-warn" aria-label="Важное" />
+                        )}
                         {isBookmarked && (
                           <Bookmark size={12} className="fill-accent text-accent" aria-label="В избранном" />
                         )}
