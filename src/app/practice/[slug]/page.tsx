@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
-import { PageHeader } from "@/components/bits";
+import { TaskHeader } from "@/components/task-header";
 import { TaskWorkspace } from "@/components/task-workspace";
 import { getAllTasks, getTaskBySlug } from "@/lib/content.server";
 
@@ -30,14 +28,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
 
   return (
     <div className="mx-auto max-w-[1280px]">
-      <nav className="mb-4 flex items-center gap-2 text-xs text-muted" aria-label="Хлебные крошки">
-        <Link href="/practice/" className="inline-flex items-center gap-1 transition-colors hover:text-fg">
-          <ArrowLeft size={13} /> Практика
-        </Link>
-        <span className="text-faint">/</span>
-        <span>{task.topics[0]}</span>
-      </nav>
-      <PageHeader kicker="Практическая задача" title={task.title} description={task.summary} />
+      <TaskHeader task={task} />
       <TaskWorkspace task={task} />
     </div>
   );
