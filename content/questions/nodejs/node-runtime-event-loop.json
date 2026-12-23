@@ -45,7 +45,34 @@
         "url": "https://nodejs.org/api/process.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is the event loop in Node.js, and why is Node called single-threaded?",
+      "shortAnswer": "The event loop is a loop that processes ready timers, I/O callbacks, and deferred tasks phase by phase on the main thread. JavaScript runs on one thread, while libuv provides concurrency: the OS reports ready non-blocking I/O, and blocking calls go to the thread pool.",
+      "answer": "### Core idea\n\nNode.js runs JavaScript on one main thread with a single event loop. \"Single-threaded\" means that only one call stack executes JS code at any moment: two request handlers never literally run at the same time.\n\n### Where concurrency comes from\n\nlibuv handles asynchrony:\n\n- **Non-blocking I/O** (sockets, pipes): the OS notifies readiness via `epoll`/`kqueue`/`IOCP`, and the callback runs later on the main thread;\n- **Blocking calls** (`fs`, `dns.lookup`, `zlib`, some `crypto`): executed in the libuv thread pool (4 threads by default);\n- **The event loop** walks phases (timers → poll → check and others) and invokes ready callbacks one at a time.\n\n```js\nconst fs = require('node:fs');\nconsole.log('start');\nsetTimeout(() => console.log('timer'), 0);\nfs.readFile('a.txt', () => console.log('file'));\nconsole.log('end');\n// start, end, timer, file — the timer/file order depends on I/O readiness\n```\n\nSo a long synchronous loop or `readFileSync` blocks the whole server: while the stack is busy, the loop cannot pick up new events from poll. CPU-bound work is moved to `worker_threads` or separate processes.\n\n**Bottom line:** one JS thread + an event loop for scheduling + a pool/OS for waiting = concurrency without a thread per request.",
+      "topic": "Event loop",
+      "pitfalls": [
+        "Saying that everything in Node runs in parallel because \"there is a thread pool\": JS callbacks still run on one thread.",
+        "Thinking the event loop performs file operations itself: it receives completed results from the libuv pool.",
+        "Forgetting that synchronous code in a handler blocks both timers and accepting new connections."
+      ],
+      "followUps": [
+        {
+          "q": "If JS is single-threaded, why don't two database queries wait for each other?",
+          "a": "While one query waits for a network response, its callback is not ready, the stack is free, and the event loop runs handlers for other events."
+        },
+        {
+          "q": "What happens if a request handler executes `while (true) {}`?",
+          "a": "The main thread and event loop freeze: the server stops accepting connections, answering health checks, and firing timers."
+        }
+      ],
+      "tags": [
+        "event-loop",
+        "libuv",
+        "thread-pool",
+        "nodejs"
+      ]
+    }
   },
   {
     "id": "node-runtime-timers-unref",
@@ -93,7 +120,34 @@
         "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why can `setTimeout(fn, 100)` fire later, and how do `timer.unref()`/`ref()` affect process exit?",
+      "shortAnswer": "A timer only asks to run its callback in the timers phase once the delay has elapsed: if the event loop is busy or sleeping in poll, firing is delayed. An active timer keeps the process alive, while `unref()` lets Node exit even if the callback has not run yet.",
+      "answer": "### Why `setTimeout` is not exact\n\n`delay` is not the exact call time but a minimum threshold: the callback runs in the **timers** phase when the event loop gets there. If the stack is busy with heavy code or poll has many I/O events, the delay grows.\n\n- a delay less than `1` or `NaN` is treated as `1` ms;\n- fractional values are truncated to an integer;\n- Node does not guarantee exact timing or callback order.\n\n```js\nconst start = Date.now();\nsetTimeout(() => console.log(Date.now() - start), 100); // usually >= 100\n```\n\n### `ref()` and `unref()`\n\nNode exits when the event loop has no active ref'd handles left. A timer holds the loop by default, and `unref()` removes that hold:\n\n```js\nconst timer = setTimeout(() => console.log('late'), 5000);\ntimer.unref();        // the process may exit earlier\n// timer.ref();       // restore the hold on the loop\n```\n\nA typical pattern is a background periodic timer that should not prevent shutdown. Still call `clearTimeout` to avoid piling up callbacks. Servers and sockets also have `unref()`.\n\n**Bottom line:** `setTimeout` guarantees \"not before\", not \"exactly after\"; `unref()` controls whether a timer counts as work that keeps the process alive.",
+      "topic": "Timers and lifecycle",
+      "pitfalls": [
+        "Promising exact firing after `delay` milliseconds and ignoring the timers phase and loop busyness.",
+        "Thinking `unref()` cancels the timer: the callback can still run if the process stays alive for other reasons.",
+        "Leaving `setInterval` without `clearInterval`/`unref()` and wondering why the service never exits or keeps accumulating callbacks."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `setTimeout(fn, 0)` sometimes run after `setImmediate`?",
+          "a": "In the main module the order is nondeterministic and depends on whether the timer expired before entering poll; inside an I/O callback the check phase with `setImmediate` runs before the next iteration's timers."
+        },
+        {
+          "q": "How does `timeout.refresh()` differ from a new `setTimeout`?",
+          "a": "It restarts the existing Timeout with the same callback and delay from the current moment without creating a new timer object."
+        }
+      ],
+      "tags": [
+        "timers",
+        "unref",
+        "event-loop",
+        "lifecycle"
+      ]
+    }
   },
   {
     "id": "node-runtime-output-async-await-order",
@@ -149,7 +203,40 @@
         "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What does the code print, and in what order?",
+      "shortAnswer": "Synchronously it prints start, async, and end; then the nextTick queue drains, followed by microtasks in insertion order: first the continuation of run after await, then queueMicrotask. Result: start, async, end, nextTick, after await, microtask.",
+      "answer": "### Walkthrough\n\n1. Synchronously `start` prints, then calling `run()` prints `async`, hits `await Promise.resolve()`, pauses, and queues its continuation as a **microtask**.\n2. `nextTick` and `queueMicrotask` are registered, then `end` prints synchronously.\n3. The stack empties. Node first drains the whole **nextTick** queue → `nextTick`.\n4. Then the microtask queue runs in insertion order: the `run()` continuation → `after await`, then `queueMicrotask` → `microtask`.\n\nEven `await` on an already settled promise does not continue the function synchronously: the continuation always becomes a microtask. `process.nextTick` has priority over promises, so `nextTick` appears before `after await` even though it was registered after the `run()` call.\n\nIf `run()` were called after `process.nextTick`, the order would not change: the nextTick queue is still drained completely before microtasks. However, `queueMicrotask` and the `await` continuation share one queue, and insertion order decides between them.\n\nVerified in Node.js: `start async end nextTick after await microtask`.",
+      "topic": "Execution order",
+      "pitfalls": [
+        "Thinking `await Promise.resolve()` resumes the function immediately or in the same queue as synchronous code.",
+        "Putting `queueMicrotask` before `after await`, forgetting that the await continuation was queued first.",
+        "Swapping `nextTick` and microtasks: the nextTick queue is always drained before promises."
+      ],
+      "followUps": [
+        {
+          "q": "What changes if you replace `await Promise.resolve()` with `await new Promise(r => setTimeout(r, 0))`?",
+          "a": "The continuation becomes a macrotask in the timers phase and runs after nextTick and all microtasks, so `after await` ends up last."
+        },
+        {
+          "q": "Where does `console.log('after await')` land if `run` schedules another `Promise.then` after the await?",
+          "a": "The new `then` is appended to the microtask queue and runs after the already scheduled `queueMicrotask` in the same tick."
+        }
+      ],
+      "tags": [
+        "async-await",
+        "microtasks",
+        "nexttick",
+        "output"
+      ],
+      "options": [
+        "start, async, end, nextTick, after await, microtask",
+        "start, async, end, after await, microtask, nextTick",
+        "start, async, end, nextTick, microtask, after await",
+        "start, async, nextTick, end, after await, microtask"
+      ]
+    }
   },
   {
     "id": "node-runtime-microtask-starvation",
@@ -197,7 +284,34 @@
         "url": "https://nodejs.org/api/timers.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A handler in a Node server stopped responding even though it does no heavy synchronous work — only a loop with `await Promise.resolve()`. What is the cause and how do you yield to the event loop?",
+      "shortAnswer": "Such an `await` does not yield to the loop: the continuation becomes a microtask, and Node drains the microtask queue completely before moving to poll and timers. To yield the thread, schedule a real macrotask via `setImmediate` or `timers/promises`.",
+      "answer": "### Why the loop blocks the server\n\n`await Promise.resolve()` suspends the function, but its continuation is placed in the microtask queue. After each callback the event loop empties that queue **completely**, including new microtasks created inside it. Code like this never reaches the poll phase:\n\n```js\nasync function work() {\n  while (true) {\n    doSmallPart();\n    await Promise.resolve(); // a microtask, not an I/O yield\n  }\n}\n```\n\nNew connections and timers are not served, and the CPU is at 100%, even though the code has no heavy synchronous computation.\n\n### How to actually yield the loop\n\nThe continuation must be scheduled for a later event loop phase:\n\n```js\nconst { setImmediate: defer } = require('node:timers/promises');\nwhile (running) {\n  doSmallPart();\n  await defer(); // check phase, then poll serves I/O again\n}\n```\n\n`await new Promise(r => setImmediate(r))`, `timers/promises`, or `setTimeout(r, 0)` work too. Additionally, bound work with a time budget and chunk size, and move heavy CPU work to `worker_threads`.\n\n**Bottom line:** `await` switches between functions within one thread but not between event loop phases; responsiveness needs a real macrotask or a worker.",
+      "topic": "Event loop starvation",
+      "pitfalls": [
+        "Thinking any `await` yields to the server and lets it handle new requests.",
+        "Scheduling `await Promise.resolve()` or `await 0` hoping for a yield — the continuation is still a microtask.",
+        "Confusing this with a regular synchronous block: the culprit is microtask queue starvation, not a long stack."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't a real `await fetch()` block the server?",
+          "a": "While the network request is in flight, the function is suspended and the stack is free: the loop serves other events, and the continuation resumes when the response arrives."
+        },
+        {
+          "q": "How do you distinguish microtask starvation from a memory leak?",
+          "a": "Check metrics: event loop delay and CPU are high while the heap may stay stable; a profile shows an endless chain of microtasks rather than growing memory."
+        }
+      ],
+      "tags": [
+        "event-loop",
+        "microtasks",
+        "async-await",
+        "starvation"
+      ]
+    }
   },
   {
     "id": "node-runtime-dns-lookup-threadpool",
@@ -245,7 +359,34 @@
         "url": "https://nodejs.org/api/cli.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why can a service using `dns.lookup` suffer from latency even though the API is asynchronous? How does `dns.lookup` differ from `dns.resolve*`?",
+      "shortAnswer": "`dns.lookup` calls the blocking `getaddrinfo` in the libuv thread pool (4 threads by default) and respects `/etc/hosts` and OS settings. `dns.resolve*` uses c-ares and does not occupy the pool, so these functions affect concurrency and latency differently.",
+      "answer": "### What they share and how they differ\n\nBoth functions are asynchronous at the API level but are built differently:\n\n| | `dns.lookup()` | `dns.resolve*()` |\n|---|---|---|\n| Mechanism | `getaddrinfo` in the libuv pool | DNS query via c-ares |\n| `/etc/hosts`, nsswitch | respected | not used |\n| Thread pool | occupies a thread per query | does not use the pool |\n| Result | address(es) per OS rules | RR records: A, AAAA, MX, TXT… |\n\n```js\nconst dns = require('node:dns/promises');\nconst addr = await dns.lookup('api.example.com');      // getaddrinfo, thread pool\nconst records = await dns.resolve4('api.example.com'); // c-ares, network\n```\n\n### Why latency appears\n\nThe thread pool is shared per process: if 4 slow `lookup` calls or slow `fs`/`crypto.pbkdf2` operations occupy it, other operations wait in line. Connecting to a hostname over `http`/`https` calls `dns.lookup` implicitly.\n\nWhat helps:\n\n- cache addresses and reuse connections/`Agent`;\n- use `dns.resolve*` when `/etc/hosts` and OS logic are not needed;\n- increase `UV_THREADPOOL_SIZE` when enough cores are available;\n- set a timeout and pass a pre-resolved IP when it is already known.\n\n**Bottom line:** `dns.lookup` being async is just a wrapper around a blocking OS call; for high-volume resolution it is a shared thread-pool bottleneck.",
+      "topic": "DNS and libuv",
+      "pitfalls": [
+        "Treating `dns.lookup` as fully non-blocking and missing contention for the thread pool with `fs` and `crypto`.",
+        "Expecting `dns.resolve*` to respect `/etc/hosts` and local OS rules like `lookup` does.",
+        "Increasing `UV_THREADPOOL_SIZE` endlessly without considering CPU cores and process memory."
+      ],
+      "followUps": [
+        {
+          "q": "Why is caching DNS useful in Kubernetes with frequent calls to external APIs?",
+          "a": "Each new connection by hostname calls `dns.lookup` and occupies a pool thread; a TTL cache reduces calls and latency, but you must account for IP changes on deploy."
+        },
+        {
+          "q": "When should you still choose `dns.lookup` over `resolve`?",
+          "a": "When consistency with the OS matters: `/etc/hosts`, a local resolver, nsswitch, corporate rules, and IPv4/IPv6 ordering."
+        }
+      ],
+      "tags": [
+        "dns",
+        "thread-pool",
+        "libuv",
+        "performance"
+      ]
+    }
   },
   {
     "id": "node-runtime-libuv-poll-internals",
@@ -293,7 +434,34 @@
         "url": "https://nodejs.org/api/cli.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does libuv know when to perform I/O, and why doesn't the event loop burn CPU while idle? How is the poll timeout computed?",
+      "shortAnswer": "libuv registers descriptors with the OS multiplexer (epoll, kqueue, IOCP) and in the poll phase waits for events with a timeout up to the nearest timer, or zero if `setImmediate` is pending. The kernel returns ready events without busy polling, so an idle server uses no CPU.",
+      "answer": "### An OS multiplexer instead of polling\n\nlibuv does not check sockets in an infinite loop. Every active handle (socket, pipe, server) is registered with the OS mechanism: `epoll` on Linux, `kqueue` on macOS/BSD, `IOCP` on Windows. In the **poll** phase libuv waits for descriptor readiness, and the kernel itself wakes the thread when data arrives or a send buffer frees up.\n\n```text\ntimers → poll(epoll_wait, timeout) → check(setImmediate) → ...\n```\n\n### Where the poll timeout comes from\n\nBefore waiting, libuv evaluates the nearest sources of work:\n\n- the time of the nearest timer (`setTimeout`, `setInterval`);\n- pending `setImmediate` callbacks — then the timeout is `0` so it can enter check immediately;\n- unfinished thread-pool requests: their results arrive through an internal channel and count as events.\n\nIf there is no work, the thread sleeps without consuming CPU. If there are no active handles and no requests, the loop exits and the process ends. Blocking `fs`/`crypto` calls do not block poll: pool threads execute them, and a ready result wakes the loop.\n\nA nuance: poll handles only events that are already ready. One long synchronous callback delays both timers and processing of queued events.\n\n**Bottom line:** Node's efficiency comes from the OS readiness model: the event loop sleeps until an event or the nearest timer and wakes only when there is work.",
+      "topic": "libuv and poll",
+      "pitfalls": [
+        "Claiming libuv constantly polls sockets in a loop, consuming CPU while idle.",
+        "Forgetting that blocking pool operations complete through an internal loop wakeup mechanism rather than directly in poll.",
+        "Assuming the poll timeout is fixed: it depends on the nearest timer and pending `setImmediate` callbacks."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `setImmediate` inside an I/O callback guaranteed to run before `setTimeout(0)`?",
+          "a": "The I/O callback runs in poll; the next phase is check with `setImmediate`, while timers only run on the next loop iteration."
+        },
+        {
+          "q": "What keeps a Node process from exiting?",
+          "a": "Active ref'd handles and requests: open servers, sockets, timers, pool operations; `unref()` removes the hold."
+        }
+      ],
+      "tags": [
+        "libuv",
+        "epoll",
+        "poll",
+        "event-loop"
+      ]
+    }
   },
   {
     "id": "node-runtime-gc-pauses-event-loop",
@@ -341,6 +509,33 @@
         "url": "https://nodejs.org/api/cli.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do V8 garbage collection pauses affect event loop latency, and what should you do about tail latency?",
+      "shortAnswer": "Garbage collection runs in the same V8 process, and its stop-the-world phases pause the main thread together with the event loop. Young collections are usually short, but a large heap and allocation spikes increase pauses; monitor event loop delay, reduce allocations, and offload heavy work to workers.",
+      "answer": "### How GC relates to the event loop\n\nThere is one JavaScript thread, and V8 collects garbage in the same process. Orinoco performs most marking and sweeping in parallel and concurrently, but **stop-the-world** phases remain: root scanning, part of young-generation scavenge, weak/finalization processing. The event loop is paused during them.\n\n```js\nconst { monitorEventLoopDelay } = require('node:perf_hooks');\nconst h = monitorEventLoopDelay({ resolution: 20 });\nh.enable();\nsetInterval(() => {\n  console.log('p99, ms:', (h.percentile(99) / 1e6).toFixed(1));\n  h.reset();\n}, 5000).unref();\n```\n\nA rising p99 without heavy CPU handlers points to GC pauses or synchronous code.\n\n### What to do\n\n- **Fewer allocations per request:** stream bodies and bound caches by size.\n- **Watch heap and semi-space:** `--max-semi-space-size` reduces young collection frequency but increases memory use and may lengthen pauses — verify with a load test.\n- **Split the load:** move heavy JSON work and computations to `worker_threads` so a pause does not hit every request.\n- **Do not tie resources to GC:** `FinalizationRegistry` gives no timing guarantee; close files and connections explicitly.\n\n**Bottom line:** GC is another source of main-thread stalls; manage it with latency profiles, fewer allocations, and architecture.",
+      "topic": "Memory and event loop",
+      "pitfalls": [
+        "Believing all garbage collection runs in the background and does not affect main-thread latency.",
+        "Tuning `--max-semi-space-size` without measurements: higher memory use and longer pauses can make things worse.",
+        "Relying on `FinalizationRegistry` to release files, sockets, or native resources."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `monitorEventLoopDelay` show a high p99 while process CPU is low?",
+          "a": "Possible causes are stop-the-world GC pauses, waiting on synchronous locks, or OS-level process suspension; correlate with GC logs and a profile."
+        },
+        {
+          "q": "How are heap size and GC frequency related?",
+          "a": "A large heap postpones major GC, but each such collection takes longer; a small semi-space triggers young collections more often, but they are shorter."
+        }
+      ],
+      "tags": [
+        "gc",
+        "memory",
+        "event-loop",
+        "latency"
+      ]
+    }
   }
 ]

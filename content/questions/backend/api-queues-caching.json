@@ -44,7 +44,34 @@
         "url": "https://kafka.apache.org/intro"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is a message queue, and why do you need one between services or inside an application?",
+      "shortAnswer": "A queue is a buffer between a producer and a consumer: the producer publishes a message, the broker stores it until a consumer picks it up and acknowledges processing. It decouples services in time, smooths peaks, and enables retries on failures.",
+      "answer": "### How it works\nA **producer** publishes a message to a queue or topic on a broker (RabbitMQ, Kafka, SQS, Redis Streams). A **consumer** picks it up, does the work, and acknowledges processing — `ack`. Until it is acknowledged, the message is reserved for the worker; if the worker crashes, the broker delivers it again.\n\n### Why you need it\n- **Decoupling**: the API responds to the user quickly while heavy work (email, PDF, previews, sync) happens in a worker.\n- **Peak smoothing**: during a sale, requests accumulate in the queue instead of overwhelming the database.\n- **Retries and fault isolation**: a failing external service doesn't break the main request; the message can be retried later.\n- **Load balancing**: several workers read one queue and share the load.\n\n### What to remember\nA queue usually provides **at-least-once** delivery: a message may arrive twice, so the handler must be idempotent. Ordering is not always guaranteed — usually only within a key or partition. A broker is not an infinite store: bound queues by size and set up a DLQ for poison messages.",
+      "pitfalls": [
+        "Assuming the queue guarantees exactly-once and skipping idempotency in the handler.",
+        "Pushing everything into a queue, including fast operations where the answer is needed right away.",
+        "Forgetting queue size limits and a DLQ — if workers fail, the queue grows without bound."
+      ],
+      "followUps": [
+        {
+          "q": "How does a queue differ from a topic?",
+          "a": "In a queue a message is usually picked up by one consumer, whereas in a topic it is read independently by several consumer groups, each with its own position."
+        },
+        {
+          "q": "What happens if a worker crashes after receiving a message?",
+          "a": "If it didn't acknowledge processing, the broker returns the message to the queue and delivers it again to another or the same worker."
+        }
+      ],
+      "topic": "Message queues: fundamentals",
+      "tags": [
+        "queues",
+        "producer-consumer",
+        "messaging",
+        "backend"
+      ]
+    }
   },
   {
     "id": "api-sync-vs-background",
@@ -91,7 +118,34 @@
         "url": "https://www.rabbitmq.com/docs/queues"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you decide which operation to run inside the HTTP request and which to move to a background job?",
+      "shortAnswer": "Keep in the request only what's needed to return a correct response: validation, permission checks, and writes or reservations in a transaction. Move slow, external, and retryable steps — email, notifications, reports, recomputation — to the background, return 202, and give the client a way to learn the result.",
+      "answer": "### The rule\nIn an HTTP request, do only what is required for a correct response and data integrity: validation, permission checks, writing the business change, and anything the user explicitly waits for. Everything slow, external, and non-essential to the response goes to the background.\n\n### Usually background\n- emails and push notifications;\n- generating PDFs, reports, previews, and image resizing;\n- syncing with CRM, analytics, and third-party APIs;\n- recomputing aggregates, mailouts, webhooks;\n- operations that can be retried without user involvement.\n\n### Usually synchronous\n- authentication and permission checks;\n- payment, inventory reservation, order creation — anywhere an unambiguous answer is required;\n- input validation: a format error is better returned immediately than in the background.\n\n### How to respond\nIf the work moved to the background, the API returns `202 Accepted` with a job id, and the client polls the status or receives a notification. The user doesn't hold a timeout, and if a worker fails the job restarts. Important: a background job doesn't waive permission checks and validation — do them before enqueueing or inside the worker.",
+      "pitfalls": [
+        "Moving payment to the background and replying \"ok\" before confirmation, creating a mismatch with the client.",
+        "Leaving email sending and third-party API calls in the HTTP request — timeouts and cascading failures.",
+        "Returning 202 but not giving the client a way to learn the status and result."
+      ],
+      "followUps": [
+        {
+          "q": "What if the background operation still takes minutes?",
+          "a": "Give the client a job id right away and show progress or notify on completion; where possible, split the work into stages and optimize it."
+        },
+        {
+          "q": "Where do you check permissions if the job moved to the background?",
+          "a": "When enqueueing, and again in the worker — against current data, not just the role from the message."
+        }
+      ],
+      "topic": "Synchronous vs. background processing",
+      "tags": [
+        "background-jobs",
+        "http-202",
+        "async",
+        "backend"
+      ]
+    }
   },
   {
     "id": "api-cache-basics-ttl",
@@ -138,7 +192,34 @@
         "url": "https://redis.io/docs/latest/commands/ttl/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is a cache, what do cache hit and miss mean, and why do you need a TTL?",
+      "shortAnswer": "A cache is a fast layer for results that are expensive to fetch again: on a hit the value comes from the cache, on a miss it comes from the source of truth and is stored in the cache. A TTL bounds an entry's lifetime so data doesn't stay stale forever and the cache doesn't consume memory indefinitely.",
+      "answer": "### Core concepts\nA **cache** is a fast store (process memory, Redis, CDN) for data that is expensive or frequently requested. A **cache hit** means the value was found in the cache and the database wasn't touched. A **cache miss** means it wasn't found, so we read from the source of truth (the DB) and write it to the cache.\n\n```ts\nconst key = `user:${id}`;\nconst hit = await redis.get(key);\nif (hit) return JSON.parse(hit);         // hit\nconst user = await db.user.findById(id); // miss\nawait redis.set(key, JSON.stringify(user), { EX: 300 });\n```\n\n### Why TTL\nTTL (`EX`/`PX` in Redis) sets when the entry disappears on its own. It gives three things:\n- protection against stale data forever if invalidation was forgotten or missed;\n- memory boundedness: old keys are evicted;\n- the understanding that the cache is a temporary layer.\n\n### What to remember\nA cache is not a source of truth: it can be lost on restart or eviction, and that must not break the service. Include everything that affects the result in the key, such as `tenantId` and query parameters, or one user will get someone else's data. TTL is not a replacement for invalidation: after a successful DB commit, the cache must be updated or invalidated.",
+      "pitfalls": [
+        "Storing cached data without tenantId in the key and serving other users' records.",
+        "Treating Redis as the source of truth and being unable to work on a miss or cache outage.",
+        "Setting an infinite TTL with no invalidation — users see the stale value forever."
+      ],
+      "followUps": [
+        {
+          "q": "How does TTL differ from invalidation?",
+          "a": "TTL is a time-based lifetime for an entry, a safety net; invalidation is explicit deletion or update when data changes. Normally you need both."
+        },
+        {
+          "q": "What happens if Redis is unavailable?",
+          "a": "The application must keep working against the DB: the cache is an accelerator, not a required part of the request. Cache errors are logged and it falls back to the source of truth."
+        }
+      ],
+      "topic": "Cache, hits, and TTL",
+      "tags": [
+        "caching",
+        "ttl",
+        "redis",
+        "backend"
+      ]
+    }
   },
   {
     "id": "api-consumer-dedupe-output",
@@ -193,7 +274,40 @@
         "url": "https://www.rabbitmq.com/docs/confirms"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will the code output if message e1 is delivered twice?",
+      "shortAnswer": "The first e1 is added to the Set and prints \"process e1\"; the second e1 is already in the Set, so it prints \"skip e1\"; e2 is new — \"process e2\". Three lines total: process e1, skip e1, process e2.",
+      "answer": "### Walkthrough\n`seen` is a `Set` of IDs of events already processed. The first call `handle({ id: \"e1\" })` doesn't find `e1` in the set, adds it, and prints `process e1`. The second call with the same `id` hits the `if` branch and prints `skip e1` without redoing the work. For `e2` the id is new, so it prints `process e2` again.\n\nOutput:\n```text\nprocess e1\nskip e1\nprocess e2\n```\nThe line order matches the call order: `console.log` is synchronous, and the check happens before adding to the `Set`.\n\n### Why it matters\nQueues usually provide **at-least-once** delivery, and after a failure or retry the handler gets the same message again. Checking against a stable `event.id` makes processing idempotent and prevents the side effect from running twice.\n\n### Limitation of the example\nAn in-process `Set` is fine for demonstration and a single worker. In production there are many workers and they restart, so the idempotency key is stored in a database with a unique index or in a shared store with a TTL, and the key write and business change happen atomically.",
+      "pitfalls": [
+        "Printing process for both e1s, forgetting that the check runs before processing.",
+        "Treating an in-memory Set as a production solution for multiple workers and restarts.",
+        "Deduplicating by message content instead of a stable event.id."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't you deduplicate by message body?",
+          "a": "Two different events may have identical content, while the same event after a retry carries a different set of metadata. You need a stable identifier that doesn't change on redelivery."
+        },
+        {
+          "q": "Where do you store the idempotency key in a distributed system?",
+          "a": "In the transactional store next to the business data: a unique index on the key in the same transaction as the side effect, with TTL only for cleaning up old keys."
+        }
+      ],
+      "topic": "Message deduplication in the handler",
+      "tags": [
+        "idempotency",
+        "deduplication",
+        "queues",
+        "output"
+      ],
+      "options": [
+        "process e1\nprocess e1\nprocess e2",
+        "process e1\nskip e1\nprocess e2",
+        "skip e1\nskip e1\nprocess e2",
+        "process e1\nprocess e2\nskip e2"
+      ]
+    }
   },
   {
     "id": "api-retries-dlq-basics",
@@ -240,7 +354,34 @@
         "url": "https://www.rabbitmq.com/docs/reliability"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why are messages retried, and what is a DLQ (dead letter queue)?",
+      "shortAnswer": "A retry is an attempt to process a message again after a transient failure, usually with backoff and a cap on attempts. If the message still can't be processed, it is routed to a DLQ — a separate queue for investigation — so it doesn't block the main queue and isn't silently lost.",
+      "answer": "### Why retry\nFailures are often transient: an external API is down, a connection dropped, the database is overloaded. Instead of losing the job immediately, the worker returns the message or the broker delivers it again. Retries use **exponential backoff** (1 s, 2 s, 4 s…) and randomized **jitter** so a recovering service isn't hammered and simultaneous retries don't stampede.\n\n### What a DLQ is\nA **dead letter queue (DLQ)** holds messages that couldn't be processed after N attempts or that the broker considered \"poison\": TTL expired, delivery limit exceeded, consumer rejected the message without requeueing. The message moves there along with the reason and attempt count — for example via a dead-letter exchange in RabbitMQ or a redrive policy in SQS.\n\n### Why a DLQ\n- A poison message doesn't spin in the main queue forever or block others.\n- It can be investigated: what the payload is and which step failed.\n- After fixing the bug or the data, the message can be returned (redriven) to the main queue.\n\nA DLQ is not a dump: you need alerts on new messages, triage, and a clear process for republishing. And remember: on retry the handler must be idempotent.",
+      "pitfalls": [
+        "Retrying the same message forever until it blocks the queue.",
+        "Setting up a DLQ and never looking at it: messages are lost there without alerts or triage.",
+        "Retrying immediately with no delay, amplifying the load on the failing service."
+      ],
+      "followUps": [
+        {
+          "q": "How does a transient error differ from a permanent one?",
+          "a": "A transient error (timeout, 503, dropped connection) may succeed on retry; a permanent one (invalid payload, 400, missing entity) will never succeed, so retrying is pointless — send it to the DLQ."
+        },
+        {
+          "q": "Why do retries require idempotency?",
+          "a": "A worker may have done the work but crashed before acknowledging; redelivery runs it again. An idempotent handler keyed by event id produces the same result without duplicates."
+        }
+      ],
+      "topic": "Retries and dead letter queues",
+      "tags": [
+        "retries",
+        "dlq",
+        "queues",
+        "backend"
+      ]
+    }
   },
   {
     "id": "api-cache-patterns",
@@ -287,7 +428,34 @@
         "url": "https://aws.amazon.com/builders-library/caching-challenges-and-strategies/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Compare cache-aside, read-through, write-through, and write-behind. Which pattern should be the default, and what are its pitfalls?",
+      "shortAnswer": "The default is cache-aside: the app reads the cache itself, falls back to the DB on a miss and populates the cache, and on writes updates the DB and invalidates the cache. Write-through synchronously writes to cache and DB, write-behind defers DB writes and risks data loss, and read-through hides loading behind the cache library.",
+      "answer": "### Comparison\n| Pattern | How it works | Pros | Cons |\n|---|---|---|---|\n| **Cache-aside** | hit → cache, miss → DB → write to cache | simple, cache optional | app-level code, staleness |\n| **Read-through** | cache library loads from DB on a miss | loading in one place | provider support |\n| **Write-through** | write synchronously to cache and DB | fresh data in cache | higher latency, extra keys |\n| **Write-behind** | write to cache and reply immediately, DB asynchronously | fast writes, batching | risk of data loss, ordering |\n\n### Why cache-aside is the default\nIt survives Redis being unavailable: the app falls back to the DB.\n```ts\nlet user = await cache.get(key);\nif (!user) {\n  user = await db.users.findById(id);\n  if (user) await cache.set(key, user, { ttl: 300 + jitter() });\n}\n```\n\n### Write pitfalls\n- Commit to the DB first, then delete or update the cache: deleting before commit races with a stale value.\n- Updating the cache after a write is riskier than deleting: two concurrent writes may leave the \"wrong\" result.\n- Jittered TTL is a safety net, not the primary strategy.\n- Write-behind is for cases where losing a second of writes is acceptable (metrics, counters), and it needs a journal.\n\n### Conclusion\nCache-aside + TTL + invalidation after commit; write-through when read-after-write consistency matters; write-behind is a throughput trade-off.",
+      "pitfalls": [
+        "Deleting the cache before the transaction commits and hitting a race with a stale value.",
+        "Choosing write-behind for payments and other data where a lost write is unacceptable.",
+        "Relying only on TTL and never invalidating the cache when data changes."
+      ],
+      "followUps": [
+        {
+          "q": "How does read-through differ from cache-aside if it's the same under the hood?",
+          "a": "In read-through the cache library or provider does the miss load and cache fill, not the application code; behavior is similar, but there is less manual code and less control."
+        },
+        {
+          "q": "Why is updating the cache after a write worse than invalidation?",
+          "a": "With two concurrent writes, the order of cache updates may not match the order of DB commits, leaving a stale value in the cache. Deleting the key doesn't create that race."
+        }
+      ],
+      "topic": "Caching patterns: write-through and write-behind",
+      "tags": [
+        "caching",
+        "cache-aside",
+        "write-through",
+        "patterns"
+      ]
+    }
   },
   {
     "id": "api-redis-eviction-policies",
@@ -334,7 +502,34 @@
         "url": "https://redis.io/docs/latest/operate/oss_and_stack/management/config/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does Redis behave when it reaches maxmemory, and why is it dangerous to keep a cache and a queue in the same instance?",
+      "shortAnswer": "When memory hits maxmemory, Redis applies an eviction policy: with noeviction (the default) writes return an error, allkeys-lru/lfu/random evict any keys, and volatile-* only keys with a TTL. If queue jobs live in the same instance, allkeys-* can evict them, while noeviction breaks cache writes — so separate cache and queue.",
+      "answer": "### Policies\nWhen `maxmemory` is reached, Redis picks victim keys according to `maxmemory-policy`:\n\n| Policy | What it evicts | When it fits |\n|---|---|---|\n| `noeviction` (default) | nothing; writes get an OOM error | data must not be lost (a queue) |\n| `allkeys-lru` / `allkeys-lfu` | any least-used keys | a pure cache |\n| `allkeys-random` | random keys | rarely, under uniform access |\n| `volatile-lru` / `volatile-lfu` / `volatile-ttl` | only keys with `EXPIRE` | when important keys have no TTL |\n\nEviction is approximate: Redis samples a few keys (`maxmemory-samples`) and evicts the best candidate. LFU tracks access frequency and protects hot keys better.\n\n### Cache and queue together\nThe policy is per instance, not per logical database: `SELECT`ing another DB doesn't help — memory and eviction are shared.\n- `allkeys-*` will start deleting queue messages when memory runs low, even if they have no TTL.\n- `noeviction`, conversely, will reject new cache writes once memory is held by the queue.\n- Queue and cache tolerate data loss differently: job messages don't, cache does.\n\n### Practice\nKeep cache and queues on separate instances. For the cache use `allkeys-lfu` or `allkeys-lru` and `maxmemory` with headroom; for jobs use `noeviction` or a dedicated instance, and monitor `used_memory` and keys without a TTL.",
+      "pitfalls": [
+        "Thinking different logical database numbers isolate memory and eviction policy.",
+        "Setting allkeys-lru on an instance with jobs and losing messages during a memory spike.",
+        "Leaving the default noeviction for a cache and getting write errors when memory fills up."
+      ],
+      "followUps": [
+        {
+          "q": "What happens to a write if memory is exhausted under noeviction?",
+          "a": "Commands that increase memory usage (SET, LPUSH, etc.) return an error, while reads and deletes keep working. The application must handle this."
+        },
+        {
+          "q": "Why is allkeys-lfu better than allkeys-lru for a cache?",
+          "a": "LFU tracks access frequency and protects hot keys from one-off bursts; LRU only looks at recency, so a single scan can evict a useful key."
+        }
+      ],
+      "topic": "Redis: maxmemory and key eviction",
+      "tags": [
+        "redis",
+        "eviction",
+        "maxmemory",
+        "caching"
+      ]
+    }
   },
   {
     "id": "api-kafka-partitions-groups",
@@ -381,7 +576,34 @@
         "url": "https://kafka.apache.org/intro"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do partitions and consumer groups work in Kafka, and why isn't message ordering always guaranteed?",
+      "shortAnswer": "A topic is split into partitions — ordered logs, each with its own offset. Within a consumer group each partition goes to exactly one consumer, so parallelism is bounded by the partition count, and ordering is only guaranteed within a partition. The same key should map to one partition; if a consumer crashes before committing its offset, duplicates are possible.",
+      "answer": "### Partitions\nA topic is a set of partitions, each an append-only ordered log. Each record has an **offset** — its position in the partition. A producer picks a partition by key (the same key usually lands in the same partition) or round-robin when there is no key.\n\n**Ordering is guaranteed only within a partition.** Messages with key `order:42` are processed in order, while `order:41` and `order:42` may be processed in parallel. Global ordering means one partition and no parallelism.\n\n### Consumer groups\nA consumer group splits partitions among its subscribers:\n- each partition in a group is assigned to **one** consumer at a time;\n- if there are more consumers than partitions, the extra ones sit idle;\n- when a consumer joins or crashes, a **rebalance** happens: partitions are reassigned and consumption may pause.\n\nDifferent groups read the topic independently: each has its own committed offset, so both billing and analytics can process the same event. The key is set on send: `producer.send({ topic, key: String(orderId), value })`.\n\n### Failures and duplicates\nThe offset is committed after processing: if a consumer crashes between processing and commit, the message is delivered again (at-least-once). Committing before processing risks losing a message. So handlers are made idempotent, and producers are configured with `acks=all` and replication.",
+      "pitfalls": [
+        "Expecting global message ordering with multiple partitions.",
+        "Running more consumers than partitions and hoping parallelism grows.",
+        "Committing the offset before processing and losing messages when a consumer crashes."
+      ],
+      "followUps": [
+        {
+          "q": "How do you guarantee event ordering for a single order?",
+          "a": "Use the order ID as the key when sending so all of its events go to one partition, and process that partition sequentially; ordering is preserved within the partition."
+        },
+        {
+          "q": "Why are duplicates possible even if the producer sent the message once?",
+          "a": "A consumer may process the message and crash before committing the offset; after a rebalance it is delivered again. That's why consumer-side idempotency is required."
+        }
+      ],
+      "topic": "Kafka: partitions, consumer groups, and ordering",
+      "tags": [
+        "kafka",
+        "partitions",
+        "consumer-groups",
+        "ordering"
+      ]
+    }
   },
   {
     "id": "api-rabbitmq-ack-redelivery-quiz",
@@ -435,7 +657,40 @@
         "url": "https://www.rabbitmq.com/docs/dlx"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A RabbitMQ worker with manual ack processed a message, wrote the result to the DB, and crashed before calling basic.ack. The channel and connection closed. What happens to the message?",
+      "shortAnswer": "Without basic.ack the message remains unacknowledged; when the channel or connection closes, RabbitMQ returns it to the queue and delivers it again. This is at-least-once: the DB write already happened, so the next worker must detect the duplicate by id and not repeat the effect.",
+      "answer": "### What happens\nWith manual acknowledgement, the message stays **unacked** until the consumer sends `basic.ack` (or `nack`/`reject`). If the worker crashes and the channel or connection closes, the broker treats the delivery as failed and returns the message to the queue; on redelivery it sets the `redelivered` flag. RabbitMQ doesn't know whether the worker managed to write the result to the DB, so it can't \"roll back\" that transaction.\n\n### What to do in the handler\nProcessing must be idempotent. Record `event_id` in a processed-events table with a unique index in the same transaction as the side effect:\n\n```ts\nawait db.tx(async (tx) => {\n  const inserted = await tx.query(\n    \"INSERT INTO processed_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING\",\n    [eventId],\n  );\n  if (inserted.rowCount === 0) return; // already processed\n  await doSideEffect(tx, payload);\n});\n```\n\n`basic.nack` with `requeue=true` also returns the message to the queue. With `requeue=false` (or after exhausting `x-delivery-limit` / TTL) it goes to a DLQ if a dead-letter exchange or policy is configured. Infinite `requeue=true` for a poison message creates a retry loop — cap the attempts and set up a DLQ.\n\n### Bottom line\nThe default behavior is **at-least-once**: the message isn't lost, but it can arrive again. Protection against duplicates is idempotency, not special broker modes.",
+      "pitfalls": [
+        "Assuming that without ack the message disappears, or conversely that RabbitMQ will roll back the DB write itself.",
+        "Leaving requeue=true with no attempt cap for a constantly failing message.",
+        "Relying on at-most-once and not making the handler idempotent."
+      ],
+      "followUps": [
+        {
+          "q": "How does basic.nack with requeue=true differ from requeue=false?",
+          "a": "With requeue=true the message returns to the same queue and may be delivered again; with requeue=false it is deleted or routed to a DLX/DLQ if configured."
+        },
+        {
+          "q": "Why do you need prefetch with manual ack?",
+          "a": "It caps the number of unacknowledged messages per consumer so a worker doesn't pull the whole queue into memory and can share load fairly with others."
+        }
+      ],
+      "topic": "RabbitMQ: ack, requeue, and redelivery",
+      "tags": [
+        "rabbitmq",
+        "ack",
+        "requeue",
+        "idempotency"
+      ],
+      "options": [
+        "The message is removed from the queue: once the worker received it, RabbitMQ considers the delivery complete and doesn't wait for ack in manual mode",
+        "The broker returns the unacknowledged message to the queue and delivers it again (at-least-once), so the side effect runs again; idempotency keyed by message id is required",
+        "RabbitMQ rolls back the worker's DB transaction and deletes the message as processed itself",
+        "The message stays in the unacked state forever and will never be delivered again"
+      ]
+    }
   },
   {
     "id": "api-queues-comparison",
@@ -482,7 +737,34 @@
         "url": "https://kafka.apache.org/documentation/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you choose between Redis Streams, RabbitMQ, and Kafka for queues and events?",
+      "shortAnswer": "RabbitMQ offers smart routing and tasks with per-message ack, priorities, and a DLQ, but the message disappears after ack. Kafka is a distributed log with retention, replay, and independent consumer groups for event streams. Redis Streams is a lightweight log with groups when Redis is already there and volumes are moderate, but memory is limited and durability is weaker.",
+      "answer": "### At a glance\n| | RabbitMQ | Kafka | Redis Streams |\n|---|---|---|---|\n| Model | queue broker, message deleted after ack | distributed log with retention | in-memory log, trimmed by length |\n| Routing | exchanges: direct, topic, fanout, headers | topic + partition by key | one stream, consumer groups |\n| Strengths | routing, TTL, priorities, DLX | high throughput, fan-out, replay | simplicity, low latency, XACK/XPENDING |\n| Weaknesses | no replay after ack | heavy operations, no per-message TTL | data in memory, weaker persistence |\n\n### How to choose\n- **RabbitMQ** — routing matters (multiple queues per exchange, topic exchanges), jobs taking minutes, priorities, delayed messages, DLQ.\n- **Kafka** — events are read by several consumers, you need replay or audit, high throughput, and key-based partitioning; a message is a fact in a log.\n- **Redis Streams** — Redis is already in the stack, volumes and durability requirements are moderate, and you need consumer groups with acknowledgement and a pending list. Don't store events here if losing them is unacceptable.\n\n### Trade-offs\nKafka gives replay and scale but demands discipline: partitions, retention, rebalance, retry topics. RabbitMQ is simpler for jobs but keeps no history. Redis Streams is cheap but shares memory with the cache and survives a node loss worse.",
+      "pitfalls": [
+        "Choosing Kafka for a simple email queue and taking on extra operational complexity.",
+        "Expecting RabbitMQ to replay messages after ack.",
+        "Storing events in Redis Streams that must not be lost, and relying on memory alone."
+      ],
+      "followUps": [
+        {
+          "q": "Why is Kafka a poor fit for queues with priorities and delayed delivery?",
+          "a": "Kafka has no broker-level priorities or per-message TTL; delayed retries are built with separate retry topics and a scheduler, which complicates the architecture."
+        },
+        {
+          "q": "How do Redis Streams track undelivered messages?",
+          "a": "Via the PEL (pending entries list): XREADGROUP delivers a message to a specific consumer, XACK removes it from pending, and XPENDING and XCLAIM let you find and reclaim stuck messages."
+        }
+      ],
+      "topic": "Redis Streams, RabbitMQ, and Kafka: choosing",
+      "tags": [
+        "redis-streams",
+        "rabbitmq",
+        "kafka",
+        "queues"
+      ]
+    }
   },
   {
     "id": "api-consumer-backpressure",
@@ -529,7 +811,34 @@
         "url": "https://sre.google/sre-book/handling-overload/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "The queue is growing faster than workers can process it. How do you implement backpressure and keep the system from degrading?",
+      "shortAnswer": "A queue is a buffer, not an infinite sink: when consumers are persistently slower, lag and wait time grow until disk or memory runs out. Backpressure means limiting inflow (quotas, 429, bounded queues), bounding in-flight work (prefetch, concurrency), and scaling on lag with downstream protection, plus alerts on message age.",
+      "answer": "### What breaks\nIf producers are faster than consumers, the queue grows: Kafka lag (partition end minus committed offset), RabbitMQ depth, Redis Stream length. Wait time grows (Little's law: ≈ depth / throughput), disk or memory fills up, and failures begin. A queue absorbs spikes but doesn't cure insufficient capacity; the DB and external APIs are finite.\n\n### Three control loops\n1. **Inflow.** Rate limiting and `429` with `Retry-After`, producer quotas, bounded queues with `max-length` and `reject-publish`. Put critical jobs in separate queues so one stream doesn't block the rest (head-of-line blocking).\n2. **Processing.** Bound in-flight work: RabbitMQ `basic.qos` (prefetch), Kafka `max.poll.records`, concurrency pools, timeouts. Otherwise autoscaling spawns workers that overwhelm the DB. Unbounded prefetch makes a consumer die of OOM.\n3. **Scaling.** Grow consumers based on lag (KEDA), but with a ceiling and accounting for Kafka partition count: extra consumers sit idle, and scale-in triggers rebalancing. Send poison messages to a DLQ, not back to retry.\n\n### Observability\nAlert on **lag growth rate**, **age of the oldest message**, and processing time, not just queue length: 10k messages at 500 msg/s is normal, at 5 msg/s it's an incident. Dashboard: per-partition lag, throughput, errors.",
+      "pitfalls": [
+        "Assuming unlimited consumer autoscaling solves the problem: it can take down the DB and external services.",
+        "Alerting only on queue length without looking at lag growth rate and message age.",
+        "Setting unbounded prefetch or infinite retries, turning the queue into an OOM source and an endless loop."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't you just add more consumers than partitions in Kafka?",
+          "a": "A partition in a group is assigned to only one consumer, so extra workers sit idle. To increase parallelism you need to provision more partitions in advance."
+        },
+        {
+          "q": "What is Little's law as applied to a queue?",
+          "a": "Average time in the system equals the average number of items divided by throughput. If the queue grows while throughput stays flat, a job's wait time grows linearly."
+        }
+      ],
+      "topic": "Backpressure and consumer lag",
+      "tags": [
+        "backpressure",
+        "consumer-lag",
+        "kafka",
+        "autoscaling"
+      ]
+    }
   },
   {
     "id": "api-redis-cluster-sharding",
@@ -576,6 +885,33 @@
         "url": "https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does Redis Cluster shard data, why doesn't the cluster save you from a hot key, and how do you safely work with multiple keys?",
+      "shortAnswer": "Keys map to 16384 hash slots via CRC16(key) mod 16384; slots are distributed across primaries, with replicas providing fault tolerance. A hot key lives in one slot on one node, so the cluster can't scale it. Multi-key operations and Lua require a single slot — hence hash tags `{...}` — and during slot migration the client follows MOVED/ASK.",
+      "answer": "### How it works\nThe Redis Cluster key space is split into **16384 hash slots**: a key's slot is `CRC16(key) mod 16384`. Each primary owns a range of slots and has replicas. A smart client keeps a slot map and goes to the right node. If the map is stale, the node replies `MOVED <slot> <host:port>`, and during slot migration — `ASK` (a temporary redirect followed by `ASKING`).\n\n### Multi-key operations\n`MGET`, `MSET`, transactions, and Lua require all keys to be in the same slot, otherwise you get a `CROSSSLOT` error. **Hash tags** — the part of the key in curly braces — bind keys together:\n```text\n{user:42}:profile → slot of \"user:42\"\n{user:42}:orders  → the same slot\n```\n\n### Hot key\nHashing spreads *many different* keys, but a single key always maps to one slot and one primary. If all traffic hits `leaderboard:today` or `counter:global`, the cluster won't help: the node owning that slot becomes the bottleneck. Remedies: shard the key into N suffixes (`counter:global:0..N`) and sum on read, cache locally, and read from replicas with `READONLY`.\n\n### Trade-offs\nReplication is asynchronous: a failover can lose the latest acknowledged writes. `WAIT` or `min-replicas-to-write` narrow the loss window at the cost of availability. Losing a majority of primaries stops writes — a deliberate consistency choice. Only database 0 is available in cluster mode.",
+      "pitfalls": [
+        "Assuming Redis Cluster will automatically spread a single hot key across nodes.",
+        "Forgetting hash tags and hitting CROSSSLOT on MGET, Lua, or transactions.",
+        "Treating the cluster as synchronous replication with no loss on failover."
+      ],
+      "followUps": [
+        {
+          "q": "How does MOVED differ from ASK?",
+          "a": "MOVED means the slot has permanently moved to another node, and the client updates its slot map. ASK is a temporary redirect during slot migration; such a request is sent to the target node with the ASKING command."
+        },
+        {
+          "q": "Why can't you use multiple databases in Redis Cluster?",
+          "a": "Cluster mode supports only database 0 because slots and replication are computed within a single key space. Isolation is done with key prefixes or separate clusters."
+        }
+      ],
+      "topic": "Redis Cluster: hash slots and hot keys",
+      "tags": [
+        "redis-cluster",
+        "sharding",
+        "hash-slots",
+        "scaling"
+      ]
+    }
   }
 ]

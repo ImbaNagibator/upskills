@@ -37,7 +37,33 @@
         "url": "https://12factor.net/processes"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does vertical scaling (scale up) differ from horizontal scaling (scale out), and when is the former enough?",
+      "shortAnswer": "Scale up means giving one instance more resources (CPU, RAM); scale out means adding replicas and spreading traffic across them. Vertical scaling is simpler and does not require a distributed system, but it hits price and hardware ceilings. Horizontal scaling adds resilience but requires a stateless service and load balancing.",
+      "answer": "### Vertical scaling (scale up)\nIncrease the resources of a single server or pod: more CPU, more memory, faster disk. The application does not change, and there are no consistency or network issues. Drawbacks: cost grows non-linearly, there is a physical ceiling, it remains a single point of failure, and an upgrade usually requires a restart.\n\n### Horizontal scaling (scale out)\nRun N identical replicas behind a load balancer. This gives throughput and resilience: a failed replica is replaced. But the service must be stateless: sessions in Redis or a database, files in object storage, cache external. Otherwise you need sticky sessions or state replication.\n\n```text\n1 instance x 8 CPU   -> scale up   -> 1 x 32 CPU\n4 instances x 8 CPU  -> scale out  -> 8 x 8 CPU\n```\n\n### How to choose\nFor an early monolith, scaling up and a stronger database are often enough. Introduce horizontal scaling when you need resilience, traffic grows in bursts, or one instance costs more than several. The database quickly becomes the bottleneck: read replicas, connection pool, cache. And remember: scale out will not fix an inefficient query or a lock — profile first.",
+      "topic": "Vertical and horizontal scaling",
+      "pitfalls": [
+        "Assuming that scale out automatically speeds up any application, without checking statelessness and database headroom.",
+        "Forgetting that vertical scaling leaves a single point of failure and requires a restart.",
+        "Storing sessions and uploaded files on the instance disk, which breaks horizontal scaling."
+      ],
+      "followUps": [
+        {
+          "q": "Why is statelessness important for scale out?",
+          "a": "Then any instance can handle any request, and the load balancer does not need to pin a client to a specific replica; state lives in the database, Redis, or object storage."
+        },
+        {
+          "q": "What often becomes the bottleneck after scaling out an API?",
+          "a": "The database and external dependencies: connection pool, replication, locks. That is why caches, pools, and read replicas are scaled as well."
+        }
+      ],
+      "tags": [
+        "scaling",
+        "architecture",
+        "backend"
+      ]
+    }
   },
   {
     "id": "api-sli-slo-sla",
@@ -73,7 +99,33 @@
         "url": "https://sre.google/sre-book/service-level-objectives/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What are SLI, SLO, and SLA, and how do they differ?",
+      "shortAnswer": "An SLI is a measurable quality indicator (successful request ratio, latency), an SLO is the internal target for that SLI, and an SLA is a legal agreement with a customer that carries consequences when missed. The SLO is usually stricter than the SLA, and the error budget is the allowed share of SLO violations.",
+      "answer": "### Definitions\n- **SLI (Service Level Indicator)** is what you measure. A good SLI is the ratio of good events to all events: \"the share of requests faster than 300 ms\", \"the share of responses without 5xx\", \"data freshness\".\n- **SLO (Service Level Objective)** is a target for an SLI over a window: for example, 99.9% successful requests over 28 days. It is an internal team agreement, not a promise to the customer.\n- **SLA (Service Level Agreement)** is a contract with a customer: what level is guaranteed, how it is measured, and what happens if it is missed (credits, penalties). The SLA is set looser than the SLO so that there is headroom.\n\n### Error budget\nIf the SLO is 99.9% over 30 days, the error budget is 0.1% — roughly 43 minutes of unavailability in such a month. The budget is spent on releases, experiments, and incidents; when it is exhausted, releases are frozen and reliability work takes priority.\n\n### Practice\nAn SLI must matter to the user, not just to CPU. For an API, the usual choices are availability, latency (p95/p99), correctness, and freshness. Pick a window that fits the product: a week or 28 days. Do not set 100%: it is unattainable and blocks shipping changes. An SLO without an owner and regular review remains a pretty dashboard nobody reads.",
+      "topic": "SLI, SLO, and SLA",
+      "pitfalls": [
+        "Confusing SLO and SLA and promising a customer 99.99% without headroom or a response process.",
+        "Choosing an SLI that is invisible to users (CPU load) and calling the service healthy despite poor latency.",
+        "Setting a 100% target and depriving the team of the ability to ship changes."
+      ],
+      "followUps": [
+        {
+          "q": "What is an error budget?",
+          "a": "The allowed amount of SLO violations over a window: 100% minus the SLO. It defines how much risk releases may spend and signals when it is time to focus on reliability."
+        },
+        {
+          "q": "Why is an SLO usually stricter than an SLA?",
+          "a": "An SLO violation is an internal signal, while an SLA violation has financial or reputational consequences. The gap between them gives time to react before the customer is affected."
+        }
+      ],
+      "tags": [
+        "sre",
+        "slo",
+        "observability"
+      ]
+    }
   },
   {
     "id": "api-log-levels-pii",
@@ -113,7 +165,33 @@
         "url": "https://12factor.net/logs"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What log levels exist, and why should passwords, tokens, and personal data never be written to logs?",
+      "shortAnswer": "The levels are debug, info, warn, error (plus fatal/critical), moving from detailed diagnostics to failures. Passwords, tokens, card numbers, and unnecessary PII must never go into logs because logs are copied to centralized systems, accessible to a broad team, and retained for a long time; a log leak becomes a data leak.",
+      "answer": "### Levels\n- **debug** — details for troubleshooting: request parameters, algorithm steps; usually disabled in production or enabled selectively.\n- **info** — significant events: service start, order created, request processed without sensitive details.\n- **warn** — abnormal but handled: a retry, degradation, approaching a limit.\n- **error** — an operation failed: an exception, 5xx; log it with context, but do not duplicate it at every stack level.\n- **fatal/critical** — the process cannot continue.\n\n### Why secrets and PII are dangerous\nLogs are shipped to a shared collector (ELK, Loki, cloud logging) where many people have access and retention can be months. A token from the `Authorization` header, a password in a request body, a session cookie, or a phone number in a log is a leak that outlives the incident. Logs often reach third-party services and backups, while regulations (GDPR, and similar laws) restrict PII storage.\n\n```ts\nlogger.info({ requestId, route: \"/orders\", status: 201 }, \"order created\");\nlogger.debug({ email: mask(email) }, \"profile lookup\");\n```\n\n### Practice\nStructure your logs (JSON), configure redaction in the logger and collector, never log whole request bodies, use field allow-lists, limit debug in production, and check that errors do not drag secrets from config. Masking is not a substitute for prohibition: better not to collect the secret at all.",
+      "topic": "Logging and log levels",
+      "pitfalls": [
+        "Logging the entire request body and Authorization header, moving tokens and passwords into the shared log.",
+        "Leaving debug enabled in production and getting huge volume and PII leaks.",
+        "Logging the same exception at every level and inflating noise and cost."
+      ],
+      "followUps": [
+        {
+          "q": "How does error differ from warn?",
+          "a": "warn means an abnormal but handled situation and the service keeps running; error means an operation failed and usually requires attention."
+        },
+        {
+          "q": "How do you log errors without exposing secrets?",
+          "a": "Log a safe error code, requestId, and context without the request body or headers, configure redaction and a field allow-list, and inspect details in the trace."
+        }
+      ],
+      "tags": [
+        "logging",
+        "security",
+        "observability"
+      ]
+    }
   },
   {
     "id": "api-load-balancer-algorithms",
@@ -153,7 +231,33 @@
         "url": "https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancers"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Which load balancing algorithms are used for APIs, and how does round robin differ from least connections?",
+      "shortAnswer": "A load balancer distributes requests across replicas: round robin goes in turn, least connections picks the replica with the fewest active connections, and hashing picks by key for stable selection. Round robin suits uniform fast requests; least connections suits requests with varying duration.",
+      "answer": "### Why a load balancer\nIt accepts traffic on one address and distributes it across healthy instances, removes failed ones via health checks, and lets you update replicas one at a time. L4 balances by TCP/IP; L7 balances by HTTP (path, host, headers) and can do TLS termination, retries, and routing.\n\n### Algorithms\n| Algorithm | How it chooses | When it fits |\n|---|---|---|\n| Round robin | in turn | uniform short requests, equal replicas |\n| Weighted RR | proportionally to weight | replicas of different capacity |\n| Least connections | fewest active connections/requests | requests of varying duration |\n| Least response time | lowest latency and active count | latency-sensitive workloads |\n| Hash (IP/key) | by hash of a key | affinity to a replica (cache, sticky) |\n\n### Nuances\nRound robin ignores that one request takes 10 ms and another 2 s: a replica can accumulate slow requests. Least connections is better for mixed workloads, but it needs accurate active-request accounting. Hashing provides stability, but changing the replica count remaps almost every key — use consistent hashing for caches. A health check should verify readiness, not just an open port. And remember: a load balancer will not help if all replicas share an overloaded database.",
+      "topic": "Load balancing",
+      "pitfalls": [
+        "Using round robin for requests with very different durations and overloading individual replicas.",
+        "Using IP-hash sticky sessions without a real need and losing even distribution behind NAT.",
+        "Checking only the TCP port in a health check and sending traffic to an instance that has not warmed up yet."
+      ],
+      "followUps": [
+        {
+          "q": "When is consistent hashing needed?",
+          "a": "When replica selection is tied to a key (cache, shard, session) and it matters that adding or removing a node moves as few keys as possible."
+        },
+        {
+          "q": "How does an L4 load balancer differ from an L7 one?",
+          "a": "L4 works with TCP/IP connections and does not see HTTP; L7 parses HTTP, so it can route by path and headers, terminate TLS, and retry requests."
+        }
+      ],
+      "tags": [
+        "load-balancing",
+        "scaling",
+        "http"
+      ]
+    }
   },
   {
     "id": "api-metrics-instrument-quiz",
@@ -200,7 +304,39 @@
         "url": "https://prometheus.io/docs/practices/instrumentation/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A service counts the total number of HTTP requests processed since startup. Which metric instrument should you choose?",
+      "shortAnswer": "A monotonically accumulating request count calls for a Counter: it only increases and aggregates cleanly via rate/increase. A Histogram stores a distribution (for latency), while a gauge and an UpDownCounter represent a current or changeable value.",
+      "answer": "### Why Counter\nThe `Counter` (a `counter` in Prometheus, a `Counter` in OpenTelemetry) stores a monotonically increasing sum of events: `http_requests_total{method=\"GET\",status=\"200\"}`. At scrape time, the metrics backend computes the rate via `rate()`/`increase()`. When the service restarts, the counter starts from zero, and metrics systems handle that reset correctly.\n- **Counter** — only increases: request count, errors, bytes.\n- **UpDownCounter / Gauge** — can go up and down: active connections, queue size, temperature.\n- **Histogram** — a distribution: request duration by buckets, response size; p95/p99 are computed from it.\n- **ObservableGauge** — a callback that reports the current value at collection time (for example, free memory).\n\n```ts\nconst requests = meter.createCounter(\"http.server.requests\");\nrequests.add(1, { method: \"GET\", status: \"200\" });\n```\n\nDo not create a separate counter per status code: put the status into an attribute, but watch cardinality. And do not use a `Counter` for active connections — closing a connection would require decrementing it, which is a job for an UpDownCounter.",
+      "topic": "Metric instrument types",
+      "options": [
+        "UpDownCounter — the value can go up and down",
+        "Counter — a monotonically increasing value",
+        "Histogram — distribution of values across buckets",
+        "ObservableGauge — a current value read at collection time"
+      ],
+      "pitfalls": [
+        "Using a Gauge for a monotonic counter and losing the ability to compute rates correctly across resets.",
+        "Putting a URL containing an ID or a user_id into a label and causing a cardinality explosion.",
+        "Trying to compute p95 from a Counter's average instead of a Histogram."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a counter reset to zero?",
+          "a": "When the process or pod restarts, in-memory state is lost; metrics systems recognize the reset and recompute the rate correctly, so a Counter stays monotonic between restarts."
+        },
+        {
+          "q": "What do you measure with a Histogram rather than a Counter?",
+          "a": "The distribution of values (for example, request durations across buckets) so that quantiles can be computed; a Counter only sums events."
+        }
+      ],
+      "tags": [
+        "metrics",
+        "opentelemetry",
+        "prometheus"
+      ]
+    }
   },
   {
     "id": "api-metrics-cardinality",
@@ -240,7 +376,33 @@
         "url": "https://opentelemetry.io/docs/concepts/signals/metrics/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why is adding user_id or request_id to metric labels dangerous, and how do you keep cardinality under control?",
+      "shortAnswer": "Every unique label value creates a separate time series: user_id and request_id produce millions of series, inflate storage and memory, slow queries, and raise cost. Labels should hold only a bounded set of dimensions (method, status, route), while identifiers belong in logs, traces, and exemplars.",
+      "answer": "### What cardinality is\nCardinality is the number of unique label-value combinations for a metric. `http_requests_total{method,status,route}` means units or tens of series. Add `user_id` for a million users and you get a million series for every method/status combination. `request_id` is even worse: a new series for every request.\n\n### Why it hurts\n- The metrics store keeps an index over all series: memory and disk grow, scraping and queries degrade.\n- Dashboards and alerts using `sum by` become slow, with possible OOMs and timeouts.\n- The observability bill grows sharply, especially on managed services.\n\n### How to keep it under control\n1. Labels must have a bounded domain: method, normalized route (`/users/:id`, not the raw URL), status class (`2xx`/`4xx`/`5xx`), region, version.\n2. High-cardinality data belongs in logs and traces; link a metric to a trace via **exemplars**.\n3. Never use arbitrary user input as a label value, and do not add `tenant_id` unnecessarily.\n4. Restrict the attribute set in the SDK and the Collector, and monitor the top labels by series count.\n\n```text\nhttp_requests_total{route=\"/orders/:id\", method=\"GET\", status=\"200\"}  # ok\nhttp_requests_total{path=\"/orders/8f14e45f\", user_id=\"42\"}             # bad\n```",
+      "topic": "Metric cardinality",
+      "pitfalls": [
+        "Putting the raw URL, query string, or user_id into a label, so cardinality grows with traffic.",
+        "Adding new labels without review and noticing the problem only on the observability bill.",
+        "Trying to keep per-user history in metrics instead of logs and dedicated analytics."
+      ],
+      "followUps": [
+        {
+          "q": "What is an exemplar?",
+          "a": "A metric sample linked to a specific trace_id/span, letting you jump from an anomaly on a chart to the trace of that request."
+        },
+        {
+          "q": "How do you limit cardinality in the OpenTelemetry Collector?",
+          "a": "transform/attributes processors can delete or normalize attributes, and filters reduce the stream; but it is better to restrict the label set in the SDK first."
+        }
+      ],
+      "tags": [
+        "metrics",
+        "cardinality",
+        "observability"
+      ]
+    }
   },
   {
     "id": "api-trace-context-propagation",
@@ -280,7 +442,33 @@
         "url": "https://opentelemetry.io/docs/concepts/context-propagation/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How is distributed trace context propagated between services, and what most often breaks it?",
+      "shortAnswer": "Context travels in the W3C Trace Context `traceparent` header (trace-id, parent-id, flags), with `tracestate` and baggage when needed. The SDK extracts context on inbound calls, creates a span, and injects it into outbound calls; tracing breaks on hand-rolled HTTP clients, queues, background jobs, and proxies that drop headers.",
+      "answer": "### How it works\n1. On ingress, the OpenTelemetry SDK extracts the context from a header, for example `traceparent: 00-<trace-id>-<parent-span-id>-01`.\n2. A server span is created with the same `trace-id`; `parent-span-id` becomes its parent.\n3. Before an outgoing HTTP/gRPC call, the SDK **injects** a new `traceparent` containing the current span id.\n4. Inside the service, the active context is stored in the context API (in Node.js, via `AsyncLocalStorage`), so logs emit `trace_id`/`span_id` and nested calls inherit the context.\n\n```ts\nimport { propagation, context } from \"@opentelemetry/api\";\n// on ingress\nconst ctx = propagation.extract(context.active(), req.headers);\n// on egress\npropagation.inject(ctx, carrier);\n```\n\n### What breaks the chain\n- A custom HTTP client or `fetch` without instrumentation: the header is not injected.\n- Queues and background jobs: the context is not put into the message, so the worker starts a new trace.\n- A proxy or gateway that strips unknown headers.\n- Context loss in callbacks and timers outside AsyncLocalStorage.\n- `baggage` must be propagated explicitly, and it must not contain sensitive data — it travels downstream.\n\n### Practice\nInstrument HTTP/gRPC/DB/queues automatically, verify that logs include `trace_id`, add `traceparent` to the gateway allow-list, and test end-to-end tracing with an integration test.",
+      "topic": "Trace context",
+      "pitfalls": [
+        "Propagating traceparent only over HTTP but losing context in queues and background workers.",
+        "Writing trace_id into logs manually so it diverges from the actual active context.",
+        "Putting tokens or PII into baggage, which travels to every downstream service."
+      ],
+      "followUps": [
+        {
+          "q": "What does traceparent contain?",
+          "a": "The format version, a 32-character trace-id, a 16-character parent-id, and flags (in particular sampled). The format is defined by W3C Trace Context."
+        },
+        {
+          "q": "How does a trace-id differ from a span-id?",
+          "a": "A trace-id is shared across the entire call chain, while a span-id is unique to a specific span; the parent span-id links a child span to its parent."
+        }
+      ],
+      "tags": [
+        "tracing",
+        "opentelemetry",
+        "distributed-systems"
+      ]
+    }
   },
   {
     "id": "api-slo-burn-rate-alerting",
@@ -320,7 +508,33 @@
         "url": "https://sre.google/sre-book/service-level-objectives/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why are SLO and burn-rate alerts better than alerts on every 5xx spike or CPU threshold?",
+      "shortAnswer": "Alerting on every 5xx is noisy and does not reflect user pain, while a CPU alert fires when the service is still healthy. Alerts on the error budget burn rate signal that an SLO violation matters in scope and duration, and they produce far fewer false positives.",
+      "answer": "### Why not raw metrics\nAn alert like \"5xx > 1% for a minute\" fires on a short burst that does not affect users or the SLO, and the team learns to ignore it (alert fatigue). A CPU alert is even worse: high utilization is not a user-visible symptom, while latency and errors are. Raw thresholds ignore both the budget and the window.\n\n### Burn rate\n**Burn rate** is how much faster the error budget is consumed relative to the SLO window. With a 99.9% SLO over 30 days, the budget is 0.1%. A burn rate of 1 spends the budget exactly over 30 days; 14.4 spends it in about 2 days (roughly 2% of the budget per hour). Multi-window alerts:\n- fast: 2% of the budget burned in 1 hour (burn rate 14.4) — page the on-call engineer;\n- slow: 5% burned in 6 hours (burn rate 6) — create a ticket or investigate during business hours.\nA long window filters out single spikes; a short one speeds up reaction.\n\n### Practice\nCompute SLIs from metrics or logs over a window, and include a dashboard link and runbook in each alert. To start, alerts on availability and latency against the SLO plus resource saturation (disk, connection pool, queue) as early warning are enough. An alert must be actionable: the on-call engineer knows what to do.",
+      "topic": "Alerting and error budget",
+      "pitfalls": [
+        "Alerting on every 5xx or on 100% CPU and creating noise the team learns to ignore.",
+        "Computing burn rate only over a short window and firing on single spikes.",
+        "Defining SLOs without wiring alerts and dashboards to them, so nobody sees the budget."
+      ],
+      "followUps": [
+        {
+          "q": "What does a burn rate of 14.4 mean with a 99.9% SLO over 30 days?",
+          "a": "The error budget is being spent 14.4 times faster than normal: about 2% of the budget per hour; such a rate usually requires immediate action."
+        },
+        {
+          "q": "What other signals are useful alongside SLO alerts?",
+          "a": "Resource saturation (disk, connection pool, queue size), certificate expiry, and background job failures — they warn about a problem before it becomes an SLO violation."
+        }
+      ],
+      "tags": [
+        "sre",
+        "alerting",
+        "slo"
+      ]
+    }
   },
   {
     "id": "api-overload-load-shedding-output",
@@ -368,7 +582,39 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will the code print when three requests are made concurrently, and why?",
+      "shortAnswer": "The handle functions run synchronously up to the first await: the first two requests increment inFlight to 2 and wait on the timer, while the third immediately sees inFlight >= 2 and returns 503. After 10 ms the first two finish and return 200, giving [ 200, 200, 503 ].",
+      "answer": "### Walkthrough\nThe `handle(req)` calls in the `Promise.all` array run synchronously, one after another, until the first `await`:\n1. First: `inFlight` 0 -> 1, then it awaits `req()`.\n2. Second: `inFlight` 1 -> 2, also waits.\n3. Third: `inFlight` is already 2, the `>= LIMIT` condition is true, so it immediately returns `503` without awaiting.\n\nAfter 10 ms the timers for the first two fire, `finally` decrements the counter, and both return `200`. `Promise.all` preserves the order of results, so the output is `[ 200, 200, 503 ]`.\n\n### What this pattern is\nThis is **load shedding / concurrency limiting**: the service rejects some requests when busy instead of piling them up in memory and degrading for everyone. Important points:\n- The check and counter increment are synchronous before `await`; otherwise there is a race, because other requests can slip in between the read and the write.\n- Rejection is fast: `503 Service Unavailable` with `Retry-After`, or `429` if it is a per-client limit rather than an outage.\n- Pick the limit from concurrent request count, latency, and downstream throughput; for queues, from buffer size and wait timeout.\n- Track rejection and latency metrics, otherwise load shedding silently turns into an outage for users.\n\n```ts\nif (!limiter.tryAcquire()) return res.status(503).set(\"Retry-After\", \"1\").end();\n```",
+      "topic": "Backpressure and overload",
+      "options": [
+        "[ 200, 200, 200 ]",
+        "[ 200, 200, 503 ]",
+        "[ 200, 503, 503 ]",
+        "[ 503, 503, 503 ]"
+      ],
+      "pitfalls": [
+        "Assuming all three calls start after await and expecting a different order.",
+        "Checking the limit after await or asynchronously, creating a race that lets more than LIMIT requests through.",
+        "Using an unbounded queue instead of failing fast, leading to growing latency and memory."
+      ],
+      "followUps": [
+        {
+          "q": "How does 429 differ from 503 in this example?",
+          "a": "429 means the client exceeded its quota or rate limit; 503 means the service is temporarily overloaded. Internal load shedding usually returns 503, per-client limits return 429; both can include Retry-After."
+        },
+        {
+          "q": "Why must the inFlight check and increment happen before the first await?",
+          "a": "At await, control returns to the event loop, and other requests can read the stale value if the check and increment are separated by an asynchronous boundary."
+        }
+      ],
+      "tags": [
+        "backpressure",
+        "load-shedding",
+        "nodejs"
+      ]
+    }
   },
   {
     "id": "api-otel-collector-sampling",
@@ -408,7 +654,33 @@
         "url": "https://opentelemetry.io/docs/concepts/sampling/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does telemetry flow from an application through the OpenTelemetry Collector, and what trace sampling strategies exist?",
+      "shortAnswer": "The application sends spans, metrics, and logs over OTLP to the Collector, which receives, processes (batch, memory_limiter, attributes, sampling), and exports them to a backend. Head sampling decides at trace start by probability and is cheap but blind to the outcome; tail sampling collects all spans of a trace and decides after completion, so it needs trace-id routing and more resources.",
+      "answer": "### Architecture\nThe SDK in the application creates signals and exports them over OTLP to the **OpenTelemetry Collector**. The Collector:\n1. **Receives** data (receiver).\n2. **Processes** it through a pipeline of processors: `memory_limiter` (OOM protection), `batch` (grouping exports), `attributes`/`transform` (normalization, dropping excess labels), `tail_sampling`.\n3. **Exports** to one or more backends (Tempo, Jaeger, Prometheus, a cloud APM), supporting fan-out and a queue with retries.\n\nThe Collector offloads the application and lets you change backends without redeploying services.\n\n### Head sampling\nThe decision is made when the trace starts: for example, 10% of requests are sampled and the rest dropped. Pros: simple, cheap, stateless. Cons: rare errors and slow requests may not be sampled, and the decision cannot be changed later.\n\n### Tail sampling\nAll spans of a trace are collected in the Collector (load balancing by `trace-id` is required so that all spans of one trace reach the same instance). After the trace completes, the processor inspects errors and duration and decides whether to keep it. Pros: 100% of errors and anomalies are kept. Cons: memory, latency, and complexity; you need a buffer and correct routing.\n\n### Practice\nUsually head sampling in the SDK is combined with tail sampling for errors, while metrics (for example, `spanmetrics`) are collected separately.",
+      "topic": "OpenTelemetry: Collector and sampling",
+      "pitfalls": [
+        "Thinking tail sampling runs in the application SDK: it requires a Collector that sees all spans of one trace.",
+        "Sampling at 1% by probability and then wondering why almost no errors appear in traces.",
+        "Sending telemetry straight to a backend without the Collector and its memory_limiter/batch, causing data loss during spikes."
+      ],
+      "followUps": [
+        {
+          "q": "Why does tail sampling require routing by trace-id?",
+          "a": "The decision is made for the whole trace, so all spans with the same trace-id must reach the same Collector instance; otherwise each instance sees only a fragment."
+        },
+        {
+          "q": "Why does the Collector need memory_limiter?",
+          "a": "It caps memory usage and starts dropping data under pressure so that a telemetry spike does not take the whole Collector down."
+        }
+      ],
+      "tags": [
+        "opentelemetry",
+        "tracing",
+        "sampling"
+      ]
+    }
   },
   {
     "id": "api-observability-cost",
@@ -448,7 +720,33 @@
         "url": "https://prometheus.io/docs/practices/naming/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you control telemetry cost and volume without losing the ability to investigate incidents?",
+      "shortAnswer": "Cost is driven by volume, cardinality, and retention: logs and traces grow with every request, metrics grow with the number of series. You need source-side filtering, sensible log levels, trace sampling that keeps errors, cardinality limits, tiered retention, and regular review of what data is actually used.",
+      "answer": "### What drives the bill\n- **Metrics** — cost is proportional to the number of active series (cardinality) and retention.\n- **Logs** — volume and indexing: debug on every request or logging request bodies multiplies the bill by orders of magnitude; long retention is expensive.\n- **Traces** — span and attribute volume; sampling 100% of all traffic is almost always excessive.\n\n### Levers\n1. **Filter at the source**: log levels per environment, do not log bodies and headers, sample repetitive errors, rate-limit noisy logs.\n2. **Control cardinality**: normalized routes and a bounded label set; high-cardinality data goes to logs and traces.\n3. **Sample traces deliberately**: head sampling for the baseline plus tail sampling that keeps errors and slow requests; limit span attributes.\n4. **Tier storage by cost**: hot data with fast search for days, archive in cheap object storage for months, different retention for prod, staging, and audit.\n5. **Review usage**: remove unused dashboards and labels, attribute cost per service and team, set budgets and alerts for abnormal volume growth.\n\n### Trade-offs\nOverly aggressive saving removes data needed for investigation. Start by removing obvious waste (debug, PII, unused series), then move to sampling and tiering.",
+      "topic": "Observability cost",
+      "pitfalls": [
+        "Cutting retention and log levels blindly, then being unable to investigate an incident.",
+        "Assuming metrics are free and getting a bill driven by label cardinality.",
+        "Keeping 100% of traces and debug logs in production because they might be useful later."
+      ],
+      "followUps": [
+        {
+          "q": "Which is cheaper to store: metrics or logs?",
+          "a": "Usually metrics: they are aggregates with bounded cardinality. Logs and traces grow with request volume, so their volume and retention need separate control."
+        },
+        {
+          "q": "How does sampling work with alerting?",
+          "a": "Alerts and SLOs are computed from full metrics, not sampled traces. Traces support investigation, and tail sampling keeps exactly the failed and slow requests."
+        }
+      ],
+      "tags": [
+        "observability",
+        "cost",
+        "sampling"
+      ]
+    }
   },
   {
     "id": "api-autoscaling-signals",
@@ -488,6 +786,32 @@
         "url": "https://keda.sh/docs/latest/concepts/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Which metrics should drive API and worker autoscaling, and why are CPU or RPS not always the right signal?",
+      "shortAnswer": "Stateless APIs scale on CPU/memory utilization, requests per replica, concurrency, or latency, while workers scale on queue length, lag, and processing time. RPS ignores request cost and CPU misses I/O waits; you need hysteresis, scale-down stabilization, and cold-start planning.",
+      "answer": "### Choosing a signal\n- **Stateless API** with CPU-bound work: CPU utilization or requests per replica, as long as requests are homogeneous.\n- **I/O-bound API** (waiting on the database or external services): CPU barely grows while latency and connection pool usage do; prefer concurrency (in-flight requests) or p95 latency.\n- **Queue workers**: queue length, age of the oldest message, or consumer lag (Kafka) — scale with the amount of work.\n- **Do not scale by QPS**: one heavy report and ten light GETs are different loads.\n\n### Autoscaling\nHPA changes the replica count based on CPU and custom metrics with target utilization and stabilization; KEDA scales on queues, lag, cron schedules, and scale-to-zero. You need readiness probes and graceful shutdown during scale-down.\n\n### Pitfalls\n- **Cold start**: if the app takes 30 seconds to start, it will miss a sudden spike — keep a minimum pool of replicas.\n- **Hysteresis**: without a scale-down window, replicas flap on short spikes, but too long a window slows reaction.\n- **Thundering herd**: scaling workers on a shared queue creates contention for the database; cap max replicas and use backpressure.\n- **Scaling does not fix a bottleneck**: if the database is slow, extra replicas only add load.\n\n```yaml\nmetrics:\n  - type: Resource\n    resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }\n```",
+      "topic": "Autoscaling",
+      "pitfalls": [
+        "Autoscaling workers on CPU even though they are waiting on the network or an external API.",
+        "Using aggressive scale-down and losing warm replicas, causing cold starts on every spike.",
+        "Forgetting that scaling an API also increases database load, accelerating degradation."
+      ],
+      "followUps": [
+        {
+          "q": "Which metric should you choose for queue workers?",
+          "a": "Queue length or the age of the oldest message (consumer lag) and the drain rate; KEDA has triggers for queues and lag, not just CPU."
+        },
+        {
+          "q": "Why is readiness important during autoscaling?",
+          "a": "A new replica must warm up and connect to its dependencies; readiness keeps traffic away until it is ready, otherwise requests fail during startup."
+        }
+      ],
+      "tags": [
+        "autoscaling",
+        "kubernetes",
+        "scaling"
+      ]
+    }
   }
 ]

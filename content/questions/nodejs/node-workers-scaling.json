@@ -43,7 +43,33 @@
         "title": "Node.js: Don't Block the Event Loop",
         "url": "https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop"
       }
-    ]
+    ],
+    "en": {
+      "question": "What are `worker_threads` in Node.js, what tasks are they for, and how do you start your first worker?",
+      "shortAnswer": "`worker_threads` run JS code in a separate thread of the process with its own V8 isolate and event loop. They are used for CPU-bound work — hashing, image processing, heavy computation — so the main thread is not blocked; network and file I/O is already asynchronous and usually does not need a worker.",
+      "answer": "### Why\nNode's main thread runs JS and the event loop on one thread. If a handler spends seconds computing, the server stops accepting requests and answering health checks. `worker_threads` starts a second thread inside the same process, with a separate V8 isolate, heap, and event loop. It is cheaper to start and lighter on memory than a new process, though a worker is still expensive: do not create one per request, keep a pool.\n\n### How to start\n```js\n// main.js\nconst { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');\n\nif (isMainThread) {\n  const worker = new Worker(__filename, { workerData: { n: 21 } });\n  worker.on('message', (result) => {\n    console.log('result:', result);\n    worker.terminate();\n  });\n  worker.on('error', (err) => console.error('worker error:', err));\n} else {\n  parentPort.postMessage(workerData.n * 2);\n}\n```\n`new Worker(path)` takes the path to a JS file, `workerData` is copied into the worker, and `parentPort` is the channel to the main thread. `isMainThread` tells you which side you are on.\n\nTypical tasks: compression and parsing of large data, CPU-heavy cryptography, report generation, image processing. For HTTP requests to external APIs or reading files, async APIs in the main thread are enough; `worker_threads` would only add overhead there.",
+      "topic": "Worker threads: basics",
+      "tags": [
+        "nodejs",
+        "worker-threads",
+        "concurrency"
+      ],
+      "pitfalls": [
+        "Creating a new `Worker` per request: starting a thread, isolate, and loading modules costs milliseconds and memory.",
+        "Using `worker_threads` for regular network/file I/O, which is already non-blocking.",
+        "Forgetting to handle the worker's `error` and `exit` events."
+      ],
+      "followUps": [
+        {
+          "q": "Can a worker access the file system and `process.env`?",
+          "a": "Yes, by default a worker has the same privileges as the process; you can pass your own `env` via the `env` option or `SHARE_ENV`. It is not a security sandbox."
+        },
+        {
+          "q": "How do you stop a worker forcibly?",
+          "a": "Call `worker.terminate()`; it returns a promise with the exit code, and the worker stops even if it is still executing code."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -85,7 +111,33 @@
         "title": "Node.js: Cluster",
         "url": "https://nodejs.org/api/cluster.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "What is the `cluster` module, and how does it help use multiple CPU cores in Node.js?",
+      "shortAnswer": "`cluster` spawns several child worker processes that share one port: the primary accepts connections and distributes them among workers (round-robin by default, except on Windows). Each worker is a separate Node process with its own event loop and memory, so this is scaling across cores and crash isolation, not shared memory.",
+      "answer": "### Model\n```js\nconst cluster = require('node:cluster');\nconst http = require('node:http');\n\nif (cluster.isPrimary) {\n  for (let i = 0; i < 2; i++) cluster.fork();\n} else {\n  http.createServer((req, res) => res.end(`pid ${process.pid}`))\n    .listen(3000);\n}\n```\n`cluster.fork()` creates a worker process (via `child_process.fork`) and re-executes the current file. In workers `cluster.isPrimary` is `false`, and each calls `listen(3000)`. The primary listens on the port once and passes incoming connections to workers: by default POSIX systems use round-robin, while Windows uses a mode where workers accept connections themselves. That is why all workers can \"listen\" on one port without `EADDRINUSE`.\n\nEach worker has its own event loop, heap, and globals: JS objects are not shared. Sessions, caches, counters, and WebSocket subscriptions in one worker's memory are invisible to others — move them to Redis, a database, or pub/sub.\n\n`cluster` is useful for utilizing cores and CPU-bound work: a single Node process runs JS on one thread. But it works within one host or container; across machines you scale with replicas behind a load balancer. Choose the worker count based on available CPU and memory, not blindly `os.cpus().length`.",
+      "topic": "Cluster: basics",
+      "tags": [
+        "nodejs",
+        "cluster",
+        "scaling"
+      ],
+      "pitfalls": [
+        "Expecting cluster workers to share memory or global variables.",
+        "Running cluster workers without handling `exit`, leaving the service with no restart for crashed processes.",
+        "Assuming cluster scales across multiple machines."
+      ],
+      "followUps": [
+        {
+          "q": "How is `cluster` different from `worker_threads` in one sentence?",
+          "a": "`cluster` is several processes with isolated memory and a shared port, while `worker_threads` are threads of one process that can share memory via `SharedArrayBuffer`."
+        },
+        {
+          "q": "Why does a crashed cluster worker not restart by itself?",
+          "a": "It does not restart on its own: the primary must handle the `exit` event and call `cluster.fork()` again, usually with a delay and backoff."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -138,7 +190,39 @@
         "title": "Node.js: Command-line options",
         "url": "https://nodejs.org/api/cli.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "How many threads execute your application's JavaScript code at the same time in a normal Node.js process without `worker_threads` and `cluster`?",
+      "shortAnswer": "Application JS runs on a single main thread with one event loop. The libuv thread pool (4 threads by default) performs C++ operations such as some file calls, `crypto`, and `dns.lookup`, but does not run application callbacks; V8 background threads handle JIT and garbage collection.",
+      "answer": "### What actually happens\nWhen people say \"Node.js is single-threaded\", they mean application JavaScript: it runs on one main thread with one event loop. That is why a long loop or synchronous call blocks every request in the process.\n\nStill, there are other threads inside the process:\n- **libuv thread pool** (4 threads by default, configurable with `UV_THREADPOOL_SIZE`) runs blocking system operations that lack an async API: some `fs` calls, `crypto.pbkdf2`, `zlib`, `dns.lookup`. Results return to the main thread through the event loop, and your JS callback still runs there.\n- **V8 background threads** handle compilation/JIT, garbage collection, and profiling. They do not run your application code.\n- **`worker_threads`** exist only if you create them explicitly; each runs its own JS with its own event loop.\n\n`cluster` creates separate processes, not threads. So \"one\" is correct specifically for threads executing application JS, not for the total number of threads in the process (which you can inspect with `process.report` or `/proc/<pid>/status`).",
+      "topic": "Threads and the event loop",
+      "tags": [
+        "nodejs",
+        "libuv",
+        "threads"
+      ],
+      "pitfalls": [
+        "Saying \"Node is multi-threaded because of libuv\" and confusing C++ operation threads with JS execution threads.",
+        "Assuming the default number of threads equals the number of CPU cores.",
+        "Forgetting that `cluster` is processes, not threads."
+      ],
+      "followUps": [
+        {
+          "q": "Can you increase the libuv pool, and when does that help?",
+          "a": "Yes, with the `UV_THREADPOOL_SIZE` environment variable before the process starts; it helps with many concurrent `fs`/`crypto`/`dns.lookup` operations but does not speed up CPU-bound JS."
+        },
+        {
+          "q": "Why does `dns.lookup` use the pool instead of an asynchronous system call?",
+          "a": "It calls `getaddrinfo`, which has no portable non-blocking API; `dns.resolve*` uses network requests and avoids the pool."
+        }
+      ],
+      "options": [
+        "One",
+        "Two: the main thread and the libuv thread pool",
+        "One per CPU core",
+        "Four — the default libuv thread pool size"
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -180,7 +264,33 @@
         "title": "Node.js: Worker threads",
         "url": "https://nodejs.org/api/worker_threads.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "How do the main thread and a worker exchange data through `postMessage` and `workerData`, and what happens to objects when they are passed?",
+      "shortAnswer": "`workerData` is passed when the worker starts, while runtime communication goes through `parentPort.postMessage` and `worker.postMessage` with `message` events on both sides. By default data is copied via structured clone; `ArrayBuffer` and `MessagePort` can be transferred without copying via `transferList`, and true shared memory is only `SharedArrayBuffer`.",
+      "answer": "### Two channels\nWhen you create `new Worker(file, { workerData })`, the value is copied into the worker and exposed there as `require('node:worker_threads').workerData`. Communication after startup:\n\n```js\n// main\nconst { Worker } = require('node:worker_threads');\nconst worker = new Worker('./worker.js');\nworker.on('message', (msg) => console.log('from worker:', msg));\nworker.postMessage({ task: 'sum', values: [1, 2, 3] });\n\n// worker.js\nconst { parentPort } = require('node:worker_threads');\nparentPort.on('message', (msg) => {\n  parentPort.postMessage(msg.values.reduce((a, b) => a + b, 0));\n});\n```\n`parentPort` is the worker's `MessagePort` for talking to the parent. The `Worker` object in the main thread also has `postMessage` and a `message` event; delivery is asynchronous.\n\n### What happens to data\nBy default values are serialized with structured clone: the receiver gets a deep copy. Objects, arrays, `Map`/`Set`, `Date`, and `Buffer` are cloned; functions are not. A large `ArrayBuffer` can be transferred without copying via `postMessage(value, [buffer])`; the original buffer becomes detached (`byteLength === 0`). For shared access use `SharedArrayBuffer` and `Atomics`.\n\nBottom line: messages are asynchronous, objects are copied, and `workerData` is a startup snapshot, not a live reference.",
+      "topic": "Exchanging data with a worker",
+      "tags": [
+        "nodejs",
+        "worker-threads",
+        "messaging"
+      ],
+      "pitfalls": [
+        "Expecting `postMessage` to pass an object by reference so changes are visible on the other side.",
+        "Trying to send a function or a class instance with methods through `postMessage`.",
+        "Forgetting that after transferring an `ArrayBuffer` in `transferList` it is no longer available to the sender."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if you send a function in `postMessage`?",
+          "a": "Structured clone throws `DataCloneError`: functions, DOM nodes, and symbols are not cloneable. Send data or a command name, not code."
+        },
+        {
+          "q": "How is `workerData` different from `postMessage`?",
+          "a": "`workerData` is set once when the worker is created and copied at startup, while `postMessage` can be called repeatedly in both directions during runtime."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -227,7 +337,34 @@
         "title": "Node.js: OS",
         "url": "https://nodejs.org/api/os.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "Why is `new Worker` per request a bad idea, and how do you build a worker pool with the right size and queue?",
+      "shortAnswer": "Creating a worker means a new V8 isolate, heap, threads, and module loading, so spawning one per request adds tens of milliseconds and memory. Instead, keep a fixed pool of workers, put tasks in a bounded queue, and size the pool by available CPU (`os.availableParallelism()`), leaving headroom for the event loop and other processes.",
+      "answer": "### Why not per request\nA `Worker` is not a lightweight \"callback on another thread\": it is a separate V8 isolate with its own event loop, heap, and stack. Creation involves starting a thread, initializing V8, and loading and compiling the module, and memory grows with every worker. At 100 requests/s you get constant startups, high CPU for initialization, and OOM risk. So reuse workers.\n\n### Building a pool\n1. **Size.** Start from `os.availableParallelism()` (Node 18.14+), not physical cores: a CPU-bound pool usually takes no more than the available CPUs, sometimes fewer so the main thread and HTTP handlers still get CPU. A container limited to 2 CPUs does not need 16 workers.\n2. **Bounded queue.** Tasks wait for a free worker in a queue with a maximum; when full, fail fast (503/429) or degrade instead of growing memory forever.\n3. **Protocol.** The main thread sends `{ id, task, payload }`; the worker returns `{ id, result, error }`; the promise resolves or rejects by `id`.\n4. **Errors and timeouts.** Give each task a timeout; destroy and replace a crashed or stuck worker, and reject its task.\n5. **Ready-made option.** `piscina` provides pooling, queues, transferable tasks, and `concurrentTasksPerWorker`.\n\nDo not send microsecond tasks to workers: serialization and IPC eat the gain. For I/O, workers are unnecessary.",
+      "topic": "Worker pool",
+      "tags": [
+        "nodejs",
+        "worker-threads",
+        "performance",
+        "piscina"
+      ],
+      "pitfalls": [
+        "Using `os.cpus().length` without accounting for container CPU/memory limits and actual parallelism.",
+        "Making the task queue unbounded: under overload it eats memory and adds hours of latency.",
+        "Not handling a worker crash or hang and leaving task promises pending forever."
+      ],
+      "followUps": [
+        {
+          "q": "What should you do if tasks differ in duration?",
+          "a": "Split pools or queues by priority and weight, isolate long tasks in a separate pool, and add timeouts so short tasks do not wait behind long ones."
+        },
+        {
+          "q": "Why is `availableParallelism()` better than `os.cpus().length` in a container?",
+          "a": "It returns an estimate of available parallelism considering environment constraints (such as CPU affinity), while `os.cpus()` reports all host cores, which may not be available to the container."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -274,7 +411,34 @@
         "title": "MDN: Atomics",
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics"
       }
-    ]
+    ],
+    "en": {
+      "question": "When do you use `SharedArrayBuffer` and `Atomics` to exchange data between workers, and what traps come with them?",
+      "shortAnswer": "`SharedArrayBuffer` gives workers shared memory without copying: changes are visible to all threads immediately. But access is not synchronized, so use `Atomics` (add, compareExchange, wait/notify) for counters and flags, and locks or designs without shared mutable state for data structures; otherwise you get races and corrupted data.",
+      "answer": "### Why\nOrdinary objects are copied by `postMessage`, and `transferList` hands ownership of an `ArrayBuffer` to a single receiver. For workers to process a large buffer together and see each other's changes, create a `SharedArrayBuffer` and pass it via `postMessage`; every worker gets a reference to the same bytes.\n\n```js\n// main\nconst sab = new SharedArrayBuffer(4);\nconst worker = new Worker('./w.js', { workerData: sab });\n// w.js\nconst { workerData } = require('node:worker_threads');\nconst view = new Int32Array(workerData);\nAtomics.add(view, 0, 1);\nAtomics.notify(view, 0);\n```\n### Synchronization\nWithout `Atomics`, `view[0]++` is not atomic: two workers can read the same value and lose an update. `Atomics.add`, `sub`, `compareExchange`, `load`, and `store` provide atomic operations on `Int32Array`/`BigInt64Array`. For waiting, use `Atomics.wait` (blocks the thread, forbidden on the main thread) and `Atomics.notify`.\n\nComposite structures (queues, maps) need `Atomics`-based locks or lock-free algorithms — complex and prone to deadlocks. Often it is simpler to pass tasks as messages and use `SharedArrayBuffer` for large numeric arrays.\n\n### Traps\n- `SharedArrayBuffer` does not make data thread-safe: a single missed `Atomics` call breaks invariants.",
+      "topic": "SharedArrayBuffer and Atomics",
+      "tags": [
+        "nodejs",
+        "worker-threads",
+        "shared-memory",
+        "atomics"
+      ],
+      "pitfalls": [
+        "Using `SharedArrayBuffer` as a regular array without `Atomics` and wondering where increments went.",
+        "Calling `Atomics.wait` on the main thread.",
+        "Assuming `SharedArrayBuffer` is passed via `transferList`: it is shared, not transferred."
+      ],
+      "followUps": [
+        {
+          "q": "Can you pass `SharedArrayBuffer` via `postMessage` without copying?",
+          "a": "Yes, it is neither copied nor detached: all threads get access to the same bytes. There is no need to put it in `transferList`."
+        },
+        {
+          "q": "Why is `Atomics.wait` better than a busy-wait loop?",
+          "a": "`wait` sleeps the thread until `notify` or a timeout and does not burn CPU, while a busy-wait loop occupies a core and can starve other threads."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -317,7 +481,34 @@
         "title": "Node.js: Cluster",
         "url": "https://nodejs.org/api/cluster.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "In a `cluster` app you need to update code with zero downtime. How do you restart workers correctly, and why is `worker.kill()` unsuitable for this?",
+      "shortAnswer": "Fork new workers one at a time and let old ones drain via `worker.disconnect()`: it closes the worker's servers, waits for active connections to finish, and only then does the process exit. `worker.kill()` terminates the worker immediately and drops in-flight requests; pace the rollout, watch `listening`/`exit`, and do not touch old workers until new ones are ready.",
+      "answer": "### Graceful restart\n`worker.disconnect()` stops accepting new connections, waits for existing ones to close, and ends the process — the basis of a rolling restart.\n\n```js\nconst cluster = require('node:cluster');\n\nfunction rollout() {\n  const old = Object.values(cluster.workers);\n  let i = 0;\n  const next = () => {\n    if (i >= old.length) return;\n    const oldWorker = old[i++];\n    const fresh = cluster.fork();\n    fresh.once('listening', () => {\n      oldWorker.disconnect(); // new requests go to fresh\n      const t = setTimeout(() => oldWorker.kill(), 10_000);\n      oldWorker.once('exit', () => {\n        clearTimeout(t);\n        next();\n      });\n    });\n  };\n  next();\n}\n```\nKey points:\n- **New first, then disconnect the old one**, otherwise nobody serves traffic while the new worker starts.\n- **One or two workers at a time** so you do not lose more capacity than the load allows.\n- **Wait for `listening`** on the new worker; if it fails to start, leave the old ones alone.\n- **Drain timeout:** keep-alive connections can hold a worker for a long time; terminate it forcibly after the deadline and log it.\n\n`worker.kill()` sends `SIGTERM` to the worker process without waiting for connections and drops active requests. It is an emergency timeout, not a normal deployment step.",
+      "topic": "Cluster worker restarts",
+      "tags": [
+        "nodejs",
+        "cluster",
+        "deploy",
+        "zero-downtime"
+      ],
+      "pitfalls": [
+        "Killing the old worker before the new one starts listening: you get 502s during the restart.",
+        "Restarting all workers at once: the service loses all capacity.",
+        "Forgetting long-lived keep-alive/WebSocket connections and expecting `disconnect()` to finish instantly."
+      ],
+      "followUps": [
+        {
+          "q": "How is `cluster.disconnect()` different from `worker.disconnect()`?",
+          "a": "`cluster.disconnect()` calls `disconnect()` on every worker and waits for them to finish (with an optional callback), while `worker.disconnect()` disconnects one specific worker."
+        },
+        {
+          "q": "What should you do if a worker does not exit within the allotted time after `disconnect()`?",
+          "a": "Terminate it forcibly (`worker.kill()`) after the timeout, log it, and continue the rollout so it does not get stuck forever."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -367,7 +558,39 @@
         "title": "Node.js: Worker threads",
         "url": "https://nodejs.org/api/worker_threads.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "What will the code output, and why do the events arrive in exactly this order?",
+      "shortAnswer": "The order is `sent`, `worker: 21`, `main: 42`. `postMessage` is asynchronous, so `console.log('sent')` in the main thread runs before the worker processes the message; the worker prints `21`, sends `42`, and only then does the main thread receive the reply.",
+      "answer": "### What happens\n`new Worker(__filename)` runs the same file on a separate thread; the main thread does not wait for it to initialize. `worker.postMessage({ n: 21 })` only enqueues a message, so the next synchronous `console.log('sent')` runs immediately and prints `sent`.\n\nAfter startup the worker receives the message, runs the `parentPort.on('message')` handler, prints `worker: 21`, and calls `parentPort.postMessage(42)`. That message is delivered asynchronously back to the main thread, where the `worker.on('message')` handler prints `main: 42` and calls `worker.terminate()` so the process exits.\n\nFinal output:\n```text\nsent\nworker: 21\nmain: 42\n```\n`worker: 21` cannot come before `sent`: the worker is a separate thread, and by the time it initializes the main thread has already executed its synchronous code. `main: 42` cannot come before `worker: 21`: the worker prints first and sends the reply afterwards. And `main: 42` cannot come before `sent`, because the reply arrives only after asynchronous delivery to the main thread.\n\nWithout `worker.terminate()` the process will not exit: the worker stays alive listening on `parentPort`. The `new Worker(__filename)` pattern works for a CommonJS file; in ESM use `new URL(import.meta.url)`.",
+      "topic": "Worker messages: output order",
+      "tags": [
+        "nodejs",
+        "worker-threads",
+        "output"
+      ],
+      "pitfalls": [
+        "Treating `postMessage` as a synchronous call and expecting `worker: 21` before `sent`.",
+        "Forgetting to terminate the worker: the output is right, but the process hangs.",
+        "Confusing the worker's print order with message delivery order: the `main: 42` reply arrives later."
+      ],
+      "followUps": [
+        {
+          "q": "What changes if you remove `worker.terminate()`?",
+          "a": "The output stays the same, but the process will not exit on its own: the worker keeps listening for messages and holding the event loop."
+        },
+        {
+          "q": "Why is `main: 42` not printed before `sent` even if the worker has already started?",
+          "a": "`console.log('sent')` and `postMessage` are called synchronously on the main thread; the worker's `message` event can only be handled after the main thread releases the stack."
+        }
+      ],
+      "options": [
+        "sent, main: 42, worker: 21",
+        "main: 42, worker: 21, sent",
+        "sent, worker: 21, main: 42",
+        "worker: 21, sent, main: 42"
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -414,7 +637,34 @@
         "title": "Node.js: Child process",
         "url": "https://nodejs.org/api/child_process.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "When would you choose `child_process.fork` and when `worker_threads` if a task does not fit in the main thread?",
+      "shortAnswer": "`worker_threads` are cheaper in memory and startup and exchange data fast via structured clone/SharedArrayBuffer, but they share the process: a worker crash or OOM can affect the whole process. `fork` is a separate process with isolated memory and its own exit code, good for unstable/native code and independent restarts, but it is more expensive and communicates over IPC.",
+      "answer": "### Comparison\n| | `worker_threads` | `child_process.fork` |\n|---|---|---|\n| Unit | thread inside the process | separate Node process |\n| Memory | own V8 isolate and heap, shared address pool | fully isolated |\n| Startup | faster and cheaper | new process, more expensive |\n| Exchange | `postMessage`, transferList, `SharedArrayBuffer` | IPC: `send`/`message`, JSON or advanced serialization |\n| Failure | native crash/OOM can kill the process | a child crash does not take down the parent |\n| Use when | CPU-bound JS: parsing, crypto, data processing | unstable or native code, independent restarts |\n\nChoose `worker_threads` for pure computation: compression, hashing, parsing large JSON, graph recalculation. Choose `fork` when you need process isolation: a child crash must not take down the HTTP server, or a library leaks or crashes in native code.\n\nImportant: neither `worker_threads` nor `fork` is a security sandbox: both have access to files, network, and the environment with the process's privileges unless OS or container restrictions apply.\n\nA thread is cheaper to start and lighter on memory, but shares the process memory limit and failure risk. A process gives isolation and its own `--max-old-space-size`, but pays for IPC and duplicated code. To \"run a task and return a result\", use a `worker_threads`/`piscina` pool; for an isolated process, use `fork`/`spawn`.",
+      "topic": "fork vs worker_threads: choosing",
+      "tags": [
+        "nodejs",
+        "worker-threads",
+        "child-process",
+        "architecture"
+      ],
+      "pitfalls": [
+        "Treating `worker_threads` as a sandbox for untrusted code.",
+        "Choosing `fork` for high-frequency small tasks: IPC and process startup cost more than a thread.",
+        "Forgetting that a worker OOM or native crash can take down the whole process, unlike a child process."
+      ],
+      "followUps": [
+        {
+          "q": "How do you pass data between a parent and a `fork` process?",
+          "a": "Over IPC: `child.send(payload)` and the `message` event on `child`; inside the child, `process.send()` and `process.on('message')`. Serialization is JSON by default, and the `serialization: 'advanced'` option enables structured clone."
+        },
+        {
+          "q": "Why does `fork` not guarantee security?",
+          "a": "A separate process does not restrict access to files, network, or environment variables without external restrictions (OS user, container, sandbox); it isolates failures, not security."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -461,7 +711,34 @@
         "title": "Node.js: Command-line options",
         "url": "https://nodejs.org/api/cli.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "How does `worker_threads` work internally, and what limits — `resourceLimits`, memory, worker crashes — matter in production?",
+      "shortAnswer": "Each `Worker` is a separate V8 isolate with its own event loop, heap, and stack inside the same process; threads share the address space and exchange data only via structured clone, transferable objects, and `SharedArrayBuffer`. `resourceLimits` caps the worker's JS heap but not external buffers and does not guarantee the process survives OOM; a worker is not a security sandbox.",
+      "answer": "### Internal design\nA `Worker` starts an OS thread and a new V8 isolate: its own heap, stack, and event loop, but the process's shared address space. Therefore:\n- JS objects are not shared between threads, except for `SharedArrayBuffer`;\n- `postMessage` uses structured clone (a copy) or `transferList` for `ArrayBuffer`/`MessagePort`;\n- a worker has its own modules, `require` cache, globals, and `process.env` (unless `SHARE_ENV` is passed).\n\nEach worker costs memory (isolate, heap, stack, libuv): a pool of dozens of workers in a container hits the memory limit before the CPU limit.\n\n### `resourceLimits`\nIn `Worker` `resourceLimits` you can set `maxOldGenerationSizeMb`, `maxYoungGenerationSizeMb`, `codeRangeSizeMb`, and `stackSizeMb`. When a limit is exceeded the worker exits; the limits do not cover external data, including `ArrayBuffer`/`Buffer`. On global memory exhaustion the process can still crash. It is a way to bound a worker, not to control process memory.\n\n### Operations\n- Handle `error` and `exit`: recreate the worker and reject its tasks.\n- Put timeouts on tasks: a stuck worker occupies a thread until `terminate()`.\n- A worker is not a security boundary: it has access to files, network, and the environment; untrusted code needs processes or containers with OS restrictions.",
+      "topic": "Worker threads: internals and limits",
+      "tags": [
+        "nodejs",
+        "worker-threads",
+        "memory",
+        "limits"
+      ],
+      "pitfalls": [
+        "Assuming `resourceLimits` caps all buffers and guarantees the process will not crash from OOM.",
+        "Expecting workers to create a sandbox for untrusted code.",
+        "Not handling worker `exit`/`error` and leaving the pool without live executors."
+      ],
+      "followUps": [
+        {
+          "q": "Can you run `--cpu-prof` for a worker separately?",
+          "a": "Yes, via the worker's `execArgv` (for example, `execArgv: ['--cpu-prof']`), but account for overhead and remember to collect and correlate profile files with the main thread."
+        },
+        {
+          "q": "What happens to a worker when it exceeds `maxOldGenerationSizeMb`?",
+          "a": "V8 hits the limit and the worker exits with an error and a non-zero code; the app gets `error`/`exit` events, the task must be rejected, and the worker recreated if needed."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -508,6 +785,33 @@
         "title": "OWASP API Security: API4 Unrestricted Resource Consumption",
         "url": "https://owasp.org/API-Security/editions/2023/en/0x11-t10/"
       }
-    ]
+    ],
+    "en": {
+      "question": "What do you do when there are more tasks for a worker pool than it can process, and how should the service behave under overload?",
+      "shortAnswer": "Overload is a missing backpressure problem: you need a bounded queue, admission control (a cap on in-flight tasks per process/client), timeouts, and fast rejection with 429/503 and `Retry-After` instead of waiting forever. Beyond that: priorities, degrading optional work, separate pools/queues for heavy tasks, and metrics for queue length and wait time.",
+      "answer": "### Why a pool does not prevent overload\nThe number of workers is fixed; if tasks arrive faster than they complete, the difference piles up in the queue. An in-memory queue means latency, memory for copied payloads, timers, and promises. Without a limit the service first responds slowly, then dies of memory exhaustion, while clients fall into retry storms.\n\n### Principles\n1. **Limit in-flight tasks** per pool and per process/tenant, and set a queue wait timeout: excess requests get a fast rejection instead of waiting indefinitely.\n2. **Fast rejection and retries.** Return `429`/`503` with `Retry-After`; clients back off with jitter. An idempotency key makes retries safe.\n3. **Priorities and degradation.** Move optional heavy tasks (reports, previews) to a separate pool or disable them behind a flag.\n4. **Load shedding at the edge.** Drop requests at the boundary, not inside the pool; watch event loop lag and queue size.\n5. **External queues and autoscaling.** Scale replicas by queue length or use separate queue-backed services (BullMQ/SQS): an in-memory queue does not survive a deploy.\n\n```js\nif (pool.queueSize >= MAX_QUEUE) {\n  res.writeHead(503, { 'Retry-After': '5' });\n  return res.end('busy');\n}\n```\nMetrics: `queue_length`, `queue_wait_seconds` p95/p99, `task_duration`, `rejected_total`, `worker_restarts`. Alert on growing wait time and rejections, not only on CPU.",
+      "topic": "Worker pool under overload",
+      "tags": [
+        "nodejs",
+        "worker-threads",
+        "backpressure",
+        "resilience"
+      ],
+      "pitfalls": [
+        "Setting an unbounded queue \"so nothing is lost\": you get memory growth, timeouts, and cascading retries.",
+        "Returning 503 without `Retry-After` or client backoff: you get a retry storm.",
+        "Assuming an in-memory queue survives a deploy or process crash."
+      ],
+      "followUps": [
+        {
+          "q": "Why can retries make overload worse, and how do you avoid it?",
+          "a": "Clients retry at the same time, adding load; exponential backoff with jitter, a retry cap, `Retry-After`, idempotency keys, and server-side rate limiting help."
+        },
+        {
+          "q": "When should tasks move from an in-process pool to an external queue?",
+          "a": "When you need restart durability, independent scaling, long-running tasks, priorities, or delivery guarantees; then the API accepts the task, returns 202 with a job id, and consumer workers process it separately."
+        }
+      ]
+    }
   }
 ]

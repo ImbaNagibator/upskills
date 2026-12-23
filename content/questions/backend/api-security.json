@@ -44,7 +44,34 @@
         "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How would you design a secure password reset and email verification flow that neither leaks accounts nor lets an attacker take over a user?",
+      "shortAnswer": "Respond identically and in the same amount of time to reset requests regardless of whether the email exists. The token is random, only its hash is stored in the database, it is short-lived, single-use, and bound to the user and purpose; after a password change, invalidate all sessions. Rate-limit requests and never email the password.",
+      "answer": "### Don't reveal whether an account exists\nOn `POST /auth/forgot-password`, respond identically — \"If an account with that email exists, we have sent an email\" — whether or not the user exists. Send the email and write the token asynchronously so response time doesn't leak the difference; the reset and registration forms must not become an \"email already taken\" oracle either.\n\n### The reset token\n- Generate it with `crypto.randomBytes(32)` (a CSPRNG), not `Math.random()` or time.\n- Store only the token hash in the database, send the raw token only in the email, and look it up by hash.\n- TTL of 15–60 minutes, single use: after a successful reset, invalidate all active tokens for the user and any other pending resets.\n- Bind the token to its purpose (`reset` or `verify_email`) and to the user: email verification must not grant the right to change the password.\n- The link opens a public reset page, does not log the user in automatically, and keeps the token away from third-party scripts.\n\n### After a password change\nInvalidate existing sessions and refresh tokens, send a notification email, and log the event to audit. Apply rate limiting by email and IP to both the reset request and the actual change, so accounts can't be enumerated and the victim isn't flooded with emails. Never email the password, and a JWT without server-side storage is unsuitable for a single-use reset.",
+      "pitfalls": [
+        "Replying \"user not found\" or with noticeably different response times — that is a ready-made account enumeration oracle.",
+        "Storing the reset token in plaintext or making it reusable and long-lived.",
+        "Leaving old sessions and refresh tokens active after a password change."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a JWT with a short TTL a bad password reset token?",
+          "a": "Because it cannot be revoked after first use: without server-side storage or a jti/nonce check, the link stays valid until the TTL expires even after the password has changed."
+        },
+        {
+          "q": "How do you avoid exposing an email during address verification?",
+          "a": "Send the email only after returning a neutral response, don't reveal whether the address is taken, and report conflicts only after ownership is proven."
+        }
+      ],
+      "topic": "Password reset and email verification",
+      "tags": [
+        "password-reset",
+        "account-enumeration",
+        "tokens",
+        "security"
+      ]
+    }
   },
   {
     "id": "api-keys-storage-quiz",
@@ -98,7 +125,40 @@
         "url": "https://owasp.org/API-Security/editions/2023/en/0xa2-broken-authentication/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Partners call your API with an API key. Which scheme is more secure?",
+      "shortAnswer": "Send the key in a header (Authorization or X-API-Key), not in the URL: URLs end up in logs, history, and Referer. Store only the key hash and a public prefix for lookup, issue minimal scopes and a lifetime, rotate with an overlap window, and rate-limit calls.",
+      "answer": "### The right scheme\nThe key travels in a header: `Authorization: Bearer <key>` or `X-API-Key`. A query parameter `?api_key=` ends up in access logs, browser history, `Referer`, proxy logs, and tracing. \"Checking the key on the frontend\" is meaningless: anything the client holds is available to an attacker, so an API key is not a secret for a browser.\n\n### Storage\nGenerate the key as a high-entropy secret (`crypto.randomBytes(32)`) and show it once at issuance. Store a hash plus a public prefix for lookup in the database:\n```ts\nconst prefix = key.slice(0, 8);\nconst hash = createHmac(\"sha256\", pepper).update(key).digest(\"hex\");\n```\nFor a random key with 256 bits of entropy, a fast hash with a pepper from a secret manager is sufficient, unlike human passwords. Never log the key; send it only over HTTPS and configure redaction.\n\n### Operations\n- A separate key per partner and environment, with minimal scopes for the integration.\n- A lifetime and rotation with an overlap window: two active keys, then revoke the old one.\n- Rate limits and quotas per key so a leak can't take down the service.\n- On a leak: revoke by `key_id`, audit access, and notify the owner.",
+      "pitfalls": [
+        "Sending the key in the URL and then wondering why it shows up in logs and traces.",
+        "Storing keys in plaintext and issuing one shared key for all partners.",
+        "Treating HTTPS as sufficient protection for a key embedded in a public JS bundle."
+      ],
+      "followUps": [
+        {
+          "q": "How does an API key differ from a user token?",
+          "a": "An API key identifies an application or partner and is usually long-lived, while a user token is tied to a specific session or user and is short-lived. Their models for permissions, revocation, and storage differ."
+        },
+        {
+          "q": "Why can you use SHA-256 for an API key but not for a password?",
+          "a": "Human passwords have low entropy and fall to dictionary attacks, so they need a slow adaptive hash. A random 256-bit API key can't be brute-forced, so a fast hash with a pepper is enough."
+        }
+      ],
+      "topic": "API keys: transport, storage, and rotation",
+      "tags": [
+        "api-keys",
+        "authentication",
+        "hashing",
+        "security"
+      ],
+      "options": [
+        "Send the key in a query parameter `?api_key=...`, store it in plaintext in the database so support can read it out over the phone, and use one shared key for all partners",
+        "Send the key in an `Authorization` or `X-API-Key` header, store only a hash plus a public prefix for lookup in the database, issue minimal scopes and a lifetime, rotate with an overlap window, and rate-limit calls",
+        "Validate the key on the frontend before sending the request — if the key is sent over HTTPS, that is enough",
+        "Use a short 6-digit key that is easy to dictate over the phone, and don't keep an issuance log"
+      ]
+    }
   },
   {
     "id": "api-request-smuggling",
@@ -145,7 +205,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Transfer-Encoding"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is HTTP request smuggling, and how do you defend against desynchronization between a proxy and the backend?",
+      "shortAnswer": "It is a disagreement between two hops' parsers about where one HTTP/1.1 message ends: one trusts Content-Length, the other Transfer-Encoding. An attacker slips in a prefix request that gets glued to the next victim's request. Defenses: strict RFC 9112 handling, rejecting ambiguous messages, one parser everywhere, and HTTP/2 end-to-end.",
+      "answer": "### The essence\nA proxy and a backend disagree on the body length of an HTTP/1.1 request. The classic case is having both `Content-Length` and `Transfer-Encoding: chunked`: one hop trusts `Content-Length`, the other `Transfer-Encoding`. Variants include `CL.TE`, `TE.CL`, and `TE.TE`, where an obfuscated `Transfer-Encoding` (spaces, duplicates) is understood by one parser but not the other.\n\n### The attack\n```http\nPOST / HTTP/1.1\nHost: api.example.com\nContent-Length: 13\nTransfer-Encoding: chunked\n\n0\n\nGET /admin HTTP/1.1\n```\nIf the frontend sizes the body by `Content-Length` and the backend by chunked, the \"tail\" stays in the socket and becomes the prefix of another user's next request. The result: routing and authentication bypass, theft of someone else's request, cache poisoning; blind variants rely on timing or errors.\n\n### Defenses\n- Per RFC 9112 §6.3, a message with both headers is a potential attack: treat it as an error, and an intermediary that still forwards it must remove `Content-Length`.\n- One strict parser on every hop, with updated proxies and backend servers.\n- HTTP/2 or HTTP/3 to the backend; on h2→h1 downgrade, verify that headers cannot create ambiguity.\n- On a parse error, close the backend connection and don't reuse it for other clients.\n- A WAF is only an extra layer: this is a protocol-level flaw.",
+      "pitfalls": [
+        "Assuming HTTPS or a WAF alone closes request smuggling.",
+        "Accepting a request that carries both Transfer-Encoding and Content-Length and forwarding it as is.",
+        "Reusing a backend connection after a parse error or timeout."
+      ],
+      "followUps": [
+        {
+          "q": "How does CL.TE differ from TE.CL?",
+          "a": "In CL.TE the frontend sizes the body by Content-Length and the backend by chunked; in TE.CL it's the other way around. Either way, part of the request stays in the connection and gets glued to the next request."
+        },
+        {
+          "q": "Why does HTTP/2 end-to-end help?",
+          "a": "In HTTP/2 framing is binary and unambiguous, and an h2→h1 transition requires explicit conversion. There are fewer places where two parsers can disagree on body length."
+        }
+      ],
+      "topic": "HTTP request smuggling (desynchronization)",
+      "tags": [
+        "request-smuggling",
+        "http",
+        "proxy",
+        "security"
+      ]
+    }
   },
   {
     "id": "api-graphql-security",
@@ -192,6 +279,33 @@
         "url": "https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What risks are specific to GraphQL APIs, and how do you protect against authorization bypass and request abuse?",
+      "shortAnswer": "GraphQL exposes one endpoint and a flexible graph, so authorization belongs in every resolver — per object, nested field, and mutation — not just at entry. Also bound request cost: depth and complexity, aliases, batching, page sizes, and timeouts; disabling introspection is hygiene, not a control.",
+      "answer": "### Authorization\nA single `/graphql` endpoint does not mean \"one check\". Authorization lives in the service layer and is invoked from every resolver: object, nested field, mutation. Otherwise a client follows relationships to someone else's object (BOLA) or calls a mutation allowed for another role (BFLA). Nested selections (`user → invoices → payments`) must check permissions at every level. Hiding fields in the schema is not protection: introspection and errors reveal the structure.\n\n### Request cost\nA client can expand one request with nesting and aliases:\n```graphql\nquery { a: invoice(id: 1) { items { ... } } b: invoice(id: 2) { ... } }\n```\nAliases and array batching of operations bypass a \"N requests per minute\" limit. So score operation cost: depth limit, complexity/cost analysis, alias and batch caps, pagination with a maximum, timeouts. Tie the limit to the user and operation cost.\n\n### Operations\n- Persisted/trusted queries: in production, execute only known operations by hash; automatic persisted queries without an allowlist are not protection.\n- Input validation, no stack traces, timeouts, and gateway limits.\n- Disabling introspection is hygiene, not a control.\n\n### Trade-offs\nStrict limits break legitimate heavy queries, so score cost per field and validate under load.",
+      "pitfalls": [
+        "Checking permissions only at the root resolver and trusting nested relationships.",
+        "Limiting only the number of HTTP requests while ignoring aliases and operation batching.",
+        "Treating disabling introspection as complete GraphQL API protection."
+      ],
+      "followUps": [
+        {
+          "q": "Why are persisted queries safer than limiting query text?",
+          "a": "The server executes only pre-registered operations, so a client can't send an arbitrary expensive combination of fields; the allowlist verifies the hash before execution."
+        },
+        {
+          "q": "How does GraphQL authorization differ from REST?",
+          "a": "In REST there is usually one handler per resource, whereas in GraphQL there is a resolver per field and relationship. So permission checks are built into the service layer and covered with tests for graph traversal bypasses."
+        }
+      ],
+      "topic": "GraphQL API security",
+      "tags": [
+        "graphql",
+        "authorization",
+        "rate-limiting",
+        "security"
+      ]
+    }
   }
 ]

@@ -44,7 +44,34 @@
         "url": "https://nodejs.org/api/packages.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does Node.js find a module when code writes `require('pkg')` or `import 'pkg'`?",
+      "shortAnswer": "Built-in modules (which can be written explicitly with `node:`) take priority; `./` and `../` paths resolve relative to the importing file, while bare package names are looked up in `node_modules` up the directory tree. ESM is stricter than CommonJS: relative imports require an extension and resolve through a package's `exports` or entry point.",
+      "answer": "### Three kinds of specifiers\n\n1. **Built-in modules:** `fs`, `path`, `node:http`. The `node:` prefix unambiguously selects a built-in and prevents a package with the same name from shadowing it.\n2. **Relative and absolute paths:** `./util`, `../db`, `/abs/path` resolve relative to the importing file.\n3. **Bare specifiers:** `express`, `@scope/pkg` are looked up in `node_modules` of the current directory, then parent directories, up to the filesystem root.\n\n```text\napp/src/index.js → check app/src/node_modules, app/node_modules, /project/node_modules, ...\napp/node_modules/express/package.json → \"exports\" or \"main\"\n```\n\n### ESM vs CommonJS differences\n\n- **CommonJS (`require`)** synchronously tries `.js`, `.json`, `.node`, then a directory with `index.js`, and the `main` field. Cache: `require.cache`.\n- **ESM (`import`)** requires an explicit extension for relative paths: `import './util.js'`, not `'./util'`. For packages it uses `exports` (if present) or `main`, and subpaths like `pkg/internal` are blocked unless allowed in `exports`.\n- Without a `package.json`, Node may detect ESM from syntax, but setting `\"type\"` explicitly is more predictable.\n\n`ERR_MODULE_NOT_FOUND` usually means a wrong path, a missing extension, or a subpath missing from `exports`.\n\n**Bottom line:** Node checks built-ins, then paths and `node_modules` up the directory tree, but ESM has stricter rules.",
+      "topic": "Module resolution",
+      "pitfalls": [
+        "Importing `./util` without an extension in ESM and being surprised by `ERR_MODULE_NOT_FOUND`.",
+        "Assuming `node_modules` is searched only next to the file rather than up the directory tree.",
+        "Expecting `pkg/internal.js` to be reachable when the package defines `exports` and does not allow that subpath."
+      ],
+      "followUps": [
+        {
+          "q": "Why is the `node:` prefix needed?",
+          "a": "It explicitly selects a built-in module and protects against an attack via a package named `fs` or `http` in `node_modules`."
+        },
+        {
+          "q": "Why is `require.resolve('pkg')` useful when debugging?",
+          "a": "It returns the actual file path chosen by CommonJS resolution without executing the module."
+        }
+      ],
+      "tags": [
+        "modules",
+        "resolution",
+        "node-modules",
+        "esm"
+      ]
+    }
   },
   {
     "id": "node-tooling-type-module-quiz",
@@ -98,7 +125,40 @@
         "url": "https://nodejs.org/api/typescript.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A project's `package.json` sets `\"type\": \"module\"`. In which file can you use `require()` and `__dirname` without extra configuration?",
+      "shortAnswer": "The `.cjs` extension always enables CommonJS regardless of `\"type\"` in `package.json`, so only `src/index.cjs` has `require()` and `__dirname`. The other files run as ESM under `\"type\": \"module\"`.",
+      "answer": "### How the format is determined\n\nThe `\"type\"` field in the nearest `package.json` sets the format for all `.js` files in that directory and below:\n\n- `\"type\": \"module\"` → `.js` files run as ESM;\n- `\"type\": \"commonjs\"` or no field → `.js` files are CommonJS (ESM syntax may be detected by syntax detection);\n- file extensions **override** `\"type\"`: `.mjs` is always ESM, `.cjs` is always CommonJS.\n\n```js\n// src/index.cjs — CommonJS\nconst path = require('node:path');\nconsole.log(__dirname, path.join(__dirname, 'data'));\n```\n\nThe format of `.ts` depends on the extension: `.mts` is ESM, `.cts` is CommonJS, and `.ts` follows the same logic as `.js` from the nearest `package.json` (in Node 22+/24/26 with type stripping). So in a project with `\"type\": \"module\"`, `index.ts` is ESM and `require` and `__dirname` are unavailable without workarounds.\n\nIn ESM the equivalents of `__dirname` and `__filename` are `import.meta.dirname` and `import.meta.filename`, and `require` is obtained via `module.createRequire(import.meta.url)`.\n\n**Answer:** `src/index.cjs`.",
+      "topic": "Module system",
+      "pitfalls": [
+        "Thinking `\"type\": \"module\"` applies to `.cjs` files.",
+        "Trying to use `__dirname` in `.mjs` or `.ts` inside an ESM package without `import.meta.dirname`.",
+        "Forgetting that the same rule as for `.js` applies to `.ts`: the extension and nearest `package.json` matter."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't you use `require` in ESM without `createRequire`?",
+          "a": "`require` is a local variable of the CJS module wrapper and does not exist in ESM; `createRequire(import.meta.url)` creates a function bound to the module path."
+        },
+        {
+          "q": "What happens if an ESM file calls `require('node:fs')` anyway?",
+          "a": "In Node this throws `ReferenceError: require is not defined` because no such variable is defined in ESM."
+        }
+      ],
+      "tags": [
+        "modules",
+        "package-json",
+        "esm",
+        "quiz"
+      ],
+      "options": [
+        "src/index.js",
+        "src/index.mjs",
+        "src/index.cjs",
+        "src/index.ts"
+      ]
+    }
   },
   {
     "id": "node-tooling-package-json",
@@ -145,7 +205,34 @@
         "url": "https://nodejs.org/api/cli.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Which `package.json` fields matter for running and modularizing a Node project?",
+      "shortAnswer": "`package.json` is the package manifest: `name` and `version` identify it, `\"type\"` sets the format of `.js` files, `exports`/`main` define entry points, `scripts` hold run and check commands, and `dependencies`/`devDependencies` list dependencies. For Node, `type`, `exports`, and `engines` matter most.",
+      "answer": "### Purpose of the file\n\n`package.json` lives at the package root and describes it for Node.js, npm, and tooling. Node does not read everything from it: primarily `type`, `exports`/`main`, and `imports`.\n\n### Key fields\n\n| Field | Purpose |\n|---|---|\n| `name`, `version` | package name and version for imports and publishing |\n| `\"type\"` | `\"module\"` or `\"commonjs\"` — format of `.js` files |\n| `main` | entry point for `require('pkg')` when there is no `exports` |\n| `exports` | map of entry points, conditions, and encapsulated subpaths |\n| `imports` | private `#...` aliases inside the package |\n| `scripts` | commands for `npm run` and `node --run` |\n| `engines` | required Node/npm version |\n\n```json\n{\n  \"name\": \"orders-api\",\n  \"type\": \"module\",\n  \"engines\": { \"node\": \">=22\" },\n  \"scripts\": {\n    \"start\": \"node src/server.js\",\n    \"test\": \"node --test\"\n  },\n  \"dependencies\": { \"fastify\": \"^5.0.0\" },\n  \"devDependencies\": { \"typescript\": \"^5.9.0\" }\n}\n```\n\n`\"private\": true` prevents accidental publishing. `dependencies` are installed in production, `devDependencies` only for development and CI. A nested `package.json` overrides `\"type\"` for its subdirectory.\n\n**Bottom line:** for Node, `\"type\"`, `exports`, and `main` are enough; for the team, `scripts`, `engines`, and dependencies matter.",
+      "topic": "package.json",
+      "pitfalls": [
+        "Thinking `package.json` is only for dependencies and forgetting `\"type\"` and `exports`.",
+        "Putting test and build packages in `dependencies`, bloating the production install.",
+        "Expecting `engines.node` to switch the Node version by itself: it is only a requirement that tools check."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `exports` better than `main`?",
+          "a": "`exports` supports conditional entry points for `import`/`require`, subpaths, and hides internal package files, while `main` defines only a single entry."
+        },
+        {
+          "q": "Why use nested `package.json` files in a monorepo?",
+          "a": "The nearest `package.json` determines `\"type\"` and package boundaries, so an independent ESM package inside a CJS repository can set its own `\"type\": \"module\"`."
+        }
+      ],
+      "tags": [
+        "package-json",
+        "modules",
+        "scripts",
+        "project-setup"
+      ]
+    }
   },
   {
     "id": "node-tooling-require-cache-output",
@@ -200,7 +287,40 @@
         "url": "https://nodejs.org/api/esm.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What does the code print?",
+      "shortAnswer": "The second `require` returns the same object from the cache, so `c1 === c2` is `true`. Calling `c1.increment()` mutates the shared module closure, and `c2.get()` returns `1`.",
+      "answer": "### Walkthrough\n\n1. The first `require('./counter.cjs')` executes the file and stores `module.exports` in `require.cache` under its full path.\n2. The second `require` for the same path does not execute the module again and returns the same object: `c1 === c2` → `true`.\n3. `c1.increment()` mutates the `count` closure inside the module, and `c2` references the same object and closure, so `c2.get()` returns `1`.\n\nVerified in Node.js: `true 1`. If needed, the cache can be cleared manually:\n\n```js\ndelete require.cache[require.resolve('./counter.cjs')];\n```\n\nThe cache is keyed by file path, which makes a CommonJS module a natural singleton: all consumers share one state. ESM has its own cache keyed by module URL and likewise returns one instance. As a result, module state can \"leak\" between tests unless you clear the cache and move state into a factory with explicit dependency injection.\n\n**Answer:** `true 1`.",
+      "topic": "Module cache",
+      "pitfalls": [
+        "Thinking each `require` re-executes the file and creates a new `count`.",
+        "Expecting `false`, confusing the single cached `exports` object with a copy made by destructuring.",
+        "Forgetting to clear `require.cache` in tests when a module keeps state between cases."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `const { increment } = require('./counter.cjs')` still mutate `count`?",
+          "a": "The function closes over the module variable, not a copy of the value; destructuring only copies a reference to the function."
+        },
+        {
+          "q": "What does `require('./counter.cjs')` return after `delete require.cache[...]`?",
+          "a": "The next `require` re-executes the file and returns a new exports object with a fresh closure and `count = 0`."
+        }
+      ],
+      "tags": [
+        "require",
+        "module-cache",
+        "commonjs",
+        "output"
+      ],
+      "options": [
+        "true 1",
+        "false 1",
+        "true 0",
+        "false 0"
+      ]
+    }
   },
   {
     "id": "node-tooling-ts-nodenext",
@@ -247,7 +367,34 @@
         "url": "https://nodejs.org/api/typescript.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "You write TypeScript for Node.js with `\"type\": \"module\"`: why does `import { x } from './util'` fail after build, and how should you configure tsconfig?",
+      "shortAnswer": "Node.js ESM requires an explicit extension in relative imports, while `tsc` by default keeps the specifier as-is. Write `./util.js` (TypeScript maps it to `util.ts` with `moduleResolution: nodenext`) or enable `rewriteRelativeImportExtensions`; for type stripping also use `verbatimModuleSyntax` and `import type`.",
+      "answer": "### Why the import fails\n\nNode.js ESM does not add extensions itself, and `tsc` keeps `'./util'` unchanged by default — after build Node fails with `ERR_MODULE_NOT_FOUND`.\n\n```json\n{\n  \"compilerOptions\": {\n    \"module\": \"nodenext\",\n    \"moduleResolution\": \"nodenext\",\n    \"verbatimModuleSyntax\": true,\n    \"erasableSyntaxOnly\": true,\n    \"rewriteRelativeImportExtensions\": true,\n    \"outDir\": \"dist\"\n  }\n}\n```\n\n- `nodenext` respects `\"type\"` from `package.json` and Node's rules.\n- TypeScript maps the import `'./util.js'` to `util.ts`, while the emitted code keeps `.js`.\n- `rewriteRelativeImportExtensions` (TypeScript 5.7+) lets you write `'./util.ts'` and rewrites the extension at build time.\n- `verbatimModuleSyntax` requires explicit `import type`: otherwise type stripping may treat a type as a value.\n- `erasableSyntaxOnly` forbids `enum`, `namespace`, and parameter properties, which Node does not strip.\n\n```ts\nimport { helper, type Config } from './util.js';\n```\n\nFor `\"type\": \"commonjs\"`, `nodenext` also works, but extensions in `require` are not required.\n\n**Bottom line:** import specifiers must match what Node will see, and `nodenext` keeps types and runtime in sync.",
+      "topic": "TypeScript in Node",
+      "pitfalls": [
+        "Writing `'./util'` and hoping TypeScript will add `.js` to the import itself.",
+        "Importing a type without `import type` under type stripping: at runtime the import fails because no such value exists.",
+        "Using `paths` from tsconfig as Node aliases: type stripping does not resolve them, so use `#` imports or a build step."
+      ],
+      "followUps": [
+        {
+          "q": "Why is it still better to write `.js` in an ESM project even for `.ts` files?",
+          "a": "After build or type stripping Node executes the JavaScript specifier; `.js` is correct in both modes, and TypeScript maps it to the original `.ts`."
+        },
+        {
+          "q": "How does `moduleResolution: bundler` differ from `nodenext`?",
+          "a": "`bundler` allows extensionless imports and relies on a bundler, while `nodenext` mirrors actual Node.js rules and requires extensions in ESM."
+        }
+      ],
+      "tags": [
+        "typescript",
+        "esm",
+        "tsconfig",
+        "nodenext"
+      ]
+    }
   },
   {
     "id": "node-tooling-json-imports",
@@ -294,7 +441,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import/with"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you import JSON in an ESM module in Node 22+/24, and why does an import without a type attribute fail?",
+      "shortAnswer": "In ESM, JSON is imported only with import attributes: `import data from './config.json' with { type: 'json' }`. Without it Node 22+ throws an error, and the old `assert` syntax has been removed. Only a default export is available, and the module is cached and shares its entry with CommonJS.",
+      "answer": "### Syntax\n\nIn Node 22+ (and 24/26), importing JSON without an attribute is not possible: Node must know how to parse the file.\n\n```js\nimport pkg from './package.json' with { type: 'json' };\nconsole.log(pkg.version);\n\n// dynamic import\nconst data = (await import('./data.json', { with: { type: 'json' } })).default;\n```\n\n`with { type: 'json' }` is an import attribute. The `assert { type: 'json' }` syntax from earlier versions was removed in Node 22.0: code using it stops running.\n\n### What to keep in mind\n\n- **Default export only:** a JSON module has no named exports, so `import { version } from './package.json'` does not work.\n- **Caching:** the JSON module is cached and repeated imports return the same object. The entry is shared with `require('./data.json')`, so mutating the object is dangerous: other consumers see the changes.\n- **Limitations:** large files are read entirely into memory.\n\n### Alternatives\n\n```js\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nconst cfg = require('./config.json');\n// or: JSON.parse(await readFile('./config.json', 'utf8'))\n```\n\n`readFile` + `JSON.parse` is more convenient when you need schema validation, streaming, or careful error handling.\n\n**Bottom line:** in ESM, import JSON with `with { type: 'json' }`, keeping in mind default-only export and the shared cache.",
+      "topic": "JSON modules",
+      "pitfalls": [
+        "Using the legacy `assert { type: 'json' }` and getting a syntax error in Node 22+.",
+        "Trying to import a named export from JSON, such as `import { name } from './package.json'`.",
+        "Mutating an imported JSON object, forgetting that it is shared between importers through the cache."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `import cfg from './config.json'` work in a bundler but fail in plain Node?",
+          "a": "Bundlers often inline JSON at build time and do not require an attribute, while Node reads the file at runtime and checks import attributes."
+        },
+        {
+          "q": "How do you import JSON in a dynamic import?",
+          "a": "Pass the second argument: `await import('./config.json', { with: { type: 'json' } })`, then take `.default`."
+        }
+      ],
+      "tags": [
+        "esm",
+        "json",
+        "import-attributes",
+        "modules"
+      ]
+    }
   },
   {
     "id": "node-tooling-builtin-cli",
@@ -341,7 +515,34 @@
         "url": "https://nodejs.org/api/typescript.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Can Node 22+/24 replace nodemon, dotenv, and ts-node with built-in features? What are the limitations of `--watch`, `--env-file`, and type stripping?",
+      "shortAnswer": "For many tasks, yes: `node --watch` restarts the process on changes, `--env-file` loads environment variables, type stripping runs erasable TypeScript without a build, and `node --test` replaces a simple runner. But this is not HMR, type checking, or a full build replacement with tsconfig.",
+      "answer": "### What Node already ships\n\n```bash\nnode --watch --env-file=.env src/server.ts\nnode --test\nnode --run test          # script from package.json\n```\n\n- **`--watch`** (stable since Node 22) restarts the process when files in the module graph change; `--watch-path` selects directories. In-memory state is lost — this is not HMR.\n- **`--env-file=.env`** (since Node 20.6; stable in 22.21+/24.10+) loads `KEY=VALUE` into `process.env`. Existing environment variables take precedence; multiple files are applied in order. There is also `--env-file-if-exists` and `process.loadEnvFile()`.\n- **Type stripping** (stable in 24.12+/25.2+) executes `.ts` files with erasable syntax. It does not type-check, ignores `tsconfig.json` (including `paths`), and does not support `enum`, `namespace`, or parameter properties. Type checking still needs `tsc --noEmit` in CI.\n- **`node --test`** runs tests with mocks and coverage.\n\n### What not to expect\n\nWatch does not do hot module replacement; env files do not validate a schema or replace secret management in production; type stripping does not build the project or resolve path aliases. For complex monorepos, decorators, or targeting older Node versions, you still need `tsx`, `tsc`, or a bundler.\n\n**Bottom line:** built-in flags cover the local development loop, but leave type checking, HMR, and complex builds to dedicated tools.",
+      "topic": "Built-in CLI tools",
+      "pitfalls": [
+        "Expecting `--watch` to preserve state or hot-replace modules like an HMR bundler.",
+        "Assuming type stripping type-checks code or reads `paths` from `tsconfig.json`.",
+        "Forgetting that environment variables take precedence over `--env-file` — in CI this can override a value from the file."
+      ],
+      "followUps": [
+        {
+          "q": "How does built-in `--watch` know which files to track?",
+          "a": "It watches files that enter the module loading graph; extra directories can be added with `--watch-path`, and `node_modules` is not watched by default."
+        },
+        {
+          "q": "What should you choose for a TypeScript project with decorators and path aliases?",
+          "a": "You need a transpiler with full TS support (`tsx` in development and `tsc`/a bundler for builds), or aliases via `#` `imports`, which Node understands."
+        }
+      ],
+      "tags": [
+        "cli",
+        "watch",
+        "env-file",
+        "typescript"
+      ]
+    }
   },
   {
     "id": "node-tooling-source-maps",
@@ -388,7 +589,34 @@
         "url": "https://www.typescriptlang.org/tsconfig/sourceMap.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why do stack traces after a TypeScript build show wrong line numbers, and how do you enable source maps in Node.js?",
+      "shortAnswer": "After a build Node runs the generated JavaScript, so line and column numbers in stack traces refer to `.js`, not `.ts`. Enable source map generation in the build tool and run Node with `--enable-source-maps` (or `process.setSourceMapsEnabled(true)`) so traces map back to the sources.",
+      "answer": "### The problem\n\nA TypeScript build or bundler changes the code: types disappear, imports are rewritten, several files are concatenated. An error stack contains the path and line of the built `.js`, while the original `.ts` may be elsewhere.\n\n### How to enable it\n\n1. Generate maps at build time: `\"sourceMap\": true` in `tsconfig.json` (or `inlineSourceMap`/a bundler option). An `app.js.map` file and a `//# sourceMappingURL=` comment appear next to `app.js`.\n2. Enable support in Node:\n\n```bash\nnode --enable-source-maps dist/server.js\n```\n\n```js\nprocess.setSourceMapsEnabled(true); // or programmatically\n```\n\nNode loads the `.map`, caches the mapping, and rewrites stack traces to the original files. Without the `.map` file, mapping does not work.\n\n### Cost and caveats\n\n- Maps are parsed on error and cached — extra memory and latency.\n- Node does not generate source maps itself: built-in type stripping replaces types with spaces, so line numbers are preserved and no maps are needed.\n- If you override `Error.prepareStackTrace`, call the original handler, otherwise `--enable-source-maps` cannot rewrite the stack.\n- Do not publish sources and maps if you do not want to expose your code.\n\n**Bottom line:** source maps are the build tool's job, and Node only applies them to stack traces when `--enable-source-maps` is set.",
+      "topic": "Source maps",
+      "pitfalls": [
+        "Running built code without `--enable-source-maps` and looking for errors by `.ts` line numbers that do not exist in `.js`.",
+        "Expecting type stripping to generate source maps: it only replaces types with spaces, preserving line numbers.",
+        "Forgetting about `Error.prepareStackTrace`: a custom override can disable stack trace mapping."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't built-in type stripping need source maps for line numbers?",
+          "a": "It replaces types with spaces without adding or removing lines, so positions in the executed code match the original `.ts`."
+        },
+        {
+          "q": "How do you verify that source maps actually work?",
+          "a": "Throw an error in the built file and inspect the stack: the path and line should point to the original `.ts`, not to `dist/*.js`."
+        }
+      ],
+      "tags": [
+        "source-maps",
+        "debugging",
+        "typescript",
+        "cli"
+      ]
+    }
   },
   {
     "id": "node-tooling-dual-package-hazard",
@@ -435,7 +663,34 @@
         "url": "https://nodejs.org/api/esm.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why can a package with separate ESM and CJS builds break `instanceof` and duplicate state? How do you publish such a package safely?",
+      "shortAnswer": "If `exports` serves the ESM build for `import` and the CJS build for `require`, Node may load both copies — with separate caches and instances. Classes no longer match under `instanceof`, and singletons and configuration are duplicated; it is safer to keep one core implementation with thin wrappers, or publish a single format.",
+      "answer": "### What the hazard is\n\n`exports` can point to different files:\n\n```json\n{\n  \"exports\": {\n    \".\": {\n      \"types\": \"./dist/index.d.ts\",\n      \"import\": \"./dist/index.mjs\",\n      \"require\": \"./dist/index.cjs\"\n    }\n  }\n}\n```\n\nThen ESM code loads `index.mjs` and CJS loads `index.cjs`. These are two different copies: separate module caches, counters, singletons, pools, and `class Error`. An object from the CJS copy fails `err instanceof MyError` in the ESM copy, and configuration set through one entry is invisible to the other. This is especially dangerous for libraries with classes, decorators, and DI containers.\n\n### How to reduce the risk\n\n- **One format.** An ESM-only package: in Node 22.12+/24/26, `require(esm)` loads ESM without top-level await, so some CJS consumers work without a CJS build.\n- **One implementation + a thin wrapper.** For example, put logic in CJS and have `.mjs` re-export it via `import cjs from ...`; or keep the core in ESM and add a CJS entry for older Node versions.\n- **Conditions in `exports`:** put `types` first, do not duplicate logic across two builds, and keep `\"default\"` last.\n- **Test both paths:** run separate smoke tests for `import` and `require` across the Node version matrix.\n\n**Bottom line:** dual package hazard is not about syntax but about two copies of state; one implementation with compatible wrappers is safer.",
+      "topic": "Package publishing",
+      "pitfalls": [
+        "Assuming `import` and `require` of one package must return the same instance when there are two build files.",
+        "Checking `instanceof` for errors and classes across ESM and CJS consumers without a shared core.",
+        "Putting `default` before `import`/`require` in `exports` conditions and accidentally serving one variant to everyone."
+      ],
+      "followUps": [
+        {
+          "q": "When does `require(esm)` fail in Node 22.12+/24?",
+          "a": "If the ESM graph contains top-level await or syntax/conditions incompatible with synchronous `require`, Node throws an error."
+        },
+        {
+          "q": "Why must `types` come first in `exports`?",
+          "a": "Conditions are checked top to bottom and the first match wins; TypeScript must find `.d.ts` before `import`, `require`, or `default` matches."
+        }
+      ],
+      "tags": [
+        "esm",
+        "commonjs",
+        "packages",
+        "dual-package"
+      ]
+    }
   },
   {
     "id": "node-tooling-module-hooks",
@@ -482,6 +737,33 @@
         "url": "https://nodejs.org/api/esm.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do module loading hooks in Node.js (`module.register` and `module.registerHooks`) work, and what are the limitations of asynchronous hooks?",
+      "shortAnswer": "Hooks customize ESM loading in two steps: `resolve` turns a specifier into a URL, and `load` returns a module's format and source. `module.register()` runs them on a separate thread and does not affect part of `require`; synchronous `module.registerHooks()` runs on the main thread and is easier to debug.",
+      "answer": "### Two loading steps\n\nHooks customize ESM loading in two steps:\n\n- `resolve(specifier, context, nextResolve)` — return `{ url }` or delegate further;\n- `load(url, context, nextLoad)` — return `{ format, source }`: transpilation, mocks, virtual modules.\n\n```js\n// hooks.mjs\nexport async function load(url, ctx, next) {\n  if (url === 'virtual:cfg') return { format: 'module', source: 'export const x = 1;', shortCircuit: true };\n  return next(url, ctx);\n}\n// register.mjs\nimport { register } from 'node:module';\nregister('./hooks.mjs', import.meta.url);\n```\n\nRegister hooks before the application: `node --import ./register.mjs app.mjs` or via dynamic `import()` after registration.\n\n### Limitations of `module.register`\n\nAsynchronous hooks run on a **separate thread**: they cannot directly mutate global state, and communication happens through `initialize` and `MessagePort`. They do not intercept every `require()` and `createRequire()` call.\n\nThat is why Node 22.15+/23.5+ provides synchronous `module.registerHooks({ resolve, load })` (RC in 24.13+/25.4+): it runs on the main thread, is easier to debug, and covers more loading paths. It is used by `tsx` and tools for virtual modules.\n\n**Bottom line:** `resolve` and `load` give control over loading; asynchronous `register` is isolated in a separate thread, while `registerHooks` is more convenient for new tools.",
+      "topic": "Module loading hooks",
+      "pitfalls": [
+        "Trying to mutate the main thread's globals directly from an async hook: it runs on another thread.",
+        "Expecting `module.register` to intercept all `require` and `createRequire` calls, including nested CJS modules.",
+        "Registering hooks after statically importing the application, when the graph is already loaded and hooks no longer apply."
+      ],
+      "followUps": [
+        {
+          "q": "Why register hooks via `--import` or before a dynamic import?",
+          "a": "ESM links and loads the static graph before running the entry point, so hooks registered later only affect subsequent dynamic imports."
+        },
+        {
+          "q": "What tasks do hooks solve in Node's test runner?",
+          "a": "Module mocks and load substitution: a `load` or `resolve` hook swaps a module for the duration of a test without changing source code or touching the filesystem."
+        }
+      ],
+      "tags": [
+        "module-hooks",
+        "esm",
+        "loader",
+        "customization"
+      ]
+    }
   }
 ]

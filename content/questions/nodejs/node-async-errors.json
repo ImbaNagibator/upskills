@@ -37,7 +37,34 @@
         "url": "https://nodejs.org/api/cli.html#--unhandled-rejectionsmode"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What happens in Node.js if a promise rejects and no handler is attached to it?",
+      "shortAnswer": "An unhandled promise rejection occurs (unhandledRejection). In Node.js 15+ and the 22/24 LTS lines it is treated as an uncaught exception by default: the process exits with a non-zero code unless an `unhandledRejection` event handler is installed.",
+      "answer": "### What happens\nA promise rejected without `.catch()` or an `await` inside `try/catch` does not throw synchronously. Node detects the problem after microtasks finish when the promise still has no handler and emits the `unhandledRejection` event.\n```js\nasync function load() {\n  throw new Error('db is down');\n}\nload(); // nobody awaits or catches this promise\n```\nSince Node.js 15 the default mode is `--unhandled-rejections=throw`: without an `unhandledRejection` listener, the process prints the error and exits with code 1.\n\n### How to handle it properly\n- Handle every promise: `await` inside `try/catch`, `.catch()`, or `Promise.allSettled`.\n- For background tasks, keep the promise and handle errors explicitly.\n- A global `process.on('unhandledRejection')` is only for logging before exit, not for continuing work.\n- A late `.catch()` added after the event fires triggers `rejectionHandled`, but the error has already been recorded.\n\n### Versions\nNode.js 22 and 24 keep the same default behavior; you can change the mode with `--unhandled-rejections=warn`, but in production that hides bugs instead of fixing them.",
+      "pitfalls": [
+        "Assuming that a rejected promise without a catch is simply ignored and does not affect the process.",
+        "Trying to \"rescue\" the process with a global unhandledRejection handler and keep serving requests.",
+        "Adding .catch() only to the last promise in a chain while forgetting intermediate branches."
+      ],
+      "followUps": [
+        {
+          "q": "How does unhandledRejection differ from uncaughtException?",
+          "a": "unhandledRejection fires for a rejected promise with no handler, uncaughtException for a synchronous error not caught by try/catch. By default both terminate the process."
+        },
+        {
+          "q": "What happens if you add .catch() after unhandledRejection has fired?",
+          "a": "The rejectionHandled event fires once the handler appears, but unhandledRejection has already been recorded, and in the default mode the process is already exiting."
+        }
+      ],
+      "topic": "Promise errors",
+      "tags": [
+        "promises",
+        "errors",
+        "unhandled-rejection",
+        "node-runtime"
+      ]
+    }
   },
   {
     "id": "node-async-error-first-callbacks",
@@ -77,7 +104,34 @@
         "url": "https://nodejs.org/api/fs.html#promises-api"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is an error-first callback in Node.js, and how do you convert such a function to promises and async/await?",
+      "shortAnswer": "It is a convention where the callback receives the error as its first argument (`null` on success) and the result as the second: `(err, data)`. A function can be wrapped with `util.promisify` and used with `await` and `try/catch`; built-in modules already provide `fs/promises` and `timers/promises`.",
+      "answer": "### The convention\n```js\nconst fs = require('node:fs');\n\nfs.readFile('config.json', 'utf8', (err, data) => {\n  if (err) {\n    console.error('read failed:', err.code);\n    return;\n  }\n  console.log(JSON.parse(data));\n});\n```\nThe first argument is an `Error` or `null`/`undefined`, the rest are the result. Check the error immediately and either handle it or pass it on. An exception inside the callback will not be caught by an outer `try/catch`.\n\n### Converting to promises\n```js\nconst { promisify } = require('node:util');\nconst readFile = promisify(fs.readFile);\n\nasync function loadConfig(path) {\n  try {\n    return JSON.parse(await readFile(path, 'utf8'));\n  } catch (err) {\n    throw new Error(`config ${path} is invalid`, { cause: err });\n  }\n}\n```\nFor the standard library, prefer ready-made APIs: `require('node:fs/promises')`, `require('node:timers/promises')`. `promisify` is useful for your own functions following the `(err, result)` convention, but not every callback follows it — check the signature and that the callback is called exactly once.\n\n### Keep in mind\n`util.promisify` works with functions that define `util.promisify.custom`. For methods that rely on `this`, use `promisify(fn).bind(obj)` or `util.promisify` on the prototype.",
+      "pitfalls": [
+        "Forgetting return after handling the error and continuing with an undefined result.",
+        "Trying to catch a callback exception with a try/catch around the asynchronous call — it never reaches it.",
+        "Wrapping functions with promisify when they do not follow the (err, result) convention or call the callback multiple times."
+      ],
+      "followUps": [
+        {
+          "q": "Why is an error inside the callback not caught by an outer try/catch?",
+          "a": "The callback runs later, outside the call stack of the original function, so an exception in it becomes an uncaughtException."
+        },
+        {
+          "q": "What does promisify return for a function with multiple results?",
+          "a": "By default the promise resolves only with the first result; the remaining arguments are available via the { multiArgs: true } option as an array of values."
+        }
+      ],
+      "topic": "Error-first callbacks",
+      "tags": [
+        "callbacks",
+        "promises",
+        "promisify",
+        "errors"
+      ]
+    }
   },
   {
     "id": "node-async-output-await-order",
@@ -125,7 +179,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will the code print, and in what order?",
+      "shortAnswer": "First `1` is printed synchronously, then the outer `4`: calling `run()` executes the function up to the first `await` and returns a promise. After `await Promise.resolve()`, `2` is printed in a microtask, then an error is thrown and caught by `.catch()` — `3 boom`. Total: `1, 4, 2, 3 boom`.",
+      "options": [
+        "1, 2, 3 boom, 4",
+        "1, 4, 2, 3 boom",
+        "1, 4, 2, 3, boom",
+        "1, 2, 4, 3 boom"
+      ],
+      "answer": "### Step by step\n1. `run()` is called synchronously: it prints `1`, reaches `await Promise.resolve()`, and returns control to the caller along with a pending promise.\n2. While `run` is suspended, `4` is printed synchronously.\n3. `Promise.resolve()` is already settled, so the continuation of `run` is queued as a microtask and runs before the next macrotask: `2` is printed, then `throw new Error('boom')` rejects the promise returned by `run()`.\n4. The `.catch()` handler prints `3 boom`.\n\n### Important\n`await` suspends only the current async function, not the thread or the whole process. Code after the `run()` call executes immediately, and the continuation after `await` is always asynchronous, even if the promise is already resolved. An error after `await` does not disappear: it becomes a rejection of the returned promise, so `.catch()` or `try/catch` around `await` is mandatory. Without `.catch()`, you get `unhandledRejection` and the process crashes.\n\nCheck: `node file.js` → `1 4 2 3 boom`.",
+      "pitfalls": [
+        "Putting `2` before `4`, forgetting that await always suspends the function until control returns to the caller.",
+        "Expecting the `throw` after await to be a synchronous exception caught by a try/catch around the run() call.",
+        "Thinking that await Promise.resolve() continues synchronously."
+      ],
+      "followUps": [
+        {
+          "q": "Will the order change if await Promise.resolve() is replaced with await new Promise((r) => setTimeout(r, 0))?",
+          "a": "Yes: the continuation moves to the timers phase, so 2 and 3 run later, after all microtasks and possibly other macrotasks."
+        },
+        {
+          "q": "What will the code print if you remove .catch()?",
+          "a": "1, 4, 2, then an unhandledRejection with the boom error; in Node 15+ the process exits with code 1."
+        }
+      ],
+      "topic": "async/await",
+      "tags": [
+        "async-await",
+        "promises",
+        "microtasks",
+        "output"
+      ]
+    }
   },
   {
     "id": "node-async-timers-promises",
@@ -165,7 +252,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you make an asynchronous pause in Node.js, and why is `node:timers/promises` more convenient than a manual setTimeout wrapper?",
+      "shortAnswer": "Use `setTimeout` from `node:timers/promises`: `await setTimeout(100)` waits for the given time without blocking the event loop and needs no `new Promise` wrapper. It supports `AbortSignal` and resolves with the passed value, while cancellation rejects the promise.",
+      "answer": "### The problem with a manual wrapper\n```js\n// works, but is written anew each time\nconst sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\nawait sleep(200);\n```\nThis wrapper cannot be cancelled, and projects easily end up with several copies of `sleep`.\n\n### The built-in option\n```js\nconst { setTimeout: sleep } = require('node:timers/promises');\n\nawait sleep(200);\nconst value = await sleep(100, 'done');\nconsole.log(value); // 'done'\n\ntry {\n  await sleep(500, undefined, { signal: AbortSignal.timeout(100) });\n} catch (err) {\n  console.log(err.name); // 'TimeoutError'\n}\n```\n`timers/promises` provides `setTimeout`, `setImmediate`, and `setInterval` (the latter returns an async iterator). The delay is counted in the event loop: the timer fires no earlier than the given time, and delays below 1 ms (including 0) are subject to a minimum threshold. The pause does not block the thread — other requests and I/O keep being processed.\n\n### When to use what\nFor retries, throttling, and polling intervals, `timers/promises` plus `AbortSignal` gives you cancellation and a consistent style. In tests, remember that a timer keeps the event loop alive by default — cancel it or use `{ ref: false }`.",
+      "pitfalls": [
+        "Using a busy-wait or a synchronous loop instead of a timer — this blocks the event loop.",
+        "Wrapping setTimeout in new Promise without cancellation or cleanup, duplicating sleep across the codebase.",
+        "Assuming setTimeout(fn, 0) runs immediately: it is a macrotask in the timers phase with the minimum delay."
+      ],
+      "followUps": [
+        {
+          "q": "How does `setImmediate` from timers/promises differ from `setTimeout(0)`?",
+          "a": "The `setImmediate()` promise resolves in the check phase after poll, while `setTimeout(0)` resolves in the timers phase on the next iteration; for yielding inside an I/O callback, setImmediate is more predictable."
+        },
+        {
+          "q": "What happens if the signal is aborted while a sleep is pending?",
+          "a": "The promise rejects with an abort error (AbortError or the signal's reason) and the timer is cleared; handle it with try/catch."
+        }
+      ],
+      "topic": "Timers and delays",
+      "tags": [
+        "timers",
+        "promises",
+        "async-await",
+        "abort"
+      ]
+    }
   },
   {
     "id": "node-async-await-loops-parallel",
@@ -205,7 +319,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "When does `await` inside a loop slow down a service, and how do you parallelize asynchronous calls with control over errors and load?",
+      "shortAnswer": "`await` in a loop runs operations sequentially, so total time grows as the sum of delays. Independent calls can run together via `Promise.all` (fails on the first error) or `Promise.allSettled` (collects all results), while a large number of tasks should use a pool of N workers to avoid overloading the database or hitting OOM.",
+      "answer": "### The sequential await problem\n```js\n// sequential: 2 × 200 ms\nconst user = await getUser(id);\nconst orders = await getOrders(id);\n\n// parallel: ~200 ms\nconst [u, o] = await Promise.all([getUser(id), getOrders(id)]);\n```\nPromises start as soon as the functions are called; `Promise.all` only waits for them to settle. In a `for...of await` loop, each iteration waits for the previous one.\n\n### Errors and partial results\n- `Promise.all` rejects on the first error, but other operations are not cancelled automatically — you need a shared `AbortSignal`.\n- `Promise.allSettled` waits for all of them and returns `{ status: 'fulfilled' | 'rejected' }` — useful when one failure should not fail the batch.\n- `Promise.any` resolves with the first success and rejects with `AggregateError` if all fail.\n\n### Limiting concurrency\n`items.map(process)` over 10,000 items creates 10,000 concurrent operations and a queue in the database. Bound the pool:\n```js\nasync function mapLimit(items, limit, worker) {\n  const results = new Array(items.length);\n  let next = 0;\n  const run = async () => {\n    while (next < items.length) {\n      const i = next++;\n      results[i] = await worker(items[i], i);\n    }\n  };\n  await Promise.all(Array.from({ length: limit }, run));\n  return results;\n}\n```\nIn production, use `p-limit` or `piscina` for CPU-bound work.",
+      "pitfalls": [
+        "Awaiting sequentially where calls are independent, multiplying the delay by the number of items.",
+        "Thinking `Promise.all` cancels the remaining operations on the first error: cancellation requires an AbortController.",
+        "Running `items.map(async ...)` and collecting promises in an array \"to await later\" — all requests start at once."
+      ],
+      "followUps": [
+        {
+          "q": "When should you choose Promise.allSettled over Promise.all?",
+          "a": "When you need to process every item and get a per-item report even if some fail: for example, sending notifications or a row-by-row import with errors."
+        },
+        {
+          "q": "How do you cancel the remaining requests on the first error of Promise.all?",
+          "a": "Create an AbortController, pass its signal to all operations, and call controller.abort(reason) in catch; the operations must support cancellation via signal."
+        }
+      ],
+      "topic": "Parallel requests",
+      "tags": [
+        "promises",
+        "async-await",
+        "concurrency",
+        "error-handling"
+      ]
+    }
   },
   {
     "id": "node-async-custom-error-cause",
@@ -245,7 +386,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AggregateError"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you design errors in a Node service: custom classes, `cause`, codes, and `AggregateError`?",
+      "shortAnswer": "Create a base error class with `code`, `statusCode`, and a `retryable` flag, extend it with domain errors, and pass the original error via `{ cause }`. Catch by type or code rather than message text; keep the stack and cause, but never expose internal details to clients.",
+      "answer": "### Why custom classes\n`message` is for humans and logs, while code should distinguish errors programmatically. System errors already have a `code` (`ENOENT`, `ECONNRESET`), and domain classes give predictable handling in the HTTP layer and retries.\n```js\nclass AppError extends Error {\n  constructor(message, { code = 'INTERNAL', statusCode = 500, cause, retryable = false } = {}) {\n    super(message, { cause });\n    this.name = this.constructor.name;\n    this.code = code;\n    this.statusCode = statusCode;\n    this.retryable = retryable;\n  }\n}\n\nclass NotFoundError extends AppError {\n  constructor(resource, id) {\n    super(`${resource} ${id} not found`, { code: 'NOT_FOUND', statusCode: 404 });\n  }\n}\n```\n### Cause and aggregation\nPass `{ cause }` as the second argument to `super`: the original error is preserved in `err.cause`, and both stacks are kept. That way the wrapper does not hide the real cause from logs.\n```js\ntry {\n  await db.query(sql);\n} catch (err) {\n  throw new AppError('order lookup failed', { code: 'DB_ERROR', cause: err, retryable: true });\n}\n```\n`Promise.any` throws an `AggregateError` with an `errors` array when all branches fail.\n\n### Practice\n- Separate operational errors (404, validation, timeout) from programming bugs (500).\n- Log `name`, `message`, `stack`, `cause`, `code`, and request id; return only a safe code and message to the client.",
+      "pitfalls": [
+        "Comparing errors by message text or parsing it with a regex — messages change and get localized.",
+        "Doing `throw new Error(err.message)` and losing the original `cause`, stack, and code.",
+        "Returning `err.stack`, `err.cause`, and raw SQL text to the client on a 500."
+      ],
+      "followUps": [
+        {
+          "q": "Why pass `{ cause }` to the Error constructor?",
+          "a": "It is the standard way to preserve the original error when wrapping: it is available as err.cause, keeps the chain intact, and is included when loggers serialize errors."
+        },
+        {
+          "q": "Why cannot system errors be reliably checked with instanceof?",
+          "a": "Errors from different contexts or copies of modules may be instances of different classes; checking err.code (for example, 'ENOENT') is more reliable."
+        }
+      ],
+      "topic": "Custom errors",
+      "tags": [
+        "errors",
+        "custom-errors",
+        "error-cause",
+        "aggregate-error"
+      ]
+    }
   },
   {
     "id": "node-async-abort-composition",
@@ -285,7 +453,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you combine a timeout and user cancellation into one `AbortSignal` and pass it to asynchronous operations correctly?",
+      "shortAnswer": "Create a signal with `AbortSignal.any([AbortSignal.timeout(ms), userController.signal])`: it aborts on the first cause, either the timeout or the user action. Pass it to fetch, `timers/promises`, `stream.pipeline`, and `events.once`, and distinguish the cancellation reason in catch via `signal.reason`.",
+      "answer": "### Composing signals\n```js\nasync function loadWithDeadline(url, userSignal) {\n  const timeout = AbortSignal.timeout(3000);\n  const signal = AbortSignal.any([timeout, userSignal]);\n  try {\n    const res = await fetch(url, { signal });\n    if (!res.ok) throw new Error(`HTTP ${res.status}`);\n    return await res.json();\n  } catch (err) {\n    if (timeout.aborted) throw new Error('upstream timeout', { cause: err });\n    if (userSignal.aborted) throw new Error('cancelled by user', { cause: err });\n    throw err;\n  }\n}\n```\n`AbortSignal.timeout(ms)` aborts after ms with a `TimeoutError` reason. `AbortSignal.any([...])` is available in Node 20.3+ and LTS 22/24: the signal aborts when any input aborts and inherits its `reason`.\n\n### Where to pass the signal\n- `fetch(url, { signal })`, `timers/promises` `setTimeout(..., { signal })`.\n- `stream.pipeline(..., { signal })`, `events.once(emitter, 'event', { signal })`.\n- `signal.throwIfAborted()` — a check at control points.\n\n### Reasons and cleanup\n`controller.abort(new Error('client gone'))` sets the reason; `fetch` rejects with an `AbortError` or that reason. Do not confuse timeout and cancellation: return 499/408 to the client, and let metrics and retries tell them apart. Remove your own handlers in `finally` or register them with `{ once: true }`. For multiple attempts, use one shared deadline rather than a separate timer per attempt.",
+      "pitfalls": [
+        "Passing only AbortSignal.timeout to fetch and not distinguishing a timeout from user cancellation.",
+        "Creating a new AbortSignal.timeout per attempt without a shared deadline — total retry time is unbounded.",
+        "Catching AbortError and retrying even though the user already cancelled the operation."
+      ],
+      "followUps": [
+        {
+          "q": "How does `controller.abort()` without an argument differ from `abort(new Error('timeout'))`?",
+          "a": "Without an argument the reason is the standard AbortError (DOMException); with an argument signal.reason returns the passed value, which is convenient for classifying causes."
+        },
+        {
+          "q": "Why does AbortSignal.timeout not keep the process alive?",
+          "a": "The timeout signal's timer is unref'ed, so it does not extend the event loop lifetime by itself; however, the running operation may keep it alive through its own resources."
+        }
+      ],
+      "topic": "Operation cancellation",
+      "tags": [
+        "abortcontroller",
+        "abortsignal",
+        "cancellation",
+        "timeouts"
+      ]
+    }
   },
   {
     "id": "node-async-quiz-bounded-concurrency",
@@ -332,7 +527,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/race"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "You need to process 200 URLs with at most 5 concurrent requests and without aborting the whole batch because of a single failure. Which approach is correct?",
+      "shortAnswer": "You need a worker pool: a fixed number of concurrent tasks (5), a shared queue index, and a local try/catch around each call so that one URL's failure is recorded in the results instead of rejecting the whole batch. `Promise.all` starts all 200 at once, a sequential loop is slow, and `Promise.race` neither limits concurrency nor returns more than the first result.",
+      "options": [
+        "Run `await Promise.all(urls.map(fetchJson))`: a built-in concurrency limit will prevent overload.",
+        "Use `for (const url of urls) { try { await fetchJson(url); } catch {} }`: requests run sequentially and partial errors are collected.",
+        "Start 5 async workers that pull URLs from a shared index, catch each call's error locally, and store the result by index.",
+        "Use `await Promise.race(urls.map(fetchJson))` inside a loop: race limits concurrent calls to five."
+      ],
+      "answer": "### Why the other options are wrong\n- `Promise.all(urls.map(fetchJson))` creates 200 promises and starts all requests immediately: `Promise.all` is not a pool and does not limit concurrency. The first error rejects the whole batch even though the other requests keep running.\n- A sequential `for...of await` loop handles errors correctly but runs 200 requests one by one — time grows linearly.\n- `Promise.race` returns the result of the first settled promise and does not control how many operations were started; all passed promises have already started.\n\n### A working template\n```js\nasync function mapLimit(items, limit, worker) {\n  const results = new Array(items.length);\n  let next = 0;\n  async function runner() {\n    while (next < items.length) {\n      const i = next++;\n      try {\n        results[i] = { ok: true, value: await worker(items[i]) };\n      } catch (error) {\n        results[i] = { ok: false, error };\n      }\n    }\n  }\n  await Promise.all(Array.from({ length: limit }, runner));\n  return results;\n}\n```\nExactly `limit` workers run at any moment, each takes the next index after finishing its request, and one error does not stop the others. In production, add a shared `AbortSignal` and a timeout, and use a worker_threads pool or `piscina` for heavy computation.",
+      "pitfalls": [
+        "Assuming Promise.all limits concurrency automatically to the number of cores or a built-in pool size.",
+        "Catching errors only outside Promise.all and losing the results of successful requests.",
+        "Calling `urls.map(fetchJson)` before creating the pool — promises start as soon as map runs."
+      ],
+      "followUps": [
+        {
+          "q": "How does this template differ from `Promise.allSettled(urls.map(fetchJson))`?",
+          "a": "allSettled collects all errors but starts all 200 requests at once. The pool limits concurrency, while the local try/catch produces an allSettled-like result."
+        },
+        {
+          "q": "Why is it better to store the item index with errors?",
+          "a": "Completion order differs from input order; the index lets you map results and errors back to the original URLs."
+        }
+      ],
+      "topic": "Parallel requests",
+      "tags": [
+        "concurrency",
+        "promises",
+        "quiz",
+        "rate-limiting"
+      ]
+    }
   },
   {
     "id": "node-async-retry-backoff-design",
@@ -372,7 +600,34 @@
         "url": "https://nodejs.org/api/timers.html#timers-promises-api"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you design retries for asynchronous calls in a Node service without causing a retry storm or breaking idempotency?",
+      "shortAnswer": "Retry only idempotent operations or requests with an idempotency key, and only on retryable errors (network, 429, 502/503/504). Bound the number of attempts and the overall deadline with an AbortSignal, use exponential backoff with full jitter, respect Retry-After, and add a retry budget and circuit breaker at the service level.",
+      "answer": "### What and when to retry\nRetries are safe for idempotent operations (GET, PUT, a handler with an idempotency key). Never blindly retry a POST or a charge: a timeout does not mean the operation did not execute. Network errors, timeouts, 429, and 502/503/504 are retryable; 400/401/403/404/409/422 are not.\n\n### Delay and deadline\n```js\nconst { setTimeout: sleep } = require('node:timers/promises');\n\nasync function withRetry(fn, { attempts = 4, deadline = 5000 } = {}) {\n  const signal = AbortSignal.timeout(deadline);\n  for (let attempt = 0; attempt < attempts; attempt++) {\n    try {\n      return await fn({ signal, attempt });\n    } catch (err) {\n      const retryable = err.retryable ?? ['ECONNRESET', 'ETIMEDOUT'].includes(err.code);\n      if (!retryable || attempt === attempts - 1 || signal.aborted) throw err;\n      const backoff = Math.min(2000, 100 * 2 ** attempt);\n      await sleep(Math.random() * backoff, undefined, { signal }); // full jitter\n    }\n  }\n}\n```\n- **Full jitter** (`random * backoff`) spreads clients over time: without jitter, replicas retry in sync.\n- **Shared deadline**: one signal for all attempts, otherwise the sum of delays exceeds the SLA.\n- **Retry-After** on 429/503 is the minimum delay; a **retry budget** and **circuit breaker** stop one service from dragging down the cluster.\n- Long-running operations belong in a queue with an idempotent consumer.",
+      "pitfalls": [
+        "Retrying every error, including 400/401/422, multiplying load with useless calls.",
+        "Retrying a non-idempotent POST without an idempotency key and creating duplicate orders.",
+        "Using a fixed delay or jitter only on top, without bounding the overall deadline and attempt count."
+      ],
+      "followUps": [
+        {
+          "q": "Why is full jitter better than fixed exponential backoff?",
+          "a": "A random delay in [0, backoff] spreads retries from many clients over time and lowers the peak load on a recovering service."
+        },
+        {
+          "q": "How do you handle a 429 from an external API?",
+          "a": "Retry later honoring Retry-After, limit attempts and the overall deadline, and reduce concurrency on the client side with a queue or rate limiter."
+        }
+      ],
+      "topic": "Retries and timeouts",
+      "tags": [
+        "retries",
+        "backoff",
+        "jitter",
+        "idempotency"
+      ]
+    }
   },
   {
     "id": "node-async-cancellation-leaks",
@@ -412,6 +667,33 @@
         "url": "https://nodejs.org/api/stream.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What leaks and bugs arise when cancelling async operations via AbortSignal, and how do you organize cancellation without them?",
+      "shortAnswer": "Long-lived signals and `AbortSignal.any` in a loop accumulate listeners and references while the source signals stay alive; cancelled operations may fail to release sockets, files, and timers. Use `{ once: true }` or remove listeners in finally, clean up resources explicitly, check `signal.aborted` at control points, and give each request a single lifecycle owner.",
+      "answer": "### Where leaks come from\n`AbortSignal` is an `EventTarget`: every `addEventListener('abort', fn)` keeps a reference to fn and its closure. On a long-lived signal, listeners added per request and never removed accumulate memory. `AbortSignal.any([longLived, perRequest])` in a loop also accumulates derived signals — Node's docs warn about this leak. Register handlers with `{ once: true }` or remove them via `removeEventListener` in `finally`.\n\n### Cancellation bugs\n- **Swallowed cancellation**: an empty `catch {}` hides AbortError; distinguish cancellation, timeout, and failure.\n- **Unreleased resources**: `fetch` cancels the request, but the response body and files must be closed; `stream.pipeline(..., { signal })` destroys the whole chain, whereas a manual `pipe()` does not.\n- **Late writes**: after abort, background code may still write to a closed response, database, or logger; check `signal.throwIfAborted()` before side effects.\n- **Race with completion**: cancellation does not make an in-flight operation atomic; database transactions still need timeouts, rollback, and idempotency.\n\n### Who owns cancellation\nCreate an `AbortController` at the request boundary (HTTP handler, job), pass the signal inward, and abort on client disconnect, timeout, or shutdown. Never reuse an aborted signal: each iteration of a periodic task needs a fresh controller.",
+      "pitfalls": [
+        "Adding an abort listener to a long-lived signal and never removing it after the operation completes.",
+        "Using `AbortSignal.any` with a long-lived signal for every request without bounding the derived signal's lifetime.",
+        "Assuming that abort automatically closes files, response bodies, and manual pipe() chains."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `AbortSignal.timeout` in a loop on every iteration not always a good idea?",
+          "a": "Each signal creates a timer and references; if the operation never finishes, signals and subscriptions live longer than needed. Prefer one controller per iteration with explicit completion and cleanup."
+        },
+        {
+          "q": "What should an HTTP framework's error handler do with AbortError?",
+          "a": "Treat it as client cancellation: do not log it as a 500, do not retry, do not write a response if the connection is closed, and run cleanup to completion."
+        }
+      ],
+      "topic": "Cancellation and leaks",
+      "tags": [
+        "abortcontroller",
+        "cancellation",
+        "memory-leaks",
+        "errors"
+      ]
+    }
   }
 ]

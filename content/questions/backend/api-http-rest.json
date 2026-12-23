@@ -44,7 +44,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc9114"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "HTTP/1.1, HTTP/2, and HTTP/3",
+      "tags": [
+        "http",
+        "http2",
+        "http3",
+        "quic"
+      ],
+      "question": "How do HTTP/2 and HTTP/3 differ from HTTP/1.1, and what does that change for backend APIs?",
+      "shortAnswer": "HTTP/1.1 processes requests on a single connection sequentially, so browsers open multiple TCP connections. HTTP/2 adds binary framing and stream multiplexing over one TCP connection, but packet loss on TCP stalls all streams; HTTP/3 runs over QUIC and removes that blocking.",
+      "answer": "### What changes\n\n| Version | Transport | Key idea |\n|---|---|---|\n| HTTP/1.1 | TCP | text, keep-alive, requests in order |\n| HTTP/2 | TCP + TLS | binary frames, streams, HPACK |\n| HTTP/3 | QUIC (UDP) | independent streams, QPACK, fast handshake |\n\nIn **HTTP/1.1**, responses on one connection are sequential: a slow response blocks the ones behind it, so browsers open several connections per host.\n\n**HTTP/2** multiplexes streams within a single TCP connection: streams consist of frames, and headers are compressed with HPACK. But all streams share one TCP byte stream — a lost segment stalls the whole pipeline.\n\n**HTTP/3** runs over QUIC: streams are independent, loss in one does not block the others, the TLS handshake is integrated into the transport, and the connection survives network changes. QPACK compresses headers without a strict delivery order.\n\n### What it changes for APIs\n\n- Fewer connections and no need for domain sharding, but you need timeouts and request cancellation (stream reset).\n- QUIC/TLS offers 0-RTT: early data can be replayed, so enable 0-RTT only for idempotent requests or turn it off.\n- Method, status, and header semantics stay the same (RFC 9110), but HTTP/2 forbids hop-by-hop headers such as `Connection`.\n- The version is negotiated via ALPN; if a proxy does not support it, the connection falls back to HTTP/1.1.",
+      "pitfalls": [
+        "Claim that HTTP/2 fully solves head-of-line blocking, forgetting about TCP-level blocking.",
+        "Believe that HTTP/3 changes the semantics of methods and status codes.",
+        "Enable 0-RTT for all requests, including non-idempotent POSTs."
+      ],
+      "followUps": [
+        {
+          "q": "Why does HTTP/2 require TLS in browsers?",
+          "a": "The specification allows h2c, but browsers implement HTTP/2 only over TLS with ALPN; this simplifies interoperability and protocol negotiation."
+        },
+        {
+          "q": "What is 0-RTT and why is it risky?",
+          "a": "It sends data in the first QUIC/TLS packet before the handshake completes. It is faster, but the data can be replayed on another connection, so 0-RTT is limited to idempotent requests or disabled."
+        }
+      ]
+    }
   },
   {
     "id": "api-url-encoding-query-parsing",
@@ -91,7 +118,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/URLSearchParams"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "URL encoding and query parameters",
+      "tags": [
+        "http",
+        "url",
+        "query-string",
+        "encoding"
+      ],
+      "question": "What pitfalls occur with URL encoding and query parameter parsing?",
+      "shortAnswer": "Reserved URL characters (? & = # /) have special meaning, and a space in a query can be encoded as + or %20; an encoding mistake breaks parsing and opens the door to injection. The contract must explicitly define the format of repeated and nested parameters, limits, and canonicalization.",
+      "answer": "### Where it breaks\n\n- **Encoding a whole URL.** `encodeURI` does not encode `&`, `=`, `?`, `#`, so interpolating into a query breaks the structure. Encode values with `encodeURIComponent` or `URLSearchParams`.\n- **`+` and `%20`.** In `application/x-www-form-urlencoded` a space is encoded as `+`, while in a path `+` is a literal plus. Queries are decoded by form-urlencoded rules; paths by percent-encoding rules.\n- **Double encoding.** `%2520` becomes `%20` after the first decode and a space after the second; decoding stored data again opens injection.\n- **Repeated keys.** `?tag=a&tag=b` is read differently by frameworks: as an array, the first value, or the last value. Define the contract: repeated key, comma-separated list, or `tag[]`.\n- **Nesting.** `filter[status]=paid` requires a parser with limits on depth and parameter count; otherwise you get prototype pollution and DoS.\n\n```ts\nconst params = new URLSearchParams({ q: \"a+b c\", tag: \"x&y\" });\nconsole.log(params.toString()); // q=a%2Bb+c&tag=x%26y\n```\n\n### What to lock down\n\n- Encode values only; encode path segments one by one with `encodeURIComponent`.\n- Limit URL length, parameter count, and nesting depth; reject excess with `400`.\n- `#fragment` is never sent to the server, and empty values vs. valueless parameters differ across parsers.",
+      "pitfalls": [
+        "Encode values with `encodeURI` and break the query because `&`, `=`, `?` are not escaped.",
+        "Confuse `+` as a space in form-urlencoded with a literal plus in a path.",
+        "Accept repeated keys and nested parameters without limits or a single contract."
+      ],
+      "followUps": [
+        {
+          "q": "How is `URLSearchParams` different from manually building a query string?",
+          "a": "It encodes keys and values correctly according to form-urlencoded rules and supports iteration and repeated keys; manual concatenation without `encodeURIComponent` easily allows parameter injection."
+        },
+        {
+          "q": "Why must you never decode a URL twice?",
+          "a": "`%2520` becomes `%20` after the first decode and a space after the second. Text that should stay data turns into control characters, and filters can be bypassed."
+        }
+      ]
+    }
   },
   {
     "id": "api-proxy-forwarded-headers-quiz",
@@ -145,7 +199,40 @@
         "url": "https://www.rfc-editor.org/rfc/rfc7239"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Proxy headers and client IP",
+      "tags": [
+        "http",
+        "proxy",
+        "x-forwarded-for",
+        "security"
+      ],
+      "question": "An API sits behind a reverse proxy and takes the client IP from the first value of X-Forwarded-For. What is wrong with that approach?",
+      "shortAnswer": "The client can send X-Forwarded-For itself, and if the proxy only appends its address at the end, the first value remains attacker-controlled. You can trust only the chain built by your own proxies: the outermost trusted proxy must overwrite the header, and the application must know the number of trusted hops.",
+      "options": [
+        "No problem: X-Forwarded-For is set by the TCP connection and the client cannot forge it",
+        "The client can send this header itself: if the proxy appends at the end, the first value is client-controlled, so only hops added by trusted proxies can be trusted",
+        "X-Forwarded-For is obsolete and replaced by X-Real-IP, which cannot be forged",
+        "The header contains the client port, while the server takes the IP from Host"
+      ],
+      "answer": "### How X-Forwarded-For works\n\nThe format is a comma-separated list of addresses: `X-Forwarded-For: <client>, <proxy1>, <proxy2>`. Each proxy appends the address of the peer it received the request from. The client can also send the header, in which case the chain starts with a forged address.\n\nIf you take the first value on the left, an attacker can supply any IP: bypass rate limiting, corrupt audit logs and geolocation. `Forwarded` (RFC 7239) works the same way: it is a claim from the client and proxies, not authentication.\n\n### How to trust it correctly\n\n- The outermost trusted proxy must **overwrite** the incoming `X-Forwarded-For` rather than append to the client-supplied value.\n- The application must know how many proxies sit in front of it (in Express `app.set(\"trust proxy\", 1)`, in nginx `real_ip` with trusted addresses) and take the address from the right position.\n- `X-Forwarded-Proto` and `X-Forwarded-Host` are spoofable too: without trusting the proxy they enable open redirects and poisoned links in emails.\n- For auditing and blocking, use the address seen by the trusted proxy itself or a CDN header such as `CF-Connecting-IP`, but only when traffic cannot bypass the CDN.\n\n```ts\napp.set(\"trust proxy\", 1); // one trusted proxy in front of the app\nconst ip = req.ip;         // accounts for the chain and trusted hops\n```",
+      "pitfalls": [
+        "Take the first address from `X-Forwarded-For`, ignoring that the client may have added it.",
+        "Rely on a custom `X-Real-IP` or `X-Forwarded-Proto` without configuring trusted proxies.",
+        "Assume the header is protected by TLS to the app, even though the client forms it."
+      ],
+      "followUps": [
+        {
+          "q": "How is `Forwarded` different from `X-Forwarded-For`?",
+          "a": "`Forwarded` (RFC 7239) is a standardized format with `for`, `proto`, and `host` parameters, but a client can spoof it just as easily unless the outermost proxy overwrites the header."
+        },
+        {
+          "q": "Why is IP-based rate limiting from `X-Forwarded-For` easy to bypass?",
+          "a": "The client chooses the first value of the header, so if you trust it, they can supply any address and change it per request, bypassing limits and blocks."
+        }
+      ]
+    }
   },
   {
     "id": "api-rest-maturity-hateoas",
@@ -192,7 +279,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc8288"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "REST maturity and hypermedia (HATEOAS)",
+      "tags": [
+        "rest",
+        "hateoas",
+        "api-design",
+        "richardson-maturity-model"
+      ],
+      "question": "What does the Richardson Maturity Model describe, and when does an API really need HATEOAS?",
+      "shortAnswer": "The Richardson model defines four levels: one endpoint over HTTP, resources with URIs, proper HTTP methods and statuses, and hypermedia-driven controls (HATEOAS). HATEOAS lets the server expose links to available actions and change client behavior without rewriting the client, but it complicates the contract and is not justified for every API.",
+      "answer": "### The four levels\n\n| Level | What it has | Example |\n|---|---|---|\n| 0 | one endpoint, HTTP as transport | JSON-RPC via `POST /api` |\n| 1 | resources with their own URIs | `/orders/42` |\n| 2 | HTTP methods, statuses, caching | `DELETE /orders/42` → `204` |\n| 3 | hypermedia controls (HATEOAS) | links to available operations |\n\nMost \"REST APIs\" live at level 2: resources, correct methods and codes, a contract in OpenAPI. Level 3 adds machine-readable links and actions:\n\n```json\n{\n  \"id\": \"ord_42\",\n  \"status\": \"awaiting_payment\",\n  \"_links\": {\n    \"self\": { \"href\": \"/orders/ord_42\" },\n    \"pay\": { \"href\": \"/orders/ord_42/payments\" },\n    \"cancel\": { \"href\": \"/orders/ord_42/cancel\" }\n  }\n}\n```\n\n### Why it matters\n\n- The client follows links from the response, while the server can change paths and add transitions.\n- Available actions depend on state: before payment there are `pay` and `cancel`; after cancellation the link disappears. Useful for workflows and B2B integrations.\n- Pagination via `next`/`prev` and the `Link` header (RFC 8288) is a practical minimum of hypermedia.\n\n### The cost\n\nLinks increase the payload, and link relation types and structure still need documentation and typings. Generic clients are rare, so teams usually choose level 2 + OpenAPI and adopt HATEOAS partially — for state transitions and pagination.",
+      "pitfalls": [
+        "Call a level-2 REST API hypermedia even though responses contain no links to available actions.",
+        "Adopt HATEOAS formally, while clients still build URLs from templates and never read `_links`.",
+        "Leave actions in `_links` that are not allowed for the current state or user permissions."
+      ],
+      "followUps": [
+        {
+          "q": "How is HATEOAS different from OpenAPI?",
+          "a": "OpenAPI describes the contract up front and generates types and documentation; HATEOAS delivers available transitions dynamically in every response, allowing behavior to depend on resource state."
+        },
+        {
+          "q": "What is the `Link` header and where does RFC 8288 fit in?",
+          "a": "RFC 8288 defines the format of links in the HTTP `Link` header: for example, `rel=\"next\"` for pagination or `rel=\"successor-version\"`. It is a lightweight way to add hypermedia without changing the response body."
+        }
+      ]
+    }
   },
   {
     "id": "api-http-request-smuggling",
@@ -239,6 +353,33 @@
         "url": "https://www.rfc-editor.org/rfc/rfc9110"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "HTTP/1.1 framing and request smuggling",
+      "tags": [
+        "http",
+        "request-smuggling",
+        "security",
+        "reverse-proxy"
+      ],
+      "question": "How does HTTP/1.1 determine request body boundaries, and why do discrepancies between proxy and application lead to request smuggling?",
+      "shortAnswer": "The body boundary is set by either Content-Length or Transfer-Encoding: chunked; if a request contains both headers, duplicates, or ambiguous encoding, the proxy and backend may interpret it differently. An attacker hides a second request in the body, and after the first is processed it remains in the connection as the start of the next request — that is HTTP request smuggling.",
+      "answer": "### How body boundaries are set\n\nIn HTTP/1.1 a body ends according to one of these rules:\n\n- `Content-Length: N` — exactly N bytes;\n- `Transfer-Encoding: chunked` — hex chunk sizes, a terminating `0` chunk, and trailers.\n\nPer RFC 9112, when `Transfer-Encoding` is present `Content-Length` is ignored, but ambiguous messages (both headers, conflicting duplicate `Content-Length`) should be rejected.\n\n### How the attack works\n\nThe proxy and backend use different parsers. One may treat `Transfer-Encoding: chunked` with an extra space or a duplicate as chunked, while the other treats it as `Content-Length` (CL.TE and TE.CL). The client sends a request where the \"extra\" bytes are seen by the proxy as the start of the next request on a keep-alive connection. That request bypasses frontend checks, and its response may go to another user: cache poisoning, session theft, ACL bypass.\n\n```http\nPOST / HTTP/1.1\nHost: api.example.com\nContent-Length: 13\nTransfer-Encoding: chunked\n\n0\n\nGET /admin HTTP/1.1\n```\n\n### Defenses\n\n- Reject messages with both `Transfer-Encoding` and `Content-Length`, conflicting duplicate `Content-Length`, or nonstandard `Transfer-Encoding` values: return `400` and close the connection.\n- Normalize requests at the edge and do not allow direct backend access that bypasses the proxy.\n- Keep proxies and backends up to date.\n- Limit body sizes and timeouts; a WAF is an addition, not the primary defense.",
+      "pitfalls": [
+        "Assume a strict proxy protects you even with a lenient backend: the parser discrepancy itself is the danger.",
+        "Rely on a WAF and do not reject requests with both `Content-Length` and `Transfer-Encoding`.",
+        "Leave the backend directly reachable, bypassing the reverse proxy."
+      ],
+      "followUps": [
+        {
+          "q": "What are CL.TE and TE.CL?",
+          "a": "They are discrepancy variants: CL.TE means the frontend uses `Content-Length` while the backend uses `Transfer-Encoding: chunked`; TE.CL is the opposite. In both cases part of the body is treated as the start of the next request."
+        },
+        {
+          "q": "Does HTTP/2 help against request smuggling?",
+          "a": "HTTP/2 removes HTTP/1.1 text framing, but when a request is forwarded to an internal HTTP/1.1 backend the proxy re-forms headers, so parser discrepancies at that hop are still possible."
+        }
+      ]
+    }
   }
 ]

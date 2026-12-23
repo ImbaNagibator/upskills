@@ -40,7 +40,34 @@
         "title": "Node.js: File system",
         "url": "https://nodejs.org/api/fs.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "What three API styles does the `node:fs` module provide, and when should you use each?",
+      "shortAnswer": "`fs` exposes a synchronous API (`readFileSync`), a callback API (`readFile`), and a promise API (`fs.promises`/`node:fs/promises`) with the same operations. Sync calls block the event loop, while callback and promise calls are asynchronous; server code usually uses promises, and sync calls are for scripts and initialization before the server starts.",
+      "answer": "### Three styles\n| Style | Example | Behavior |\n|---|---|---|\n| Sync | `fs.readFileSync(p, 'utf8')` | blocks the thread until completion |\n| Callback | `fs.readFile(p, (err, data) => {})` | asynchronous, error is the first argument |\n| Promises | `await fs.promises.readFile(p, 'utf8')` | asynchronous, errors via reject/throw |\n\n`fs.promises` exposes the same operations; in ESM it is more convenient to import `import { readFile } from 'node:fs/promises'`. The file operation itself runs in the libuv thread pool, and the callback or promise continuation returns to the event loop, so the call does not block the loop.\n\n```js\nimport { readFile } from 'node:fs/promises';\n\nconst text = await readFile('./config.json', 'utf8'); // inside an async function\n```\n\nSync versions are acceptable in CLI scripts, when reading config before the server starts, or in test helpers. In an HTTP request handler, `readFileSync` freezes every connection in the process: the loop cannot accept new requests or run timers. For large files, use `createReadStream` instead of `readFile` so the whole file is not held in memory. Error handling is mandatory for async calls: without `await`/`.catch`/checking `err` in a callback you get an unhandled rejection or an uncaught error.",
+      "topic": "File system (fs)",
+      "tags": [
+        "nodejs",
+        "fs",
+        "async",
+        "file-system"
+      ],
+      "pitfalls": [
+        "Using `fs.readFileSync` on the hot path of an HTTP server: it blocks the event loop for all requests.",
+        "Mixing callback and promise styles without error handling: a missing `await` or unchecked `err` leads to an unhandled rejection.",
+        "Reading a gigabyte-sized file with `readFile` instead of `createReadStream`."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `fs.readFile` not block the event loop even though the OS-level read is synchronous?",
+          "a": "The read runs in the libuv thread pool, and the JS callback returns to the event loop after the operation completes."
+        },
+        {
+          "q": "How is `fs.promises` different from `util.promisify(fs.readFile)`?",
+          "a": "The former is a native promise API with consistent behavior and extra methods such as `open` returning a `FileHandle`; the latter wraps the callback version and derives rejections from `err`."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -82,7 +109,33 @@
         "title": "Node.js: HTTP",
         "url": "https://nodejs.org/api/http.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "How do you create an HTTP server with the built-in `node:http` module, and what happens on each incoming request?",
+      "shortAnswer": "`http.createServer((req, res) => ...)` creates a server; after `server.listen(port)` Node accepts TCP connections and invokes the handler for each HTTP request with an `IncomingMessage` (`req`) and a `ServerResponse` (`res`). The response must be finished with `res.end(...)`, otherwise the client keeps waiting.",
+      "answer": "### Minimal server\n```js\nconst http = require('node:http');\n\nconst server = http.createServer((req, res) => {\n  if (req.method === 'GET' && req.url === '/health') {\n    res.writeHead(200, { 'Content-Type': 'application/json' });\n    res.end(JSON.stringify({ ok: true }));\n    return;\n  }\n  res.writeHead(404, { 'Content-Type': 'text/plain' });\n  res.end('Not found');\n});\n\nserver.listen(3000, () => console.log('http://localhost:3000'));\n```\n`createServer` creates an `http.Server`, and `listen` binds it to a port and starts accepting connections. The handler runs for every request in the same process and thread; no separate process or thread is created per request. `req` is a `Readable` stream with `method`, `url`, and `headers`, while `res` is a `Writable` with `writeHead`, `setHeader`, `write`, and `end`.\n\nThe flow is simple: parse the method and path, read the body (if any), set the status and headers, write the body, and call `res.end()`. A single server handles many connections concurrently thanks to non-blocking I/O, but long synchronous work in the handler stalls everyone. To use multiple cores, run several processes (`cluster` or replicas) rather than relying on one event loop.\n\nThe built-in `http` module speaks HTTP/1.1: for HTTP/2 use `node:http2`, and for TLS use `node:https` or terminate TLS at a proxy.",
+      "topic": "HTTP server",
+      "tags": [
+        "nodejs",
+        "http",
+        "http-server"
+      ],
+      "pitfalls": [
+        "Forgetting `res.end()`: the response never finishes and the client hangs until a timeout.",
+        "Writing headers after `res.write()`/`res.end()` and hitting `ERR_HTTP_HEADERS_SENT`.",
+        "Expecting `createServer` to spawn a new thread or process for every request."
+      ],
+      "followUps": [
+        {
+          "q": "How is `req.url` in `node:http` different from a full URL?",
+          "a": "It contains only the path and query string from the request line; the scheme and host live in the `Host` header (or in `X-Forwarded-*`, which should only be trusted from a known proxy)."
+        },
+        {
+          "q": "What does `server.listen(0)` give you, and why is it useful in tests?",
+          "a": "The server grabs a free port; on the `listening` event you read `server.address().port` and talk to that random port without conflicts."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -131,7 +184,39 @@
         "title": "Node.js: HTTP",
         "url": "https://nodejs.org/api/http.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "A handler in `http.createServer` sets the status and headers for a GET request but forgets to call `res.end()`. What will the client see?",
+      "shortAnswer": "Returning from the handler does not finish the response: headers go on the wire on the first write, and without `res.end()` the message stays incomplete. The client waits until its own timeout or the server's `requestTimeout` fires.",
+      "answer": "### Why the response never completes\n`ServerResponse` is a `Writable` stream. `setHeader` only buffers headers; they go on the wire on `writeHead`, `flushHeaders()`, or the first write. Ending the stream is a separate event triggered by `res.end()`. Node does not call it automatically after the callback returns: the function may start async work and finish the response later.\n\nUntil `end()` is called, the HTTP message has no terminating chunk (for chunked encoding) or does not match the declared `Content-Length`, so the client cannot treat the response as complete. The client timeout (fetch, browser, proxy) or `server.requestTimeout` (300,000 ms by default in Node 22/24) will eventually abort the request, but the user sees an error or a hang.\n\n### The right way\nFinish the response on every branch and in `finally` for async code; if an error occurs before headers are sent, return 500, and after they are sent, destroy the response.\n\n```js\ntry {\n  const data = await load();\n  res.writeHead(200, { 'Content-Type': 'application/json' });\n  res.end(JSON.stringify(data));\n} catch (err) {\n  if (!res.headersSent) res.writeHead(500);\n  res.end();\n}\n```\n`res.headersSent` tells you whether headers have already gone out; for streams, use `stream.pipeline` with `res`.",
+      "topic": "HTTP server: response lifecycle",
+      "tags": [
+        "nodejs",
+        "http",
+        "response"
+      ],
+      "pitfalls": [
+        "Thinking that `return` from the handler or `res.writeHead()` finishes the HTTP response.",
+        "Failing to handle the error branch and leaving the response unfinished.",
+        "Trying to send a 500 via `writeHead` after the headers have already been sent."
+      ],
+      "followUps": [
+        {
+          "q": "When does `res.headersSent` become `true`?",
+          "a": "After `res.writeHead()`, `res.flushHeaders()`, or the first write/end of the response that sends headers to the socket."
+        },
+        {
+          "q": "What happens if you call `res.end()` twice?",
+          "a": "The second call does not send a second message; Node may ignore it or report a write-after-end error, so the response should be finished exactly once."
+        }
+      ],
+      "options": [
+        "A 200 response with an empty body: Node ends the response automatically when the handler returns control",
+        "A 500 Internal Server Error response from Node's built-in error handler",
+        "The response never completes: the connection stays open until the client or server aborts it on a timeout",
+        "The connection closes immediately with no HTTP response, and the client gets a network error"
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -178,7 +263,34 @@
         "title": "Node.js: Stream",
         "url": "https://nodejs.org/api/stream.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "In a service built on raw `node:http`, you need to accept JSON in a POST request. How do you read the body, and which statuses and checks should you include?",
+      "shortAnswer": "The `req` body is a `Readable` stream; read it with `for await` into a buffer with a size limit, checking `Content-Type`, then run `JSON.parse` in try/catch. Wrong media type is 415, exceeding the limit is 413, malformed JSON is 400; stream read errors are handled separately.",
+      "answer": "### Reading the body\n`IncomingMessage` is a stream, so `req.body` does not exist. Collect chunks while counting bytes, and enforce the limit before the buffer grows. Once the limit is exceeded, stop reading, reply 413, and close the connection.\n\n```js\nconst MAX = 100 * 1024; // 100 KiB\n\nasync function readJson(req) {\n  if (!req.headers['content-type']?.startsWith('application/json')) {\n    throw Object.assign(new Error('Unsupported Media Type'), { status: 415 });\n  }\n  let size = 0;\n  const chunks = [];\n  for await (const chunk of req) {\n    size += chunk.length;\n    if (size > MAX) {\n      throw Object.assign(new Error('Payload Too Large'), { status: 413 });\n    }\n    chunks.push(chunk);\n  }\n  try {\n    return JSON.parse(Buffer.concat(chunks).toString('utf8'));\n  } catch {\n    throw Object.assign(new Error('Bad JSON'), { status: 400 });\n  }\n}\n```\n### What to consider\n- `Content-Length` can be checked up front, but it is optional (chunked requests), so counting actual bytes is still required.\n- `JSON.parse` on a large body blocks the event loop; the limit protects against that as well as OOM.\n- Handle stream read errors (the `req` aborted) separately from parse errors; after a 413/400 response, stop reading the body.\n- In the handler, map `err.status` to the response code; include `charset=utf-8` for JSON.",
+      "topic": "Request body and JSON",
+      "tags": [
+        "nodejs",
+        "http",
+        "json",
+        "request-body"
+      ],
+      "pitfalls": [
+        "Trusting `Content-Length` and not counting the bytes actually read: a chunked request bypasses the limit.",
+        "Parsing JSON in `try/catch` without checking `Content-Type` and without a size limit.",
+        "Catching only `JSON.parse` errors but not errors from the `req` stream itself."
+      ],
+      "followUps": [
+        {
+          "q": "Why check `Content-Type` if `JSON.parse` will validate the JSON anyway?",
+          "a": "To honor the contract with a 415 and avoid spending resources parsing the wrong format; form-urlencoded data or plain text must not be silently treated as JSON."
+        },
+        {
+          "q": "What should you do with the remaining body after deciding to return 413?",
+          "a": "Do not buffer it further; reply 413 with `Connection: close` or destroy the request so you do not waste memory and time reading extra data."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -225,7 +337,34 @@
         "title": "Node.js: Stream",
         "url": "https://nodejs.org/api/stream.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "How do you stream a file over `node:http` correctly, and what happens to the connection when an error occurs at different stages?",
+      "shortAnswer": "Open `fs.createReadStream` and pipe it to `res` via `stream.pipeline`, after setting `Content-Type` and `Content-Length` from `fs.stat`. If an error happens before headers are sent, return 404/500; after the response has started, the only option is to destroy the stream and connection, otherwise the client gets a truncated file with a 200 status.",
+      "answer": "### Streaming a file\nFirst get metadata (`stat`), check that it is a regular file and the path has passed validation, then stream it. `pipeline` matters: it closes both streams on error and destroys `res` when the connection drops.\n\n```js\nconst fs = require('node:fs');\nconst { pipeline } = require('node:stream');\n\nasync function sendFile(res, filePath, contentType) {\n  let stat;\n  try {\n    stat = await fs.promises.stat(filePath);\n  } catch {\n    res.writeHead(404).end('Not found');\n    return;\n  }\n  const stream = fs.createReadStream(filePath);\n  res.writeHead(200, {\n    'Content-Type': contentType || 'application/octet-stream',\n    'Content-Length': stat.size,\n  });\n  pipeline(stream, res, (err) => {\n    if (err) console.error('stream failed', err.code);\n  });\n}\n```\n### Errors and lifecycle\n`createReadStream` opens the descriptor lazily, so an `ENOENT`/`EACCES` error may arrive after `writeHead` and after the response has started. It is more reliable to open the file first (`fs.promises.open` or wait for the `open` event) and only then send headers. If a read error occurs mid-stream, a proper HTTP status can no longer be sent: `pipeline` destroys `res`, the connection breaks, and the client sees an incomplete response rather than a \"corrupt file with 200\". Without `pipeline` you must manually close streams on any error, which is easy to forget.",
+      "topic": "Serving files over HTTP",
+      "tags": [
+        "nodejs",
+        "http",
+        "fs",
+        "streams"
+      ],
+      "pitfalls": [
+        "Sending 200 headers before opening the file: `ENOENT` arrives when the status can no longer be changed.",
+        "Listening for `error` on `createReadStream` but not closing `res` or breaking the connection on a mid-stream error.",
+        "Omitting `Content-Length` or computing it from a string instead of the file size in bytes."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `res.end(fileBuffer)` worse than `pipeline(createReadStream(...), res)` for large files?",
+          "a": "The buffered version keeps the whole file in memory and reads it completely before responding; a stream sends data in chunks with backpressure and starts sending earlier."
+        },
+        {
+          "q": "What does the `err` argument of `pipeline` mean, and should you call `res.end()` after it?",
+          "a": "An error means the stream was broken; `pipeline` has already destroyed the streams, so `res.end()` is unnecessary and may write to a destroyed stream."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -268,7 +407,34 @@
         "title": "Node.js: File system",
         "url": "https://nodejs.org/api/fs.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "How do you safely update a JSON state file from a Node service so that a reader never sees a half-written file?",
+      "shortAnswer": "Write the new content to a temporary file in the same directory, call `fsync` if needed, close the descriptor, and atomically rename it over the target with `fs.rename`. A direct `writeFile` truncates the file first and writes in place, so a concurrent reader can see empty or partial JSON.",
+      "answer": "### Why `writeFile` is not enough\n`writeFile` opens the target with truncation and writes in chunks. Between truncation and the end of the write, another handler or process will read empty or incomplete JSON. Even within one process, concurrent async calls create a race.\n\n### Temp + rename pattern\n```js\nconst fs = require('node:fs/promises');\nconst path = require('node:path');\nconst { randomUUID } = require('node:crypto');\n\nasync function writeJsonAtomic(file, value) {\n  const dir = path.dirname(file);\n  const tmp = path.join(dir, `.${path.basename(file)}.${randomUUID()}.tmp`);\n  const fh = await fs.open(tmp, 'wx', 0o600);\n  try {\n    await fh.writeFile(JSON.stringify(value, null, 2), 'utf8');\n    await fh.sync(); // flush to disk before rename\n  } finally {\n    await fh.close();\n  }\n  try {\n    await fs.rename(tmp, file); // atomic replacement\n  } catch (err) {\n    await fs.rm(tmp, { force: true });\n    throw err;\n  }\n}\n```\n`rename` is atomic on POSIX: a reader sees either the old or the new version. Put the temp file next to the target so it lands on the same filesystem; otherwise `rename` fails with `EXDEV`. `fh.sync()` protects against data loss on a machine crash, but it is not required for visibility atomicity. With multiple writers, rename does not prevent lost updates: you need a lock file or a single writer owner.",
+      "topic": "Files: atomic writes",
+      "tags": [
+        "nodejs",
+        "fs",
+        "atomic-write",
+        "files"
+      ],
+      "pitfalls": [
+        "Writing `JSON.stringify(...)` through `writeFile` directly to the target: a reader catches a partial write.",
+        "Putting the temp file in `/tmp` while the target is on another filesystem: `rename` fails with `EXDEV`.",
+        "Assuming temp+rename protects against concurrent writers: the last writer overwrites the other's result."
+      ],
+      "followUps": [
+        {
+          "q": "Why is the temp file created with the `wx` flag and a unique name?",
+          "a": "The `wx` flag prevents overwriting someone else's temp file, and a unique name excludes races between parallel writes."
+        },
+        {
+          "q": "Should you fsync the directory after `rename`?",
+          "a": "For a strict guarantee of durability after sudden power loss, yes: open and sync the directory; for most applications `fh.sync()` before `rename` is sufficient."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -323,7 +489,40 @@
         "title": "Node.js: Stream",
         "url": "https://nodejs.org/api/stream.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "What will the code output, and why do the chunks have exactly these sizes?",
+      "shortAnswer": "It prints `[abc][def][gh]`: `highWaterMark: 3` sets the read buffer size, so the stream emits the file three bytes (three ASCII characters) at a time. No empty chunk arrives at the end: `end` signals EOF instead of an extra `data` event.",
+      "answer": "### Walkthrough\n`fs.createReadStream` reads the file in chunks sized by `highWaterMark`; the default is 64 KiB, and here it is explicitly set to 3 bytes. The file contains 8 ASCII characters, one byte each, so the stream emits three `data` events: `abc`, `def`, and `gh`. The callback receives them as strings because `encoding: 'utf8'` is set; without it they would be `Buffer` objects. After the last chunk comes `end`, and `out` is printed as `[abc][def][gh]`.\n\n`highWaterMark` is not \"read exactly this much and stop\", but the upper bound of the buffer for a single read. For a large file the stream keeps reading until EOF while respecting backpressure. In practice the size of a `data` chunk is not guaranteed: the OS may return fewer bytes. Here, for a local regular file and a 3-byte buffer, the behavior is deterministic.\n\n`end` does not arrive as an empty `data` event, so there is no extra `[]`. `unlinkSync` runs only after printing. The encoding makes chunks strings; it does not change the buffer size.",
+      "topic": "Streams and fs",
+      "tags": [
+        "nodejs",
+        "fs",
+        "streams",
+        "output"
+      ],
+      "pitfalls": [
+        "Thinking that `highWaterMark` limits the total amount read: the stream reads the whole file to the end.",
+        "Expecting an empty `data` chunk at the end: the end of the stream arrives as the `end` event.",
+        "Counting bytes as characters for non-ASCII text: `highWaterMark` is measured in bytes, and Cyrillic in UTF-8 takes two bytes per character."
+      ],
+      "followUps": [
+        {
+          "q": "What changes if you remove `encoding: 'utf8'`?",
+          "a": "`data` will deliver `Buffer` objects; concatenation converts them to strings, which gives the same result for ASCII, but for multi-byte UTF-8 chunk boundaries may split a character, so you need `setEncoding` or `StringDecoder`."
+        },
+        {
+          "q": "What is the default `highWaterMark` value for `fs.createReadStream`?",
+          "a": "64 KiB; it sets the internal read buffer size and affects the number of `data` events and memory use, but not the total amount of data."
+        }
+      ],
+      "options": [
+        "[abcdefgh]",
+        "[abc][def][gh]",
+        "[abc][def][gh][]",
+        "[ab][cd][ef][gh]"
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -365,7 +564,33 @@
         "title": "Node.js: HTTP",
         "url": "https://nodejs.org/api/http.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "When can you modify response headers in `node:http`, how does `setHeader` differ from `writeHead`, and what should you do with headers after the response has started?",
+      "shortAnswer": "Headers accumulate on `res` and go on the wire on the first `writeHead`, `write`/`end`, or `flushHeaders`. After that, `setHeader`/`removeHeader` throw `ERR_HTTP_HEADERS_SENT`, and `writeHead` can no longer change sent headers. `headersSent` tells you whether an error status can still be sent.",
+      "answer": "### Two ways to set headers\n- `res.setHeader('X-Request-Id', id)` adds or replaces a header in the buffer; it can be called multiple times and supports arrays for repeated headers.\n- `res.writeHead(200, { 'Content-Type': 'application/json' })` sets the status and (optionally) headers; they go on the wire on the first write.\n\nBefore headers are sent you can freely change the status: `res.statusCode = 201`. After `res.writeHead()`, `res.flushHeaders()`, or the first `res.write()`/`res.end()`, the headers are already in the socket. `res.headersSent` becomes `true`; calling `setHeader`/`removeHeader` then throws `ERR_HTTP_HEADERS_SENT`, and `writeHead` after that cannot fix the status.\n\n```js\nres.setHeader('Content-Type', 'application/json');\nres.setHeader('Cache-Control', 'no-store');\nif (!res.headersSent) {\n  res.statusCode = 400;\n  res.end(JSON.stringify({ error: 'bad request' }));\n}\n```\n\nIn practice, gather all response data first and send headers only afterwards. With streaming responses, errors before `writeHead` are handled as HTTP errors, while errors after it can only be handled by aborting the connection. For trailers after a chunked response, Node provides `res.addTrailers()`, but client support is limited. Remember that the object passed to `writeHead` overrides earlier `setHeader` values with the same names.",
+      "topic": "HTTP headers",
+      "tags": [
+        "nodejs",
+        "http",
+        "headers"
+      ],
+      "pitfalls": [
+        "Calling `res.setHeader` after `res.write()`/`res.end()` and getting `ERR_HTTP_HEADERS_SENT`.",
+        "Thinking that `writeHead` can be called again to change the status of a response that has already started.",
+        "Mixing `setHeader` and the object passed to `writeHead`, forgetting that same-named headers are overwritten."
+      ],
+      "followUps": [
+        {
+          "q": "What is `res.flushHeaders()` for?",
+          "a": "It forces headers to be sent to the socket without waiting for the body; useful for SSE and long-lived streams, but after that headers can no longer be changed."
+        },
+        {
+          "q": "How do you tell whether a 500 can still be sent?",
+          "a": "Check `res.headersSent`: if `false`, set the status and finish the response; if `true`, destroy the response/connection and log the error."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -412,7 +637,34 @@
         "title": "MDN: Range",
         "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Range"
       }
-    ]
+    ],
+    "en": {
+      "question": "How do you serve files over HTTP with support for `Range` and conditional requests (`ETag`, `If-None-Match`), and what are the pitfalls?",
+      "shortAnswer": "Handle conditional requests first: if `If-None-Match` matches the ETag, return 304 with no body; then parse `Range: bytes=start-end`, validate the bounds, and return 206 with `Content-Range`, `Accept-Ranges: bytes`, and the correct `Content-Length`, or 416 for an invalid range. The ETag must be stable for a file version, and compression and weak ETags do not work with Range.",
+      "answer": "### Processing order\n1. Compute a version validator for the file: `ETag` from `mtimeMs` + size + inode (or a hash) and `Last-Modified`.\n2. If `If-None-Match` contains the current ETag (or `If-Modified-Since` is not older than the file), return `304 Not Modified` with no body.\n3. Parse `Range: bytes=start-end`: support `bytes=0-499`, `bytes=500-`, and `bytes=-500` (suffix). Multiple ranges require `multipart/byteranges`; it is often simpler to answer `200` than to assemble parts.\n4. For a valid range return `206 Partial Content`: `Content-Range: bytes start-end/size`, `Content-Length: end - start + 1`, `Accept-Ranges: bytes`, and stream it with `fs.createReadStream(path, { start, end })`.\n5. If the range is outside the file or `start > end`, return `416 Range Not Satisfiable` with `Content-Range: bytes */size`.\n\n```js\nconst { size } = await fs.promises.stat(file);\nconst m = /^bytes=(\\d*)-(\\d*)$/.exec(req.headers.range ?? '');\n```\n### Pitfalls\n- Check conditional requests before Range; a mismatched `If-Range` ETag means \"send the whole file\", not 206.\n- `Content-Length` must be exact; for `HEAD` no body is sent, but the headers are the same.\n- Compression (`Content-Encoding`) breaks byte ranges: either disable gzip for Range responses or compute Range over the compressed representation.\n- `If-Range` requires a strong ETag; a weak `W/` one does not qualify.",
+      "topic": "HTTP: Range and caching",
+      "tags": [
+        "nodejs",
+        "http",
+        "etag",
+        "range"
+      ],
+      "pitfalls": [
+        "Sending 206 without `Content-Range` and with a wrong `Content-Length`: the client cannot reassemble the file.",
+        "Checking Range before `If-None-Match`, losing caching and 304 responses.",
+        "Forgetting that compression and Range are incompatible unless the range is recalculated."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `Accept-Ranges: bytes` needed in the response?",
+          "a": "It tells the client that the server supports byte ranges, so it can resume a download after a drop or request chunks of a video."
+        },
+        {
+          "q": "When should you return 412 instead of 206?",
+          "a": "For `If-Match`/`If-Unmodified-Since` on modifying requests; for a GET with `If-Range` and a mismatched ETag the spec says to return a full 200, not 412."
+        }
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -455,6 +707,33 @@
         "title": "Node.js: File system",
         "url": "https://nodejs.org/api/fs.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "Why does a Node service under load crash with `EMFILE: too many open files`, and how do you manage file descriptors?",
+      "shortAnswer": "Every open file, socket, and pipe holds a file descriptor, and the OS caps descriptors per process (`ulimit -n`/container limits). If a service opens many streams at once or leaks `FileHandle`s/connections, `open`/`accept` start failing with `EMFILE`. The fix is limiting concurrency, guaranteed cleanup in `finally`, `pipeline`, and headroom in the limit.",
+      "answer": "### Where EMFILE comes from\nFiles are not the only consumers of descriptors: TCP sockets, `fs` streams, `FileHandle`s, pipes, and child process stdio all hold them. The OS limits descriptors per process (`RLIMIT_NOFILE`, and containers have their own limit). When they run out, `open`/`accept` return `EMFILE`/`ENFILE`. Without a handler, such an error crashes the process as an uncaught exception.\n\n### Common causes\n- An unbounded stream per request: 5000 downloads means 5000 descriptors.\n- `fs.promises.open()` without `finally { await fh.close(); }`.\n- `createReadStream` without `pipeline`: when the client aborts, the stream may stay open.\n- Socket leaks from unhandled `http` server errors.\n- `EMFILE` on `accept`: new connections are rejected even though files consumed the limit.\n\n### How to protect yourself\n1. Bound concurrent file serving with a semaphore.\n2. Close resources: `try/finally` for `FileHandle`, `stream.pipeline` for streams, `server.close()` on shutdown.\n3. Raise the limit with headroom (`ulimit -n`) and monitor open descriptors (`/proc/<pid>/fd` on Linux).\n4. Attach `error` listeners to every stream and server so errors do not become uncaught.\n\n```js\nconst fh = await fs.promises.open(file, 'r');\ntry {\n  const buf = Buffer.alloc(1024);\n  await fh.read(buf, 0, buf.length, 0);\n} finally {\n  await fh.close();\n}\n```",
+      "topic": "File descriptors",
+      "tags": [
+        "nodejs",
+        "fs",
+        "file-descriptors",
+        "reliability"
+      ],
+      "pitfalls": [
+        "Handling `EMFILE` only for files, forgetting that sockets and pipes also consume descriptors.",
+        "Opening a `FileHandle` without `finally` and leaking it when an exception is thrown.",
+        "Raising `ulimit` endlessly without limiting concurrency or closing streams."
+      ],
+      "followUps": [
+        {
+          "q": "How is `EMFILE` different from `ENFILE`?",
+          "a": "`EMFILE` means the descriptor limit of a specific process is exhausted; `ENFILE` means the system-wide limit of open files in the kernel is reached."
+        },
+        {
+          "q": "What should you do if `EMFILE` arrives at `server` while accepting new connections?",
+          "a": "Do not crash: handle the server error, temporarily hold or reject new connections, and reduce descriptor usage (close extra files, lower concurrency), otherwise the server stops accepting requests."
+        }
+      ]
+    }
   }
 ]
