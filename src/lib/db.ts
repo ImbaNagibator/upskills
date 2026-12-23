@@ -76,7 +76,7 @@ export type AssessmentAnswer = {
   id: string;
   track: TrackId;
   correct: boolean;
-  selected: number;
+  selected: number | null;
 };
 
 export type AssessmentRecord = {

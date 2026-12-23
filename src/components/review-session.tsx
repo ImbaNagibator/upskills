@@ -12,6 +12,7 @@ import {
   BookOpen,
   Check,
   CircleAlert,
+  CircleHelp,
   Eye,
   RefreshCw,
   RotateCcw,
@@ -30,6 +31,16 @@ import { useNow } from "@/lib/use-now";
 type Mode = "due" | "new";
 type Phase = "setup" | "session" | "done";
 type SessionResult = { question: Question; result: AnswerResult };
+
+function hasChoiceOptions(question: Question | undefined): boolean {
+  return Boolean(
+    question &&
+      question.options &&
+      question.options.length >= 2 &&
+      question.correctOption !== undefined &&
+      (question.type === "output" || question.type === "quiz" || question.type === "english"),
+  );
+}
 
 const GRADE_META: Array<{
   result: AnswerResult;
@@ -107,6 +118,7 @@ export function ReviewSession() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
+  const [markedUnknown, setMarkedUnknown] = useState(false);
   const [results, setResults] = useState<SessionResult[]>([]);
   const [pending, setPending] = useState<AnswerResult | null>(null);
   const [durationMinutes, setDurationMinutes] = useState(1);
@@ -182,6 +194,7 @@ export function ReviewSession() {
     setCurrentIndex(0);
     setRevealed(false);
     setSelectedOption(null);
+    setMarkedUnknown(false);
     setResults([]);
     setNotice(null);
     setPending(null);
@@ -239,6 +252,18 @@ export function ReviewSession() {
   const current = queue[currentIndex];
 
   const reveal = useCallback(() => {
+    // Для вопросов с вариантами сначала нужно выбрать ответ; проверка — только по кнопке.
+    if (hasChoiceOptions(current) && selectedOption === null) return;
+    setMarkedUnknown(false);
+    setRevealed(true);
+    window.setTimeout(() => {
+      answerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  }, [current, selectedOption]);
+
+  const revealUnknown = useCallback(() => {
+    setSelectedOption(null);
+    setMarkedUnknown(true);
     setRevealed(true);
     window.setTimeout(() => {
       answerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -260,6 +285,7 @@ export function ReviewSession() {
           setCurrentIndex((index) => index + 1);
           setRevealed(false);
           setSelectedOption(null);
+          setMarkedUnknown(false);
           window.scrollTo({ top: 0, behavior: "auto" });
         }
       } finally {
@@ -308,6 +334,7 @@ export function ReviewSession() {
     setResults([]);
     setRevealed(false);
     setSelectedOption(null);
+    setMarkedUnknown(false);
     setNotice(null);
     window.scrollTo({ top: 0, behavior: "auto" });
   };
@@ -527,9 +554,7 @@ export function ReviewSession() {
 
   if (!current) return null;
 
-  const showQuiz =
-    Boolean(current.options && current.options.length >= 2 && current.correctOption !== undefined) &&
-    (current.type === "output" || current.type === "quiz" || current.type === "english");
+  const showQuiz = hasChoiceOptions(current);
   const progressPct = queue.length > 0 ? ((currentIndex + (revealed ? 0.5 : 0)) / queue.length) * 100 : 0;
 
   return (
@@ -546,7 +571,7 @@ export function ReviewSession() {
           </span>
         </div>
         <span className="hidden text-xs text-muted sm:inline">
-          {revealed ? "1 / 2 / 3 — оценка" : "Space — показать ответ"}
+          {revealed ? "1 / 2 / 3 — оценка" : "Space — ответ"}
         </span>
       </div>
 
@@ -580,7 +605,7 @@ export function ReviewSession() {
                 options={current.options}
                 correctOption={current.correctOption}
                 value={selectedOption}
-                onChange={setSelectedOption}
+                onChange={(index) => setSelectedOption(index)}
                 reveal={revealed}
               />
             </div>
@@ -590,18 +615,41 @@ export function ReviewSession() {
             <div className="mt-6 flex flex-col items-start gap-3 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm leading-relaxed text-muted">
                 {showQuiz
-                  ? "Выберите вариант, затем откройте разбор — даже если не уверены."
+                  ? selectedOption === null
+                    ? "Выберите вариант и нажмите «Проверить ответ» — или нажмите «Не знаю», чтобы увидеть правильный ответ."
+                    : "Ответ выбран. Нажмите «Проверить ответ» — только тогда появится результат."
                   : "Сформулируйте ответ вслух: суть, как работает, trade-offs. Потом открывайте эталон."}
               </p>
-              <button type="button" onClick={reveal} className="btn btn-primary btn-lg shrink-0">
-                <Eye size={17} /> Показать ответ
-              </button>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {showQuiz && (
+                  <button type="button" onClick={revealUnknown} className="btn btn-secondary btn-lg">
+                    <CircleHelp size={17} /> Не знаю
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={reveal}
+                  disabled={showQuiz && selectedOption === null}
+                  className="btn btn-primary btn-lg shrink-0"
+                >
+                  <Eye size={17} /> {showQuiz ? "Проверить ответ" : "Показать ответ"}
+                </button>
+              </div>
             </div>
           )}
         </div>
 
         {revealed && (
           <div ref={answerRef} className="scroll-mt-20 border-t border-line bg-surface-2/35 p-5 sm:p-7">
+            {markedUnknown && showQuiz && (
+              <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-line bg-surface px-4 py-3 text-sm leading-relaxed text-muted" role="status">
+                <CircleHelp size={16} className="mt-0.5 shrink-0" />
+                <span>
+                  Вы отметили <b className="font-semibold text-fg">«Не знаю»</b>. Правильный вариант подсвечен выше —
+                  разберите ответ и честно оцените себя.
+                </span>
+              </div>
+            )}
             <section>
               <h2 className="kicker mb-2">Коротко</h2>
               <p className="rounded-xl border border-accent/20 bg-accent-soft/60 px-4 py-3.5 text-[15px] font-medium leading-relaxed">

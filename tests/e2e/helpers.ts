@@ -52,9 +52,13 @@ export async function completeDiagnostic(page: Page): Promise<void> {
   const start = page.getByRole("button", { name: /Начать диагностику|Пройти диагностику заново/ });
   await start.click();
   for (let index = 0; index < 26; index += 1) {
-    const option = page.locator("article button[aria-pressed]").first();
+    const option = page.locator("article button[data-state]").first();
     await option.waitFor({ state: "visible" });
     await option.click();
+    // Выбор варианта сам по себе ничего не проверяет — нужна отдельная кнопка.
+    const check = page.getByRole("button", { name: /Проверить ответ/ });
+    await expect(check).toBeEnabled();
+    await check.click();
     const next =
       index < 25
         ? page.getByRole("button", { name: /Следующий вопрос/ })

@@ -7,8 +7,10 @@ import clsx from "clsx";
 import {
   ArrowRight,
   BookOpen,
+  Check,
   CheckCircle2,
   CircleAlert,
+  CircleHelp,
   Gauge,
   RotateCcw,
   Sparkles,
@@ -33,6 +35,8 @@ export function Assessment({ questions }: AssessmentProps) {
   const [phase, setPhase] = useState<Phase>("landing");
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [unknown, setUnknown] = useState(false);
   const [answers, setAnswers] = useState<AssessmentRecord["answers"]>([]);
   const [startedAt, setStartedAt] = useState(0);
   const [finished, setFinished] = useState<AssessmentRecord | null>(null);
@@ -52,6 +56,8 @@ export function Assessment({ questions }: AssessmentProps) {
     setAnswers([]);
     setCurrentIndex(0);
     setSelected(null);
+    setChecked(false);
+    setUnknown(false);
     setFinished(null);
     setStartedAt(Date.now());
     setPhase("session");
@@ -60,11 +66,11 @@ export function Assessment({ questions }: AssessmentProps) {
   const current = questions[currentIndex];
 
   const next = async () => {
-    if (!current || selected === null) return;
+    if (!current || !checked) return;
     const answer = {
       id: current.id,
       track: current.track,
-      correct: selected === current.correctOption,
+      correct: selected !== null && selected === current.correctOption,
       selected,
     };
     const nextAnswers = [...answers, answer];
@@ -73,6 +79,8 @@ export function Assessment({ questions }: AssessmentProps) {
     if (currentIndex + 1 < questions.length) {
       setCurrentIndex((index) => index + 1);
       setSelected(null);
+      setChecked(false);
+      setUnknown(false);
       window.scrollTo({ top: 0, behavior: "auto" });
       return;
     }
@@ -141,9 +149,9 @@ export function Assessment({ questions }: AssessmentProps) {
                   : "Сначала — карта пробелов, потом — план"}
               </h2>
               <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-muted">
-                По два вопроса на трек: один уровня Middle, один — Senior. После каждого ответа вы сразу увидите
-                правильный вариант и короткое объяснение. В конце — результаты по темам и рекомендации, с каких
-                треков начать.
+                По два вопроса на трек: один уровня Middle, один — Senior. Выберите вариант и нажмите
+                «Проверить ответ» — только тогда вы увидите правильный вариант и короткое объяснение. В конце —
+                результаты по темам и рекомендации, с каких треков начать.
               </p>
 
               <ul className="mt-5 space-y-2.5 text-sm">
@@ -210,10 +218,11 @@ export function Assessment({ questions }: AssessmentProps) {
   }
 
   if (phase === "session" && current) {
-    const isAnswered = selected !== null;
-    const isCorrect = selected === current.correctOption;
+    const isChecked = checked;
+    const isUnknown = checked && unknown;
+    const isCorrect = checked && selected !== null && selected === current.correctOption;
     const isLast = currentIndex + 1 >= questions.length;
-    const progressPct = ((currentIndex + (isAnswered ? 1 : 0)) / questions.length) * 100;
+    const progressPct = ((currentIndex + (isChecked ? 1 : 0)) / questions.length) * 100;
 
     return (
       <div className="mx-auto max-w-3xl">
@@ -260,41 +269,101 @@ export function Assessment({ questions }: AssessmentProps) {
               options={current.options}
               correctOption={current.correctOption}
               value={selected}
-              onChange={setSelected}
-              reveal={isAnswered}
+              onChange={(index) => {
+                if (!checked) setSelected(index);
+              }}
+              reveal={checked}
             />
           </div>
 
-          {isAnswered && (
+          <p className="mt-3 text-xs leading-relaxed text-muted" aria-live="polite">
+            {checked
+              ? isUnknown
+                ? "Отмечено «Не знаю». Правильный вариант подсвечен — запомните объяснение."
+                : "Запомните объяснение — этот вопрос может встретиться в повторении."
+              : selected === null
+                ? "Выберите один вариант и нажмите «Проверить ответ» — или нажмите «Не знаю»."
+                : "Ответ выбран. Пока ничего не проверено — нажмите «Проверить ответ»."}
+          </p>
+
+          {checked && (
             <div
               className={clsx(
                 "mt-4 rounded-xl border px-4 py-3.5",
-                isCorrect ? "border-good/25 bg-good-soft/55" : "border-warn/25 bg-warn-soft/55",
+                isUnknown
+                  ? "border-line bg-surface-2/60"
+                  : isCorrect
+                    ? "border-good/25 bg-good-soft/55"
+                    : "border-warn/25 bg-warn-soft/55",
               )}
             >
-              <p className={clsx("mb-1 flex items-center gap-1.5 text-sm font-bold", isCorrect ? "text-good" : "text-warn")}>
-                {isCorrect ? <CheckCircle2 size={16} /> : <CircleAlert size={16} />}
-                {isCorrect ? "Верно" : "Неверно"}
+              <p
+                className={clsx(
+                  "mb-1 flex items-center gap-1.5 text-sm font-bold",
+                  isUnknown ? "text-muted" : isCorrect ? "text-good" : "text-warn",
+                )}
+              >
+                {isUnknown ? (
+                  <CircleHelp size={16} />
+                ) : isCorrect ? (
+                  <CheckCircle2 size={16} />
+                ) : (
+                  <CircleAlert size={16} />
+                )}
+                {isUnknown ? "Не знаю" : isCorrect ? "Верно" : "Неверно"}
               </p>
               <p className="text-sm leading-relaxed text-muted">{current.explanation}</p>
             </div>
           )}
 
-          <div className="mt-5 flex flex-col-reverse items-stretch gap-2 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="mt-2 flex flex-col-reverse items-stretch gap-2 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-muted">
-              {isAnswered
-                ? "Запомните объяснение — этот вопрос может встретиться в повторении."
-                : "Выберите один вариант ответа."}
+              {checked
+                ? ""
+                : selected === null
+                  ? "Сначала выберите вариант или нажмите «Не знаю»."
+                  : "Проверка запустится только по кнопке."}
             </p>
-            <button
-              type="button"
-              onClick={() => void next()}
-              disabled={!isAnswered || saving}
-              className="btn btn-primary btn-lg shrink-0"
-            >
-              {saving ? "Сохраняем…" : isLast ? "Показать результат" : "Следующий вопрос"}
-              <ArrowRight size={16} />
-            </button>
+            <div className="flex shrink-0 flex-col-reverse gap-2 sm:flex-row">
+              {!checked && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    setSelected(null);
+                    setUnknown(true);
+                    setChecked(true);
+                  }}
+                  className="btn btn-secondary btn-lg"
+                >
+                  <CircleHelp size={16} /> Не знаю
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (!checked) {
+                    setUnknown(false);
+                    setChecked(true);
+                  } else {
+                    void next();
+                  }
+                }}
+                disabled={(!checked && selected === null) || saving}
+                className="btn btn-primary btn-lg shrink-0"
+              >
+                {!checked ? (
+                  <>
+                    Проверить ответ <Check size={16} strokeWidth={2.6} />
+                  </>
+                ) : (
+                  <>
+                    {saving ? "Сохраняем…" : isLast ? "Показать результат" : "Следующий вопрос"}
+                    <ArrowRight size={16} />
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </article>
       </div>

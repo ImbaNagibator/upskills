@@ -19,8 +19,8 @@ import {
   pluralRu,
 } from "@/components/bits";
 import { Markdown } from "@/components/markdown";
+import { CheckableQuiz } from "@/components/checkable-quiz";
 import { BookmarkButton, QuestionActions } from "@/components/question-actions";
-import { QuizOptions } from "@/components/quiz-options";
 import { getAllQuestions, getQuestionById } from "@/lib/content.server";
 import { getTrack } from "@/lib/tracks";
 
@@ -140,7 +140,7 @@ export default async function QuestionPage({ params }: QuestionPageProps) {
                   ? "Выберите ответ"
                   : "Что выведет код?"}
             </p>
-            <QuizOptions options={question.options} correctOption={question.correctOption} />
+            <CheckableQuiz options={question.options} correctOption={question.correctOption} />
           </div>
         )}
 
