@@ -1,0 +1,296 @@
+[
+  {
+    "id": "next-data-fetch-server-vs-client",
+    "track": "nextjs",
+    "topic": "fetch в Server Components и в браузере",
+    "section": "next-data-caching",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое fetch в Server Components и чем он отличается от привычного fetch в браузере?",
+    "shortAnswer": "В Server Component fetch выполняется на сервере в Node.js: он может ходить во внутреннюю сеть, читать серверные переменные окружения и не подчиняется CORS. Клиентский fetch идёт из браузера, ограничен CORS и имеет доступ только к тому, что видит пользователь.",
+    "answer": "### Где выполняется\n\nВ Server Component `fetch` вызывается на сервере, в Node.js-рантайме. Он видит внутреннюю сеть, серверные переменные окружения и может обращаться к БД или приватным API, к которым браузер не имеет доступа. Браузерный `fetch` — это обычный Web API: он ограничен CORS, отправляет cookies только с `credentials` и не знает серверных секретов.\n\n```tsx\n// app/products/page.tsx — Server Component\nexport default async function Page() {\n  const res = await fetch('http://internal-api/products')\n  const products = await res.json()\n  return <ul>{products.map((p: Product) => <li key={p.id}>{p.name}</li>)}</ul>\n}\n```\n\n### Что важно помнить\n\n- Next.js расширяет серверный `fetch`: одинаковые запросы в одном рендере мемоизируются, а кеш между запросами в Next.js 16 задают директивой `'use cache'` (в прежней модели — опциями `cache`/`next`).\n- По умолчанию `fetch` не кешируется: без `'use cache'` данные читаются на каждый запрос.\n- Клиентский компонент не может напрямую импортировать серверный код и читать `process.env` с секретами.",
+    "pitfalls": [
+      "Считает, что fetch в Server Component выполняется в браузере и требует CORS",
+      "Пытается обратиться к внутреннему API или process.env из клиентского компонента",
+      "Думает, что серверный fetch автоматически отправляет cookies пользователя"
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли из Server Component вызвать свой Route Handler?",
+        "a": "Технически можно, но это лишний HTTP-хоп к самому себе: лучше вызвать общую функцию данных или сервис напрямую."
+      },
+      {
+        "q": "Почему браузерный fetch не видит серверные переменные окружения?",
+        "a": "В клиентский бандл попадают только переменные с префиксом `NEXT_PUBLIC_`, остальные доступны лишь на сервере."
+      }
+    ],
+    "tags": ["data-fetching", "rsc", "fetch", "server-components"],
+    "sources": [
+      { "title": "Next.js: Fetching Data", "url": "https://nextjs.org/docs/app/getting-started/fetching-data" },
+      { "title": "Next.js: Server and Client Components", "url": "https://nextjs.org/docs/app/getting-started/server-and-client-components" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-data-why-cache-revalidate",
+    "track": "nextjs",
+    "topic": "Зачем кешировать данные и что такое ревалидация",
+    "section": "next-data-caching",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Зачем в Next.js кешировать данные и что такое ревалидация простыми словами?",
+    "shortAnswer": "Кеш позволяет не ходить в БД или внешний API на каждый запрос: пользователь быстрее получает страницу, а сервер тратит меньше ресурсов. Ревалидация — это обновление устаревшей записи: по расписанию (например, раз в час) или по событию после изменения данных.",
+    "answer": "### Зачем кеш\n\nЗапрос к БД или внешнему API занимает десятки и сотни миллисекунд. Если данные одинаковы для всех пользователей и меняются нечасто, результат можно сохранить и отдавать из кеша: страница отвечает быстрее, а база и внешний сервис получают меньше нагрузки.\n\n```ts\n// app/catalog/data.ts\nimport { cacheLife } from 'next/cache'\n\nexport async function getCatalog() {\n  'use cache'\n  cacheLife('hours') // обновление раз в час\n  return db.category.findMany({ include: { products: true } })\n}\n```\n\n### Что такое ревалидация\n\nРевалидация — обновление устаревшей записи. Она бывает:\n\n- **по времени** — `cacheLife('hours')` велит обновить данные после истечения срока;\n- **по запросу** — после мутации вызывают `updateTag('catalog')`, `revalidateTag(...)` или `revalidatePath(...)`, и следующий рендер получает свежие данные.\n\nКеш — это компромисс между скоростью и свежестью. Для курса валют или остатков на складе выбирают короткий срок или инвалидацию после изменения, а для документации — `'max'` или `'days'`.",
+    "pitfalls": [
+      "Считает, что кеш всегда отдаёт актуальные данные",
+      "Путает кеширование между запросами с мемоизацией в рамках одного рендера",
+      "Не продумывает инвалидацию после мутации"
+    ],
+    "followUps": [
+      {
+        "q": "Чем ревалидация по времени отличается от ревалидации по событию?",
+        "a": "Первая срабатывает по расписанию из `cacheLife`, вторая — по вызову `updateTag`, `revalidateTag` или `revalidatePath` после изменения данных."
+      },
+      {
+        "q": "Что выбрать для курса валют?",
+        "a": "Короткий профиль `cacheLife('seconds')` или `'minutes'` и стриминг под `<Suspense>`, если небольшая задержка допустима."
+      }
+    ],
+    "tags": ["caching", "revalidation", "cacheLife", "basics"],
+    "sources": [
+      { "title": "Next.js: Caching", "url": "https://nextjs.org/docs/app/getting-started/caching" },
+      { "title": "Next.js: Revalidating", "url": "https://nextjs.org/docs/app/getting-started/revalidating" },
+      { "title": "Next.js: cacheLife", "url": "https://nextjs.org/docs/app/api-reference/functions/cacheLife" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-data-fetch-cache-options",
+    "track": "nextjs",
+    "topic": "Опции кеширования fetch",
+    "section": "next-data-caching",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "В проекте без Cache Components нужно на 60 секунд закешировать ответ внешнего API и пометить его тегом products. Какой вызов fetch это сделает?",
+    "shortAnswer": "В прежней модели кеширования для этого используют fetch(url, { next: { revalidate: 60, tags: ['products'] } }): ответ кешируется на 60 секунд и получает тег для точечной инвалидации. cache: 'no-store' и next: { revalidate: 0 } отключают кеш.",
+    "options": [
+      "fetch(url, { cache: 'no-store', next: { revalidate: 60, tags: ['products'] } })",
+      "fetch(url, { next: { revalidate: 60, tags: ['products'] } })",
+      "fetch(url, { cache: 'force-cache', next: { revalidate: 0 } })",
+      "fetch(url, { next: { tags: ['products'] } })"
+    ],
+    "correctOption": 1,
+    "answer": "Правильный ответ: **`fetch(url, { next: { revalidate: 60, tags: ['products'] } })`**.\n\nВ прежней модели (без `cacheComponents`) `fetch` в Next.js 15+ по умолчанию не кешируется. Чтобы закешировать ответ на 60 секунд, задают `next.revalidate`, а `next.tags` добавляет метку для точечной инвалидации:\n\n```ts\nconst res = await fetch('https://api.example.com/products', {\n  next: { revalidate: 60, tags: ['products'] },\n})\n```\n\n- `cache: 'no-store'` отключает кеш, поэтому в первом варианте `revalidate` не сработает.\n- `cache: 'force-cache'` кеширует ответ без срока — до ручной инвалидации; `revalidate: 0` его не ограничивает.\n- Одних `tags` недостаточно: без `revalidate`/`force-cache` запрос остаётся некэшируемым.\n\nПосле мутации тег инвалидируют через `revalidateTag('products', 'max')` в Route Handler или `updateTag('products')` в Server Action. В проекте с `cacheComponents: true` кеш вместо опций `fetch` задают директивой `'use cache'` и `cacheLife`.",
+    "pitfalls": [
+      "Думает, что fetch кешируется по умолчанию, как в Next.js 13",
+      "Ставит cache: 'no-store' вместе с next.revalidate",
+      "Путает теги в опциях fetch с cacheTag из директивы 'use cache'"
+    ],
+    "followUps": [
+      {
+        "q": "Когда нужен cache: 'force-cache'?",
+        "a": "Когда данные можно держать бессрочно до ручной инвалидации по тегу или пути."
+      },
+      {
+        "q": "Что изменится при cacheComponents: true?",
+        "a": "`fetch` по умолчанию динамический, а кеш задают директивой `'use cache'` и `cacheLife`, а не опциями `fetch`."
+      }
+    ],
+    "tags": ["fetch", "data-cache", "revalidate", "tags"],
+    "sources": [
+      { "title": "Next.js: fetch", "url": "https://nextjs.org/docs/app/api-reference/functions/fetch" },
+      { "title": "Next.js: Caching and Revalidating (Previous Model)", "url": "https://nextjs.org/docs/app/guides/caching-without-cache-components" },
+      { "title": "Next.js: Fetching Data", "url": "https://nextjs.org/docs/app/getting-started/fetching-data" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-data-use-cache-keys-output",
+    "track": "nextjs",
+    "topic": "Ключ кеша use cache и аргументы",
+    "section": "next-data-caching",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет консоль при первом рендере страницы, когда кеш ещё пуст?",
+    "code": "// app/products/data.ts\nimport { cacheLife } from 'next/cache'\n\nexport async function getProduct(id: string) {\n  'use cache'\n  cacheLife('hours')\n  console.log('load', id)\n  return { id, name: `Product ${id}` }\n}\n\n// app/page.tsx\nimport { getProduct } from './products/data'\n\nexport default async function Page() {\n  const a = await getProduct('a')\n  const again = await getProduct('a')\n  const b = await getProduct('b')\n  return <p>{a.name}, {again.name}, {b.name}</p>\n}",
+    "shortAnswer": "Консоль выведет load a и load b по одному разу. Аргументы входят в ключ кеша 'use cache', поэтому getProduct('a') выполнится один раз, а второй вызов с 'a' вернёт готовую запись; для 'b' создаётся отдельная запись.",
+    "options": [
+      "load a и load b — по одной строке: повторный вызов с тем же аргументом берётся из кеша",
+      "load a, load a и load b — три строки: каждый вызов функции выполняет тело заново",
+      "load b и load a — по одной строке, но в обратном порядке",
+      "пусто: компоненты с 'use cache' выполняются только на клиенте"
+    ],
+    "correctOption": 0,
+    "answer": "Правильный ответ: **в серверной консоли `load a` и `load b` — по одной строке**.\n\nВ ключ кеша `'use cache'` входят идентификатор функции, сериализованные аргументы, захваченные замыкания и хеш реализации. Поэтому `getProduct('a')` и `getProduct('b')` — две разные записи:\n\n```ts\nawait getProduct('a') // кеш-промах → load a\nawait getProduct('a') // попадание в запись для 'a'\nawait getProduct('b') // кеш-промах → load b\n```\n\n`cacheLife('hours')` задаёт срок жизни: запись обновится в фоне через час. Повторный вызов с тем же `id` на другом маршруте или в другом запросе тоже возьмёт готовый результат, пока запись свежа. Это не `React.cache`: тот живёт только внутри одного рендера, а `'use cache'` сохраняет результат между запросами. Если для `'a'` и `'b'` нужна одна общая запись, объединяйте загрузку в один вызов или кешируйте список целиком.",
+    "pitfalls": [
+      "Считает, что вызовы внутри одного рендера склеиваются только за счёт React.cache",
+      "Забывает, что аргументы становятся частью ключа кеша",
+      "Думает, что 'use cache' кеширует только fetch, а не результат произвольной функции"
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт, если убрать аргументы и читать id из замыкания?",
+        "a": "Захваченные значения тоже входят в ключ, но лучше передавать данные явно аргументами, чтобы поведение кеша было предсказуемым."
+      },
+      {
+        "q": "Чем это отличается от React.cache?",
+        "a": "`React.cache` живёт только в пределах одного запроса, а `'use cache'` сохраняет результат между запросами согласно `cacheLife`."
+      }
+    ],
+    "tags": ["use-cache", "cache-key", "cacheLife", "rsc"],
+    "sources": [
+      { "title": "Next.js: use cache", "url": "https://nextjs.org/docs/app/api-reference/directives/use-cache" },
+      { "title": "Next.js: Caching", "url": "https://nextjs.org/docs/app/getting-started/caching" },
+      { "title": "Next.js: cacheLife", "url": "https://nextjs.org/docs/app/api-reference/functions/cacheLife" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-data-static-vs-dynamic-routes",
+    "track": "nextjs",
+    "topic": "Статические и динамические маршруты",
+    "section": "next-data-caching",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как понять, будет ли маршрут в App Router статическим или динамическим, и что на это влияет в Next.js 16?",
+    "shortAnswer": "Маршрут пререндерится на сборке, если не читает данные запроса; динамическим его делают cookies(), headers(), searchParams, неизвестные params и connection(). В Next.js 16 с Cache Components граница проходит по компонентам: статика и закешированные части образуют shell, а динамические стримятся из-под Suspense.",
+    "answer": "### Как определяется\n\nМаршрут пререндерится на сборке, если его компоненты не читают данные, известные только запросу. Динамическим его делают:\n\n- `cookies()` и `headers()`;\n- `searchParams` и динамические `params` без `generateStaticParams`;\n- `await connection()` и некэшированные данные.\n\nВ выводе `next build` статические маршруты помечены `○`, динамические — `ƒ`.\n\n### Что изменилось в Next.js 16\n\nС `cacheComponents: true` граница проходит не по маршруту, а по компонентам. Статика и результат `'use cache'` образуют статический shell, а динамические компоненты стримятся из-под `<Suspense>`:\n\n```tsx\nexport default function Page() {\n  return (\n    <>\n      <Header />\n      <Suspense fallback={<p>Загрузка корзины…</p>}>\n        <Cart /> {/* читает cookies() на запросе */}\n      </Suspense>\n    </>\n  )\n}\n```\n\nЕсли динамический компонент не обернуть в `<Suspense>`, сборка и dev-режим подскажут `blocking-route`. `generateStaticParams` перечисляет параметры для пререндера, а неизвестные значения получают App Shell и достраиваются в фоне.",
+    "pitfalls": [
+      "Считает, что чтение cookies() в Cache Components делает динамическим весь маршрут",
+      "Оставляет динамический компонент вне Suspense и получает ошибку blocking-route",
+      "Думает, что generateStaticParams всегда делает маршрут статическим"
+    ],
+    "followUps": [
+      {
+        "q": "Как узнать режим рендера маршрута при сборке?",
+        "a": "В выводе `next build` смотрите на символы: `○` — статический пререндер, `ƒ` — рендер на каждый запрос."
+      },
+      {
+        "q": "Зачем нужен generateStaticParams?",
+        "a": "Он перечисляет значения динамических параметров для пререндера на сборке; остальные значения в Next.js 16 обслуживаются через App Shell и фоновое построение."
+      }
+    ],
+    "tags": ["static-rendering", "dynamic-rendering", "ppr", "cache-components"],
+    "sources": [
+      { "title": "Next.js: Caching", "url": "https://nextjs.org/docs/app/getting-started/caching" },
+      { "title": "Next.js: next CLI", "url": "https://nextjs.org/docs/app/api-reference/cli/next" },
+      { "title": "Next.js: generateStaticParams", "url": "https://nextjs.org/docs/app/api-reference/functions/generate-static-params" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-data-react-cache-dedupe",
+    "track": "nextjs",
+    "topic": "React.cache и мемоизация запросов",
+    "section": "next-data-caching",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Два компонента в одном рендере вызывают getUser(id) из ORM. Как не сходить в базу дважды и почему React.cache здесь не заменяет use cache?",
+    "shortAnswer": "Оберните функцию в React.cache: в пределах одного серверного рендера повторные вызовы с теми же аргументами вернут один промис, и запрос к БД выполнится один раз. Это только дедупликация на время запроса: между запросами ничего не сохраняется, поэтому для общего кеша нужен 'use cache'.",
+    "answer": "### Дедупликация на запрос\n\n`React.cache` мемоизирует результат на время одного серверного рендера. Функцию оборачивают один раз на уровне модуля:\n\n```ts\n// app/lib/users.ts\nimport { cache } from 'react'\n\nexport const getUser = cache(async (id: string) => {\n  return db.user.findUnique({ where: { id } })\n})\n```\n\nТеперь `getUser('42')` в `generateMetadata` и в `page.tsx` вернёт один и тот же промис — запрос к БД выполнится один раз. Next.js так же автоматически дедуплицирует одинаковые GET-`fetch` с одинаковыми опциями в пределах рендера.\n\n### Границы\n\n- Ключ — аргументы и их идентичность: передавайте примитивы, а не новый объект `{ id }` на каждом вызове.\n- Мемоизация живёт только до конца запроса: следующий запрос снова пойдёт в БД.\n- Для кеша между запросами нужен `'use cache'` с `cacheLife` и `cacheTag`, а `React.cache` полезен, когда `generateMetadata`, layout и странице нужны одни и те же данные.",
+    "pitfalls": [
+      "Ждёт, что React.cache сохранит данные между запросами",
+      "Передаёт в кешированную функцию новый объект на каждом вызове и теряет попадания",
+      "Дублирует запрос в generateMetadata и в странице, не обернув функцию"
+    ],
+    "followUps": [
+      {
+        "q": "Мемоизирует ли Next.js одинаковые fetch автоматически?",
+        "a": "Да, одинаковые GET-запросы с одинаковыми опциями в пределах одного рендера дедуплицируются."
+      },
+      {
+        "q": "Что использовать для не-fetch источника данных?",
+        "a": "Обернуть функцию в `React.cache` для дедупликации на запрос или в `'use cache'` для кеша между запросами."
+      }
+    ],
+    "tags": ["react-cache", "memoization", "data-fetching", "rsc"],
+    "sources": [
+      { "title": "Next.js: Fetching Data", "url": "https://nextjs.org/docs/app/getting-started/fetching-data" },
+      { "title": "React: cache", "url": "https://react.dev/reference/react/cache" },
+      { "title": "Next.js: Caching", "url": "https://nextjs.org/docs/app/getting-started/caching" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-data-personalization-cache",
+    "track": "nextjs",
+    "topic": "Кеш и персонализация",
+    "section": "next-data-caching",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как кешировать данные так, чтобы один пользователь не увидел персонализированный ответ другого?",
+    "shortAnswer": "Персональные данные нельзя класть в общий кеш без ключа пользователя: userId должен явно входить в аргументы 'use cache' и в тег для инвалидации, а cookies() читаются снаружи и передаются значением. Если нужно читать cookies внутри кешируемой функции, используют 'use cache: private' — результат остаётся в рамках запроса и на клиенте, а не в общем серверном кеше.",
+    "answer": "### Риск\n\n`'use cache'` — общий серверный кеш. Если функция читает сессию и не включает пользователя в ключ, второй пользователь получит чужой профиль.\n\n### Правильный паттерн\n\n`cookies()` читают снаружи, а `userId` передают аргументом — он попадёт в ключ и в тег:\n\n```tsx\nasync function Profile() {\n  const userId = (await cookies()).get('session')?.value\n  if (!userId) return <LoginPrompt />\n  return <CachedProfile userId={userId} />\n}\n\nasync function CachedProfile({ userId }: { userId: string }) {\n  'use cache'\n  cacheTag(`profile-${userId}`)\n  cacheLife('minutes')\n  return <ProfileCard user={await getUser(userId)} />\n}\n```\n\n`Profile` читает cookies, поэтому его оборачивают в `<Suspense>`. После редактирования вызывают `updateTag('profile-' + userId)`. Тег должен включать пользователя или тенанта — иначе инвалидация заденет чужие записи.\n\n### Если без рефакторинга\n\n`'use cache: private'` умеет читать `cookies()`, `headers()` и `searchParams`, но результат не попадает в общий серверный кеш: он живёт в рамках запроса и на клиенте по `stale`. `connection()` внутри обоих вариантов запрещён. Персональные страницы также не должны попадать в общий CDN-кеш: отдавайте им `Cache-Control: private, no-store` или закрывайте авторизацией.",
+    "pitfalls": [
+      "Кеширует компонент с именем пользователя через 'use cache' без userId в ключе и получает утечку между пользователями",
+      "Читает cookies() прямо внутри 'use cache'",
+      "Оставляет персональную страницу под общим CDN-кешем без private/no-store"
+    ],
+    "followUps": [
+      {
+        "q": "Что можно читать внутри 'use cache: private'?",
+        "a": "`cookies()`, `headers()` и `searchParams`; `connection()` нельзя. Результат не попадает в общий серверный кеш."
+      },
+      {
+        "q": "Как инвалидировать профиль после изменения?",
+        "a": "Пометить тегом вида `profile-${userId}` и вызвать `updateTag` в Server Action или `revalidateTag` там, где `updateTag` недоступен."
+      }
+    ],
+    "tags": ["personalization", "use-cache-private", "cache-key", "security"],
+    "sources": [
+      { "title": "Next.js: use cache: private", "url": "https://nextjs.org/docs/app/api-reference/directives/use-cache-private" },
+      { "title": "Next.js: Caching", "url": "https://nextjs.org/docs/app/getting-started/caching" },
+      { "title": "Next.js: cookies", "url": "https://nextjs.org/docs/app/api-reference/functions/cookies" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-data-distributed-invalidation",
+    "track": "nextjs",
+    "topic": "Инвалидация тегов в нескольких инстансах",
+    "section": "next-data-caching",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "После мутации вы вызвали updateTag('products'), но другой инстанс приложения продолжает отдавать старый каталог. В чём причина и как это чинить?",
+    "shortAnswer": "По умолчанию кеш и состояние тегов живут в памяти каждого процесса, поэтому updateTag в одном инстансе не видит другой. Нужен общий обработчик кеша (cacheHandlers) с распределённой координацией тегов: updateTags() пишет инвалидацию в общее хранилище, а refreshTags() синхронизирует её перед первым чтением на каждом инстансе.",
+    "answer": "### Почему старый каталог на другом инстансе\n\nПо умолчанию и записи `'use cache'`, и отметки тегов хранятся в памяти процесса. `updateTag` протухает тег только в том инстансе, который обработал Server Action; остальные контейнеры продолжают отдавать старые данные. На serverless in-memory кеш вообще теряется между запросами.\n\n### Решение\n\n1. Настроить общий `cacheHandlers` и использовать `'use cache: remote'` для данных, которые должны переживать рестарт и разделяться между инстансами:\n\n```ts\n// next.config.ts\nconst nextConfig = {\n  cacheComponents: true,\n  cacheHandlers: {\n    default: require.resolve('./cache-handlers/default.js'),\n    remote: require.resolve('./cache-handlers/redis.js'),\n  },\n}\n```\n\n2. В обработчике реализовать `updateTags()`, `refreshTags()` и `getExpiration()`: запись об инвалидации складывается в Redis или БД, а `refreshTags()` дочитывает её перед первым чтением на каждом инстансе.\n\n```ts\n// внутри функции с 'use cache: remote'\ncacheTag('products')\ncacheLife('hours')\n```\n\n3. Помнить о семантике: `updateTag` и `revalidateTag(tag, { expire: 0 })` протухают сразу, а `revalidateTag(tag, 'max')` отдаёт stale-данные, пока идёт фоновое обновление. Из Route Handler и вебхуков доступен только `revalidateTag`.",
+    "pitfalls": [
+      "Считает, что updateTag рассылает инвалидацию по всем инстансам «из коробки»",
+      "Настраивает общий Redis для данных, но не синхронизирует теги через updateTags и refreshTags",
+      "Ждёт, что 'use cache' на serverless сохранится между запросами без remote-хранилища"
+    ],
+    "followUps": [
+      {
+        "q": "Чем revalidateTag(tag, 'max') отличается по влиянию на теги?",
+        "a": "Он помечает тег устаревшим с окном expire: данные ещё отдаются, пока в фоне идёт обновление; updateTag протухает запись сразу."
+      },
+      {
+        "q": "Когда ещё нужен общий кеш?",
+        "a": "При нескольких контейнерах или serverless-инстансах, где in-memory кеш не разделяется и теряется при рестарте."
+      }
+    ],
+    "tags": ["cacheHandlers", "distributed-cache", "revalidation", "multi-instance"],
+    "sources": [
+      { "title": "Next.js: cacheHandlers", "url": "https://nextjs.org/docs/app/api-reference/config/next-config-js/cacheHandlers" },
+      { "title": "Next.js: use cache: remote", "url": "https://nextjs.org/docs/app/api-reference/directives/use-cache-remote" },
+      { "title": "Next.js: revalidateTag", "url": "https://nextjs.org/docs/app/api-reference/functions/revalidateTag" }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

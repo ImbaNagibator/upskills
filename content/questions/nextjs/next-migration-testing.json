@@ -1,0 +1,555 @@
+[
+  {
+    "id": "next-migration-pages-vs-app-folders",
+    "track": "nextjs",
+    "topic": "Pages Router и App Router",
+    "section": "next-migration-testing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Чем Pages Router (`pages/`) отличается от App Router (`app/`) в двух словах?",
+    "shortAnswer": "В `pages/` каждый файл — страница с данными из `getServerSideProps` или `getStaticProps`, а общий каркас задают `_app` и `_document`. В `app/` маршрут собирают из папок с `page.tsx`, `layout.tsx`, `loading.tsx` и `error.tsx`, а компоненты по умолчанию — Server Components.",
+    "answer": "### Две модели маршрутизации\n\n**Pages Router** — папка `pages/`. Файл сразу задаёт маршрут: `pages/about.tsx` → `/about`, `pages/posts/[id].tsx` → `/posts/123`. Страница — обычный React-компонент, который гидратируется на клиенте; серверные данные приходят пропсами из `getServerSideProps` (на каждый запрос) или `getStaticProps` (на этапе сборки). Общие провайдеры и стили живут в `pages/_app.tsx`, а `<html>` и `<head>` — в `pages/_document.tsx`.\n\n**App Router** — папка `app/`. Маршрут — это каталог с файлами-конвенциями:\n\n```\napp/\n  layout.tsx        // общий каркас и <html>/<body>\n  page.tsx          // /\n  dashboard/\n    layout.tsx      // вложенный layout\n    page.tsx        // /dashboard\n    loading.tsx     // Suspense-fallback\n    error.tsx       // error boundary\n```\n\nКомпоненты в `app/` по умолчанию — Server Components: они выполняются на сервере, могут напрямую обращаться к БД и не отправляют свой JS в браузер. Интерактивность добавляют директивой `'use client'`.\n\nОба роутера могут работать в одном проекте, поэтому переходить можно постепенно: новые разделы сразу делают в `app/`, а старые страницы продолжают жить в `pages/`.",
+    "pitfalls": [
+      "Думает, что файл app/dashboard.tsx создаст маршрут /dashboard — в App Router нужен каталог с page.tsx.",
+      "Считает, что все компоненты в app/ клиентские и требуют 'use client'.",
+      "Ищет getServerSideProps внутри app/page.tsx."
+    ],
+    "followUps": [
+      {
+        "q": "Как в App Router задать общий каркас для нескольких страниц?",
+        "a": "Файлом layout.tsx в общем каталоге: он оборачивает page.tsx и вложенные сегменты."
+      },
+      {
+        "q": "Что такое Server Component?",
+        "a": "Компонент, который выполняется на сервере и отдаёт в браузер готовую разметку и RSC Payload, а не свой JavaScript-код."
+      }
+    ],
+    "tags": [
+      "app-router",
+      "pages-router",
+      "migration",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: Migrating from Pages to App Router",
+        "url": "https://nextjs.org/docs/app/guides/migrating/app-router-migration"
+      },
+      {
+        "title": "Next.js Docs: Project structure",
+        "url": "https://nextjs.org/docs/app/getting-started/project-structure"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-migration-first-component-test",
+    "track": "nextjs",
+    "topic": "Первые компонентные тесты",
+    "section": "next-migration-testing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как протестировать React-компонент или страницу простыми словами?",
+    "shortAnswer": "Отрендерить компонент в тесте через React Testing Library в jsdom, найти элементы по роли или тексту и проверить, что видит пользователь; для клика использовать `userEvent`. Запускают это в Vitest или Jest, а сценарии с реальным сервером и навигацией проверяют в Playwright.",
+    "answer": "### Компонентный тест в три шага\n\n1. **Подготовка**: Vitest или Jest с окружением `jsdom`, плюс `@testing-library/react` и `@testing-library/user-event`.\n2. **Действие**: рендерим компонент и взаимодействуем как пользователь — кликаем, вводим текст.\n3. **Проверка**: ищем элементы по доступной роли и тексту, а не по CSS-классам.\n\n```tsx\n// Counter.test.tsx\nimport { render, screen } from '@testing-library/react'\nimport userEvent from '@testing-library/user-event'\nimport { Counter } from './Counter'\n\ntest('увеличивает счётчик по клику', async () => {\n  render(<Counter />)\n  await userEvent.click(screen.getByRole('button', { name: 'Плюс' }))\n  expect(screen.getByText('Счёт: 1')).toBeInTheDocument()\n})\n```\n\nТест не поднимает Next.js-сервер: это быстрая проверка компонента в изоляции. Если компонент использует хуки навигации (`useRouter`, `usePathname`, `useSearchParams`), их подменяют моками `next/navigation`. Для страницы с загрузкой данных и переходами между URL лучше подходит E2E в Playwright: там запускается настоящее приложение, и тест проверяет сценарий целиком.\n\nНачинать стоит с простых компонентов без сети: кнопки, формы, списки — и проверять поведение, а не внутренние детали реализации.",
+    "pitfalls": [
+      "Ищет элементы по CSS-классам и хрупким селекторам вместо роли и текста.",
+      "Пытается в компонентном тесте поднять весь Next.js-сервер вместо изоляции.",
+      "Забывает подменить next/navigation и получает ошибку о контексте роутера."
+    ],
+    "followUps": [
+      {
+        "q": "Почему лучше искать по getByRole, а не по className?",
+        "a": "Роль отражает то, как элемент видят пользователь и вспомогательные технологии; такой тест меньше ломается при смене стилей."
+      },
+      {
+        "q": "Когда переходить от компонентных тестов к E2E?",
+        "a": "Когда проверяется связка роутов, серверная загрузка данных, авторизация или редиректы — то, что не живёт внутри одного компонента."
+      }
+    ],
+    "tags": [
+      "testing",
+      "testing-library",
+      "vitest",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: Testing with Vitest",
+        "url": "https://nextjs.org/docs/app/guides/testing/vitest"
+      },
+      {
+        "title": "Next.js Docs: Testing with Playwright",
+        "url": "https://nextjs.org/docs/app/guides/testing/playwright"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-migration-page-file-quiz",
+    "track": "nextjs",
+    "topic": "Файловые конвенции App Router",
+    "section": "next-migration-testing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Какой файл в каталоге `app/dashboard/` создаст страницу по адресу `/dashboard`?",
+    "shortAnswer": "Страницу создаёт `page.tsx`: URL задаёт каталог `app/dashboard/`, а `page.tsx` делает этот сегмент доступным как маршрут. `layout.tsx` только оборачивает страницу, `route.ts` описывает API-обработчик, а `index.tsx` не является конвенцией App Router.",
+    "answer": "Правильный ответ: **`page.tsx`**.\n\nВ App Router URL задаёт структура папок, а файл `page.tsx` делает сегмент доступным как страницу:\n\n```tsx\n// app/dashboard/page.tsx -> /dashboard\nexport default function DashboardPage() {\n  return <h1>Дашборд</h1>\n}\n```\n\nОстальные файлы играют другие роли:\n\n- `layout.tsx` — общий каркас для страницы и вложенных сегментов, сам по себе URL не создаёт;\n- `route.ts` — Route Handler для API (`GET`, `POST`), а не React-страница;\n- `index.tsx` в `app/` не является конвенцией страницы (в `pages/` да, `pages/dashboard/index.tsx` дал бы `/dashboard`).\n\nВо вложенных папках принцип тот же: `app/blog/[slug]/page.tsx` → `/blog/:slug`, а `app/blog/[slug]/layout.tsx` оборачивает эту страницу. Если в каталоге страницы нужен loading или error, рядом кладут `loading.tsx` и `error.tsx`.",
+    "options": [
+      "index.tsx",
+      "page.tsx",
+      "route.ts",
+      "layout.tsx"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Переносит привычку Pages Router и создаёт pages/dashboard/index.tsx уже внутри app/.",
+      "Кладёт разметку страницы в layout.tsx и получает общий каркас без маршрута.",
+      "Путает page.tsx с route.ts и пытается вернуть из страницы Response."
+    ],
+    "followUps": [
+      {
+        "q": "Как создать вложенный маршрут /dashboard/settings?",
+        "a": "Добавить каталог app/dashboard/settings/ с файлом page.tsx."
+      },
+      {
+        "q": "Как сделать динамический сегмент /posts/[slug]?",
+        "a": "Создать app/posts/[slug]/page.tsx и прочитать slug из await params."
+      }
+    ],
+    "tags": [
+      "app-router",
+      "page-file",
+      "routing",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: page.js file convention",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/page"
+      },
+      {
+        "title": "Next.js Docs: Project structure",
+        "url": "https://nextjs.org/docs/app/getting-started/project-structure"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-migration-loading-error-basics",
+    "track": "nextjs",
+    "topic": "loading.tsx и error.tsx",
+    "section": "next-migration-testing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Зачем в App Router нужны файлы `loading.tsx` и `error.tsx`?",
+    "shortAnswer": "`loading.tsx` показывает заглушку, пока сегмент страницы загружается, и автоматически оборачивает его в Suspense. `error.tsx` — клиентская error boundary: она ловит ошибки вложенных сегментов и показывает запасной UI с кнопкой повтора.",
+    "answer": "### `loading.tsx` — ожидание без белого экрана\n\nФайл `loading.tsx` в папке сегмента автоматически оборачивает `page.tsx` и вложенные сегменты в `<Suspense fallback={<Loading />}>`. Пока серверные данные грузятся, пользователь видит скелетон или спиннер; при клиентской навигации заглушка появляется сразу.\n\n```tsx\n// app/dashboard/loading.tsx\nexport default function Loading() {\n  return <p>Загружаем дашборд…</p>\n}\n```\n\n### `error.tsx` — запасной UI при ошибке\n\nФайл должен быть Client Component (`'use client'`) и получает `error` и `reset`:\n\n```tsx\n// app/dashboard/error.tsx\n'use client'\n\nexport default function Error({ reset }: { error: Error; reset: () => void }) {\n  return (\n    <div role=\"alert\">\n      <p>Не удалось показать дашборд</p>\n      <button onClick={() => reset()}>Попробовать снова</button>\n    </div>\n  )\n}\n```\n\nГраница ловит ошибки рендера вложенных страниц и компонентов, но не ошибки в обработчиках событий (`onClick`) и не ошибки `layout.tsx` того же уровня. Ожидаемые ошибки формы (неверный пароль) не бросают, а возвращают состоянием.",
+    "pitfalls": [
+      "Пытается сделать error.tsx серверным компонентом без 'use client'.",
+      "Ждёт, что error.tsx поймает ошибку layout.tsx того же сегмента или обработчика onClick.",
+      "Бросает ошибки валидации формы как исключения вместо возврата состояния."
+    ],
+    "followUps": [
+      {
+        "q": "Чем loading.tsx отличается от ручного Suspense?",
+        "a": "Это та же Suspense-граница, только автоматически обёрнутая вокруг сегмента страницы; для отдельных блоков Suspense пишут вручную."
+      },
+      {
+        "q": "Что делает reset() в error.tsx?",
+        "a": "Пытается перерисовать error boundary без полной перезагрузки страницы."
+      }
+    ],
+    "tags": [
+      "app-router",
+      "loading",
+      "error-handling",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: loading.js file convention",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/loading"
+      },
+      {
+        "title": "Next.js Docs: error.js file convention",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/error"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-migration-getserversideprops",
+    "track": "nextjs",
+    "topic": "getServerSideProps → Server Component",
+    "section": "next-migration-testing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как перенести `getServerSideProps` из Pages Router в App Router?",
+    "shortAnswer": "Страница становится `async` Server Component и сама получает данные: `params` и `searchParams` теперь Promise, а `cookies()` и `headers()` читаются через `await`. Пропсы из `getServerSideProps` больше не нужны — данные передают в JSX или дочерним компонентам напрямую.",
+    "answer": "### Было — Pages Router\n\n```tsx\n// pages/orders/[id].tsx\nexport async function getServerSideProps({ params }: GetServerSidePropsContext) {\n  const order = await getOrder(params!.id as string)\n  if (!order) return { notFound: true }\n  return { props: { order } }\n}\n\nexport default function OrderPage({ order }: { order: Order }) {\n  return <OrderDetails order={order} />\n}\n```\n\n### Стало — App Router\n\n```tsx\n// app/orders/[id]/page.tsx\nimport { notFound } from 'next/navigation'\n\nexport default async function OrderPage({\n  params,\n}: {\n  params: Promise<{ id: string }>\n}) {\n  const { id } = await params\n  const order = await getOrder(id) // fetch, БД или DAL\n  if (!order) notFound()\n  return <OrderDetails order={order} />\n}\n```\n\nЧто изменилось:\n\n- **`params` и `searchParams` — Promise**: в Next.js 16 синхронный доступ удалён, их обязательно `await`-ят (в `layout` тоже).\n- **`req` больше не приходит аргументом**: cookie и заголовки читают через `await cookies()` и `await headers()` из `next/headers`; это включает динамический рендеринг.\n- **Нет сериализации пропсов**: Server Component передаёт данные дочерним компонентам, но в Client Component уходят только сериализуемые значения.\n- **404**: вместо `{ notFound: true }` вызывают `notFound()` из `next/navigation`.",
+    "pitfalls": [
+      "Оставляет в app/page.tsx экспорт getServerSideProps — App Router его не вызывает.",
+      "Забывает await у params или обращается к params.id как к строке.",
+      "Передаёт в Client Component целую запись БД вместо минимального DTO."
+    ],
+    "followUps": [
+      {
+        "q": "Как получить searchParams в Server Component?",
+        "a": "Через пропс searchParams: он тоже Promise, поэтому const sp = await searchParams."
+      },
+      {
+        "q": "Чем заменить проверку req.cookies в getServerSideProps?",
+        "a": "Вызовом await cookies() из next/headers или проверкой сессии в DAL."
+      },
+      {
+        "q": "Почему страница с cookies() становится динамической?",
+        "a": "Cookies — request-time API, их значения неизвестны на этапе сборки, поэтому страница рендерится под запрос."
+      }
+    ],
+    "tags": [
+      "migration",
+      "getserversideprops",
+      "server-components",
+      "params"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: Migrating from Pages to App Router",
+        "url": "https://nextjs.org/docs/app/guides/migrating/app-router-migration"
+      },
+      {
+        "title": "Next.js Docs: Fetching Data",
+        "url": "https://nextjs.org/docs/app/getting-started/fetching-data"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-migration-static-params",
+    "track": "nextjs",
+    "topic": "getStaticProps/getStaticPaths → generateStaticParams",
+    "section": "next-migration-testing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как заменить `getStaticProps` и `getStaticPaths` в App Router?",
+    "shortAnswer": "`getStaticProps` исчезает: данные загружает сам `async` Server Component. Вместо `getStaticPaths` в сегменте `[slug]` экспортируют `generateStaticParams`, который возвращает массив параметров `{ slug }`, а страница получает их из `await params`.",
+    "answer": "### Данные вместо `getStaticProps`\n\nВ `app/` отдельной функции для статических пропсов нет: компонент страницы сам `async` и получает данные напрямую.\n\n```tsx\n// app/posts/[slug]/page.tsx\nimport { notFound } from 'next/navigation'\n\nexport async function generateStaticParams() {\n  const posts = await db.post.findMany({ select: { slug: true } })\n  return posts.map((post) => ({ slug: post.slug }))\n}\n\nexport default async function PostPage({\n  params,\n}: {\n  params: Promise<{ slug: string }>\n}) {\n  const { slug } = await params\n  const post = await getPost(slug)\n  if (!post) notFound()\n  return <Article post={post} />\n}\n```\n\n- **`generateStaticParams`** возвращает массив сегментов (`{ slug: 'a' }`), а не `paths: [{ params }]` с `fallback`. Его можно объявлять в `layout` и в `page`.\n- **`dynamicParams`** управляет путями, которых не было в списке: `true` (по умолчанию) — сгенерировать при запросе, `false` — вернуть 404.\n- **Кеширование и ревалидация** задаются явно: через `'use cache'`/`cacheLife` при включённых Cache Components либо через настройки `fetch` и `revalidateTag`/`updateTag`. Без кеша `fetch` в Server Component по умолчанию не кешируется.\n- **`generateMetadata`** заменяет `next/head` и получает те же `params` (тоже Promise).\n\nПосле публикации вызывают `updateTag('posts')` в Server Action или `revalidateTag('posts', 'max')`: в Next.js 16 второй аргумент обязателен.",
+    "pitfalls": [
+      "Возвращает из generateStaticParams объект с paths/fallback вместо массива сегментов.",
+      "Забывает await params в странице и в generateMetadata.",
+      "Вызывает revalidateTag с одним аргументом, как в старых версиях."
+    ],
+    "followUps": [
+      {
+        "q": "Что делает dynamicParams = false?",
+        "a": "Пути, не перечисленные в generateStaticParams, возвращают 404 вместо генерации по запросу."
+      },
+      {
+        "q": "Чем updateTag отличается от revalidateTag?",
+        "a": "updateTag доступен в Server Actions и сразу обновляет данные по принципу read-your-writes, а revalidateTag помечает данные устаревшими и может отдавать старые, пока идёт ревалидация."
+      }
+    ],
+    "tags": [
+      "migration",
+      "generate-static-params",
+      "static-generation",
+      "caching"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: generateStaticParams",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/generate-static-params"
+      },
+      {
+        "title": "Next.js Docs: Migrating from Pages to App Router",
+        "url": "https://nextjs.org/docs/app/guides/migrating/app-router-migration"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-migration-app-document-layout",
+    "track": "nextjs",
+    "topic": "_app/_document → layout.tsx",
+    "section": "next-migration-testing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как перенести `_app.tsx` и `_document.tsx` в App Router?",
+    "shortAnswer": "`_app` превращается в корневой `app/layout.tsx`, который рендерит `<html>` и `<body>`, подключает глобальные стили и провайдеры. `_document` отдельно не нужен: язык и метаданные задаются в layout и через `metadata`/`generateMetadata`, а скрипты подключаются через `next/script`.",
+    "answer": "### `_app.tsx` → `app/layout.tsx`\n\nВ Pages Router `_app` оборачивал каждую страницу: там жили глобальный CSS, провайдеры темы/состояния и общий каркас. В App Router эту роль выполняет корневой `layout.tsx`. Он обязан содержать `<html>` и `<body>`; провайдеры, которым нужны хуки или контекст, выносят в отдельный файл с `'use client'`.\n\n```tsx\n// app/layout.tsx (Server Component)\nimport './globals.css'\nimport { Providers } from './providers' // 'use client': ThemeProvider и т.п.\n\nexport const metadata = {\n  title: { default: 'Моё приложение', template: '%s · Моё приложение' },\n  description: 'Учебный проект',\n}\n\nexport default function RootLayout({ children }: { children: React.ReactNode }) {\n  return (\n    <html lang=\"ru\">\n      <body>\n        <Providers>{children}</Providers>\n      </body>\n    </html>\n  )\n}\n```\n\n### `_document.tsx` → metadata и layout\n\n`_document` нужен был только для разметки `<html>`/`<head>` и статических тегов. В App Router `<html lang>` и `<body>` живут в layout, а `title`, `meta`, `link` для конкретной страницы объявляют через `export const metadata` или `generateMetadata`. Динамические теги вроде счётчиков и виджетов подключают через `next/script`, шрифты — через `next/font`.\n\nПока в проекте остаются страницы в `pages/`, не удаляйте `_app` и `_document`: они продолжают обслуживать старый роутер. После переноса последней страницы их удаляют.",
+    "pitfalls": [
+      "Забывает <html> и <body> в корневом layout или добавляет их в несколько layout'ов.",
+      "Делает корневой layout клиентским целиком из-за одного провайдера с хуками.",
+      "Удаляет _app и _document до переноса последних страниц из pages/."
+    ],
+    "followUps": [
+      {
+        "q": "Как в App Router задать title для отдельной страницы?",
+        "a": "Экспортировать const metadata = { title: '...' } или функцию generateMetadata в page.tsx/layout.tsx."
+      },
+      {
+        "q": "Куда перенести провайдер глобального состояния?",
+        "a": "В отдельный клиентский компонент-обёртку, который подключается внутри серверного layout."
+      }
+    ],
+    "tags": [
+      "migration",
+      "layout",
+      "metadata",
+      "app-router"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: layout.js file convention",
+        "url": "https://nextjs.org/docs/app/api-reference/file-conventions/layout"
+      },
+      {
+        "title": "Next.js Docs: Migrating from Pages to App Router",
+        "url": "https://nextjs.org/docs/app/guides/migrating/app-router-migration"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-migration-navigation-hooks",
+    "track": "nextjs",
+    "topic": "next/router → next/navigation",
+    "section": "next-migration-testing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что не так с этим Client Component после переноса в `app/`?",
+    "code": "'use client'\n\nimport { useRouter } from 'next/navigation'\n\nexport function BackButton() {\n  const router = useRouter()\n  const { pathname, query } = router\n\n  return (\n    <button onClick={() => router.push('/search?q=' + query.q)}>\n      Назад из {pathname}\n    </button>\n  )\n}",
+    "shortAnswer": "`useRouter` из `next/navigation` не возвращает `pathname` и `query`: для них есть отдельные хуки `usePathname()` и `useSearchParams()`. Сам `router` нужен для навигации — `push`, `replace`, `back`, `refresh`; старый `next/router` в `app/` не поддерживается.",
+    "answer": "Правильный ответ: **`pathname` и `query` из `useRouter` в App Router не приходят**.\n\nХук `useRouter` из `next/navigation` отвечает только за навигацию: `push`, `replace`, `back`, `forward`, `refresh`, `prefetch`. Он не возвращает `pathname`, `query`, `route` и `isReady`, как старый `useRouter` из `next/router`. Вместо них — отдельные хуки:\n\n```tsx\n'use client'\n\nimport { usePathname, useRouter, useSearchParams } from 'next/navigation'\n\nexport function BackButton() {\n  const router = useRouter()\n  const pathname = usePathname() // '/dashboard'\n  const searchParams = useSearchParams() // ReadonlyURLSearchParams\n\n  const q = searchParams.get('q') ?? ''\n  const next = new URLSearchParams(searchParams)\n  next.set('q', q)\n\n  return (\n    <button onClick={() => router.push(`${pathname}?${next}`)}>\n      Обновить фильтр\n    </button>\n  )\n}\n```\n\n`useRouter` из `next/router` в `app/` не поддерживается. `useSearchParams` — клиентский хук и возвращает read-only объект; чтобы изменить параметры, собирают новый URL и вызывают `router.push`/`replace` или используют `<Link>`. В компоненте, который пререндерится, `useSearchParams` оборачивают в `<Suspense>`.",
+    "options": [
+      "Всё верно: useRouter из next/navigation возвращает pathname и query, как старый роутер.",
+      "useRouter из next/navigation не возвращает pathname и query: нужны usePathname() и useSearchParams(), а router — для навигации.",
+      "Ошибка в том, что useRouter нельзя использовать в Client Component — только в Server Component.",
+      "Нужно импортировать useRouter из next/router: он работает и в App Router."
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Ждёт от useRouter из next/navigation поля pathname/query/route.",
+      "Использует useSearchParams в Server Component или без Suspense в пререндеримом компоненте.",
+      "Импортирует next/router в файл, который рендерится в app/."
+    ],
+    "followUps": [
+      {
+        "q": "Как прочитать динамический параметр маршрута в Client Component?",
+        "a": "Хуком useParams из next/navigation; в Server Component параметр приходит пропсом params (Promise)."
+      },
+      {
+        "q": "Что использовать в общем компоненте, который работает и в pages/, и в app/?",
+        "a": "useRouter из next/compat/router; после полной миграции его заменяют на next/navigation."
+      }
+    ],
+    "tags": [
+      "migration",
+      "next-navigation",
+      "use-router",
+      "use-search-params"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: useRouter",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/use-router"
+      },
+      {
+        "title": "Next.js Docs: useSearchParams",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/use-search-params"
+      },
+      {
+        "title": "Next.js Docs: Migrating from Pages to App Router",
+        "url": "https://nextjs.org/docs/app/guides/migrating/app-router-migration"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-migration-testing-client-mocks",
+    "track": "nextjs",
+    "topic": "Моки next/navigation в тестах",
+    "section": "next-migration-testing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как тестировать Client Component с `useRouter`/`useSearchParams` и можно ли рендерить async Server Component в Vitest/Jest?",
+    "shortAnswer": "Client Components тестируют в Vitest или Jest с React Testing Library, подменяя модуль `next/navigation` моками хуков. Синхронные Server Components рендерятся, а `async` Server Components документация Next.js рекомендует проверять E2E в Playwright, потому что Vitest и Jest их пока не поддерживают.",
+    "answer": "### Моки `next/navigation`\n\nВне запущенного Next.js хуки навигации не имеют контекста, поэтому в тесте модуль подменяют. В Vitest:\n\n```tsx\nimport { vi } from 'vitest'\nimport { render, screen } from '@testing-library/react'\nimport userEvent from '@testing-library/user-event'\nimport { SearchBox } from './SearchBox'\n\nconst push = vi.fn()\nvi.mock('next/navigation', () => ({\n  useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn() }),\n  usePathname: () => '/products',\n  useSearchParams: () => new URLSearchParams('sort=price'),\n}))\n\ntest('сохраняет сортировку при поиске', async () => {\n  render(<SearchBox />)\n  await userEvent.type(screen.getByRole('searchbox'), 'стол')\n  await userEvent.click(screen.getByRole('button', { name: 'Найти' }))\n  expect(push).toHaveBeenCalled()\n})\n```\n\nВ Jest синтаксис тот же с `jest.fn()` и `jest.mock('next/navigation', ...)`. Для `useSearchParams` компонент можно оборачивать в `<Suspense>`.\n\n### Server Components\n\nСинхронный Server Component — обычная функция без хуков, его можно отрендерить в RTL, если он не тянет серверные зависимости. Но `async` Server Component в Vitest и Jest не рендерится: документация Next.js прямо рекомендует для них E2E-тесты в Playwright. Альтернатива — вынести загрузку данных в отдельную функцию или DAL, тестировать её как серверный код, а разметку проверять E2E-сценарием.",
+    "pitfalls": [
+      "Пытается рендерить async Server Component в Vitest и ищет обходы вместо E2E.",
+      "Импортирует next/navigation в тесте без мока и получает ошибку о контексте роутера.",
+      "Проверяет внутренности мока вместо видимого пользователю результата."
+    ],
+    "followUps": [
+      {
+        "q": "Как проверить, что компонент вызвал router.push с нужным URL?",
+        "a": "Передать в мок шпион vi.fn()/jest.fn() и проверить его вызов с ожидаемой строкой после действия пользователя."
+      },
+      {
+        "q": "Почему async Server Component не тестируют в Vitest?",
+        "a": "Он использует серверный async-рендер React, который тестовые раннеры компонентов пока не поддерживают; для него рекомендуют Playwright."
+      }
+    ],
+    "tags": [
+      "testing",
+      "next-navigation",
+      "vitest",
+      "mocks"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: Testing with Vitest",
+        "url": "https://nextjs.org/docs/app/guides/testing/vitest"
+      },
+      {
+        "title": "Next.js Docs: Testing with Jest",
+        "url": "https://nextjs.org/docs/app/guides/testing/jest"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-migration-testing-rsc-streaming",
+    "track": "nextjs",
+    "topic": "Тестирование RSC, streaming и auth",
+    "section": "next-migration-testing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как тестировать async Server Components со streaming и Suspense, а также auth-флоу в Next.js?",
+    "shortAnswer": "Async RSC не рендерятся в Vitest/Jest, поэтому их проверяют E2E в Playwright на production-сборке: задерживают ответ через `page.route()`, убеждаются, что fallback появился раньше контента, а ошибки ловятся границей. Auth-флоу тестируют через setup-проект и `storageState`, проверяя и вход, и отказ без сессии или для чужого ресурса.",
+    "answer": "### Граница юнитов и E2E\n\n- **Юниты**: DAL, валидация, синхронные компоненты, Server Actions и Route Handlers с замоканными `auth`, БД и `next/cache`.\n- **E2E (Playwright)**: `async` Server Components, streaming/Suspense, навигация, формы, auth. Vitest и Jest пока не поддерживают async Server Components.\n\n```ts\n// проверяем Suspense: API отвечает с задержкой\ntest('показывает fallback, затем данные', async ({ page }) => {\n  await page.route('**/api/feed', async (route) => {\n    await new Promise((r) => setTimeout(r, 500))\n    await route.fulfill({ json: { items: ['Новость'] } })\n  })\n  await page.goto('/feed')\n  await expect(page.getByText('Загрузка…')).toBeVisible()\n  await expect(page.getByText('Новость')).toBeVisible()\n})\n```\n\nE2E запускают против `next build && next start`: в dev иначе работают prefetch, кеш и скрытие серверных ошибок.\n\n### Auth-флоу\n\nЛогин выносят в setup-проект Playwright и сохраняют `storageState`, чтобы не входить в каждом тесте. Отдельными тестами проверяют редирект неавторизованного из защищённого маршрута, `401` от Route Handler, отказ Server Action для чужого ресурса и выход из сессии. Не используют `waitForTimeout` — ждут видимых изменений через `expect(...).toBeVisible()`.\n\nServer Actions и Route Handlers в юнитах вызывают как обычные функции: мокают сессию, БД и `next/cache`, Route Handler получает `Request`, Server Action — `FormData`.",
+    "pitfalls": [
+      "Пытается покрыть streaming и async RSC только компонентными тестами в jsdom.",
+      "Гоняет E2E только на dev-сервере и не видит различий production-сборки.",
+      "Логинится через UI в каждом тесте и получает медленный и нестабильный набор."
+    ],
+    "followUps": [
+      {
+        "q": "Как протестировать Server Action в изоляции?",
+        "a": "Импортировать функцию в тест, замокать auth, БД и next/cache, вызвать с FormData и проверить возврат и побочные эффекты."
+      },
+      {
+        "q": "Как протестировать Route Handler?",
+        "a": "Импортировать GET/POST, вызвать с объектом Request, замокать DAL/auth и проверить статус, заголовки и тело ответа."
+      },
+      {
+        "q": "Как проверить отказ Server Action для чужого ресурса?",
+        "a": "В E2E или интеграционном тесте войти под другим пользователем и попытаться изменить чужой объект, ожидая ошибку или отсутствие изменений."
+      }
+    ],
+    "tags": [
+      "testing",
+      "playwright",
+      "streaming",
+      "auth",
+      "server-actions"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: Testing with Playwright",
+        "url": "https://nextjs.org/docs/app/guides/testing/playwright"
+      },
+      {
+        "title": "Next.js Docs: Testing with Vitest",
+        "url": "https://nextjs.org/docs/app/guides/testing/vitest"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-migration-antipatterns-upgrade",
+    "track": "nextjs",
+    "topic": "Антипаттерны App Router и обновление до Next.js 16",
+    "section": "next-migration-testing",
+    "topics": [
+      "nextjs"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие антипаттерны App Router всплывают при миграции и что учесть при обновлении до Next.js 16?",
+    "shortAnswer": "Главные антипаттерны — `'use client'` на высоком уровне, загрузка данных в `useEffect` и `fetch` из браузера, перегруженные динамикой layout'ы и серверные модули в клиентском графе. В Next.js 16 Turbopack стал по умолчанию, request API полностью асинхронные, `middleware` переименован в `proxy`, появились Cache Components и удалён ряд старых API.",
+    "answer": "### Антипаттерны App Router\n\n- **`'use client'` наверху** — на `layout` или `page` делает клиентскими все вложенные компоненты; директиву ставят на маленькие интерактивные листья.\n- **`useEffect` + `fetch`** — лишний водопад запросов и ручные состояния. Данные грузят в Server Component, мутации — через Server Actions или Route Handlers.\n- **`fetch('/api/...')` из клиента в свой Route Handler** — лишний сетевой круг; для рендера читайте БД или DAL на сервере.\n- **Огромный layout с динамикой** — `await cookies()` в корневом layout задерживает `{children}`; динамические части выносят под `<Suspense>`.\n- **Утечка серверных модулей** — импорт модуля с `process.env` или БД в `'use client'`-файл; защита — `import 'server-only'`.\n\n### Next.js 16 и инкрементальная миграция\n\n- **Turbopack по умолчанию** для `next dev` и `next build`; webpack-конфиг требует `--webpack` или миграции.\n- **Async request API**: `params`, `searchParams`, `cookies()`, `headers()`, `draftMode()` только через `await`.\n- **`middleware.ts` → `proxy.ts`** (runtime только Node.js); **`next lint`** удалён, `serverRuntimeConfig`/`publicRuntimeConfig` заменены на `process.env`, в `next/image` `domains` устарел в пользу `remotePatterns`.\n- **Cache Components** (`cacheComponents: true`) включает `'use cache'` и PPR: кеширование становится явным.",
+    "pitfalls": [
+      "Ставит 'use client' на корневой layout «чтобы заработали хуки» и тянет весь UI в клиентский бандл.",
+      "Пишет useEffect с fetch в клиентском компоненте вместо серверной загрузки данных.",
+      "Начинает миграцию с удаления pages/ и _app, ломая работающие страницы."
+    ],
+    "followUps": [
+      {
+        "q": "Как общие компоненты переживают сосуществование pages/ и app/?",
+        "a": "pages/ и app/ работают параллельно: презентационные компоненты и дизайн-систему держат вне роутеров, для навигации в общем коде временно используют useRouter из next/compat/router. Корневой layout переносят в app/layout.tsx, провайдеры — в клиентскую обёртку; старые страницы и _app/_document работают, пока маршрут не перенесён целиком."
+      },
+      {
+        "q": "Что случилось с серверными страницами, которые кешировались автоматически?",
+        "a": "В Next.js 16 кеширование с Cache Components становится явным: функцию или компонент помечают 'use cache' и задают cacheLife, а без этого данные читаются динамически."
+      },
+      {
+        "q": "Почему большой layout с проверкой сессии — проблема?",
+        "a": "Он задерживает стриминг всего поддерева и не гарантирует защиту вложенных сегментов, поэтому проверки переносят ближе к данным."
+      }
+    ],
+    "tags": [
+      "migration",
+      "antipatterns",
+      "nextjs-16",
+      "upgrade"
+    ],
+    "sources": [
+      {
+        "title": "Next.js Docs: Upgrading to Version 16",
+        "url": "https://nextjs.org/docs/app/guides/upgrading/version-16"
+      },
+      {
+        "title": "Next.js Docs: Server and Client Components",
+        "url": "https://nextjs.org/docs/app/getting-started/server-and-client-components"
+      },
+      {
+        "title": "Next.js Docs: Migrating from Pages to App Router",
+        "url": "https://nextjs.org/docs/app/guides/migrating/app-router-migration"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

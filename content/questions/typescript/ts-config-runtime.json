@@ -1,0 +1,478 @@
+[
+  {
+    "id": "ts-config-tsconfig-and-tsc",
+    "track": "typescript",
+    "topic": "tsconfig.json и что делает tsc",
+    "section": "ts-config-runtime",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое `tsconfig.json` и что именно делает `tsc`?",
+    "shortAnswer": "`tsconfig.json` описывает проект: какие файлы компилировать, в какую версию JS и модулей, насколько строго проверять типы. `tsc` читает этот конфиг, проверяет типы и либо генерирует `.js`/`.d.ts`, либо с `--noEmit` только сообщает об ошибках.",
+    "answer": "### tsconfig.json\n\nЭто JSON с комментариями (JSONC), который `tsc` и редактор используют как описание проекта.\n\n```json\n{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"bundler\",\n    \"strict\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\"]\n}\n```\n\n- `compilerOptions` — как проверять и что генерировать: `target`, `module`, `lib`, `strict`, `jsx`, `outDir`.\n- `include`/`exclude`/`files` — какие файлы входят в проект.\n- `extends` — наследование общего конфига.\n- `references` — ссылки на другие проекты в монорепо.\n\n### Что делает tsc\n\n1. Находит файлы по `include` и импортам.\n2. Разбирает их и проверяет типы по правилам `compilerOptions`.\n3. Если не `noEmit`, генерирует `.js`, а при `declaration`/`sourceMap` — ещё `.d.ts` и карты.\n4. Возвращает ненулевой код выхода при ошибках — это используют в CI.\n\n`tsc` не запускает код и не проверяет типы в рантайме. В проекте со сборщиком обычно держат два шага: сборщик транспилирует, а `tsc --noEmit` проверяет типы.",
+    "pitfalls": [
+      "Думать, что `tsconfig.json` влияет на рантайм: после сборки в JS никаких проверок типов нет.",
+      "Ожидать, что `tsc` сам запустит код или проверит типы во время выполнения.",
+      "Забывать, что без `include`/`files` компилятор берёт все `.ts` в папке проекта, включая лишние."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `tsc --noEmit` отличается от обычного `tsc`?",
+        "a": "Обычный `tsc` проверяет типы и генерирует JS (и `.d.ts` при `declaration`), а `--noEmit` только проверяет и ничего не пишет. Второй вариант стандартен для CI и проектов со сборщиком."
+      },
+      {
+        "q": "Как переиспользовать настройки между пакетами?",
+        "a": "Через `extends`: `\"extends\": \"../../tsconfig.base.json\"`, а в локальном `tsconfig.json` переопределяют только нужные опции."
+      }
+    ],
+    "tags": [
+      "tsconfig",
+      "tsc",
+      "compiler"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: What is a tsconfig.json",
+        "url": "https://www.typescriptlang.org/docs/handbook/tsconfig-json.html"
+      },
+      {
+        "title": "TypeScript Documentation: tsc CLI Options",
+        "url": "https://www.typescriptlang.org/docs/handbook/compiler-options.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-config-strict-why",
+    "track": "typescript",
+    "topic": "Зачем strict: true",
+    "section": "ts-config-runtime",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Зачем включать `strict: true` в новом проекте и что меняется в коде без него?",
+    "shortAnswer": "`strict: true` включает семейство строгих проверок: `null`/`undefined` перестают быть совместимы со всем, неявный `any` становится ошибкой, а функции и классы проверяются строже. Без него часть багов с «пустыми» значениями компилятор пропускает, а включение позже превращается в большую миграцию.",
+    "answer": "### Что включает strict\n\n`strict: true` — зонтичный флаг. В него входят `strictNullChecks`, `noImplicitAny`, `strictFunctionTypes`, `strictPropertyInitialization`, `noImplicitThis`, `useUnknownInCatchVariables` и другие проверки.\n\n```ts\nfunction greet(name: string | null) {\n  return name.toUpperCase(); // без strictNullChecks ошибки нет\n}\n\nfunction safeGreet(name: string | null) {\n  if (name === null) return \"гость\";\n  return name.toUpperCase(); // ok после сужения\n}\n```\n\nВ `catch (e)` переменная получает тип `unknown` — её нужно сузить перед использованием. Поля класса без инициализации требуют конструктора или `!` (если вы уверены).\n\n### Зачем сразу\n\n- Ошибки «забыл проверить `undefined`» ловятся до запуска.\n- Вывод типов точнее: компилятор не размывает значения до `any`.\n- Позже включать больно: придётся чинить сотни мест сразу.\n\n### Нюанс\n\n`strict` не попадает в рантайм: скомпилированный JS не проверяет `null`. Некоторые точечные флаги (`exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`) включаются отдельно.",
+    "pitfalls": [
+      "Считать, что `strict` включает `exactOptionalPropertyTypes` и `noUncheckedIndexedAccess`: они включаются отдельно.",
+      "Думать, что `strict` влияет на поведение скомпилированного JS: это только проверки компилятора.",
+      "Писать `catch (e) { return e.message }` и удивляться ошибке: при строгом режиме `e` имеет тип `unknown`."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли включить строгость только для новых файлов?",
+        "a": "Да: держать отдельный `tsconfig` со `strict` для новой части или мигрировать пофайлово через отдельный проект/`references`; в старых файлах можно временно ослабить конкретные флаги."
+      },
+      {
+        "q": "Что такое `strictNullChecks`?",
+        "a": "Флаг, при котором `null` и `undefined` — отдельные типы, а не совместимые со всем. Без него `null` можно присвоить строке, и компилятор не подскажет о возможном падении."
+      }
+    ],
+    "tags": [
+      "strict",
+      "tsconfig",
+      "type-safety"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript TSConfig: strict",
+        "url": "https://www.typescriptlang.org/tsconfig/strict.html"
+      },
+      {
+        "title": "TypeScript Handbook: The Basics — Strictness",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/basic-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-config-module-resolution-bundler",
+    "track": "typescript",
+    "topic": "moduleResolution: bundler",
+    "section": "ts-config-runtime",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Когда выбирать `\"moduleResolution\": \"bundler\"` и чем он отличается от `\"node16\"`/`\"nodenext\"`?",
+    "shortAnswer": "`bundler` рассчитан на код, который собирает Vite, webpack, esbuild или Turbopack: разрешает импорты без расширений, читает `exports`/`imports` из `package.json` и не требует `.js` в относительных путях. `nodenext` описывает правила самого Node.js: в ESM расширения обязательны, а формат модуля определяется `package.json`.",
+    "answer": "### Что делает bundler\n\n`moduleResolution: \"bundler\"` включает современный алгоритм разрешения модулей: учитывает `exports` и `imports` в `package.json`, условные экспорты (`import`, `require`, `types`), но разрешает писать импорты без расширения:\n\n```ts\nimport { Button } from \"./Button\"; // ok\n```\n\nПри этом `module` должен быть `esnext`/`preserve` (или `es2015+`); с `commonjs` TypeScript выдаст ошибку TS5095. Импорт с расширением `.ts` требует `allowImportingTsExtensions` вместе с `noEmit`/`emitDeclarationOnly` либо `rewriteRelativeImportExtensions`.\n\n### Чем отличается nodenext\n\n`nodenext` повторяет поведение Node.js: в ESM относительные импорты обязаны иметь расширение (`./Button.js`), а `.ts` в импорте переписывается в `.js` при сборке. Это правильный выбор для библиотек и серверов, которые запускаются напрямую в Node.\n\n| Код запускает | moduleResolution |\n|---|---|\n| Vite, webpack, esbuild | `bundler` |\n| Node.js, tsx | `nodenext` |\n\n### Частая ошибка\n\nСкопировать конфиг с `bundler` в Node-сервер: `tsc` пропустит импорт `./utils`, а Node в рантайме упадёт с `ERR_MODULE_NOT_FOUND`.",
+    "pitfalls": [
+      "Ставить `moduleResolution: \"bundler\"` для кода, который запускается в Node без сборщика: импорты без расширений упадут в рантайме.",
+      "Сочетать `bundler` с `module: \"commonjs\"`: TypeScript выдаст ошибку TS5095.",
+      "Думать, что `bundler` сам что-то собирает: это только алгоритм разрешения модулей для проверки типов, сборкой занимается Vite/esbuild/webpack."
+    ],
+    "followUps": [
+      {
+        "q": "Почему при `bundler` часто ставят `noEmit: true`?",
+        "a": "Сборщик всё равно генерирует JS сам, а `tsc` оставляют для проверки типов. `noEmit` гарантирует, что `tsc` не создаст параллельную папку с дублирующим выводом."
+      },
+      {
+        "q": "Когда нужен `moduleResolution: nodenext`?",
+        "a": "Для библиотек и Node-приложений, которые публикуются или запускаются напрямую в Node: он строго следует правилам расширений и `exports` из Node.js."
+      }
+    ],
+    "tags": [
+      "module-resolution",
+      "bundler",
+      "tsconfig"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript TSConfig: moduleResolution",
+        "url": "https://www.typescriptlang.org/tsconfig/moduleResolution.html"
+      },
+      {
+        "title": "TypeScript Handbook: Choosing Compiler Options",
+        "url": "https://www.typescriptlang.org/docs/handbook/modules/guides/choosing-compiler-options.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-config-isolated-verbatim-import-type",
+    "track": "typescript",
+    "topic": "isolatedModules, verbatimModuleSyntax и import type",
+    "section": "ts-config-runtime",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Зачем нужны `isolatedModules`, `verbatimModuleSyntax` и `import type` и как они связаны?",
+    "shortAnswer": "Сборщики и транспиляторы вроде esbuild транспилируют каждый файл по отдельности, без знания других файлов, поэтому тип и значение должны различаться синтаксически. `verbatimModuleSyntax` требует явных `import type`/`export type` и сохраняет импорты как написано, `isolatedModules` запрещает небезопасные для пофайловой компиляции конструкции, а `import type` гарантирует, что импорт типа не попадёт в рантайм.",
+    "answer": "### Проблема пофайловой компиляции\n\nesbuild, SWC и Vite видят только один файл. Если написать `import { User } from \"./types\"`, где `User` — только интерфейс, транспилятор не знает, как удалить импорт, и оставит его. В Node это даст ошибку импорта несуществующего экспорта.\n\n### import type\n\n```ts\nimport type { User } from \"./types\";\nimport { formatUser, type Formatter } from \"./format\";\n\nexport type { User };\n```\n\n`import type` и модификатор `type` удаляются при компиляции целиком: тип нельзя использовать как значение, зато он не создаёт рантайм-зависимость.\n\n### Флаги\n\n- `verbatimModuleSyntax` — импорты и экспорты больше не «угадываются»: всё, что без `type`, остаётся в JS как есть.\n- `isolatedModules` — ошибка, если файл нельзя транспилировать в одиночку: например, `export { SomeType }` без `export type`.\n- Вместе они сближают поведение `tsc`, esbuild и Node type stripping.\n\n### Практика\n\nВключайте оба флага при сборщике и в Node 26. `tsc` подскажет, где не хватает `type`, а рантайм перестанет падать на «пустых» импортах. В проекте с `module: commonjs` и `verbatimModuleSyntax` придётся писать `import x = require(...)`.",
+    "pitfalls": [
+      "Писать `import { User } from \"./types\"` для интерфейса: esbuild оставит импорт, и Node упадёт на отсутствующем экспорте; нужен `import type`.",
+      "Считать, что `verbatimModuleSyntax` — то же самое, что `isolatedModules`: первый управляет тем, как импорты попадают в JS, второй запрещает небезопасные для пофайловой компиляции конструкции.",
+      "Включать `verbatimModuleSyntax` в проекте с `module: commonjs` и удивляться требованию писать `import x = require(...)`: так задумано."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `import type { User }` отличается от `import { type User }`?",
+        "a": "Первый импортирует только типы, второй — обычный импорт, где отдельные имена помечены как типы; оба стирают `User` из JS. `import type` запрещает использовать имя как значение."
+      },
+      {
+        "q": "Почему `export { User }` из файла с типами ломает `isolatedModules`?",
+        "a": "Транспилятор не знает, тип это или значение, и не может решить, оставлять ли экспорт. Явное `export type { User }` снимает неоднозначность."
+      }
+    ],
+    "tags": [
+      "verbatim-module-syntax",
+      "isolated-modules",
+      "import-type",
+      "esm"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript TSConfig: verbatimModuleSyntax",
+        "url": "https://www.typescriptlang.org/tsconfig/verbatimModuleSyntax.html"
+      },
+      {
+        "title": "TypeScript TSConfig: isolatedModules",
+        "url": "https://www.typescriptlang.org/tsconfig/isolatedModules.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-config-strict-index-optional-practice",
+    "track": "typescript",
+    "topic": "noUncheckedIndexedAccess и exactOptionalPropertyTypes на практике",
+    "section": "ts-config-runtime",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как `noUncheckedIndexedAccess` и `exactOptionalPropertyTypes` меняют повседневный код и как к ним адаптироваться?",
+    "shortAnswer": "`noUncheckedIndexedAccess` добавляет `undefined` к результату доступа по индексу массива или индексной сигнатуре — его проверяют или подставляют значение по умолчанию. `exactOptionalPropertyTypes` запрещает явно присваивать `undefined` необязательному свойству, поэтому «ключа нет» и «ключ есть со значением `undefined`» становятся разными состояниями.",
+    "answer": "### noUncheckedIndexedAccess\n\n```ts\nconst list: string[] = [\"a\", \"b\"];\nconst first = list[0];       // string | undefined\nconst safe = list[0] ?? \"\";  // string\nif (first !== undefined) first.trim();\n\ntype Users = Record<string, { name: string }>;\ndeclare const users: Users;\nconst user = users[\"u1\"];    // { name: string } | undefined\n```\n\nПомогают ранний `return`, `??`, `?.`, проверка `length` и `Map.get` (он и так возвращает `T | undefined`). Обход `for...of` и `Object.values` не меняется — там элементы известны.\n\n### exactOptionalPropertyTypes\n\n```ts\ntype Options = { retries?: number };\nconst a: Options = {};                     // ok\nconst b: Options = { retries: undefined }; // ошибка\n```\n\nЕсли явный `undefined` допустим, пишите `retries?: number | undefined`. Для патчей и сериализации это полезно: `JSON.stringify` пропускает ключ со значением `undefined`, а отсутствующий ключ и так не выводит. Условные поля собирают через спред: `...(retries !== undefined ? { retries } : {})`.\n\n### Цена\n\nКод становится многословнее, зато падения `Cannot read properties of undefined` и сюрпризы в API-ответах уходят. Оба флага в `strict` не входят — их включают отдельно и постепенно.",
+    "pitfalls": [
+      "Писать `users[id]!` вместо проверки: non-null assertion лишь прячет `undefined`, а не гарантирует наличие записи.",
+      "Путать отсутствие необязательного ключа с `undefined`: при `exactOptionalPropertyTypes` это разные состояния, и `in`/`Object.keys` их различают.",
+      "Ожидать, что `noUncheckedIndexedAccess` добавит `undefined` к `for...of` и `.map`: он касается только доступа по индексу и индексной сигнатуре."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `users[id]` даёт `User | undefined`, даже если словарь заполнен?",
+        "a": "TypeScript не отслеживает содержимое словаря во время выполнения; для него любой строковый ключ может отсутствовать. Гарантию даёт проверка (`if (!user)`) или `Map` с явной обработкой."
+      },
+      {
+        "q": "Как передать необязательное поле, не нарушая `exactOptionalPropertyTypes`?",
+        "a": "Либо не включать ключ в объект (условный спред), либо явно расширить тип: `retries?: number | undefined`, если `undefined` действительно допустим."
+      }
+    ],
+    "tags": [
+      "strict",
+      "noUncheckedIndexedAccess",
+      "exactOptionalPropertyTypes",
+      "tsconfig"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript TSConfig: noUncheckedIndexedAccess",
+        "url": "https://www.typescriptlang.org/tsconfig/noUncheckedIndexedAccess.html"
+      },
+      {
+        "title": "TypeScript TSConfig: exactOptionalPropertyTypes",
+        "url": "https://www.typescriptlang.org/tsconfig/exactOptionalPropertyTypes.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-config-dts-external-modules",
+    "track": "typescript",
+    "topic": ".d.ts для внешних модулей",
+    "section": "ts-config-runtime",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как типизировать импорты, у которых нет типов: CSS-модули, ассеты, виртуальные модули сборщика и сторонний пакет без `.d.ts`?",
+    "shortAnswer": "В проекте создают ambient-файл (например, `src/env.d.ts`) с `declare module` и подключают его через `include` в `tsconfig.json`. Для ассетов пишут wildcard-объявление (`declare module \"*.module.css\"`), для виртуальных модулей и пакетов без типов — точное имя модуля с описанием экспортов.",
+    "answer": "### Где описывать\n\n```ts\n// src/env.d.ts\n/// <reference types=\"vite/client\" />\n\ndeclare module \"*.module.css\" {\n  const classes: Record<string, string>;\n  export default classes;\n}\n\ndeclare module \"virtual:icons\" {\n  export const icons: Record<string, string>;\n}\n```\n\nФайл должен попадать в проект: в `include` (часто `[\"src\"]`) или в `files`. Иначе `tsc` о нём не узнает, и ошибка «Cannot find module» останется.\n\n### Пакет без типов\n\n```ts\ndeclare module \"legacy-chart\" {\n  export interface Options { type: \"bar\" | \"line\"; data: number[] }\n  export function create(el: HTMLElement, opts: Options): { destroy(): void };\n}\n```\n\nСначала проверяют `@types/<name>` и поле `types` в `package.json` пакета. Если типов нет, объявляют только используемую часть API. Для ассетов вроде `*.svg` нужен `export default string`, а объявление с точным именем модуля сильнее wildcard.\n\n### Чем не является\n\n`declare module` не создаёт файл в рантайме и не проверяет реализацию. Это обещание типов: если сигнатура разойдётся с настоящей библиотекой, ошибка вылезет только в рантайме.",
+    "pitfalls": [
+      "Положить `env.d.ts` рядом, но не включить в `include`/`files`: `tsc` его не увидит, и ошибка импорта останется.",
+      "Писать `declare module \"*.css\"` и ждать типизированных имён классов: wildcard даёт строку, для CSS-модулей нужен шаблон `*.module.css` и `Record<string, string>`.",
+      "Добавить в ambient-файл top-level `import`/`export`: он станет модулем, и `declare module \"pkg\"` начнёт работать как аугментация существующего модуля, а не как объявление нового."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `declare module \"*.png\"` отличается от `declare module \"chart\"`?",
+        "a": "Wildcard срабатывает по шаблону имени для любых подходящих импортов (ассеты), а точное имя описывает конкретный пакет. Точное объявление имеет приоритет над wildcard."
+      },
+      {
+        "q": "Где объявить типы для `import.meta.env` в Vite?",
+        "a": "В ambient-файле через `interface ImportMetaEnv { readonly VITE_API_URL: string }` и `interface ImportMeta { readonly env: ImportMetaEnv }`; обычно подключают `/// <reference types=\"vite/client\" />`."
+      }
+    ],
+    "tags": [
+      "d-ts",
+      "ambient-modules",
+      "assets",
+      "tsconfig"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Modules .d.ts",
+        "url": "https://www.typescriptlang.org/docs/handbook/declaration-files/templates/module-d-ts.html"
+      },
+      {
+        "title": "TypeScript TSConfig: include",
+        "url": "https://www.typescriptlang.org/tsconfig/include.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-config-node-type-stripping",
+    "track": "typescript",
+    "topic": "type stripping в Node.js и erasableSyntaxOnly",
+    "section": "ts-config-runtime",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Файл запускается командой `node server.ts` в Node.js 26 без флагов. Какой фрагмент вызовет `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`?",
+    "options": [
+      "`class User { constructor(private name: string) {} }`",
+      "`abstract class Base { abstract run(): void }`",
+      "`interface User { id: number }`",
+      "`const u = { id: 1 } satisfies { id: number };`",
+      "`namespace TypesOnly { export type Id = string; }`"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "Ошибку даст parameter property: `constructor(private name: string)` требует создать поле и присвоить его в конструкторе, а type stripping только вырезает типы. `abstract`, `interface`, `satisfies` и type-only `namespace` не порождают рантайм-кода и стираются без ошибок.",
+    "answer": "### Как работает Node.js 26\n\nNode запускает `.ts` без флагов: type stripping заменяет типы пробелами и не проверяет типы. `tsconfig.json` не читается, `paths` и понижение синтаксиса не работают, `.tsx` не поддерживается, а импорты обязаны содержать расширение (`./db.ts`).\n\n```ts\ninterface User { id: number }                 // ок\ntype Id = string | number;                    // ок\nconst u = { id: 1 } satisfies { id: number }; // ок\nabstract class Base { abstract run(): void }  // ок\nimport type { Config } from \"./config.ts\";    // ок\n```\n\n### Что не стирается\n\n- `enum` (включая `const enum`);\n- `namespace` с рантайм-кодом;\n- parameter properties: `constructor(private name: string)`;\n- `import x = require(...)`, `export =`, `<T>x`-ассерты;\n- декораторы (пока не поддерживаются).\n\nВместо parameter properties пишут явное поле и присваивание в конструкторе.\n\n### Настройка\n\n```json\n{\n  \"compilerOptions\": {\n    \"noEmit\": true,\n    \"target\": \"esnext\",\n    \"module\": \"nodenext\",\n    \"rewriteRelativeImportExtensions\": true,\n    \"erasableSyntaxOnly\": true,\n    \"verbatimModuleSyntax\": true\n  }\n}\n```\n\n`erasableSyntaxOnly` ловит неподдерживаемый синтаксис ещё в редакторе и CI. Проверка типов всё равно нужна отдельно: `tsc --noEmit`.",
+    "pitfalls": [
+      "Считать, что `node server.ts` проверяет типы: Node только вырезает типы, ошибки вроде `number | undefined` всплывут в рантайме.",
+      "Писать `import { User } from \"./types.ts\"` для интерфейса без `type`: Node попытается импортировать тип как значение и упадёт.",
+      "Ожидать, что `tsconfig.json` с `paths` заработает: Node его игнорирует, алиасы нужно заменить на `#`-импорты или относительные пути."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `erasableSyntaxOnly` не заменяет `tsc --noEmit`?",
+        "a": "Он лишь запрещает синтаксис, который нельзя стереть; типы он не проверяет. Для проверки типов всё равно нужен отдельный запуск `tsc --noEmit` в CI или редакторе."
+      },
+      {
+        "q": "Что делать, если в проекте нужны enum и decorators?",
+        "a": "Запускать через сборщик или раннер с трансформацией (tsx, tsc, esbuild, Vite) либо переписать enum на `as const`-объект с union-типом; встроенный type stripping такой код не выполнит."
+      }
+    ],
+    "tags": [
+      "nodejs",
+      "type-stripping",
+      "erasableSyntaxOnly",
+      "runtime"
+    ],
+    "sources": [
+      {
+        "title": "Node.js Documentation: Modules: TypeScript",
+        "url": "https://nodejs.org/api/typescript.html"
+      },
+      {
+        "title": "TypeScript TSConfig: erasableSyntaxOnly",
+        "url": "https://www.typescriptlang.org/tsconfig/erasableSyntaxOnly.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-config-noemit-vs-bundler",
+    "track": "typescript",
+    "topic": "tsc --noEmit vs сборщик и source maps",
+    "section": "ts-config-runtime",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Почему сборка через Vite или esbuild проходит, а `tsc --noEmit` падает? Как правильно разделить сборку и проверку типов и при чём тут source maps?",
+    "shortAnswer": "Бандлеры вроде Vite, esbuild и SWC транспилируют каждый файл отдельно и не проверяют типы, поэтому ошибка типов не мешает сборке. `tsc --noEmit` выполняет полную проверку по проекту и должен идти отдельным шагом в CI; бандлер отвечает за JS, минификацию и source maps, а `tsc` с `declaration` — за `.d.ts`.",
+    "answer": "### Две разные задачи\n\n- **Транспиляция**: убрать типы, собрать модули, сжать код. Это делают esbuild, SWC, Rollup, Vite — быстро, пофайлово, без проверки типов.\n- **Проверка типов**: увидеть несовместимости между файлами и библиотеками. Это делает `tsc` (или `tsc --noEmit`) в редакторе и CI.\n\n```json\n{\n  \"compilerOptions\": {\n    \"noEmit\": true,\n    \"strict\": true,\n    \"isolatedModules\": true,\n    \"verbatimModuleSyntax\": true\n  }\n}\n```\n\nСборщику нужны `isolatedModules` и `verbatimModuleSyntax`, чтобы пофайловая транспиляция не ломала type-only импорты. Проверка запускается как `tsc -p tsconfig.json --noEmit`.\n\n### Source maps\n\nСборщик генерирует `.js.map`: `sourcemap: true` в Vite, `--sourcemap` в esbuild. Карта хранит сопоставление с исходным `.ts` и обычно `sourcesContent`, поэтому стектрейсы ведут к исходнику. Если типы генерирует `tsc`, для перехода к определениям включают `declarationMap`. Ошибка типов в CI при этом указывает на `.ts` напрямую.\n\n### Библиотека\n\nДля публикуемого пакета `tsc` обычно делает `declaration: true` и `emitDeclarationOnly`, а JS собирает bundler. Не полагайтесь на `tsc` как быстрый «транспилятор» в dev: `noEmit` + bundler быстрее, но без type-check ошибки ловятся только отдельным шагом.",
+    "pitfalls": [
+      "Полагаться на Vite/esbuild как на проверку типов: они транспилируют без type-check, и ошибка типов не остановит сборку.",
+      "Запускать `tsc` без `--noEmit` рядом со сборщиком и получать вторую папку с JS, которая расходится с бандлом.",
+      "Отключать source maps в production без причины или не включать `sourcesContent`: стектрейсы станут бесполезны для отладки."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `tsc --noEmit` может быть медленным в большом монорепо?",
+        "a": "Он проверяет весь проект целиком и все зависимости. Ускоряют через project references + `tsc -b`, `skipLibCheck` для библиотек и в TypeScript 7 — нативный компилятор с параллельной проверкой."
+      },
+      {
+        "q": "Нужен ли `declarationMap` для приложения?",
+        "a": "Обычно нет — только для библиотек, чтобы потребитель мог перейти к исходному `.ts` по `.d.ts`. В приложении достаточно source maps бандлера."
+      }
+    ],
+    "tags": [
+      "tsc",
+      "noEmit",
+      "bundler",
+      "source-maps",
+      "ci"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Documentation: tsc CLI Options",
+        "url": "https://www.typescriptlang.org/docs/handbook/compiler-options.html"
+      },
+      {
+        "title": "TypeScript TSConfig: sourceMap",
+        "url": "https://www.typescriptlang.org/tsconfig/sourceMap.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-config-ts7-config-migration",
+    "track": "typescript",
+    "topic": "TypeScript 7: миграция конфигов",
+    "section": "ts-config-runtime",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Проект переезжает с TypeScript 5.9 на TypeScript 7. Какие опции `tsconfig` и значения по умолчанию сломают сборку и как пройти миграцию?",
+    "shortAnswer": "TypeScript 7 наследует поведение 6.0: `strict` включён по умолчанию, `types` по умолчанию пуст, `rootDir` равен `./`, `module` — `esnext`, а опции вроде `baseUrl`, `target: es5`, `moduleResolution: node/node10`, `module: amd/umd/system`, `outFile` и `downlevelIteration` стали жёсткими ошибками. Безопасный путь — сначала пройти через 6.0 без `ignoreDeprecations`, затем запустить 7.x на том же коде и CI.",
+    "answer": "### Жёсткие ошибки вместо предупреждений\n\nTypeScript 7 не принимает то, что 6.0 только предупреждал:\n\n- `baseUrl` — `paths` теперь относительны `tsconfig`;\n- `target: \"es5\"`, `downlevelIteration`;\n- `moduleResolution: \"node\"`/`\"node10\"`/`\"classic\"` → `nodenext` или `bundler`;\n- `module: \"amd\"`/`\"umd\"`/`\"system\"`/`\"none\"` → `esnext`/`preserve`;\n- `outFile`, `esModuleInterop: false`, `alwaysStrict: false`.\n\n`ignoreDeprecations` больше не спасает.\n\n### Новые дефолты\n\n```json\n{\n  \"compilerOptions\": {\n    \"strict\": true,   // в 5.x неявно false\n    \"types\": [],      // @types больше не подключаются сами\n    \"rootDir\": \"./\",  // для src укажите \"./src\"\n    \"module\": \"esnext\"\n  }\n}\n```\n\n### Как мигрировать\n\n1. Обновиться до 6.0 и убрать предупреждения `TS5101` без `ignoreDeprecations`.\n2. Исправить `types`, `rootDir`, явный `strict`.\n3. Прогнать `npx tsc --noEmit` на 7 в CI и сравнить ошибки и время.\n4. Если нужен старый API, поставить `@typescript/typescript6`: он даёт `tsc6`.\n5. В монорепо `tsc -b` поддерживается; `--builders` и `--checkers` управляют параллелизмом.",
+    "pitfalls": [
+      "Думать, что TypeScript 7 — новый язык типов: он сохраняет семантику 6.0, меняются компилятор и дефолты конфига.",
+      "Оставлять `ignoreDeprecations`: в 7.0 удалённые опции (`baseUrl`, `target: es5`, `moduleResolution: node`) всё равно дают жёсткую ошибку.",
+      "Забыть про `types: []` и `rootDir`: после обновления пропадают глобальные типы Node/Jest и меняется структура `outDir`."
+    ],
+    "followUps": [
+      {
+        "q": "Что делать, если typescript-eslint или другой инструмент требует старый API компилятора?",
+        "a": "Поставить пакет `@typescript/typescript6` (или алиас `typescript@npm:@typescript/typescript6`) рядом с 7.x: он даёт бинарник `tsc6` и API 6.0, пока инструмент не обновлён."
+      },
+      {
+        "q": "Как ускорить сборку монорепо на TS 7?",
+        "a": "Использовать `tsc -b` с project references и настроить `--builders` и `--checkers` под число ядер и память; сравнивать время и потребление памяти на своей кодовой базе."
+      }
+    ],
+    "tags": [
+      "typescript-7",
+      "migration",
+      "tsconfig",
+      "compiler"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript 6.0 Release Notes",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-6-0.html"
+      },
+      {
+        "title": "Microsoft DevBlogs: Announcing TypeScript 7.0",
+        "url": "https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-config-monorepo-references",
+    "track": "typescript",
+    "topic": "Монорепо: project references и декларации",
+    "section": "ts-config-runtime",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как организовать типы в монорепо с пакетами `core → ui → app`: зачем `composite`, `tsc -b`, `declarationMap`, `isolatedDeclarations` и как получить единый `.d.ts` для публикации?",
+    "shortAnswer": "Каждый пакет — отдельный проект с `composite: true` и `declaration: true`, а зависимые пакеты ссылаются на него через `references`; `tsc -b` строит граф в нужном порядке и кеширует результаты. `declarationMap` связывает определения с исходниками, `isolatedDeclarations` требует явных типов у экспортов для параллельной генерации `.d.ts`, а бандл деклараций делают API Extractor или rollup-plugin-dts.",
+    "answer": "### Project references\n\nПакеты `core → ui → app` оформляют отдельными `tsconfig.json`:\n\n```json\n// packages/ui/tsconfig.json\n{\n  \"compilerOptions\": {\n    \"composite\": true,\n    \"declaration\": true,\n    \"declarationMap\": true,\n    \"rootDir\": \"src\",\n    \"outDir\": \"dist\"\n  },\n  \"references\": [{ \"path\": \"../core\" }]\n}\n```\n\n`tsc -b` сам определяет порядок сборки и пересобирает только изменившееся; импорт из `core` идёт через его `.d.ts`. `declarationMap` позволяет «перейти к определению» в исходный `.ts`, а не в сгенерированный файл. Для `app` сборка запускается из корня: `tsc -b packages/app`.\n\n### isolatedDeclarations\n\n```ts\nexport function createStore(): Store { /* ... */ } // тип указан явно\n```\n\nФлаг требует явных типов у экспортируемых сущностей, чтобы `.d.ts` можно было генерировать по одному файлу и параллелить сборку. Требует `declaration` или `composite`.\n\n### Единый .d.ts\n\n`tsc` не бандлит декларации (а `outFile` в TS 7 удалён). Для одного файла `.d.ts` используют API Extractor или `rollup-plugin-dts` поверх сгенерированных типов и указывают `\"types\": \"dist/index.d.ts\"` в `package.json`. Исходники в `node_modules` Node не транспилирует, поэтому пакеты публикуют JS и типы, а не `.ts`.",
+    "pitfalls": [
+      "Забыть `composite: true` в пакете, на который ссылаются: `tsc -b` потребует его и `declaration`, иначе TS6306.",
+      "Запускать просто `tsc` вместо `tsc -b`: обычный режим не собирает зависимости по ссылкам и не отслеживает актуальность.",
+      "Ждать, что `tsc` соберёт один `.d.ts` для пакета: `outFile` удалён в TS 7, для rollup деклараций нужен API Extractor или rollup-plugin-dts."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем в монорепо ещё и `paths`?",
+        "a": "`references` отвечают за сборку и типы между проектами, а `paths`/`exports` помогают резолвить импорт `@scope/core` в редакторе и бандлере. Часто их настраивают вместе."
+      },
+      {
+        "q": "Чем `isolatedDeclarations` помогает сборке?",
+        "a": "Каждый файл содержит достаточно аннотаций, чтобы `.d.ts` можно было сгенерировать без анализа реализации; это открывает параллельную генерацию деклараций и ускоряет сборку в больших графах проектов."
+      }
+    ],
+    "tags": [
+      "monorepo",
+      "project-references",
+      "isolatedDeclarations",
+      "declaration-bundling"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Project References",
+        "url": "https://www.typescriptlang.org/docs/handbook/project-references.html"
+      },
+      {
+        "title": "TypeScript TSConfig: isolatedDeclarations",
+        "url": "https://www.typescriptlang.org/tsconfig/isolatedDeclarations.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

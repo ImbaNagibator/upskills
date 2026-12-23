@@ -1,0 +1,372 @@
+[
+  {
+    "id": "ts-objects-interface-optional-props",
+    "track": "typescript",
+    "topic": "Интерфейс и необязательные свойства",
+    "section": "ts-objects-utility",
+    "topics": ["typescript"],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое интерфейс (объектный тип) и зачем в его свойствах знак `?`?",
+    "shortAnswer": "Интерфейс описывает форму объекта: имена свойств и их типы. Знак `?` делает свойство необязательным: объект может его не содержать, а при чтении тип значения автоматически становится `T | undefined`, поэтому перед использованием нужна проверка.",
+    "answer": "### Описание формы\n\n```ts\ninterface User {\n  id: number;\n  name: string;\n  email?: string;\n}\n\nconst ann: User = { id: 1, name: \"Ann\" };\nconst bob: User = { id: 2, name: \"Bob\", email: \"bob@example.com\" };\n\nconst bad: User = { id: 3, name: \"C\", age: 20 };\n// error: age не описан в User\n```\n\nИнтерфейс — контракт: объект обязан иметь `id` и `name`, а лишние поля в литерале сразу ловятся компилятором.\n\n### Зачем `?`\n\nВопрос «у пользователя может не быть email?» решается опциональным свойством. Без `?` пришлось бы писать `email: string` и передавать что-то всегда либо `email: string | undefined` и всё равно указывать ключ.\n\n```ts\nconsole.log(ann.name.toUpperCase());    // string\nconsole.log(ann.email?.toLowerCase()); // string | undefined\n\nif (ann.email) {\n  console.log(ann.email.length); // ok: внутри ветки string\n}\n```\n\n`?` не разрешает любое значение: если `email` присутствует, это всё ещё строка. С необязательным свойством удобно работать через проверку, `?.` или `??`.\n\n### Что запомнить\n\n- `?` делает необязательным только конкретное свойство, остальные остаются обязательными.\n- Чтение опционального свойства даёт `T | undefined` (при `strictNullChecks`).\n- Необязательные свойства бывают и у параметров функции, и у объектных типов, описанных через `type`.",
+    "pitfalls": [
+      "Обращаться к `user.email.length` без проверки: свойство может отсутствовать, и тип — `string | undefined`.",
+      "Думать, что `?` разрешает любое значение: если свойство задано, оно обязано быть `string`.",
+      "Забыть, что `?` относится только к своему свойству, и пропустить обязательные `id` или `name`."
+    ],
+    "followUps": [
+      {
+        "q": "Какой тип у `user.email` в `interface User { email?: string }`?",
+        "a": "`string | undefined`: свойства может не быть, поэтому перед вызовом методов значение нужно проверить или сузить."
+      },
+      {
+        "q": "Чем `email?: string` отличается от `email: string | undefined`?",
+        "a": "Первое разрешает отсутствие ключа, второе требует ключ со значением `string` или `undefined`; при `exactOptionalPropertyTypes` разница ещё и в запрете явного `undefined` для `?`."
+      }
+    ],
+    "tags": ["interface", "optional-properties", "basics"],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Object Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/objects.html"
+      },
+      {
+        "title": "TypeScript Handbook: Everyday Types — Interfaces",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-objects-pick-omit-dto",
+    "track": "typescript",
+    "topic": "Pick и Omit для производных DTO",
+    "section": "ts-objects-utility",
+    "topics": ["typescript"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Есть доменный тип `User`. Как с помощью `Pick` и `Omit` вывести из него публичный ответ API и тип формы создания, не дублируя поля?",
+    "shortAnswer": "`Pick<User, K>` оставляет только перечисленные ключи, а `Omit<User, K>` исключает их и берёт остальные. Из одного `User` так получают `PublicUser = Pick<User, \"id\" | \"name\">` и `NewUser = Omit<User, \"id\" | \"createdAt\" | \"updatedAt\">`; при изменении модели производные типы обновляются сами.",
+    "answer": "### Один источник — производные типы\n\n```ts\ninterface User {\n  id: string;\n  email: string;\n  name: string;\n  passwordHash: string;\n  createdAt: Date;\n  updatedAt: Date;\n}\n\n// Whitelist: только явно разрешённые поля\ntype PublicUser = Pick<User, \"id\" | \"name\">;\n\n// Blacklist: всё, кроме серверных и секретных полей\ntype NewUser = Omit<User, \"id\" | \"createdAt\" | \"updatedAt\">;\n\n// Поля формы редактирования\ntype EditProfileInput = Pick<User, \"email\" | \"name\">;\n```\n\n`Pick<T, K extends keyof T>` проверяет ключи: опечатка `Pick<User, \"nmae\">` не скомпилируется. `Omit<T, K extends keyof any>` ключи не проверяет: `Omit<User, \"passwordHahs\">` пройдёт, а `passwordHash` останется в типе.\n\n### Pick или Omit\n\n- **Pick** — явный список: новое поле модели не попадёт в публичный тип само по себе. Надёжнее для ответов наружу и секретов.\n- **Omit** — компактнее, когда полей много, а исключить нужно пару; новое неважное поле появится в типе автоматически.\n- Оба сохраняют `?` и `readonly` исходных свойств и не проверяют данные в рантайме.\n\n### Вывод\n\nДля публичного DTO предпочитайте `Pick`-whitelist; для служебных входов вроде создания сущности удобен `Omit` от доменной модели.",
+    "pitfalls": [
+      "Думать, что `Omit` ловит опечатки в ключах: он принимает любой `keyof any`, и лишний ключ в исключениях ничего не удалит.",
+      "Строить публичный DTO через `Omit<User, ...>`: новое чувствительное поле модели попадёт в него автоматически.",
+      "Переписывать поля вручную вместо `Pick`/`Omit`: при переименовании в `User` производные типы разойдутся."
+    ],
+    "followUps": [
+      {
+        "q": "Почему для публичного ответа API `Pick` безопаснее `Omit`?",
+        "a": "`Pick` перечисляет разрешённые поля явно: добавленное в модель поле не утечёт наружу, пока его не добавят в `Pick`; `Omit` же по умолчанию включает всё новое."
+      },
+      {
+        "q": "Сохраняются ли `readonly` и `?` при `Pick` и `Omit`?",
+        "a": "Да, оба типа строятся mapped types по ключам `T`, поэтому модификаторы свойств переносятся."
+      }
+    ],
+    "tags": ["pick", "omit", "utility-types", "dto"],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Utility Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Mapped Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/mapped-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-objects-partial-required-readonly",
+    "track": "typescript",
+    "topic": "Partial, Required и Readonly",
+    "section": "ts-objects-utility",
+    "topics": ["typescript"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Когда применять `Partial`, `Required` и `Readonly` и какие у них ограничения для вложенных объектов и `undefined`?",
+    "shortAnswer": "`Partial<T>` делает все свойства необязательными (черновики, PATCH), `Required<T>` — обязательными (данные после валидации), `Readonly<T>` — доступными только для чтения. Все три работают поверхностно, меняют только верхний уровень и не выполняют проверок в рантайме.",
+    "answer": "### Три разных задачи\n\n```ts\ninterface Profile {\n  name: string;\n  bio?: string;\n  links: { site?: string };\n}\n\ntype Draft = Partial<Profile>;   // name?, bio?, links?\ntype Ready = Required<Profile>;  // name, bio, links обязательны\ntype View = Readonly<Profile>;   // свойства только для чтения\n\nconst draft: Draft = { name: \"Ann\" };\nconst ready: Ready = { name: \"Ann\", bio: \"Frontend\", links: {} };\n```\n\n- `Partial` — PATCH-запросы, черновики форм, опции с дефолтами.\n- `Required` — тип после заполнения дефолтов или валидации (значений не создаёт).\n- `Readonly` — параметры функций, константы и состояния, которые нельзя менять через эту ссылку.\n\n### Ограничения\n\n```ts\nconst view: View = { name: \"Ann\", links: { site: \"a.dev\" } };\n// view.name = \"Bob\";       // error\nview.links.site = \"b.dev\";  // ok: Readonly поверхностный\n\nconst full: Ready = { name: \"Ann\", bio: \"Dev\", links: {} };\n// full.bio = undefined;    // error: Required сделал bio: string\n```\n\n- Все три utility-типа меняют только верхний уровень: вложенный `links` остаётся изменяемым и необязательным внутри.\n- `Required` снимает `?`, но явный `undefined` в объявлении (`bio?: string | undefined`) сохраняется.\n- `Readonly<T>` не замораживает объект в рантайме: мутация из JS или через приведение всё ещё возможна.\n\nГлубокая версия — рекурсивный mapped type; рантайм-защита — `Object.freeze`.",
+    "pitfalls": [
+      "Ждать, что `Partial<Profile>` сделает необязательными вложенные поля: меняется только верхний уровень.",
+      "Считать `Required<T>` рантайм-валидацией: отсутствующие поля не появятся, тип лишь перестанет разрешать `?`.",
+      "Думать, что `Readonly<T>` защищает вложенные объекты и рантайм: он поверхностный, а мутация возможна из JS."
+    ],
+    "followUps": [
+      {
+        "q": "Как описать PATCH, где можно менять только `name` и `email`?",
+        "a": "`Partial<Pick<User, \"name\" | \"email\">>`: whitelist полей плюс необязательность."
+      },
+      {
+        "q": "Почему `Required<{ bio?: string | undefined }>` сохраняет `undefined`?",
+        "a": "`-?` убирает только опциональность; явный `undefined` в типе значения остаётся, поэтому поле обязательно, но может быть `undefined`."
+      }
+    ],
+    "tags": ["partial", "required", "readonly", "utility-types"],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Utility Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Mapped Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/mapped-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-objects-interface-type-scenarios",
+    "track": "typescript",
+    "topic": "interface или type: практические сценарии",
+    "section": "ts-objects-utility",
+    "topics": ["typescript"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "В проекте есть пропсы компонента, ответ API в виде union двух форм и публичный контракт библиотеки, который расширяют пользователи. Где выбрать `interface`, а где `type` и почему?",
+    "shortAnswer": "Пропсы и публичный расширяемый контракт удобно описывать `interface`: его можно наследовать через `extends` и дополнять declaration merging. Union, кортежи и вычисляемые типы выражаются только через `type`. Для простых объектов внутри приложения выбор вкусовой, важнее единообразие в команде.",
+    "answer": "### Три ситуации\n\n```ts\n// 1. Пропсы компонента: объектная форма\ninterface ButtonProps {\n  label: string;\n  variant?: \"primary\" | \"ghost\";\n}\n\ninterface IconButtonProps extends ButtonProps {\n  icon: string;\n}\n\n// 2. Ответ API: объединение — только type\ntype ApiResult =\n  | { ok: true; data: { id: string } }\n  | { ok: false; error: string };\n\n// 3. Контракт библиотеки: interface можно расширить\ninterface Theme {\n  spacing: Record<string, number>;\n}\n// потребитель: declare module \"ui-kit\" { interface Theme { radius: number } }\n```\n\n- **Пропсы.** Работают оба варианта; `interface` даёт `extends` и привычное сообщение об ошибке при конфликте. `type` нужен, если форма — пересечение или union.\n- **Ответ API.** Union, кортеж, mapped или conditional тип через `interface` не объявить, здесь однозначно `type`.\n- **Публичная библиотека.** `interface` можно слить с объявлением потребителя (declaration merging), поэтому расширяемые контракты описывают им. `type` не сливается.\n\n### Нюанс про конфликты\n\n`interface B extends A { x: number }` при несовместимом `x` упадёт сразу, а `type B = A & { x: number }` даст `x: never` и ошибку позже. Это ещё один аргумент за `interface` для расширяемых объектных контрактов.\n\nВ остальном оба структурны, оба поддерживают `implements` и generics; правило `consistent-type-definitions` в ESLint помогает зафиксировать единый стиль.",
+    "pitfalls": [
+      "Пытаться описать union ответа через `interface`: `interface Result extends A | B` не скомпилируется, нужен `type`.",
+      "Объявить публичный расширяемый контракт через `type`, а потом дополнить его в `declare module`: type-алиас не сливается.",
+      "Считать, что `interface` всегда «быстрее» или правильнее: для вычисляемых типов он просто не подходит, а в остальном выбор стилевой."
+    ],
+    "followUps": [
+      {
+        "q": "Почему расширение `interface` через `extends` строже, чем пересечение `&`?",
+        "a": "`extends` проверяет совместимость одноимённых свойств сразу при объявлении и падает с ошибкой, а `&` при конфликте даёт `never` и ошибку только в месте использования."
+      },
+      {
+        "q": "Можно ли реализовать `type`-алиас объекта через `class implements`?",
+        "a": "Да, оба типа структурны; класс обязан иметь все свойства и методы, описанные в алиасе."
+      }
+    ],
+    "tags": ["interface", "type-alias", "practical", "props"],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Everyday Types — Type Aliases and Interfaces",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Declaration Merging",
+        "url": "https://www.typescriptlang.org/docs/handbook/declaration-merging.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-objects-indexed-access-types",
+    "track": "typescript",
+    "topic": "Indexed access types T[K]",
+    "section": "ts-objects-utility",
+    "topics": ["typescript"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое indexed access types (`T[K]`) и как с их помощью получать типы из уже описанных объектов, массивов и `as const`-констант?",
+    "shortAnswer": "`T[K]` — тип значения свойства `K` у типа `T`. В качестве `K` могут быть литерал, union ключей или `keyof T`: так получают union значений (`User[keyof User]`), тип элемента массива (`Order[\"items\"][number]`) и типы из `as const`-объектов без дублирования.",
+    "answer": "### Достаём типы из существующих\n\n```ts\ninterface Order {\n  id: string;\n  status: \"new\" | \"paid\" | \"shipped\";\n  items: { sku: string; qty: number }[];\n}\n\ntype Id = Order[\"id\"];                    // string\ntype Status = Order[\"status\"];            // \"new\" | \"paid\" | \"shipped\"\ntype Item = Order[\"items\"][number];       // { sku: string; qty: number }\ntype Qty = Order[\"items\"][number][\"qty\"]; // number\n```\n\n`[number]` у массива или кортежа даёт union типов его элементов. `Order[keyof Order]` — union значений всех полей: `string | \"new\" | \"paid\" | \"shipped\" | items[]`.\n\n### Значения как источник типов\n\n```ts\nconst STATUS = {\n  new: \"Новый\",\n  paid: \"Оплачен\",\n  shipped: \"Отправлен\",\n} as const;\n\ntype StatusKey = keyof typeof STATUS;          // \"new\" | \"paid\" | \"shipped\"\ntype StatusLabel = (typeof STATUS)[StatusKey]; // \"Новый\" | \"Оплачен\" | \"Отправлен\"\ntype PaidLabel = (typeof STATUS)[\"paid\"];      // \"Оплачен\"\n```\n\nБез `as const` значения расширились бы до `string`, и union литералов пропал бы.\n\n### Динамический ключ\n\n```ts\nfunction field<T, K extends keyof T>(obj: T, key: K): T[K] {\n  return obj[key];\n}\n```\n\nЕсли ключ приходит строкой извне, `obj[key]` не скомпилируется: нужен generic `K`, проверка `key in obj` или валидация. При `noUncheckedIndexedAccess` чтение по index signature (`Record<string, number>`) даёт `number | undefined`, и это надо обрабатывать.",
+    "pitfalls": [
+      "Пытаться индексировать тип обычной строкой `Order[\"total\"]`: ключ должен входить в `keyof Order`, иначе ошибка компиляции.",
+      "Забывать, что `T[keyof T]` — union значений всех полей, а не один общий тип; перед операциями его сужают.",
+      "Ждать, что `Order[\"items\"][number]` вернёт массив: `[number]` снимает уровень массива и даёт тип элемента."
+    ],
+    "followUps": [
+      {
+        "q": "Как получить union значений объекта `const ROLES = { admin: 1, user: 2 } as const`?",
+        "a": "`(typeof ROLES)[keyof typeof ROLES]` — это `1 | 2`; `keyof typeof ROLES` даст `\"admin\" | \"user\"`."
+      },
+      {
+        "q": "Почему для `field(obj, key)` недостаточно `key: keyof T` без параметра `K`?",
+        "a": "Тогда возвращаемый тип станет `T[keyof T]` — union всех значений; `K extends keyof T` сохраняет конкретный ключ и даёт точный `T[K]`."
+      }
+    ],
+    "tags": ["indexed-access-types", "typeof", "keyof"],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Indexed Access Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/indexed-access-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Keyof Type Operator",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/keyof-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-objects-satisfies-record-completeness",
+    "track": "typescript",
+    "topic": "satisfies и полнота Record по union ключей",
+    "section": "ts-objects-utility",
+    "topics": ["typescript"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Почему этот объект компилируется и что даёт `satisfies` по сравнению с аннотацией `: Record<Color, string | RGB>`?",
+    "code": "type Color = \"red\" | \"green\" | \"blue\";\ntype RGB = [red: number, green: number, blue: number];\n\nconst palette = {\n  red: [255, 0, 0],\n  green: \"#00ff00\",\n  blue: [0, 0, 255],\n} satisfies Record<Color, string | RGB>;\n\npalette.green.toUpperCase();\npalette.red[0];",
+    "shortAnswer": "`satisfies Record<Color, string | RGB>` проверяет, что у объекта есть ровно ключи `red`, `green`, `blue` и значения подходят под `string | RGB`, но оставляет выведенный тип точным: `palette.green` — `string`, `palette.red` — кортеж из трёх чисел. Аннотация `: Record<...>` расширила бы оба значения до `string | RGB`.",
+    "answer": "### Что проверяет satisfies\n\n`Record<Color, string | RGB>` требует все три ключа и запрещает лишние. `satisfies` проверяет соответствие, но **не заменяет** выведенный тип выражения:\n\n```ts\nconst palette = {\n  red: [255, 0, 0],\n  green: \"#00ff00\",\n  blue: [0, 0, 255],\n} satisfies Record<Color, string | RGB>;\n\nconst green = palette.green.toUpperCase(); // green: string\nconst red = palette.red[0];                // red: [number, number, number]\n```\n\nЕсли пропустить `blue` или добавить `yellow`, компилятор выдаст ошибку. Значения при этом сохраняют более узкие типы, чем `string | RGB`.\n\n### Сравнение с аннотацией\n\n```ts\nconst annotated: Record<Color, string | RGB> = {\n  red: [255, 0, 0],\n  green: \"#00ff00\",\n  blue: [0, 0, 255],\n};\n\nannotated.green.toUpperCase(); // error: string | RGB\n```\n\nАннотация задаёт тип переменной `Record<...>`: полноту ключей она тоже проверит, но `annotated.green` станет `string | RGB`, и перед строковыми методами придётся сужать.\n\n### Где применять\n\n- Словари и конфиги, где ключи — union, а значения разных форм.\n- Таблицы соответствий (иконки, цвета, обработчики) с проверкой полноты.\n- `satisfies` не делает объект `readonly` и не валидирует рантайм-данные; для неизменяемости добавляют `as const`.",
+    "pitfalls": [
+      "Заменить `satisfies` на аннотацию `: Record<Color, string | RGB>`: точные типы значений потеряются, и `palette.green.toUpperCase()` потребует сужения.",
+      "Ждать, что `satisfies` проверяет значения в рантайме: это проверка только на этапе компиляции.",
+      "Считать, что `satisfies` делает объект неизменяемым: `readonly` он не добавляет, для этого нужен `as const`."
+    ],
+    "followUps": [
+      {
+        "q": "Поймает ли `satisfies Record<Color, string | RGB>` лишний ключ `yellow`?",
+        "a": "Да, если объект задан литералом: проверка лишних свойств сработает, как и для пропущенного обязательного ключа."
+      },
+      {
+        "q": "Что будет с `palette.green`, если убрать `satisfies`?",
+        "a": "Объект выведется как `{ red: number[]; green: string; blue: number[] }`; `green` останется `string`, но пропуск или опечатка в ключе не будут пойманы."
+      }
+    ],
+    "tags": ["satisfies", "record", "type-inference", "exhaustiveness"],
+    "sources": [
+      {
+        "title": "TypeScript 4.9 Release Notes: satisfies",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html"
+      },
+      {
+        "title": "TypeScript Handbook: Utility Types — Record",
+        "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-objects-satisfies-vs-assertion",
+    "track": "typescript",
+    "topic": "satisfies против as-утверждения",
+    "section": "ts-objects-utility",
+    "topics": ["typescript"],
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Где компилятор выдаст ошибку и почему?",
+    "code": "type Env = \"dev\" | \"prod\";\ntype EnvConfig = Record<Env, { url: string; debug: boolean }>;\n\nconst bad = {\n  dev: { url: \"http://localhost\", debug: true },\n  prod: { url: \"https://app.example.com\", debug: false, mock: true },\n} as EnvConfig;\n\nconst good = {\n  dev: { url: \"http://localhost\", debug: true },\n  prod: { url: \"https://app.example.com\", debug: false, mock: true },\n} satisfies EnvConfig;",
+    "options": [
+      "В обеих константах: свойства `mock` нет в типе значения",
+      "Только в `good`: `satisfies` ловит лишнее свойство `mock`, а `as EnvConfig` компилируется и прячет `mock` из типа",
+      "Только в `bad`: `as` запрещает лишние свойства, а `satisfies` разрешает",
+      "Ни в одной: объект шире `EnvConfig`, и это допустимо",
+      "Только в `good`: `satisfies` не умеет проверять вложенные объекты"
+    ],
+    "correctOption": 1,
+    "shortAnswer": "`bad` компилируется: `as EnvConfig` — утверждение типа, компилятор не проверяет лишнее поле `mock` и считает объект `EnvConfig`. `good` с `satisfies` проверяет литерал в контексте `EnvConfig`, поэтому лишнее свойство `mock` вызывает ошибку.",
+    "answer": "### Что делает as\n\n```ts\nconst bad = {\n  dev: { url: \"http://localhost\", debug: true },\n  prod: { url: \"https://app.example.com\", debug: false, mock: true },\n} as EnvConfig;\n\nbad.dev.url; // ok: string\n// bad.prod.mock; // error: mock нет в EnvConfig\n```\n\n`as EnvConfig` — обещание компилятору. Он проверяет лишь достаточную пересекаемость типов, поэтому лишнее свойство `mock` здесь проходит, а из типа `bad` исчезает. `as` пропустит и отсутствие обязательного ключа: `{ dev: {...} } as EnvConfig` скомпилируется. Грубо несовместимые значения (например, `url: 123`) он отвергнет как «may be a mistake».\n\n### Что делает satisfies\n\n```ts\nconst good = {\n  dev: { url: \"http://localhost\", debug: true },\n  prod: { url: \"https://app.example.com\", debug: false, mock: true },\n} satisfies EnvConfig; // error: 'mock' does not exist in type\n```\n\n`satisfies` проверяет выражение по целевому типу, включая лишние свойства во вложенных литералах, но тип переменной выводит из самого выражения. Пропущенные ключи и неверные значения тоже ловятся.\n\n### Вывод\n\n- `as` — когда вы знаете о значении больше компилятора и готовы за это отвечать: DOM, тесты, результат ручной проверки.\n- `satisfies` — для конфигов, констант и таблиц, где нужна проверка формы и точный вывод типов.\n- Ни то, ни другое не валидирует данные из сети в рантайме.",
+    "pitfalls": [
+      "Использовать `as` для конфигов и ответов API: лишние и пропущенные поля не заметятся, ошибка уедет в рантайм.",
+      "Думать, что `satisfies` заменяет тип переменной на целевой: он проверяет совместимость, но тип остаётся выведенным из выражения.",
+      "Считать `as` преобразованием в рантайме: это только утверждение для компилятора, объект не меняется."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `{ dev: {...} } as EnvConfig` компилируется без `prod`?",
+        "a": "Утверждение типа не проверяет полноту: исходный тип пересекается с целевым по имеющимся полям, а `as` разрешает такое приведение, не требуя отсутствующих ключей."
+      },
+      {
+        "q": "Как безопасно получить `EnvConfig` из `JSON.parse`?",
+        "a": "Провалидировать схемой (Zod, Valibot) или написать type guard; затем тип выводится из схемы, а `as` не нужен."
+      }
+    ],
+    "tags": ["satisfies", "type-assertions", "as", "config"],
+    "sources": [
+      {
+        "title": "TypeScript 4.9 Release Notes: satisfies",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html"
+      },
+      {
+        "title": "TypeScript Handbook: Everyday Types — Type Assertions",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-objects-generic-constraints-pick",
+    "track": "typescript",
+    "topic": "Generic-ограничения и Pick в собственной утилите",
+    "section": "ts-objects-utility",
+    "topics": ["typescript"],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как написать типобезопасную функцию `pick` через generic-ограничения и `Pick`, и почему для массива ключей важен `as const`?",
+    "shortAnswer": "Нужна сигнатура `function pick<T, K extends keyof T>(obj: T, keys: readonly K[]): Pick<T, K>`: параметр `K` выводится из массива ключей как union литералов, поэтому результат содержит только выбранные поля. Если объявить `keys: readonly (keyof T)[]` без `K`, тип результата станет `Pick<T, keyof T>`, то есть весь `T`.",
+    "answer": "### Реализация\n\n```ts\nfunction pick<T, K extends keyof T>(obj: T, keys: readonly K[]): Pick<T, K> {\n  const result = {} as Pick<T, K>;\n  for (const key of keys) {\n    result[key] = obj[key];\n  }\n  return result;\n}\n\nconst user = { id: \"u1\", name: \"Ann\", role: \"admin\" as const, token: \"secret\" };\n\nconst preview = pick(user, [\"id\", \"name\"]);\n// preview: Pick<typeof user, \"id\" | \"name\">\n\nconst keys = [\"id\", \"name\"] as const;\nconst same = pick(user, keys); // ok\n// preview.role; // error: поля нет в типе\n```\n\n- `K extends keyof T` не даёт передать несуществующий ключ.\n- `K` выводится из `keys`: `[\"id\", \"name\"]` даёт `\"id\" | \"name\"`, а результат — `Pick<T, K>`, а не весь `T`.\n- Внутри `obj[key]` имеет тип `T[K]`; `as Pick<T, K>` нужен, потому что компилятор не верит, что цикл заполнит все ключи. Утверждение спрятано внутри.\n\n### Зачем as const\n\nБез `as const` переменная `keys` выведется как `string[]`, и `pick(user, keys)` не скомпилируется: `string` не входит в `keyof typeof user`. Литерал прямо в вызове получает контекстный тип `readonly K[]` и работает без `as const`; отдельной переменной нужен `as const`.\n\n### Бонус: запрет менять id\n\n```ts\nfunction patch<T extends { id: string }>(current: T, changes: Partial<Omit<T, \"id\">>): T {\n  return { ...current, ...changes };\n}\npatch(user, { name: \"Bob\" }); // ok\npatch(user, { id: \"u2\" });    // error: id исключён из изменений\n```",
+    "pitfalls": [
+      "Объявить `keys: readonly (keyof T)[]` без `K`: вернётся `Pick<T, keyof T>`, то есть весь объект, и выбрать поля типами не получится.",
+      "Передать в `pick` отдельную переменную `const keys = [\"id\", \"name\"]` без `as const`: выведется `string[]`, и ключи не подойдут под `keyof T`.",
+      "Считать `Pick<T, K>` рантайм-проверкой: функция копирует поля по переданным ключам; если `keys` пришли извне, их нужно валидировать."
+    ],
+    "followUps": [
+      {
+        "q": "Почему в `pick` нужен отдельный параметр `K`, а не `keys: readonly (keyof T)[]`?",
+        "a": "Без `K` возвращаемый тип — `Pick<T, keyof T>` (весь `T`); `K` сохраняет union переданных литералов и позволяет вернуть только выбранные поля."
+      },
+      {
+        "q": "Почему внутри `pick` используется `as Pick<T, K>`?",
+        "a": "Компилятор не отслеживает, что цикл по `keys` заполнит каждый ключ `K`; локальное утверждение скрыто в реализации, а сигнатура для вызывающих остаётся строгой."
+      }
+    ],
+    "tags": ["generics", "constraints", "pick", "utility-types", "keyof"],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Generics",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      },
+      {
+        "title": "TypeScript Handbook: Utility Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-objects-as-const-derived-types",
+    "track": "typescript",
+    "topic": "as const, satisfies и производные union-типы",
+    "section": "ts-objects-utility",
+    "topics": ["typescript"],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как `as const` вместе с `satisfies`, `Record` и indexed access даёт единый источник истины для ролей и прав? Что произойдёт при добавлении новой роли?",
+    "shortAnswer": "`as const` сохраняет литеральные значения, поэтому `ROLES` одновременно даёт массив в рантайме и union `(typeof ROLES)[number]` в типах. `PERMISSIONS` проверяется через `as const satisfies Record<Role, readonly string[]>`, а `(typeof PERMISSIONS)[Role][number]` выводит union прав; новая роль в `ROLES` заставит добавить её в `PERMISSIONS`.",
+    "answer": "### Один источник — значения\n\n```ts\nconst ROLES = [\"admin\", \"editor\", \"viewer\"] as const;\ntype Role = (typeof ROLES)[number]; // \"admin\" | \"editor\" | \"viewer\"\n\nconst PERMISSIONS = {\n  admin: [\"users:read\", \"users:write\", \"billing:read\"],\n  editor: [\"users:read\", \"posts:write\"],\n  viewer: [\"users:read\"],\n} as const satisfies Record<Role, readonly string[]>;\n\ntype Permission = (typeof PERMISSIONS)[Role][number];\n// \"users:read\" | \"users:write\" | \"billing:read\" | \"posts:write\"\n\nconst DEFAULT_ROLE: Role = \"viewer\";\n```\n\n- Без `as const` массив `ROLES` станет `string[]`, `Role` — `string`, и проверка ключей `PERMISSIONS` перестанет ловить пропуски.\n- `satisfies Record<Role, ...>` требует все роли и запрещает лишние, но не расширяет значения до `readonly string[]`.\n- `(typeof PERMISSIONS)[Role]` — union кортежей прав, `[number]` достаёт union их элементов. `Permission` не дублирует строки вручную.\n\n### Что при добавлении роли\n\nДостаточно дописать `\"auditor\"` в `ROLES`: `Role` расширится, и `PERMISSIONS` перестанет удовлетворять `Record<Role, ...>` — компилятор укажет на пропущенный ключ `auditor`. После добавления прав `Permission` обновится сам.\n\n### Ограничения\n\n`as const` делает тип глубоко `readonly` и не замораживает объект в рантайме; `Object.freeze` при необходимости добавляют отдельно. Если значение нужно изменить, делают копию: `[...PERMISSIONS.viewer]`.",
+    "pitfalls": [
+      "Объявить `ROLES` без `as const`: `Role` станет `string`, и `satisfies Record<Role, ...>` перестанет ловить пропущенные роли.",
+      "Аннотировать `PERMISSIONS` как `Record<Role, readonly string[]>`: литеральные права потеряются, `Permission` станет `string`.",
+      "Ждать, что `as const` заморозит значения в рантайме: он влияет только на типы, для заморозки нужен `Object.freeze`."
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт, если добавить `\"auditor\"` в `ROLES` и забыть про `PERMISSIONS`?",
+        "a": "`Role` станет `\"admin\" | \"editor\" | \"viewer\" | \"auditor\"`, и `satisfies Record<Role, ...>` упадёт с ошибкой о пропущенном свойстве `auditor`."
+      },
+      {
+        "q": "Что будет с `Permission`, если убрать `as const` у `PERMISSIONS`?",
+        "a": "Массивы прав выведутся как `string[]`, и `(typeof PERMISSIONS)[Role][number]` даст `string` вместо union литералов."
+      }
+    ],
+    "tags": ["as-const", "satisfies", "derived-types", "utility-types"],
+    "sources": [
+      {
+        "title": "TypeScript 3.4 Release Notes: const assertions",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-3-4.html"
+      },
+      {
+        "title": "TypeScript 4.9 Release Notes: satisfies",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

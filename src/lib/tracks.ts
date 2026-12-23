@@ -36,7 +36,7 @@ export const TRACKS: Track[] = [
       "Замыкания, прототипы, this, промисы, async/await, event loop, память и внутренние механизмы языка.",
     color: "#e2b23c",
     prefix: "js-",
-    count: 60,
+    count: 100,
     order: 1,
   },
   {
@@ -48,7 +48,7 @@ export const TRACKS: Track[] = [
       "Типовая система, generics, narrowing, utility types, типизация React и API, строгий режим.",
     color: "#5b8def",
     prefix: "ts-",
-    count: 28,
+    count: 100,
     order: 2,
   },
   {
@@ -72,7 +72,7 @@ export const TRACKS: Track[] = [
       "Рендеринг и reconciliation, хуки, конкурентные возможности, Server Components, Compiler, паттерны и производительность.",
     color: "#27b3d1",
     prefix: "react-",
-    count: 55,
+    count: 100,
     order: 4,
   },
   {
@@ -84,7 +84,7 @@ export const TRACKS: Track[] = [
       "App Router, Server и Client Components, кеширование, Server Actions, маршрутизация, деплой и безопасность.",
     color: "#8b8cf9",
     prefix: "next-",
-    count: 36,
+    count: 100,
     order: 5,
   },
   {

@@ -1,0 +1,463 @@
+[
+  {
+    "id": "ts-generics-what-why",
+    "track": "typescript",
+    "topic": "Зачем нужны generics",
+    "section": "ts-generics",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое generic-параметр и какую проблему решает `identity<T>` по сравнению с `any`?",
+    "shortAnswer": "Generic-параметр — переменная типа, через которую функция, класс или интерфейс связывают типы входа и выхода. Компилятор выводит её из аргументов и проверяет согласованность, а `any` отключает проверки и стирает связь.",
+    "answer": "### Проблема без generics\n\n```ts\nfunction identityAny(value: any): any {\n  return value;\n}\nconst a = identityAny(\"hi\"); // any: тип потерян\n```\n\n`any` пропускает что угодно дальше: `a.toFixed()` скомпилируется и упадёт в рантайме. Писать перегрузки под каждый тип (`string → string`, `number → number`, ...) бесконечно.\n\n### Решение\n\n```ts\nfunction identity<T>(value: T): T {\n  return value;\n}\n\nconst a = identity(\"hi\");    // string\nconst b = identity(42);      // number\nconst c = identity([1, 2]);  // number[]\n```\n\n`T` — параметр типа. При вызове компилятор выводит его из аргумента: для `\"hi\"` это `string`, для `42` — `number`. Возвращаемый тип `T` сохраняет ту же связь: передали строку — получили строку.\n\n### Как это работает\n\nGenerics существуют только на этапе типов: при компиляции `T` стирается, в JS остаётся обычная функция. Проверка и вывод происходят статически, без накладных расходов. Ограничения (`extends`) сужают набор допустимых `T`, значения по умолчанию задают запасной тип, а `const`-параметры сохраняют литералы.",
+    "pitfalls": [
+      "Заменить `T` на `any` в возвращаемом типе — связь между входом и выходом исчезнет.",
+      "Думать, что generic-параметр доступен в рантайме: при компиляции он стирается.",
+      "Считать, что `T` внутри функции — `any`: это единый неизвестный, но фиксированный на вызов тип."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `unknown` в возвращаемом типе отличается от generic `T`?",
+        "a": "`unknown` требует проверки у вызывающего; `T` сохраняет конкретный тип, выведенный из аргумента."
+      },
+      {
+        "q": "Зачем в `identity` явно указывать `<string>`?",
+        "a": "Обычно не нужно: компилятор выводит тип сам; явный аргумент пригодится, если вывод неоднозначен."
+      }
+    ],
+    "tags": [
+      "generics",
+      "type-safety",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Generics",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-generics-array-element",
+    "track": "typescript",
+    "topic": "Generic для массива",
+    "section": "ts-generics",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Какие типы получат `a`, `b` и `c`?",
+    "code": "function first<T>(items: T[]): T | undefined {\n  return items[0];\n}\n\nconst a = first([1, 2, 3]);\nconst b = first([\"x\", \"y\"]);\nconst c = first([true]);",
+    "shortAnswer": "Все три получат `X | undefined`: `T` выводится как тип элемента массива (`number`, `string`, `boolean`), а `undefined` возможен, если массив пуст.",
+    "answer": "### Вывод типа\n\nВ сигнатуре `first<T>(items: T[]): T | undefined` параметр `T` встречается в типе аргумента, поэтому компилятор выводит его из конкретного массива:\n\n- `[1, 2, 3]` → `number[]`, значит `T = number`, результат `number | undefined`;\n- `[\"x\", \"y\"]` → `string[]`, результат `string | undefined`;\n- `[true]` → `boolean[]`, результат `boolean | undefined`.\n\n### Почему `| undefined`\n\nМассив может быть пустым, и тогда `items[0]` вернёт `undefined`. Компилятор обязан отразить это в типе, даже если конкретный литерал в вызове непустой. Если пустота исключена, это фиксируют сигнатурой:\n\n```ts\nfunction firstOfNonEmpty<T>(items: [T, ...T[]]): T {\n  return items[0];\n}\n\nconst n: number = firstOfNonEmpty([1, 2, 3]);\n```\n\n### Что тип не гарантирует\n\n`T` не проверяется в рантайме: `first<number>([\"a\"] as any)` скомпилируется, и вернётся строка. Generic выводит тип из аргумента, а не валидирует данные. Явный `first<string>([\"x\"])` тоже допустим, когда вывод нужно зафиксировать.",
+    "options": [
+      "`a: number | undefined`, `b: string | undefined`, `c: boolean | undefined`",
+      "`a: number`, `b: string`, `c: boolean`",
+      "`a: unknown | undefined`, `b: unknown | undefined`, `c: unknown | undefined`",
+      "`a: number[] | undefined`, `b: string[] | undefined`, `c: boolean[] | undefined`"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Считать, что `a` имеет тип `number[]`: `T` — тип элемента, а не массива.",
+      "Забыть `| undefined`: пустой массив — валидный аргумент для `T[]`.",
+      "Ждать проверки элементов в рантайме: generic-тип стирается."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `first([])` без аннотации даёт `never | undefined`?",
+        "a": "Пустой массив выводится как `never[]`, поэтому `T` становится `never`; результат — `undefined`."
+      },
+      {
+        "q": "Как потребовать хотя бы один элемент?",
+        "a": "Ограничить параметр кортежем `[T, ...T[]]` или вернуть `T` только после проверки длины."
+      }
+    ],
+    "tags": [
+      "generics",
+      "inference",
+      "arrays",
+      "quiz"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Generics",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      },
+      {
+        "title": "TypeScript Handbook: More on Functions",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/functions.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-generics-extends-constraint",
+    "track": "typescript",
+    "topic": "Ограничения extends",
+    "section": "ts-generics",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Зачем в объявлении `<T extends { id: string }>` нужно ограничение `extends` и что оно сохраняет?",
+    "shortAnswer": "Ограничение задаёт минимум, который компилятор гарантирует у `T`: например, наличие поля `id: string`. Внутри функции к нему можно обращаться, а `T` остаётся конкретным типом аргумента со всеми дополнительными полями.",
+    "answer": "### Без ограничения\n\n```ts\nfunction findById<T>(items: T[], id: string) {\n  return items.find((item) => item.id === id);\n  // Property 'id' does not exist on type 'T'.\n}\n```\n\nВнутри generic-функции про `T` известно только то, что это какой-то тип. Обращаться к `item.id` нельзя: компилятор не знает, что поле вообще есть.\n\n### С ограничением\n\n```ts\nfunction findById<T extends { id: string }>(items: T[], id: string): T | undefined {\n  return items.find((item) => item.id === id);\n}\n\nconst users = [{ id: \"1\", name: \"Ann\", role: \"admin\" }];\nconst found = findById(users, \"1\");\n// found: { id: string; name: string; role: string } | undefined\n```\n\n`extends { id: string }` — верхняя граница: `T` должен быть совместим с объектом, у которого есть строковый `id`. Внутри функции доступно `item.id`, при этом `T` не превращается в `{ id: string }` — он сохраняет `name` и `role` у результата.\n\n### Не наследование\n\n`extends` в generic-ограничении — проверка структурной совместимости, а не наследование класса. Ограничение можно задать примитивом (`T extends string`), union, `keyof` или другим типом. Слишком узкое ограничение отклонит подходящий по смыслу вызов.",
+    "pitfalls": [
+      "Обращаться к `item.id` без ограничения: про `T` ничего не известно.",
+      "Думать, что `T extends { id: string }` превращает результат в `{ id: string }`: дополнительные поля сохраняются.",
+      "Считать `extends` здесь наследованием класса: это структурная совместимость."
+    ],
+    "followUps": [
+      {
+        "q": "Что даёт `<T extends string>` по сравнению с `<T>`?",
+        "a": "Разрешает строковые операции над `T`, но запрещает передавать числа и объекты."
+      },
+      {
+        "q": "Можно ли ограничить `T` объединением?",
+        "a": "Да, `T extends string | number` допустимо и пропустит только эти типы."
+      }
+    ],
+    "tags": [
+      "generics",
+      "constraints",
+      "extends"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Generics — Generic Constraints",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-generics-defaults",
+    "track": "typescript",
+    "topic": "Значения по умолчанию",
+    "section": "ts-generics",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как работают значения по умолчанию у generic-параметров и когда срабатывает дефолт?",
+    "shortAnswer": "`<T = unknown>` задаёт тип, который подставляется, если параметр не передан явно и не выведен из аргументов. Явный аргумент или успешный вывод всегда важнее дефолта; обязательные параметры должны идти до параметров с дефолтом.",
+    "answer": "### Где полезны\n\n```ts\ninterface ApiResponse<T = unknown> {\n  data: T;\n  status: number;\n}\n\ntype UnknownResponse = ApiResponse;        // data: unknown\ntype UsersResponse = ApiResponse<string[]>; // data: string[]\n```\n\nЕсли параметр типа опущен, подставляется дефолт. Для ответа API `unknown` безопаснее `any`: он заставляет проверить данные перед использованием.\n\n### На функциях\n\n```ts\nfunction makeBox<T = string>(): { value: T | null } {\n  return { value: null };\n}\n\nconst box = makeBox();            // { value: string | null }\nconst numBox = makeBox<number>(); // { value: number | null }\n```\n\nЗдесь `T` не встречается в аргументах, поэтому вывести его нельзя и работает дефолт. Если параметр выводится из аргумента, вывод важнее дефолта: `function wrap<T = unknown>(value: T): T[]` при вызове `wrap(1)` даст `number[]`, а не `unknown[]`.\n\n### Правила\n\n- Параметры с дефолтом идут после обязательных: `interface Page<T, M = string>`; `type Bad<T = string, U>` — ошибка компилятора.\n- Дефолт может ссылаться на предыдущие параметры: `interface Pair<A, B = A>`.\n- Для функций дефолт полезен редко: он включается, когда вывода нет вовсе, и может скрыть забытый аргумент. Чаще дефолты применяют в интерфейсах, классах и type-алиасах.",
+    "pitfalls": [
+      "Ставить параметр с дефолтом перед обязательным — компилятор выдаст ошибку порядка.",
+      "Ждать, что дефолт перебьёт выведенный тип: вывод из аргументов имеет приоритет.",
+      "Выбирать дефолт `any`: теряется смысл generic, безопаснее `unknown`."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `ApiResponse` без аргументов отличается от `ApiResponse<any>`?",
+        "a": "Первый даёт `data: unknown` и требует проверки, второй отключает контроль над `data`."
+      },
+      {
+        "q": "Можно ли `B = A` в `interface Pair<A, B = A>`?",
+        "a": "Да, дефолт может ссылаться на ранее объявленный параметр типа."
+      }
+    ],
+    "tags": [
+      "generics",
+      "default-type-parameters",
+      "interfaces"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Generics — Generic Parameter Defaults",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      },
+      {
+        "title": "TypeScript 2.3 Release Notes: Generic parameter defaults",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-3.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-generics-multiple-inference",
+    "track": "typescript",
+    "topic": "Несколько параметров и вывод",
+    "section": "ts-generics",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как выводятся несколько generic-параметров и почему параметр колбэка получает тип без аннотации?",
+    "shortAnswer": "Компилятор выводит параметры из аргументов по позициям: `T` — из массива, `U` — из возвращаемого типа колбэка. Уже известный `T` контекстно типизирует параметр колбэка, поэтому `(item) => ...` не нужно аннотировать.",
+    "answer": "### Два параметра, два источника\n\n```ts\nfunction map<T, U>(items: T[], fn: (item: T) => U): U[] {\n  return items.map(fn);\n}\n\nconst lengths = map([\"a\", \"bb\"], (item) => item.length);\n// lengths: number[]\nconst labels = map([1, 2], (n) => `#${n}`);\n// labels: string[]\n```\n\nПорядок вывода:\n\n1. Из `[\"a\", \"bb\"]` выводится `T = string`.\n2. Тип параметра `fn` становится `(item: string) => U`, поэтому `item` в колбэке контекстно типизирован как `string` — аннотация не нужна.\n3. Из возвращаемого значения колбэка (`number`) выводится `U = number`, результат — `number[]`.\n\nЕсли колбэк возвращает разные типы, `U` может стать union: `map([1, 2], (n) => (n > 1 ? \"x\" : n))` даст `(string | number)[]`.\n\n### Контекстная типизация\n\nОна работает и в обратную сторону: если сигнатура задаёт ожидаемый тип колбэка, аргументы внутри него типизируются по месту. Поэтому в `items.map((item) => item.id)` у `item` есть все поля элемента, а `reduce` выводит тип аккумулятора из начального значения и возврата колбэка.\n\nЕсли вывод неоднозначен, помогает явный аргумент: `map<string, number>(items, fn)`, — но обычно достаточно дать компилятору вывести типы из аргументов.",
+    "pitfalls": [
+      "Аннотировать параметр колбэка вручную и получить конфликт с выведенным `T`.",
+      "Думать, что порядок generic-параметров задаёт порядок вывода: кандидаты собираются из всех позиций сигнатуры.",
+      "Ожидать, что `U` выведется из массива: его источник — возвращаемое значение колбэка."
+    ],
+    "followUps": [
+      {
+        "q": "Что будет с `U`, если колбэк возвращает `string` и `number` в разных ветках?",
+        "a": "`U` станет объединением `string | number`, если нет контекстного ограничения."
+      },
+      {
+        "q": "Почему `item` в колбэке не требует аннотации?",
+        "a": "Он контекстно типизируется сигнатурой `fn` после вывода `T` из массива."
+      }
+    ],
+    "tags": [
+      "generics",
+      "inference",
+      "contextual-typing"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Generics",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      },
+      {
+        "title": "TypeScript Handbook: More on Functions",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/functions.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-generics-interfaces-classes",
+    "track": "typescript",
+    "topic": "Generic-интерфейсы и классы",
+    "section": "ts-generics",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем generic-параметр класса или интерфейса отличается от generic-параметра отдельного метода?",
+    "shortAnswer": "Параметр класса или интерфейса фиксируется на весь экземпляр: все его методы и поля видят один и тот же `T`. Параметр отдельного метода (`<U>`) задаётся заново на каждый вызов и может быть никак не связан с `T`.",
+    "answer": "### Параметр на весь тип\n\n```ts\ninterface Repository<T, Id = string> {\n  findById(id: Id): T | undefined;\n  save(entity: T): void;\n}\n\nclass Box<T> {\n  constructor(private value: T) {}\n\n  get(): T { return this.value; }\n\n  map<U>(fn: (value: T) => U): Box<U> {\n    return new Box(fn(this.value));\n  }\n}\n\nconst box = new Box(21).map((n) => n.toString());\n// box: Box<string>\n```\n\n`Repository<T>` и `Box<T>` связывают `T` со всеми членами. У каждого экземпляра `Box` тип `T` свой, но внутри одного экземпляра он один и тот же. При `implements Repository<User>` класс обязан реализовать методы с `User`.\n\n### Параметр метода\n\n`map<U>` объявляет собственный параметр `U`, который выводится при каждом вызове из возвращаемого типа `fn`. Он не связан с `T` и не сохраняется на экземпляре: `new Box(21)` имеет тип `Box<number>`, а результат `map` — новый `Box<string>`.\n\n### Следствия\n\n- В `static`-членах класса параметр класса недоступен: статика принадлежит конструктору, а не экземпляру.\n- Метод может использовать оба параметра: `<U>` для конкретного вызова и `T` из класса.\n- Generic-типы стираются: в рантайме `Box<number>` и `Box<string>` — один и тот же класс.",
+    "pitfalls": [
+      "Считать, что `T` класса доступен в `static`-методах: статика не привязана к экземпляру.",
+      "Путать `<U>` метода с `<T>` класса: параметр метода действует только на время вызова.",
+      "Ждать проверки `T` в рантайме: `Box<number>` и `Box<string>` — один и тот же JS-класс."
+    ],
+    "followUps": [
+      {
+        "q": "Может ли generic-метод использовать и `T`, и свой `<U>`?",
+        "a": "Да, параметр класса виден в методе, а `<U>` добавляет независимый тип для конкретного вызова."
+      },
+      {
+        "q": "Зачем `Id = string` в `Repository<T, Id = string>`?",
+        "a": "Это значение по умолчанию: обычно идентификатор строковый, но его можно переопределить, например `Repository<User, number>`."
+      }
+    ],
+    "tags": [
+      "generics",
+      "classes",
+      "interfaces"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Generics — Generic Classes",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      },
+      {
+        "title": "TypeScript Handbook: Classes",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/classes.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-generics-const-type-params",
+    "track": "typescript",
+    "topic": "const type parameters",
+    "section": "ts-generics",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что даёт модификатор `const` у type-параметра (`<const T>`) и в каких задачах он заменяет `as const`?",
+    "shortAnswer": "`const` у type-параметра заставляет выводить максимально узкие типы: литералы вместо `string`/`number`, readonly-кортежи вместо массивов. Это позволяет сохранить точные значения и форму без `as const` в месте вызова.",
+    "answer": "### Проблема\n\n```ts\nfunction tuple<T extends readonly unknown[]>(...args: T): T {\n  return args;\n}\n\nconst a = tuple(\"a\", 1);\n// a: [string, number] — литералы расширились\n```\n\nБез `const` компилятор расширяет `\"a\"` до `string`, а `1` до `number`.\n\n### С `const`\n\n```ts\nfunction constTuple<const T extends readonly unknown[]>(...args: T): T {\n  return args;\n}\n\nconst b = constTuple(\"a\", 1);\n// b: readonly [\"a\", 1]\n\nfunction defineConfig<const T>(config: T): T {\n  return config;\n}\n\nconst c = defineConfig({ mode: \"dark\" });\n// c: { readonly mode: \"dark\" }\n```\n\n`const` действует как `as const` на аргументах: сохраняет литеральные типы и добавляет `readonly`. Вызывающему не нужно писать `tuple(\"a\", 1 as const)`.\n\n### Где применять\n\n- Хелперы конфигурации: `defineConfig<const T>(config: T): T` сохраняет точные значения `mode: \"dark\"` для последующей типизации.\n- Фабрики кортежей и списков маршрутов/полей, где важны имена и порядок.\n- Обёртки вокруг API, которые принимают литеральные настройки.\n\n### Цена\n\nРезультат становится `readonly`, а литеральные типы уже́, чем ожидает код, принимающий `string` или изменяемый массив. Не ставьте `const` на общие функции вроде `identity`: это неожиданно заморозит типы у всех вызывающих. Модификатор появился в TypeScript 5.0.",
+    "pitfalls": [
+      "Поставить `<const T>` на общую функцию и получить неожиданные readonly-типы у всех вызовов.",
+      "Ждать, что `const` изменит рантайм: это только правило вывода типов, значение остаётся обычным.",
+      "Забыть про readonly: изменяемый массив или объект после такого вывода может не подойти."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `<const T>` отличается от `as const`?",
+        "a": "`const`-параметр задаёт правило вывода на стороне функции, а `as const` пишется на стороне вызова; первый избавляет вызывающих от лишнего синтаксиса."
+      },
+      {
+        "q": "Почему `constTuple` с `\"a\", 1` даёт readonly-кортеж?",
+        "a": "Модификатор сохраняет литералы и запрещает мутацию выведенной структуры."
+      }
+    ],
+    "tags": [
+      "generics",
+      "const-type-parameters",
+      "literal-types"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript 5.0 Release Notes: const Type Parameters",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html"
+      },
+      {
+        "title": "TypeScript Handbook: Generics",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-generics-noinfer",
+    "track": "typescript",
+    "topic": "NoInfer",
+    "section": "ts-generics",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какую проблему решает `NoInfer<T>` и что изменится, если убрать его из сигнатуры?",
+    "shortAnswer": "`NoInfer<T>` запрещает использовать указанную позицию как источник вывода `T`: тип берётся из остальных аргументов, а сюда можно передать только уже совместимое значение. Без него второй аргумент расширяет `T`, и компилятор пропускает значения, которых нет в основном источнике.",
+    "answer": "### Проблема вывода\n\n```ts\nfunction createStreetLight<C extends string>(\n  colors: C[],\n  defaultColor?: NoInfer<C>,\n) {\n  return { colors, defaultColor };\n}\n\ncreateStreetLight([\"red\", \"yellow\", \"green\"], \"red\"); // ok\ncreateStreetLight([\"red\", \"yellow\", \"green\"], \"blue\");\n// Argument of type '\"blue\"' is not assignable to parameter of type\n// '\"red\" | \"yellow\" | \"green\" | undefined'\n```\n\n`C` выводится только из массива `colors`, поэтому становится union `\"red\" | \"yellow\" | \"green\"`. Проверка второго аргумента идёт против готового типа, и `\"blue\"` отклоняется.\n\n### Если убрать NoInfer\n\n```ts\ndeclare function createBad<C extends string>(colors: C[], defaultColor?: C): void;\n\ncreateBad([\"red\", \"yellow\", \"green\"], \"blue\"); // компилируется\n```\n\nКомпилятор соберёт кандидатов из обоих аргументов и выведет `C = \"red\" | \"yellow\" | \"green\" | \"blue\"`. Сигнатура станет шире задуманного контракта: опечатка в цвете по умолчанию пройдёт проверку.\n\n### Как это работает\n\n`NoInfer<T>` — встроенный type-алиас (TypeScript 5.4), который блокирует позицию как источник кандидатов для `T`, но оставляет проверку значения против выведенного `T`. В рантайме его нет. До 5.4 использовали самодельный тип на условных типах.\n\nПрименяют, когда один аргумент задаёт тип, а остальные лишь обязаны ему соответствовать: цвет по умолчанию, fallback, значение-подсказка.",
+    "pitfalls": [
+      "Думать, что `NoInfer<T>` запрещает передавать значение: он лишь убирает позицию из источников вывода, значение проверяется по выведенному `T`.",
+      "Ждать ошибки на `\"blue\"` без `NoInfer`: второй аргумент расширит union, и вызов скомпилируется.",
+      "Считать, что `NoInfer` работает в рантайме: это только тип-уровневый механизм."
+    ],
+    "followUps": [
+      {
+        "q": "Почему без `NoInfer` `\"blue\"` проходит?",
+        "a": "Компилятор выводит `C` из всех аргументов и добавляет `\"blue\"` в union, ослабляя контракт."
+      },
+      {
+        "q": "В какой версии появился `NoInfer`?",
+        "a": "В TypeScript 5.4 как встроенный тип."
+      }
+    ],
+    "tags": [
+      "generics",
+      "noinfer",
+      "inference"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript 5.4 Release Notes: NoInfer Utility Type",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-4.html"
+      },
+      {
+        "title": "TypeScript Handbook: Generics",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-generics-factory-new",
+    "track": "typescript",
+    "topic": "Generic-фабрики и конструкторы",
+    "section": "ts-generics",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как типизировать generic-фабрику, принимающую класс, и зачем нужен `abstract new`?",
+    "shortAnswer": "Конструктор типизируют сигнатурой `new (...args: any[]) => T`; `T` выводится из типа экземпляра. Если параметр должен принимать и абстрактные классы, используют `abstract new (...) => T`: абстрактный класс нельзя вызвать через `new`, но его конструктор совместим с такой сигнатурой.",
+    "answer": "### Фабрика конкретных классов\n\n```ts\ntype Ctor<T> = new (...args: any[]) => T;\n\nfunction create<T>(Ctor: Ctor<T>): T {\n  return new Ctor();\n}\n\nclass Logger {\n  log(message: string) { console.log(message); }\n}\n\nconst logger = create(Logger); // Logger\n```\n\n`T` выводится из типа, который возвращает конструктор при `new`, поэтому `logger` получает `Logger`. Так же типизируют фабрики, DI-контейнеры и декораторы.\n\n### Абстрактные классы\n\n```ts\nabstract class Base { abstract run(): void; }\nclass Task extends Base { run() {} }\n\ntype AbstractCtor<T> = abstract new (...args: any[]) => T;\n\nfunction bind<T>(token: AbstractCtor<T>, factory: () => T) {\n  return { token, factory };\n}\n\nbind(Base, () => new Task()); // ok\nbind(Task, () => new Task()); // ok\n```\n\n`abstract new` описывает конструктор, который нельзя вызвать напрямую. Ему соответствуют и абстрактные, и конкретные классы. Обычный `new () => Base` не примет `Base`: ошибка «Cannot assign an abstract constructor type to a non-abstract constructor type».\n\n### Выбор\n\n- Нужно вызвать `new Ctor()` внутри — только обычный `new`, абстрактный класс вызвать нельзя.\n- Нужен только тип экземпляра для токена, реестра или mixin — берите `abstract new`: он принимает больше классов.\n- Для типа самого класса-значения подойдёт `typeof Logger`, для типа экземпляра — `InstanceType<typeof Logger>`.",
+    "pitfalls": [
+      "Объявить `new () => T` и удивиться, что абстрактный класс нельзя передать.",
+      "Пытаться вызвать `new` на `abstract new` внутри функции — такой конструктор нельзя инстанцировать.",
+      "Думать, что generic-параметр даёт доступ к статическим полям класса: для них нужен `typeof C` или отдельное ограничение."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `AbstractCtor` принимает и `Base`, и `Task`?",
+        "a": "Сигнатура `abstract new` совместима с конструктором абстрактного класса и с конкретным конструктором наследника."
+      },
+      {
+        "q": "Как получить тип экземпляра по классу `Logger`?",
+        "a": "`InstanceType<typeof Logger>`; `typeof Logger` — тип самого конструктора."
+      }
+    ],
+    "tags": [
+      "generics",
+      "factory",
+      "constructors"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript 4.2 Release Notes: Abstract Construct Signatures",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-2.html"
+      },
+      {
+        "title": "TypeScript Handbook: Generics",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-generics-recursive-constraints",
+    "track": "typescript",
+    "topic": "Рекурсивные ограничения",
+    "section": "ts-generics",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что означает рекурсивное ограничение `T extends Comparable<T>` и какую гарантию оно даёт обобщённому коду?",
+    "shortAnswer": "Это F-bounded полиморфизм: `T` обязан реализовать интерфейс, параметризованный самим `T`. Компилятор знает, что `compareTo` принимает значение того же типа `T`, поэтому в `max(a, b)` нельзя смешать несравнимые типы.",
+    "answer": "### Объявление\n\n```ts\ninterface Comparable<T> {\n  compareTo(other: T): number;\n}\n\nfunction max<T extends Comparable<T>>(a: T, b: T): T {\n  return a.compareTo(b) >= 0 ? a : b;\n}\n\nclass Version implements Comparable<Version> {\n  constructor(readonly major: number) {}\n  compareTo(other: Version) {\n    return this.major - other.major;\n  }\n}\n\nconst latest = max(new Version(1), new Version(2)); // Version\n// max(new Version(1), 2); // ошибка компиляции\n```\n\n### Что это даёт\n\nОграничение `T extends Comparable<T>` связывает параметр типа с самим собой. Внутри `max` известно: `a.compareTo` ждёт аргумент типа `T`, а `b` — именно `T`, поэтому вызов типобезопасен. `T` выводится из аргументов как `Version`, и результат тоже `Version`.\n\nБез рекурсивного ограничения пришлось бы писать `T extends Comparable<any>` или `Comparable<unknown>`, теряя связь между `a` и `b`. Вызов `max(new Version(1), 2)` не скомпилируется: у `number` нет `compareTo`.\n\n### Где встречается\n\nТот же приём — `interface Builder<T extends Builder<T>>`, `clone(): T`, `equals(other: T): boolean`: fluent-цепочки и алгоритмы сохраняют конкретный тип наследника. Инструмент мощный, но злоупотребление рекурсивными ограничениями усложняет сигнатуры и сообщения об ошибках.",
+    "pitfalls": [
+      "Заменить `Comparable<T>` на `Comparable<any>` — компилятор перестанет ловить смешивание несравнимых типов.",
+      "Ждать, что `max(new Version(1), 2)` выведет общий тип: `number` не реализует `compareTo`.",
+      "Считать рекурсивное ограничение наследованием: это structural-проверка совместимости `T` с `Comparable<T>`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `max(new Version(1), new Version(2))` возвращает `Version`, а не `Comparable<Version>`?",
+        "a": "`T` выводится из аргументов как конкретный класс `Version`; ограничение лишь проверяет его совместимость."
+      },
+      {
+        "q": "Где ещё полезно `T extends Foo<T>`?",
+        "a": "Во fluent-билдерах и методах `clone()`/`merge()`, возвращающих тип наследника, а также в generic-алгоритмах сравнения."
+      }
+    ],
+    "tags": [
+      "generics",
+      "constraints",
+      "recursive-types"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Generics — Generic Constraints",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      },
+      {
+        "title": "TypeScript Handbook: Classes — implements",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/classes.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

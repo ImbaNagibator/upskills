@@ -1,0 +1,356 @@
+[
+  {
+    "id": "react-concurrent-suspense-basics",
+    "track": "react",
+    "topic": "Suspense: базовая идея",
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Зачем нужен <Suspense> и что произойдёт, если ленивый компонент приостановил рендер, а ближайшей границы <Suspense> над ним нет?",
+    "shortAnswer": "Suspense — декларативная граница ожидания: пока дочерний компонент не готов (например, грузится React.lazy), React показывает ближайший fallback. Без такой границы приостановка приводит к ошибке, потому что показать пользователю нечего.",
+    "answer": "### Зачем нужна граница\n\n`<Suspense fallback={...}>` говорит React: «если что-то внутри ещё не готово, временно покажи этот запасной UI». Так работают `React.lazy`, промисы через `use` и данные Server Components.\n\n```tsx\nconst Chart = lazy(() => import(\"./Chart\"));\n\n<Suspense fallback={<ChartSkeleton />}>\n  <Chart />\n</Suspense>\n```\n\n### Что происходит\n\nПока чанк `Chart` не загружен, React приостанавливает только это поддерево и показывает `ChartSkeleton`; остальная страница остаётся видимой. Когда промис разрешится, React повторит рендер и заменит fallback на компонент.\n\nГраница работает локально: можно обернуть отдельный виджет, а не всю страницу. Если подходящей `<Suspense>` выше нет, React выбрасывает ошибку — fallback показывать негде. Поэтому `lazy`-компоненты оборачивают в `<Suspense>`, а ошибки загрузки дополнительно ловят Error Boundary.\n\n`Suspense` отвечает только за ожидание, а не за загрузку данных: кэширование, дедупликацию и запросы обеспечивают `fetch`, RSC или библиотека данных.",
+    "pitfalls": [
+      "Считает, что Suspense сам загружает данные и кэширует запросы.",
+      "Не оборачивает lazy-компонент в Suspense и получает ошибку при первом рендере.",
+      "Ставит одну границу на всё приложение и теряет локальные skeleton'ы."
+    ],
+    "followUps": [
+      {
+        "q": "Что случится, если внутри Suspense несколько раз поставить новый промис?",
+        "a": "Компонент снова приостановится на каждом рендере; промис нужно кэшировать или создавать вне рендера."
+      },
+      {
+        "q": "Ловит ли Suspense ошибки загрузки чанка?",
+        "a": "Нет, ошибку отклонённого промиса перехватывает ближайший Error Boundary вокруг Suspense."
+      }
+    ],
+    "tags": [
+      "suspense",
+      "lazy",
+      "loading",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "React: Suspense",
+        "url": "https://react.dev/reference/react/Suspense"
+      },
+      {
+        "title": "React: lazy",
+        "url": "https://react.dev/reference/react/lazy"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-concurrent",
+    "topics": [
+      "react-rendering"
+    ],
+    "code": "const Chart = lazy(() => import(\"./Chart\"));\n\n<Suspense fallback={<ChartSkeleton />}>\n  <Chart />\n</Suspense>",
+    "options": [
+      "React отрисует пустой <div> и повторит рендер после загрузки чанка",
+      "React выбросит ошибку: приостановленному компоненту негде показать fallback",
+      "React заблокирует страницу и загрузит чанк синхронно, без fallback",
+      "Компонент отрисуется как null, а ошибка появится только в production"
+    ],
+    "correctOption": 1
+  },
+  {
+    "id": "react-concurrent-lazy-code-splitting",
+    "track": "react",
+    "topic": "React.lazy и code splitting",
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что делает React.lazy и зачем разбивать бандл на чанки? Объясните на простом примере.",
+    "shortAnswer": "React.lazy оборачивает динамический import() в компонент, который загружается по требованию. Разбиение бандла позволяет не скачивать тяжёлый код до того момента, когда он действительно понадобится пользователю.",
+    "answer": "### Зачем дробить бандл\n\nПо умолчанию сборщик кладёт весь JS приложения в один большой файл: браузер скачивает и разбирает его до старта. Тяжёлый редактор или график нужен не всем и не сразу. Динамический `import()` просит сборщик вынести модуль в отдельный чанк и загрузить его по требованию.\n\n```tsx\nimport { lazy, Suspense } from \"react\";\n\nconst SettingsPanel = lazy(() => import(\"./SettingsPanel\"));\n\nfunction App({ open }: { open: boolean }) {\n  return open ? (\n    <Suspense fallback={<p>Загрузка…</p>}>\n      <SettingsPanel />\n    </Suspense>\n  ) : null;\n}\n```\n\nПока `open` равно `false`, код панели вообще не скачивается. При первом `true` браузер запрашивает чанк, `Suspense` показывает fallback, после загрузки рендерится панель.\n\n### Что важно\n\n`lazy` принимает функцию, возвращающую промис с модулем и default-экспортом. Объявляйте `lazy` на уровне модуля, а не внутри рендера. Экономия появляется на крупных редких частях: дробить каждый маленький компонент невыгодно — получится водопад мелких запросов. Для страниц и маршрутов это обычно делает роутер или фреймворк.",
+    "pitfalls": [
+      "Создаёт lazy-компонент внутри тела компонента.",
+      "Ждёт, что lazy ускорит компонент, который нужен сразу на первом экране.",
+      "Дробит всё подряд и получает цепочку последовательных запросов."
+    ],
+    "followUps": [
+      {
+        "q": "Как загрузить компонент с именованным экспортом?",
+        "a": "Обернуть импорт: lazy(() => import('./Chart').then((m) => ({ default: m.Chart })))."
+      },
+      {
+        "q": "Когда lazy не нужен?",
+        "a": "Когда компонент нужен на первом экране или слишком мал: отдельный чанк добавит сетевой запрос и накладные расходы."
+      }
+    ],
+    "tags": [
+      "lazy",
+      "code-splitting",
+      "dynamic-import",
+      "bundle"
+    ],
+    "sources": [
+      {
+        "title": "React: lazy",
+        "url": "https://react.dev/reference/react/lazy"
+      },
+      {
+        "title": "web.dev: Rendering performance",
+        "url": "https://web.dev/articles/rendering-performance"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-concurrent",
+    "topics": [
+      "react-rendering"
+    ]
+  },
+  {
+    "id": "react-concurrent-update-priority",
+    "track": "react",
+    "topic": "Приоритет обновлений",
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что значит «приоритет обновлений» в React, если всё выполняется в одном потоке? Объясните «на пальцах».",
+    "shortAnswer": "React не запускает несколько потоков: он решает, какую работу делать первой и можно ли прервать менее важный рендер. Ввод и клики считаются срочными и обрабатываются раньше фоновой фильтрации списка, поэтому интерфейс не замирает.",
+    "answer": "### Один поток, но разная важность\n\nJavaScript в браузере выполняет код в одном потоке, поэтому «параллельности» здесь нет. Приоритет — это про порядок и право прервать работу. React делит обновления на срочные (набор текста, клик, наведение) и несрочные (перефильтровать большой список, подготовить новый экран).\n\n```tsx\n// Срочно: буква появляется в поле сразу\nsetText(next);\n\n// Несрочно: тяжёлый список догонит чуть позже\nstartTransition(() => {\n  setFilter(next);\n});\n```\n\n### Как это ощущается\n\nЕсли пользователь печатает, а React в этот момент пересчитывает огромную таблицу, он может прервать фоновый рендер, обработать ввод и только потом вернуться к таблице. Пользователь видит отзывчивое поле и слегка отстающий список.\n\nПриоритет не ускоряет сам рендер и не заменяет оптимизацию: он лишь перераспределяет, когда React выполняет работу. Commit в DOM всё равно происходит синхронно и атомарно, а промежуточные состояния прерванного рендера пользователь не видит.",
+    "pitfalls": [
+      "Говорит, что React запускает рендер в отдельном потоке или Worker.",
+      "Считает, что приоритет ускоряет рендер и отменяет необходимость оптимизаций.",
+      "Оборачивает в transition срочный ввод и удивляется, что поле стало тормозить."
+    ],
+    "followUps": [
+      {
+        "q": "Кто решает, какое обновление срочное?",
+        "a": "React назначает обновлению приоритет по контексту: обновления из дискретных событий срочные, обновления внутри startTransition — несрочные."
+      },
+      {
+        "q": "Можно ли увидеть промежуточный результат прерванного рендера?",
+        "a": "Нет: прерванный рендер отбрасывается, в DOM попадает только результат успешного commit."
+      }
+    ],
+    "tags": [
+      "priority",
+      "concurrent",
+      "scheduling",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "React v18.0: What is concurrent React?",
+        "url": "https://react.dev/blog/2022/03/29/react-v18"
+      },
+      {
+        "title": "web.dev: Optimize long tasks",
+        "url": "https://web.dev/articles/optimize-long-tasks"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-concurrent",
+    "topics": [
+      "react-rendering"
+    ]
+  },
+  {
+    "id": "react-concurrent-transition-input",
+    "track": "react",
+    "topic": "startTransition и контролируемый ввод",
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "В компоненте поиска хотят обновлять query через startTransition. Что здесь не так?",
+    "shortAnswer": "Transition понижает приоритет обновления, а значение контролируемого input должно обновляться срочно, иначе поле начнёт запаздывать за пальцами. Правильно хранить input как срочное состояние, а отдельное состояние для тяжёлого списка обновлять в startTransition или передавать в список useDeferredValue(input).",
+    "answer": "### В чём ошибка\n\nКонтролируемый `<input value={query}>` читает то же состояние, которое обновляется внутри `startTransition`. Transition — несрочное обновление: React вправе отложить его и прервать ради более важной работы. В результате сам ввод получает низкий приоритет и может «залипать», хотя именно он должен реагировать первым.\n\n### Как исправить\n\nРазделите срочное и тяжёлое состояние:\n\n```tsx\nconst [input, setInput] = useState(\"\");\nconst [query, setQuery] = useState(\"\");\nconst [isPending, startTransition] = useTransition();\n\nfunction onChange(e: React.ChangeEvent<HTMLInputElement>) {\n  const next = e.target.value;\n  setInput(next);                        // срочно: input отзывчив\n  startTransition(() => setQuery(next)); // несрочно: список может подождать\n}\n\nreturn (\n  <>\n    <input value={input} onChange={onChange} />\n    <Results query={query} dimmed={isPending} />\n  </>\n);\n```\n\nАльтернатива без второго состояния — `const deferred = useDeferredValue(input)` и фильтрация по нему. `isPending` полезен для индикатора или приглушения устаревшего списка, но не должен блокировать ввод.",
+    "pitfalls": [
+      "Оборачивает в transition обновление, от которого зависит value контролируемого поля.",
+      "Считает, что transition — это debounce или задержка по таймеру.",
+      "Забывает, что результат transition может быть прерван и выполнен позже."
+    ],
+    "followUps": [
+      {
+        "q": "Что делать, если нужен и отзывчивый input, и тяжёлый список без второго useState?",
+        "a": "Использовать useDeferredValue(input): срочное состояние остаётся одним, а список фильтруется по отложенной копии."
+      },
+      {
+        "q": "Почему ошибка не видна на маленьком списке?",
+        "a": "Рендер быстрый и успевает завершиться в тот же тик, поэтому задержка не проявляется; проблема всплывает на тяжёлом UI или медленном устройстве."
+      }
+    ],
+    "tags": [
+      "starttransition",
+      "usetransition",
+      "controlled-input",
+      "debugging"
+    ],
+    "sources": [
+      {
+        "title": "React: useTransition",
+        "url": "https://react.dev/reference/react/useTransition"
+      },
+      {
+        "title": "React: startTransition",
+        "url": "https://react.dev/reference/react/startTransition"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-concurrent",
+    "topics": [
+      "react-rendering"
+    ],
+    "code": "function Search() {\n  const [query, setQuery] = useState(\"\");\n  const [, startTransition] = useTransition();\n\n  function onChange(e: React.ChangeEvent<HTMLInputElement>) {\n    startTransition(() => setQuery(e.target.value));\n  }\n\n  return (\n    <>\n      <input value={query} onChange={onChange} />\n      <Results query={query} />\n    </>\n  );\n}",
+    "options": [
+      "Всё корректно: transition нужен для любого обновления, связанного с поиском",
+      "В transition попадает и значение контролируемого input, поэтому ввод может отставать; срочно обновлять input и отдельно запускать обновление тяжёлого запроса",
+      "startTransition нельзя вызывать в обработчике onChange",
+      "Нужно сделать компонент Results асинхронным, чтобы transition сработал"
+    ],
+    "correctOption": 1
+  },
+  {
+    "id": "react-concurrent-deferred-search",
+    "track": "react",
+    "topic": "useDeferredValue в поиске",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как применить useDeferredValue для поиска по большому списку и как понять, что список показывает устаревшие результаты?",
+    "shortAnswer": "Срочное значение из input передают в useDeferredValue, а дорогую фильтрацию выполняют от отложенной копии. Пока React догоняет новое значение, deferred !== input, и это можно показать пользователю как признак устаревших результатов.",
+    "answer": "### Схема поиска\n\n`useDeferredValue(value)` возвращает копию значения, обновление которой React может отложить. Ввод остаётся срочным, а тяжёлый список перерисовывается с отложенным значением.\n\n```tsx\nfunction Search({ items }: { items: Item[] }) {\n  const [query, setQuery] = useState(\"\");\n  const deferredQuery = useDeferredValue(query);\n  const isStale = query !== deferredQuery;\n\n  const visible = useMemo(\n    () => items.filter((item) => item.title.includes(deferredQuery)),\n    [items, deferredQuery],\n  );\n\n  return (\n    <>\n      <input value={query} onChange={(e) => setQuery(e.target.value)} />\n      <ul style={{ opacity: isStale ? 0.6 : 1 }}>\n        {visible.map((item) => <li key={item.id}>{item.title}</li>)}\n      </ul>\n    </>\n  );\n}\n```\n\n### Что важно\n\n- Отложенная копия не кэширует данные и не ускоряет фильтрацию: она лишь даёт React право выполнить её с низким приоритетом и прервать.\n- `isStale` — нормальное состояние: новый символ уже в поле, а список ещё показывает прошлый результат.\n- В React 19 у `useDeferredValue` есть второй аргумент `initialValue` — значение для самого первого рендера, если не хочется сразу использовать тяжёлое исходное значение.\n- Для очень тяжёлых вычислений нужны также оптимизация алгоритма, виртуализация или вынос в Worker.",
+    "pitfalls": [
+      "Передаёт в useDeferredValue не входное значение, а уже изменённое состояние списка.",
+      "Ждёт, что useDeferredValue отменит сетевой запрос или заменит debounce.",
+      "Забывает про мемоизацию дорогой фильтрации и повторяет её на каждом рендере."
+    ],
+    "followUps": [
+      {
+        "q": "Чем useDeferredValue отличается от startTransition?",
+        "a": "useDeferredValue откладывает значение-результат без управления обновлением состояния, а startTransition оборачивает сам вызов setState и даёт isPending."
+      },
+      {
+        "q": "Обязательно ли оборачивать фильтрацию в useMemo?",
+        "a": "Желательно, если вычисление дорогое: иначе оно выполнится и на срочном рендере ввода, и на отложенном."
+      }
+    ],
+    "tags": [
+      "usedeferredvalue",
+      "search",
+      "concurrent",
+      "performance"
+    ],
+    "sources": [
+      {
+        "title": "React: useDeferredValue",
+        "url": "https://react.dev/reference/react/useDeferredValue"
+      },
+      {
+        "title": "React v19",
+        "url": "https://react.dev/blog/2024/12/05/react-19"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-concurrent",
+    "topics": [
+      "react-rendering"
+    ]
+  },
+  {
+    "id": "react-concurrent-when-transition-fails",
+    "track": "react",
+    "topic": "Когда transition не помогает",
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Когда startTransition и useDeferredValue не помогут? Перечислите типичные случаи.",
+    "shortAnswer": "Transition меняет только приоритет React-рендера: он не ускоряет сам рендер, не отменяет сетевые запросы и не спасает, если тормозит обработчик, синхронный DOM-код или блокирующая работа в эффектах. Несрочные обновления не заменяют debounce, кэширование и профилирование.",
+    "answer": "### Что transition делает и чего не делает\n\n`startTransition` помечает обновления состояния как несрочные, позволяя React прервать рендер. Но он не делает рендер быстрее и не отменяет уже начатую работу.\n\n```tsx\nstartTransition(() => setQuery(next)); // приоритет рендера\nfetch(\"/api/search?q=\" + next);       // сеть transition не отложит и не отменит\n```\n\n### Когда ждать эффекта не стоит\n\n- **Обновление срочное по смыслу.** Ввод в контролируемое поле, наведение, открытие меню и визуальный отклик на клик должны оставаться срочными.\n- **Тормозит не рендер.** Тяжёлая синхронная работа в обработчике, layout-эффект, запись в DOM, парсинг большого JSON или вычисление без мемоизации не станут фоновыми от transition.\n- **Проблема в сети.** Запросы не отменяются и не дедуплицируются: нужны `AbortController`, кэш или библиотека данных. Debounce для API — отдельный инструмент.\n- **Список не оптимизирован.** Тяжёлые элементы, тысячи DOM-узлов или отсутствие `key` переход лишь отложит; нужны виртуализация и оптимизация разметки.\n- **Рендер и так быстрый.** Накладные расходы на transition и лишнее состояние могут не окупиться.",
+    "pitfalls": [
+      "Ждёт, что startTransition ускорит тяжёлый рендер или отменит fetch.",
+      "Оборачивает в transition срочную обратную связь вроде ввода или открытия меню.",
+      "Использует transition вместо debounce, кэша и виртуализации."
+    ],
+    "followUps": [
+      {
+        "q": "Почему transition не отменяет запрос?",
+        "a": "Он управляет приоритетом рендера, а не сетевым слоем; отмена и дедупликация — задача AbortController или библиотеки запросов."
+      },
+      {
+        "q": "Что делать, если тяжёлая работа вне React?",
+        "a": "Профилировать и оптимизировать её отдельно: мемоизация, виртуализация, Web Worker, перенос вычислений на сервер."
+      }
+    ],
+    "tags": [
+      "starttransition",
+      "concurrent",
+      "performance",
+      "limits"
+    ],
+    "sources": [
+      {
+        "title": "React: startTransition",
+        "url": "https://react.dev/reference/react/startTransition"
+      },
+      {
+        "title": "React: useDeferredValue",
+        "url": "https://react.dev/reference/react/useDeferredValue"
+      },
+      {
+        "title": "web.dev: Optimize long tasks",
+        "url": "https://web.dev/articles/optimize-long-tasks"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-concurrent",
+    "topics": [
+      "react-rendering"
+    ]
+  },
+  {
+    "id": "react-concurrent-tearing-external-store",
+    "track": "react",
+    "topic": "Tearing и useSyncExternalStore",
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему при конкурентном рендеринге внешний стор может вызвать tearing и как useSyncExternalStore гарантирует согласованность? Почему getSnapshot обязан возвращать стабильное значение?",
+    "shortAnswer": "При конкурентном рендере React может прервать рендер одного поддерева, дать обновить внешний стор и продолжить с новыми данными — тогда разные части одного кадра прочитают разные версии (tearing). useSyncExternalStore подписывается на стор и синхронизирует чтение снапшота с рендером и commit, требуя, чтобы getSnapshot при неизменном сторе возвращал одно и то же значение.",
+    "answer": "### Как возникает tearing\n\nПредставьте, что `A` и `B` читают один внешний стор. React начал рендерить `A`, затем прервался ради срочного ввода; за это время стор обновился. Продолжив рендер, React может показать `A` со старым значением, а `B` — с новым. В одном кадре UI рассогласован, хотя ошибки в коде нет, — это tearing. Подписка в `useEffect` усугубляет проблему: между рендером и эффектом изменение можно пропустить.\n\n```tsx\nfunction useStoreValue<T>(store: Store<T>): T {\n  return useSyncExternalStore(\n    store.subscribe,\n    store.getSnapshot,       // () => T, стабильно при неизменном сторе\n    store.getServerSnapshot, // для SSR и гидратации\n  );\n}\n```\n\n### Что гарантирует хук\n\n`useSyncExternalStore` подписывается на стор в фазе commit и при каждом изменении проверяет согласованность снапшота с тем, что был в рендере. Если данные разошлись, React синхронно перерисует подписанное поддерево, не показывая разорванный кадр. Несколько компонентов, читающих один стор, видят одну версию.\n\n`getSnapshot` должен быть дешёвым и возвращать стабильную ссылку: новый объект или массив на каждый вызов React воспримет как бесконечные изменения и предупредит о необходимости кэшировать результат. Серверный снапшот нужен, чтобы SSR-разметка совпала с первым клиентским рендером.",
+    "pitfalls": [
+      "Говорит, что tearing — это просто устаревшие данные после запроса, а не рассогласование внутри одного кадра.",
+      "Возвращает из getSnapshot новый объект и получает бесконечный цикл рендеров.",
+      "Оставляет подписку в useEffect и теряет изменения между рендером и commit."
+    ],
+    "followUps": [
+      {
+        "q": "Почему subscribe не стоит создавать заново на каждый рендер?",
+        "a": "При смене ссылки React переподпишется; стабильная функция или метод стора избегает лишних циклов подписки и отписки."
+      },
+      {
+        "q": "Зачем нужен третий аргумент getServerSnapshot?",
+        "a": "На сервере у стора может не быть браузерного состояния; функция задаёт согласованный снапшот для SSR и гидратации."
+      },
+      {
+        "q": "Связан ли tearing с lanes?",
+        "a": "Да: прерывание и откладывание рендера по приоритетам — то, что делает окно рассогласования возможным, поэтому внешние источники должны синхронизироваться с React."
+      }
+    ],
+    "tags": [
+      "tearing",
+      "usesyncexternalstore",
+      "concurrent",
+      "external-store",
+      "internals"
+    ],
+    "sources": [
+      {
+        "title": "React: useSyncExternalStore",
+        "url": "https://react.dev/reference/react/useSyncExternalStore"
+      },
+      {
+        "title": "React v18.0: What is concurrent React?",
+        "url": "https://react.dev/blog/2022/03/29/react-v18"
+      }
+    ],
+    "verifiedAt": "2026-12",
+    "section": "react-concurrent",
+    "topics": [
+      "react-rendering"
+    ]
+  }
+]

@@ -1,0 +1,364 @@
+[
+  {
+    "id": "next-mutations-server-action-form-basics",
+    "track": "nextjs",
+    "topic": "Server Action из формы",
+    "section": "next-mutations",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое Server Action и как вызвать её из формы в App Router?",
+    "shortAnswer": "Server Action — это async-функция с директивой 'use server', которая выполняется на сервере, а клиент вызывает её по сети POST-запросом. Достаточно передать её в <form action={action}>: React передаст в функцию FormData, а после ответа обновит интерфейс.",
+    "answer": "### Объявление\n\nДирективу `'use server'` ставят в начало файла или функции:\n\n```ts\n// app/posts/actions.ts\n'use server'\nimport { revalidatePath } from 'next/cache'\n\nexport async function createPost(formData: FormData) {\n  const title = String(formData.get('title') ?? '').trim()\n  if (!title) return { error: 'Укажите заголовок' }\n  await db.post.create({ data: { title } })\n  revalidatePath('/posts')\n  return { ok: true }\n}\n```\n\n### Вызов из формы\n\n```tsx\nimport { createPost } from './actions'\n\nexport default function NewPost() {\n  return (\n    <form action={createPost}>\n      <input name='title' />\n      <button type='submit'>Опубликовать</button>\n    </form>\n  )\n}\n```\n\nПри отправке браузер (или React) делает POST на текущий маршрут, а Next.js вызывает функцию на сервере с `FormData`. Server Action должна быть `async`, а аргументы и возвращаемое значение — сериализуемыми. Если внутри действия вызвать `revalidatePath`, `updateTag`, `redirect` или изменить cookie, ответ сразу принесёт обновлённый RSC Payload. Форма работает и до гидратации — как обычная HTML-форма с POST.",
+    "pitfalls": [
+      "Забывает 'use server' или делает функцию не async",
+      "Пытается объявить inline Server Action внутри Client Component",
+      "Ждёт, что форма отправит GET или JSON без FormData"
+    ],
+    "followUps": [
+      {
+        "q": "Обязательно ли форма должна быть в Server Component?",
+        "a": "Нет: Client Component может импортировать Server Action из файла с `'use server'` и передать её в `action` или вызвать внутри transition."
+      },
+      {
+        "q": "Вернётся ли обновлённая страница в ответе на action?",
+        "a": "Если action вызвала `revalidatePath`, `updateTag`, `refresh` или изменила cookies, ответ содержит и результат, и новый RSC Payload."
+      }
+    ],
+    "tags": ["server-actions", "forms", "use-server", "mutations"],
+    "sources": [
+      { "title": "Next.js: Mutating Data", "url": "https://nextjs.org/docs/app/getting-started/mutating-data" },
+      { "title": "Next.js: Server Actions and Mutations", "url": "https://nextjs.org/docs/app/guides/server-actions" },
+      { "title": "Next.js: Forms with Server Actions", "url": "https://nextjs.org/docs/app/guides/forms" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-mutations-route-handler-endpoint",
+    "track": "nextjs",
+    "topic": "Route Handler как API endpoint",
+    "section": "next-mutations",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое Route Handler в App Router и чем он похож на обычный API endpoint?",
+    "shortAnswer": "Route Handler — это файл route.ts в app/, который экспортирует функции под HTTP-методы (GET, POST и другие) и отвечает на запрос как REST-эндпоинт. Он получает Request, возвращает Response или NextResponse, а URL определяется путём папки: app/api/posts/route.ts → /api/posts.",
+    "answer": "### Что это\n\n`route.ts` в `app/` — это HTTP-эндпоинт. В отличие от `page.tsx`, он не рендерит UI, а экспортирует функции с именами HTTP-методов:\n\n```ts\n// app/api/posts/route.ts\nimport { NextResponse } from 'next/server'\n\nexport async function GET() {\n  const posts = await db.post.findMany()\n  return NextResponse.json(posts)\n}\n\nexport async function POST(request: Request) {\n  const body = await request.json()\n  await db.post.create({ data: { title: body.title } })\n  return NextResponse.json({ ok: true }, { status: 201 })\n}\n```\n\nПуть папки становится URL: `app/api/posts/route.ts` → `/api/posts`. Поддерживаются `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`. Обработчик получает `Request`, а возвращает `Response` или `NextResponse`; можно вернуть JSON, текст, файл, поток или редирект.\n\n### Когда использовать\n\nRoute Handler нужен для вебхуков, внешних и мобильных клиентов, нестандартных ответов и публичного API. Для мутации из собственной формы в App Router чаще берут Server Action. В одной папке нельзя держать `route.ts` и `page.tsx`, а чтение данных из Server Component лучше делать напрямую, без HTTP-запроса к своему же обработчику.",
+    "pitfalls": [
+      "Кладёт route.ts в одну папку с page.tsx",
+      "Экспортирует React-компонент вместо функций HTTP-методов",
+      "Считает, что Route Handler обязателен для чтения данных из Server Component"
+    ],
+    "followUps": [
+      {
+        "q": "Когда выбрать Route Handler вместо Server Action?",
+        "a": "Когда нужен публичный HTTP-контракт: вебхуки, внешние или мобильные клиенты, нестандартные методы, заголовки, файлы и статусы."
+      },
+      {
+        "q": "Можно ли вызывать свой Route Handler из Server Component?",
+        "a": "Можно, но не нужно: появится лишний сетевой запрос к самому себе; лучше вызвать общую функцию данных напрямую."
+      }
+    ],
+    "tags": ["route-handlers", "api", "app-router", "http"],
+    "sources": [
+      { "title": "Next.js: Route Handlers", "url": "https://nextjs.org/docs/app/getting-started/route-handlers" },
+      { "title": "Next.js: route.js", "url": "https://nextjs.org/docs/app/api-reference/file-conventions/route" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-mutations-react-19-forms-quiz",
+    "track": "nextjs",
+    "topic": "Формы в React 19",
+    "section": "next-mutations",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Что даёт <form action={handleSave}> в React 19 по сравнению с ручным onSubmit?",
+    "shortAnswer": "React сам передаёт в action FormData, отслеживает pending для асинхронного действия и сбрасывает неконтролируемые поля после успешной отправки. Если action — Server Action, форма работает и до гидратации; для controlled-полей и сложной логики по-прежнему используют onSubmit.",
+    "options": [
+      "React передаёт в action FormData, отслеживает pending и сбрасывает неконтролируемые поля после успешной отправки; с Server Action форма работает и до гидратации",
+      "Форма перестаёт перезагружать страницу и всегда отправляет JSON на /api",
+      "React отключает HTML-валидацию и передаёт в action только controlled-поля",
+      "action принимает только URL-строку, а функции туда передавать нельзя — для них нужен onSubmit"
+    ],
+    "correctOption": 0,
+    "answer": "Правильный ответ: **React передаёт в action `FormData`, отслеживает pending и сбрасывает неконтролируемые поля после успешной отправки**.\n\nВ React 19 проп `action` у `<form>` принимает не только URL, но и функцию:\n\n```tsx\nexport function ContactForm() {\n  async function send(formData: FormData) {\n    await subscribe(String(formData.get('email')))\n  }\n  return (\n    <form action={send}>\n      <input name='email' type='email' required />\n      <button type='submit'>Подписаться</button>\n    </form>\n  )\n}\n```\n\n- Функция получает `FormData`, а не событие и не JSON; `preventDefault` не нужен.\n- Асинхронный action запускается как transition: вложенный компонент с `useFormStatus` видит `pending`, а `useActionState` хранит результат и ошибки.\n- После успешного действия React сбрасывает неконтролируемые поля; чтобы сохранить значения при ошибке, возвращайте их из action и подставляйте в `defaultValue`.\n- Если action — Server Action, форма отправляется и без клиентского JS. Клиентская функция в `action` работает только после гидратации.",
+    "pitfalls": [
+      "Думает, что после action React сохраняет введённые значения",
+      "Путает <form action> с onSubmit и вызывает preventDefault",
+      "Считает, что клиентская функция в action работает без JS"
+    ],
+    "followUps": [
+      {
+        "q": "Как показать ошибку после отправки?",
+        "a": "Через `useActionState`: action возвращает состояние с ошибкой и прежними значениями, а форма читает его."
+      },
+      {
+        "q": "Когда всё же нужен onSubmit?",
+        "a": "Когда нужна клиентская логика до отправки: подтверждение, маски, зависимые поля; тогда вызывают `e.preventDefault()` и запускают действие в transition."
+      }
+    ],
+    "tags": ["react-19", "forms", "form-action", "formdata"],
+    "sources": [
+      { "title": "Next.js: Forms with Server Actions", "url": "https://nextjs.org/docs/app/guides/forms" },
+      { "title": "React: <form>", "url": "https://react.dev/reference/react-dom/components/form" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-mutations-formdata-basics",
+    "track": "nextjs",
+    "topic": "FormData в Server Actions",
+    "section": "next-mutations",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как правильно читать поля формы в Server Action и почему formData.get('tags') может вернуть не то, что ожидалось?",
+    "shortAnswer": "FormData.get(name) возвращает первое значение: строку для текстового поля, File для файла или null, если поля нет. Для нескольких значений с одинаковым name (чекбоксы, multiple) берут getAll(name); неотмеченный чекбокс в форму вообще не попадает, поэтому get вернёт null, а не 'false'.",
+    "answer": "`FormData` — это набор пар «имя → значение», который браузер собирает из полей формы. В Server Action он приходит первым аргументом, если форма вызвала действие через `<form action={...}>`.\n\n```ts\n'use server'\nexport async function savePost(formData: FormData) {\n  const title = String(formData.get('title') ?? '').trim()\n  const tags = formData.getAll('tags').map(String)\n  const file = formData.get('cover')\n\n  if (!title) return { error: 'Укажите заголовок' }\n  await db.post.create({ data: { title, tags } })\n  return { ok: true, hasCover: file instanceof File && file.size > 0 }\n}\n```\n\n- `get(name)` возвращает первое значение: строку для текстовых полей, `File` для файла или `null`, если поля нет. Приводить тип и валидировать нужно самостоятельно.\n- `getAll(name)` нужен для чекбоксов с одинаковым `name` или `<select multiple>`; для одного `get` вернёт только первый элемент.\n- Неотмеченный чекбокс не отправляется вовсе, поэтому `get('agree')` вернёт `null`, а не `'false'`.\n- Для файла проверяют `instanceof File` и `size > 0`: пустой `<input type='file'>` присылает файл с пустым именем и нулевым размером.",
+    "pitfalls": [
+      "Передаёт formData.get(...) в БД без преобразования и валидации",
+      "Берёт get('tags') для множественного выбора и теряет остальные значения",
+      "Ожидает, что неотмеченный чекбокс придёт как 'false'"
+    ],
+    "followUps": [
+      {
+        "q": "Что придёт в FormData для input type='file'?",
+        "a": "Объект `File` (пустой с `size === 0`, если ничего не выбрано); его можно загрузить в S3 или прочитать в буфер."
+      },
+      {
+        "q": "Как провалидировать поля?",
+        "a": "Собрать объект из `FormData` и прогнать через Zod или Valibot, возвращая ошибки как состояние формы."
+      }
+    ],
+    "tags": ["formdata", "server-actions", "forms", "validation"],
+    "sources": [
+      { "title": "Next.js: Forms with Server Actions", "url": "https://nextjs.org/docs/app/guides/forms" },
+      { "title": "React: <form>", "url": "https://react.dev/reference/react-dom/components/form" },
+      { "title": "Next.js: Mutating Data", "url": "https://nextjs.org/docs/app/getting-started/mutating-data" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-mutations-use-form-status",
+    "track": "nextjs",
+    "topic": "useFormStatus",
+    "section": "next-mutations",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Зачем нужен useFormStatus и почему он возвращает pending: false, хотя форма уже отправляется?",
+    "shortAnswer": "useFormStatus из react-dom даёт дочернему компоненту формы доступ к pending, data, method и action без проброса пропсов. Он возвращает pending: false, если вызвать хук в том же компоненте, который рендерит <form>, — хук должен быть в отдельном дочернем компоненте внутри формы.",
+    "answer": "`useFormStatus` читает состояние **ближайшей родительской** формы. Поэтому хук вызывают в компоненте, который вложен в `<form>`, а не в том, который этот `<form>` рендерит:\n\n```tsx\n'use client'\nimport { useFormStatus } from 'react-dom'\n\nfunction SubmitButton() {\n  const { pending } = useFormStatus()\n  return <button disabled={pending}>{pending ? 'Сохраняем…' : 'Сохранить'}</button>\n}\n\nexport function ProfileForm({ save }: { save: (data: FormData) => Promise<void> }) {\n  return (\n    <form action={save}>\n      <input name='name' />\n      <SubmitButton />\n    </form>\n  )\n}\n```\n\nХук возвращает `pending`, `data` (текущую `FormData`), `method` (`get`/`post`) и `action`. `pending` становится `true`, пока выполняется асинхронный action формы, поэтому кнопку удобно блокировать без проброса пропсов через полдесятка компонентов.\n\nЕсли нужно хранить результат действия и ошибки, берут `useActionState` в компоненте формы, а `useFormStatus` оставляют для переиспользуемой кнопки или индикатора. Хук импортируют из `react-dom`, а не из `react`, и вызывают только в Client Component.",
+    "pitfalls": [
+      "Вызывает хук в компоненте, где объявлена <form>, и получает вечный pending: false",
+      "Импортирует useFormStatus из react",
+      "Пытается использовать хук в Server Component"
+    ],
+    "followUps": [
+      {
+        "q": "Чем useFormStatus отличается от useActionState?",
+        "a": "`useActionState` хранит возвращённое состояние и pending конкретного действия в компоненте формы; `useFormStatus` лишь сообщает статус ближайшей родительской формы и удобен для кнопки."
+      },
+      {
+        "q": "Что ещё возвращает хук?",
+        "a": "`data` (FormData), `method` (`get` или `post`) и `action` — ссылку или URL, переданные в `<form action>`."
+      }
+    ],
+    "tags": ["use-form-status", "forms", "pending", "react-dom"],
+    "sources": [
+      { "title": "React: useFormStatus", "url": "https://react.dev/reference/react-dom/hooks/useFormStatus" },
+      { "title": "Next.js: Forms with Server Actions", "url": "https://nextjs.org/docs/app/guides/forms" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-mutations-use-optimistic-output",
+    "track": "nextjs",
+    "topic": "useOptimistic и откат",
+    "section": "next-mutations",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что покажет список сразу после нажатия кнопки и после того, как действие завершится ошибкой?",
+    "code": "'use client'\nimport { useOptimistic } from 'react'\n\nexport function Comments({ items, addComment }: {\n  items: string[]\n  addComment: (text: string) => Promise<{ ok: boolean }>\n}) {\n  const [optimisticItems, addOptimistic] = useOptimistic(\n    items,\n    (state, text: string) => [...state, `${text} (отправка…)`],\n  )\n\n  async function submit(formData: FormData) {\n    const text = String(formData.get('text') ?? '')\n    addOptimistic(text)\n    const result = await addComment(text)\n    if (!result.ok) throw new Error('Не удалось сохранить')\n  }\n\n  return (\n    <>\n      <ul>{optimisticItems.map((item, i) => <li key={i}>{item}</li>)}</ul>\n      <form action={submit}>\n        <input name='text' />\n        <button type='submit'>Отправить</button>\n      </form>\n    </>\n  )\n}",
+    "shortAnswer": "Во время выполнения action в списке появится оптимистичная строка «Привет (отправка…)». Когда action завершится с исключением, useOptimistic вернёт реальное состояние items, поэтому временная строка исчезнет.",
+    "options": [
+      "Сразу появится «Привет (отправка…)», а после ошибки список вернётся к исходным items",
+      "Сразу появится «Привет (отправка…)», и после ошибки она останется в списке навсегда",
+      "Список не изменится до ответа сервера, а после ошибки откатится",
+      "Сразу появится обычная строка «Привет» без пометки, и после ошибки она останется"
+    ],
+    "correctOption": 0,
+    "answer": "Правильный ответ: **сразу появится «Привет (отправка…)», а после ошибки список вернётся к исходным `items`**.\n\n`useOptimistic(realState, updateFn)` возвращает временное состояние и функцию, которая обновляет его на время перехода:\n\n```tsx\nconst [optimisticItems, addOptimistic] = useOptimistic<string[], string>(\n  items,\n  (state, text) => [...state, `${text} (отправка…)`],\n)\n```\n\n- `<form action={async (formData) => ...}>` запускает действие как transition, поэтому `addOptimistic(text)` успевает показать строку до ответа сервера.\n- Оптимистичное состояние существует только пока action не завершён. При исключении React отбрасывает его и показывает реальный `items`; ошибка уходит в error boundary или обрабатывается в `try/catch`.\n- Если `addComment` вернул `{ ok: false }` без throw, строка тоже исчезнет в конце action, поэтому ошибку нужно сохранить в состоянии и показать пользователю.\n- После успеха обновите базовые данные: верните их из action или вызовите `revalidatePath`/`refresh`, иначе строка исчезнет, а реальный список не изменится.",
+    "pitfalls": [
+      "Думает, что useOptimistic сам сохраняет данные на сервере",
+      "Вызывает addOptimistic вне transition или action",
+      "Ожидает, что после успеха оптимистичная строка останется без обновления базовых items"
+    ],
+    "followUps": [
+      {
+        "q": "Почему оптимистичная строка исчезает после успешного ответа?",
+        "a": "Она живёт только на время action; после завершения React показывает реальное состояние, поэтому его нужно обновить через `revalidatePath`, `refresh` или ответ action."
+      },
+      {
+        "q": "Как показать ошибку без падения страницы?",
+        "a": "Вернуть из action `{ ok: false, error }`, сохранить его в состоянии или `useActionState` и показать сообщение; оптимистичное состояние всё равно откатится."
+      }
+    ],
+    "tags": ["use-optimistic", "optimistic-ui", "server-actions", "react-19"],
+    "sources": [
+      { "title": "React: useOptimistic", "url": "https://react.dev/reference/react/useOptimistic" },
+      { "title": "Next.js: Mutating Data", "url": "https://nextjs.org/docs/app/getting-started/mutating-data" },
+      { "title": "Next.js: Forms with Server Actions", "url": "https://nextjs.org/docs/app/guides/forms" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-mutations-errors-validation",
+    "track": "nextjs",
+    "topic": "Ошибки и валидация в actions",
+    "section": "next-mutations",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как обрабатывать ошибки в Server Actions: когда возвращать значение, а когда бросать исключение?",
+    "shortAnswer": "Ожидаемые ошибки (невалидные поля, дубликат) возвращают структурированное состояние и показывают через useActionState; исключения бросают для неожиданных сбоев, чтобы сработал error.tsx. В продакшене текст брошенной ошибки скрывается от клиента, поэтому пользователю показывают безопасное сообщение, а детали пишут в лог.",
+    "answer": "### Ожидаемые ошибки — возвращаем\n\nНевалидные поля, отсутствие прав на конкретное действие, дубликат email — это часть нормального потока. Верните состояние и покажите его через `useActionState`:\n\n```ts\n'use server'\nimport { z } from 'zod'\nconst schema = z.object({ email: z.string().email('Некорректный email') })\n\nexport async function subscribe(_prev: State, formData: FormData): Promise<State> {\n  const email = String(formData.get('email') ?? '')\n  const parsed = schema.safeParse({ email })\n  if (!parsed.success) {\n    return { error: parsed.error.issues[0].message, values: { email } }\n  }\n  await db.subscriber.create({ data: parsed.data })\n  return { ok: true }\n}\n```\n\nВозвращённые `values` помогают не потерять введённое в неконтролируемых полях. Первый аргумент действия при этом — предыдущее состояние.\n\n### Неожиданные ошибки — бросаем\n\nОшибки БД, недоступный сервис и нарушение инвариантов бросают исключение: его перехватит ближайший `error.tsx` (клиентская error boundary). В продакшене текст исключения заменяется общим сообщением с `digest`, а подробности остаются в серверных логах. Поэтому сообщение пользователю должно быть безопасным.\n\nНе оборачивайте в общий `try/catch` вызовы `redirect()` и `notFound()` — они работают через исключения; если ловите, перебрасывайте дальше.",
+    "pitfalls": [
+      "Бросает ошибки валидации и теряет введённые пользователем значения",
+      "Показывает клиенту error.message из БД или ORM в продакшене",
+      "Ловит в try/catch redirect() и notFound(), из-за чего редирект не срабатывает"
+    ],
+    "followUps": [
+      {
+        "q": "Что такое digest в error.tsx?",
+        "a": "Идентификатор серверной ошибки для сопоставления с логами; сам текст ошибки в продакшене скрыт от клиента."
+      },
+      {
+        "q": "Где логировать неожиданную ошибку?",
+        "a": "На сервере в самом action или через инструментацию (например, `onRequestError`); клиенту возвращать безопасное сообщение."
+      }
+    ],
+    "tags": ["server-actions", "error-handling", "validation", "use-action-state"],
+    "sources": [
+      { "title": "Next.js: Error Handling", "url": "https://nextjs.org/docs/app/getting-started/error-handling" },
+      { "title": "Next.js: Forms with Server Actions", "url": "https://nextjs.org/docs/app/guides/forms" },
+      { "title": "Next.js: Mutating Data", "url": "https://nextjs.org/docs/app/getting-started/mutating-data" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-mutations-route-handler-request-response",
+    "track": "nextjs",
+    "topic": "Route Handlers: request и NextResponse",
+    "section": "next-mutations",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как в Route Handler прочитать параметры запроса, тело и вернуть корректный JSON-ответ?",
+    "shortAnswer": "Обработчик получает Request или NextRequest, а сегментные params приходят как Promise. Query читают из request.nextUrl.searchParams или new URL(request.url), тело POST — через await request.json(), а ответ возвращают через NextResponse.json(data, { status }).",
+    "answer": "### Сигнатура и параметры\n\nОбработчик получает `Request` (или `NextRequest`) и контекст с `params` — в Next.js 15+ это `Promise`:\n\n```ts\n// app/api/posts/[id]/route.ts\nimport { NextRequest, NextResponse } from 'next/server'\n\nexport async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {\n  const { id } = await params\n  const body = await request.json().catch(() => null)\n  const title = typeof body?.title === 'string' ? body.title.trim() : ''\n  if (!title) return NextResponse.json({ error: 'title обязателен' }, { status: 422 })\n  const post = await db.post.update({ where: { id }, data: { title } })\n  return NextResponse.json(post)\n}\n```\n\n- Query читают из `request.nextUrl.searchParams.get('page')` у `NextRequest` или из `new URL(request.url).searchParams`.\n- Заголовки — через `request.headers.get('authorization')`.\n- `await request.json()` бросает исключение на битом JSON, поэтому `.catch(() => null)` или `try/catch` обязательны.\n- `NextResponse.json(data, { status })` выставляет `Content-Type: application/json`; для создания отвечают `201`, для отсутствия — `404`, для невалидных данных — `400`/`422`.\n\n`GET` не должен менять данные. В Next.js 15+ GET Route Handler по умолчанию не кешируется; с `cacheComponents: true` он следует модели маршрутов, а `'use cache'` выносят в функцию-помощник.",
+    "pitfalls": [
+      "Ждёт params как обычный объект и не делает await",
+      "Возвращает undefined или бросает ошибку вместо JSON-ответа с кодом",
+      "Делает мутацию в GET-обработчике"
+    ],
+    "followUps": [
+      {
+        "q": "Как отличить Request от NextRequest?",
+        "a": "`NextRequest` расширяет `Request`: даёт `nextUrl` с удобным `searchParams` и `cookies`; в сигнатуре можно использовать любой, но `Request` стандартнее."
+      },
+      {
+        "q": "Нужно ли кешировать GET Route Handler?",
+        "a": "В Next.js 15+ по умолчанию нет; в Next.js 16 с `cacheComponents` GET следует модели маршрутов, а `'use cache'` выносят в helper, не в тело обработчика."
+      }
+    ],
+    "tags": ["route-handlers", "next-request", "next-response", "http"],
+    "sources": [
+      { "title": "Next.js: Route Handlers", "url": "https://nextjs.org/docs/app/getting-started/route-handlers" },
+      { "title": "Next.js: route.js", "url": "https://nextjs.org/docs/app/api-reference/file-conventions/route" },
+      { "title": "Next.js: Caching", "url": "https://nextjs.org/docs/app/getting-started/caching" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-mutations-transactions",
+    "track": "nextjs",
+    "topic": "Транзакции в Server Actions",
+    "section": "next-mutations",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как безопасно выполнить несколько связанных изменений в Server Action и почему письмо нельзя отправлять внутри транзакции?",
+    "shortAnswer": "Изменения объединяют в одну транзакцию БД, чтобы при ошибке откатились все записи; проверку сессии, роли и валидацию делают до неё. Внешние побочные эффекты — письма, вебхуки, оплату — не выполняют внутри транзакции: они не откатятся вместе с БД, а блокировки растянутся по времени.",
+    "answer": "### Транзакция вокруг связанных записей\n\nНесколько изменений, которые должны примениться вместе, оборачивают в транзакцию БД. Проверки сессии и прав делают до неё, а ревалидацию — после коммита:\n\n```ts\n'use server'\nexport async function transfer(formData: FormData) {\n  const session = await auth()\n  if (!session) throw new Error('Unauthorized')\n  const to = String(formData.get('to'))\n\n  await db.$transaction(async (tx) => {\n    const from = await tx.account.findUnique({ where: { id: session.user.id } })\n    if (!from || from.balance < 100) throw new Error('Insufficient funds')\n    await tx.account.update({ where: { id: from.id }, data: { balance: { decrement: 100 } } })\n    await tx.account.update({ where: { id: to }, data: { balance: { increment: 100 } } })\n    await tx.outbox.create({ data: { type: 'transfer', userId: from.id } })\n  })\n\n  updateTag('account-' + session.user.id)\n}\n```\n\n### Почему письмо и оплата — снаружи\n\nВнешний вызов внутри транзакции не откатится вместе с БД, зато будет держать блокировки и соединение, пока идёт сетевой запрос. Поэтому событие пишут в outbox в той же транзакции, а воркер или `after()` после ответа отправляет письмо. `after()` — best-effort, для гарантированной доставки нужна очередь.\n\nПовторный вызов после таймаута защищают идемпотентностью: уникальным ключом операции в БД, иначе два одинаковых запроса спишут деньги дважды.",
+    "pitfalls": [
+      "Отправляет email или платёж внутри транзакции и получает несогласованность",
+      "Проверяет права после начала транзакции или доверяет userId из формы",
+      "Делает ревалидацию до коммита и кеширует старые данные"
+    ],
+    "followUps": [
+      {
+        "q": "Что делать с письмом после коммита?",
+        "a": "Записать событие в outbox в той же транзакции, а воркер или `after()` отправит письмо; для гарантированной доставки нужна durable-очередь."
+      },
+      {
+        "q": "Как защититься от двойного списания?",
+        "a": "Idempotency key с уникальным ограничением в БД и атомарное обновление статуса; повторный вызов вернёт результат первого."
+      }
+    ],
+    "tags": ["transactions", "server-actions", "outbox", "after"],
+    "sources": [
+      { "title": "Next.js: Mutating Data", "url": "https://nextjs.org/docs/app/getting-started/mutating-data" },
+      { "title": "Next.js: after", "url": "https://nextjs.org/docs/app/api-reference/functions/after" },
+      { "title": "Next.js: Background Jobs", "url": "https://nextjs.org/docs/app/guides/background-jobs" }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-mutations-long-running-202-after",
+    "track": "nextjs",
+    "topic": "Долгие операции: 202 Accepted и after()",
+    "section": "next-mutations",
+    "topics": ["nextjs", "react-rendering"],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Пользователь запускает отчёт, который считается 30 секунд. Как вернуть ответ быстро и не потерять задачу: 202 Accepted, streaming или after()?",
+    "shortAnswer": "Для долгой операции создают запись задачи, сразу возвращают 202 Accepted с jobId, а работу отдают в очередь или воркер. after() подходит для лёгких побочных эффектов после ответа (логи, аналитика, письма), но это best-effort в том же процессе: задача пропадёт при рестарте или таймауте.",
+    "answer": "### 202 Accepted\n\nДолгую работу нельзя держать в HTTP-запросе: пользователь ждёт, а прокси или платформа обрывают соединение по таймауту. Правильно создать задачу, поставить её в durable-очередь и сразу вернуть `202`:\n\n```ts\n// app/api/reports/route.ts\nimport { NextResponse, after } from 'next/server'\n\nexport async function POST(request: Request) {\n  const { range } = await request.json()\n  const job = await db.job.create({ data: { range, status: 'queued' } })\n  await queue.add('report', { jobId: job.id, range })\n  after(() => logAudit('report.requested', job.id))\n  return NextResponse.json(\n    { jobId: job.id, statusUrl: `/api/reports/${job.id}` },\n    { status: 202 },\n  )\n}\n```\n\n`202` означает «принято, но ещё не выполнено»: клиент опрашивает `statusUrl` или подписывается на SSE/WebSocket. Если нужен прогресс в реальном времени, `GET`-обработчик может отдавать `ReadableStream`, но долгую работу всё равно выполняет воркер.\n\n### Роль after()\n\n`after()` запускает колбэк после отправки ответа и подходит для логов, аналитики и метрик. Он не является надёжной очередью: выполняется в том же процессе, не повторяется при ошибке и теряется при рестарте или достижении `maxDuration`. В Server Components внутри `after()` нельзя читать `cookies()`/`headers()` — значения берут до вызова. Для писем, платежей и отчётов нужна очередь или outbox. В static export `after()` недоступен.",
+    "pitfalls": [
+      "Ждёт, что after() гарантированно выполнится после деплоя или рестарта",
+      "Держит HTTP-запрос 30 секунд и упирается в таймаут платформы",
+      "Возвращает 200 с пустым отчётом до его готовности"
+    ],
+    "followUps": [
+      {
+        "q": "Чем 202 отличается от 200?",
+        "a": "200 означает, что результат уже в ответе; 202 — что запрос принят в обработку, а результат нужно забрать позже по jobId или через поток."
+      },
+      {
+        "q": "Когда подойдёт streaming?",
+        "a": "Когда клиенту нужен прогресс в реальном времени и соединение можно держать: SSE или ReadableStream с обновлениями; для отложенных задач всё равно нужен durable-исполнитель."
+      }
+    ],
+    "tags": ["after", "background-jobs", "202-accepted", "streaming"],
+    "sources": [
+      { "title": "Next.js: after", "url": "https://nextjs.org/docs/app/api-reference/functions/after" },
+      { "title": "Next.js: Background Jobs", "url": "https://nextjs.org/docs/app/guides/background-jobs" },
+      { "title": "Next.js: Route Handlers", "url": "https://nextjs.org/docs/app/getting-started/route-handlers" }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

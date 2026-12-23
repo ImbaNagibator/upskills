@@ -1,0 +1,538 @@
+[
+  {
+    "id": "next-rendering-server-client-basics",
+    "track": "nextjs",
+    "topic": "Server Components и Client Components",
+    "section": "next-rendering",
+    "topics": [
+      "nextjs",
+      "react-rendering"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое Server Components и Client Components в App Router и где выполняется каждый из них?",
+    "shortAnswer": "Server Components — компоненты в app/ по умолчанию: их код выполняется только на сервере, а в браузер уходит готовая разметка, поэтому можно читать БД и секреты. Client Components помечаются 'use client' в начале файла: их код попадает в браузер, и им доступны состояние, эффекты, обработчики событий и browser API.",
+    "answer": "### Два вида компонентов\n\nВ `app/` любой компонент по умолчанию — **Server Component**. Он выполняется только на сервере: при сборке или на каждый запрос, в зависимости от маршрута. В браузер не уходит его код — только HTML и RSC Payload. Поэтому там можно читать БД, файлы и секреты.\n\n**Client Component** помечается директивой `'use client'` в начале файла. Его код попадает в клиентский бандл, а сам компонент получает доступ к `useState`, `useEffect`, обработчикам событий и `window`. При этом на сервере он тоже рендерится — для первоначального HTML.\n\n| | Server Component | Client Component |\n|---|---|---|\n| Где выполняется | только сервер | сервер (HTML) и браузер |\n| Код в бандле | нет | да |\n| `useState`, `onClick` | нет | да |\n\n```tsx\n// app/page.tsx — Server Component по умолчанию\nexport default async function Page() {\n  const post = await db.post.findFirst()\n  return <><h1>{post.title}</h1><LikeButton /></>\n}\n```\n\n```tsx\n// app/like-button.tsx\n'use client'\nimport { useState } from 'react'\n\nexport function LikeButton() {\n  const [liked, setLiked] = useState(false)\n  return <button onClick={() => setLiked(!liked)}>{liked ? '♥' : '♡'}</button>\n}\n```\n\nИтого: серверные компоненты отвечают за данные и разметку, клиентские — за интерактивность.",
+    "pitfalls": [
+      "Считает, что 'use client' означает «рендерится только в браузере», и забывает про серверный пререндер и гидратацию.",
+      "Ставит 'use client' в каждый файл на всякий случай и раздувает клиентский бандл.",
+      "Пытается подключиться к БД внутри Client Component."
+    ],
+    "followUps": [
+      {
+        "q": "Почему Client Component всё же рендерится на сервере?",
+        "a": "Чтобы отдать первоначальный HTML для быстрого первого экрана и SEO; затем тот же компонент выполняется в браузере при гидратации."
+      },
+      {
+        "q": "Где искать ошибку «useState only works in Client Components»?",
+        "a": "В компоненте без 'use client', который импортируется в серверное дерево: интерактив нужно вынести в отдельный файл с директивой."
+      }
+    ],
+    "tags": [
+      "server-components",
+      "client-components",
+      "rsc",
+      "use-client"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: Server and Client Components",
+        "url": "https://nextjs.org/docs/app/getting-started/server-and-client-components"
+      },
+      {
+        "title": "Next.js: use client",
+        "url": "https://nextjs.org/docs/app/api-reference/directives/use-client"
+      },
+      {
+        "title": "React: Server Components",
+        "url": "https://react.dev/reference/rsc/server-components"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-rendering-why-use-client",
+    "track": "nextjs",
+    "topic": "Зачем нужна директива 'use client'",
+    "section": "next-rendering",
+    "topics": [
+      "nextjs",
+      "react-rendering"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Зачем в начале файла пишут директиву 'use client'?",
+    "shortAnswer": "'use client' объявляет границу клиентского модуля в начале файла: этот компонент и всё, что он импортирует, попадают в клиентский бандл и получают доступ к хукам, обработчикам событий и browser API. Это не значит «только браузер»: для первого HTML компонент всё равно рендерится на сервере.",
+    "answer": "Правильный ответ: **отметить границу клиентского модуля**.\n\n`'use client'` ставится в начале файла до импортов и действует на весь модуль. После этого компонент и всё, что он импортирует, считаются клиентским графом: попадают в браузерный бандл и могут использовать `useState`, `useEffect`, обработчики событий, `window` и контекст.\n\n```tsx\n'use client'\n\nimport { useState } from 'react'\n\nexport function Counter() {\n  const [count, setCount] = useState(0)\n  return <button onClick={() => setCount(count + 1)}>{count}</button>\n}\n```\n\nДиректива не отключает серверный рендер: для первого HTML Client Component рендерится на сервере, а затем гидратируется в браузере. Повторять её в каждом импортируемом файле не нужно. Директива, написанная внутри тела компонента, не работает.\n\nСтавьте границу как можно ниже в дереве: например, серверный layout импортирует маленький клиентский `<Search />`, а не помечается целиком.",
+    "options": [
+      "Чтобы компонент выполнялся только в браузере и не рендерился на сервере",
+      "Чтобы отметить границу клиентского модуля: компонент и его импорты попадают в клиентский бандл и получают доступ к хукам, событиям и browser API",
+      "Чтобы Next.js запрашивал данные компонента на сервере при каждом запросе",
+      "Чтобы включить кеширование компонента между запросами"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Пишет 'use client' внутри тела компонента или после импортов.",
+      "Думает, что директива отключает серверный рендер и SSR.",
+      "Добавляет директиву в дочерние файлы, импортируемые из клиентского модуля, хотя она уже действует на весь модульный граф."
+    ],
+    "followUps": [
+      {
+        "q": "Нужно ли писать 'use client' в каждом файле, который импортирует клиентский компонент?",
+        "a": "Нет: если модуль импортируется из файла с 'use client', он уже в клиентском графе. Директива нужна в точке входа из серверного дерева."
+      },
+      {
+        "q": "Что будет, если поставить директиву в конце файла?",
+        "a": "Она не сработает: 'use client' должна стоять в самом начале модуля до импортов, иначе компонент останется серверным."
+      }
+    ],
+    "tags": [
+      "use-client",
+      "client-components",
+      "boundary"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: use client",
+        "url": "https://nextjs.org/docs/app/api-reference/directives/use-client"
+      },
+      {
+        "title": "Next.js: Server and Client Components",
+        "url": "https://nextjs.org/docs/app/getting-started/server-and-client-components"
+      },
+      {
+        "title": "React: 'use client' directive",
+        "url": "https://react.dev/reference/rsc/use-client"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-rendering-import-client-into-server",
+    "track": "nextjs",
+    "topic": "Импорт Client Component в Server Component",
+    "section": "next-rendering",
+    "topics": [
+      "nextjs",
+      "react-rendering"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что происходит, когда Server Component импортирует компонент с 'use client'?",
+    "shortAnswer": "Это штатный способ подключить интерактив: импорт разрешён, компонент остаётся клиентским и получает только сериализуемые props. На сервере он рендерится в HTML для первого экрана, а в браузере гидратируется и оживает.",
+    "answer": "### Импорт разрешён, и это норма\n\nServer Component может импортировать Client Component. На месте `<LikeButton likes={post.likes} />` серверный компонент отдаёт в RSC Payload ссылку на клиентский чанк и сериализованные пропсы, а в HTML — результат серверного рендера клиентского компонента. В браузере React подгружает чанк и гидратирует его.\n\n```tsx\n// app/posts/[id]/page.tsx — Server Component\nimport { LikeButton } from './like-button'\n\nexport default async function Page({ params }: { params: Promise<{ id: string }> }) {\n  const { id } = await params\n  const post = await getPost(id)\n  return (\n    <article>\n      <h1>{post.title}</h1>\n      <LikeButton likes={post.likes} />\n    </article>\n  )\n}\n```\n\n```tsx\n// app/posts/[id]/like-button.tsx\n'use client'\nimport { useState } from 'react'\n\nexport function LikeButton({ likes }: { likes: number }) {\n  const [count, setCount] = useState(likes)\n  return <button onClick={() => setCount(count + 1)}>♥ {count}</button>\n}\n```\n\n### Что важно\n\n- Пропсы должны быть сериализуемыми: числа, строки, объекты, массивы, `Date`, `Map`/`Set`, Promise, React-элементы. Функцию-обработчик или экземпляр класса передать нельзя (кроме Server Action).\n- На сервере клиентский компонент тоже выполняется, поэтому его лог при прямом заходе появится и в терминале, и в браузере.",
+    "pitfalls": [
+      "Считает, что клиентский компонент нельзя импортировать в серверный, и пытается обойтись без интерактива.",
+      "Передаёт в клиентский компонент функцию-обработчик или класс и получает ошибку сериализации.",
+      "Ждёт, что клиентский компонент не попадёт в серверный HTML."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли наоборот импортировать Server Component в файл с 'use client'?",
+        "a": "Импорт превратит его в клиентский компонент. Чтобы он остался серверным, передайте его как children или другой React-элемент из серверного родителя."
+      },
+      {
+        "q": "Почему props должны быть сериализуемыми?",
+        "a": "Они уходят в RSC Payload через границу сервер→клиент как данные, поэтому функции (кроме Server Actions) и экземпляры классов не поддерживаются."
+      }
+    ],
+    "tags": [
+      "server-components",
+      "client-components",
+      "rsc-payload",
+      "props"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: Server and Client Components",
+        "url": "https://nextjs.org/docs/app/getting-started/server-and-client-components"
+      },
+      {
+        "title": "Next.js: The Server and Client Boundary",
+        "url": "https://nextjs.org/docs/app/guides/server-and-client-boundary"
+      },
+      {
+        "title": "React: 'use client' directive",
+        "url": "https://react.dev/reference/rsc/use-client"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-rendering-usestate-in-server-component",
+    "track": "nextjs",
+    "topic": "useState в Server Component",
+    "section": "next-rendering",
+    "topics": [
+      "nextjs",
+      "react-rendering"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Можно ли использовать useState в Server Component?",
+    "shortAnswer": "Нет. Server Component выполняется только на сервере и не гидратируется, поэтому хуки состояния и эффектов ему недоступны. Интерактивный кусок выносят в отдельный Client Component с 'use client' и передают ему начальные данные пропсами.",
+    "answer": "Правильный ответ: **нет, состояние и хуки доступны только Client Components**.\n\nServer Component выполняется на сервере и не гидратируется в браузере. Хуки вроде `useState` или `useEffect` требуют клиентского рантайма React и не работают в серверном компоненте: вы получите ошибку об использовании хука вне Client Component.\n\n```tsx\n// app/page.tsx — так нельзя: файл по умолчанию серверный\nexport default function Page() {\n  const [open, setOpen] = useState(false)\n  return <button onClick={() => setOpen(!open)}>Меню</button>\n}\n```\n\nПравильно вынести интерактивность в отдельный файл:\n\n```tsx\n// app/menu-button.tsx\n'use client'\nimport { useState } from 'react'\n\nexport function MenuButton({ initial = false }: { initial?: boolean }) {\n  const [open, setOpen] = useState(initial)\n  return <button onClick={() => setOpen(!open)}>{open ? 'Закрыть' : 'Открыть'}</button>\n}\n```\n\n```tsx\n// app/page.tsx\nimport { MenuButton } from './menu-button'\n\nexport default async function Page() {\n  const data = await getData()\n  return <MenuButton initial={data.menuOpen} />\n}\n```\n\nМожно добавить `'use client'` прямо в `app/page.tsx`, и код заработает, но тогда вся страница и её импорты уйдут в клиентский бандл. Обычно выгоднее изолировать маленький интерактивный компонент.",
+    "options": [
+      "Да, если компонент async и использует await перед useState",
+      "Нет: состояние и хуки доступны только Client Components; интерактив выносят в компонент с 'use client'",
+      "Да, но только для значений, известных на этапе сборки",
+      "Нет, но достаточно добавить useEffect в тот же файл, чтобы оживить useState"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Добавляет 'use client' в page.tsx, утаскивая в бандл всю серверную страницу и её импорты.",
+      "Думает, что useState заведётся в async Server Component, потому что «данные же меняются».",
+      "Хранит клиентское состояние в обычной переменной серверного компонента и ждёт обновления UI."
+    ],
+    "followUps": [
+      {
+        "q": "Как передать начальное значение состояния из сервера в клиент?",
+        "a": "Прочитать данные в Server Component и передать их в клиентский компонент сериализуемым пропом, например `initial={stats.likes}`, а внутри вызвать `useState(initial)`."
+      },
+      {
+        "q": "Можно ли использовать useState, если добавить 'use client' в app/page.tsx?",
+        "a": "Да, страница станет клиентским компонентом, но все её импорты уйдут в клиентский бандл. Чаще выгоднее вынести интерактив в маленький дочерний компонент."
+      }
+    ],
+    "tags": [
+      "usestate",
+      "server-components",
+      "client-components",
+      "hooks"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: Server and Client Components",
+        "url": "https://nextjs.org/docs/app/getting-started/server-and-client-components"
+      },
+      {
+        "title": "Next.js: use client",
+        "url": "https://nextjs.org/docs/app/api-reference/directives/use-client"
+      },
+      {
+        "title": "React: Server Components",
+        "url": "https://react.dev/reference/rsc/server-components"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-rendering-console-log-runtime",
+    "track": "nextjs",
+    "topic": "Где выполняется console.log в Server и Client",
+    "section": "next-rendering",
+    "topics": [
+      "nextjs",
+      "react-rendering"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Где выполнится console.log в Server Component и в Client Component при первом заходе и при клиентской навигации?",
+    "shortAnswer": "Лог Server Component появится только в терминале сервера (на сборке и на запросе) — в браузер его код не уходит. Лог Client Component при прямом заходе появится дважды: на сервере при рендере HTML и в браузере при гидратации; при клиентской навигации — только в браузере.",
+    "answer": "### Где чей вывод\n\n- **Server Component** выполняется только на сервере: в терминале `next dev` / `next start` или в логе `next build`, если маршрут пререндерится. В DevTools браузера его лог не появится.\n- **Client Component** при прямом заходе на страницу рендерится дважды: на сервере (HTML для первого экрана) и в браузере (гидратация). Поэтому `console.log` в теле компонента сработает и в терминале, и в браузере.\n- При **клиентской навигации** сервер отдаёт только RSC Payload, и клиентский компонент рендерится уже в браузере — лог появляется один раз.\n\n```tsx\n// app/page.tsx — Server Component\nexport default async function Page() {\n  console.log('page: только сервер')\n  return <Widget />\n}\n```\n\n```tsx\n// app/widget.tsx\n'use client'\nimport { useEffect } from 'react'\n\nexport function Widget() {\n  console.log('render: сервер при HTML, затем браузер')\n  useEffect(() => {\n    console.log('effect: только браузер')\n  }, [])\n  return <p>Widget</p>\n}\n```\n\nВ dev-режиме часть логов может дублироваться из-за Strict Mode и повторных рендеров. И ещё: не логируйте в Client Component токены и персональные данные — этот код выполняется на машине пользователя.",
+    "pitfalls": [
+      "Удивляется двойному логу клиентского компонента и считает это багом гидратации.",
+      "Ждёт console.log из Server Component в DevTools браузера.",
+      "Логирует секреты или токены внутри Client Component: этот код и его вывод попадут в браузер."
+    ],
+    "followUps": [
+      {
+        "q": "Почему useEffect в Client Component не выполняется на сервере?",
+        "a": "Эффекты запускаются только после гидратации в браузере, когда компонент уже смонтирован; на сервере у них нет DOM."
+      },
+      {
+        "q": "Когда console.log из Server Component попадёт в лог сборки, а не запроса?",
+        "a": "Если маршрут пререндерится статически, код выполнится на `next build`; у динамического маршрута — в рантайме сервера на каждый запрос."
+      }
+    ],
+    "tags": [
+      "server-components",
+      "client-components",
+      "console-log",
+      "debugging"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: The Server and Client Boundary",
+        "url": "https://nextjs.org/docs/app/guides/server-and-client-boundary"
+      },
+      {
+        "title": "Next.js: Server and Client Components",
+        "url": "https://nextjs.org/docs/app/getting-started/server-and-client-components"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-rendering-server-children-composition",
+    "track": "nextjs",
+    "topic": "Композиция Server и Client через children",
+    "section": "next-rendering",
+    "topics": [
+      "nextjs",
+      "react-rendering"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как вставить Server Component внутрь Client Component, чтобы он остался серверным?",
+    "shortAnswer": "Не импортировать его в файл с 'use client', а передать готовым элементом из Server Component через children или другой проп. Клиентский компонент получает уже отрендеренный на сервере результат и оборачивает его своей интерактивной логикой.",
+    "answer": "### Правило импорта\n\nClient Component не может импортировать Server Component: импорт из файла с `'use client'` автоматически попадает в клиентский граф, и серверный компонент становится клиентским. Зато серверный родитель может передать готовый элемент в клиентский компонент через `children` или любой проп-узел.\n\n```tsx\n// app/ui/modal.tsx\n'use client'\nimport { useState } from 'react'\n\nexport function Modal({ children }: { children: React.ReactNode }) {\n  const [open, setOpen] = useState(false)\n  return (\n    <>\n      <button onClick={() => setOpen(true)}>Открыть корзину</button>\n      {open && <div role='dialog'>{children}</div>}\n    </>\n  )\n}\n```\n\n```tsx\n// app/page.tsx — Server Component\nimport { Modal } from './ui/modal'\nimport { Cart } from './ui/cart' // серверный: читает БД\n\nexport default async function Page() {\n  const items = await getCart()\n  return (\n    <Modal>\n      <Cart items={items} />\n    </Modal>\n  )\n}\n```\n\n`<Cart />` рендерится на сервере, а в клиентский `<Modal>` приходит уже готовый результат. Так же работает клиентский провайдер контекста: он принимает `children` и оборачивает серверные страницы в layout'е. Важно: через `children` нельзя передать серверному компоненту новые пропсы из клиентского состояния — серверный ребёнок обновится только при новом серверном рендере.",
+    "pitfalls": [
+      "Импортирует Cart в modal.tsx и превращает его в клиентский компонент со всеми зависимостями.",
+      "Пытается через setState клиентского родителя передать серверному child новые пропсы — серверный компонент так не обновляется.",
+      "Передаёт в клиентский компонент серверную функцию или объект, а не уже готовый React-элемент."
+    ],
+    "followUps": [
+      {
+        "q": "Как сделать клиентский Context-провайдер при серверном layout'е?",
+        "a": "Сделать ThemeProvider клиентским компонентом, который принимает children, и обернуть им `{children}` в серверном layout'е: страницы внутри останутся серверными."
+      },
+      {
+        "q": "Можно ли передать Server Component в клиентский компонент не через children, а через именованный проп?",
+        "a": "Да, любой React-узел (например, `header={<Header />}`) передаётся из серверного родителя и рендерится на сервере."
+      }
+    ],
+    "tags": [
+      "composition",
+      "children",
+      "server-components",
+      "client-components"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: Server and Client Components",
+        "url": "https://nextjs.org/docs/app/getting-started/server-and-client-components"
+      },
+      {
+        "title": "Next.js: The Server and Client Boundary",
+        "url": "https://nextjs.org/docs/app/guides/server-and-client-boundary"
+      },
+      {
+        "title": "React: 'use client' directive",
+        "url": "https://react.dev/reference/rsc/use-client"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-rendering-client-import-server-module",
+    "track": "nextjs",
+    "topic": "Данные через границу и импорт серверного модуля",
+    "section": "next-rendering",
+    "topics": [
+      "nextjs",
+      "react-rendering"
+    ],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Клиентский компонент импортирует getSecret из lib/db.ts, где лежит подключение к БД и process.env.DATABASE_URL. Что произойдёт?",
+    "shortAnswer": "Серверный модуль нельзя импортировать в файл с 'use client': импорт становится частью клиентского графа, поэтому код и его зависимости уходят в бандл, Node-API ломают сборку, а секреты рискуют попасть в браузер. Данные получают в Server Component и передают в клиент минимальными сериализуемыми пропсами.",
+    "answer": "Правильный ответ: **модуль станет частью клиентского графа**.\n\n`'use client'` помечает границу, и всё, что импортируется из файла с ней, компилируется для браузера. Импорт серверного модуля в клиентский компонент — ошибка проектирования:\n\n- код модуля и его зависимости уходят в клиентский бандл;\n- Node.js API вроде `fs` или драйвера БД ломают сборку;\n- константы, секреты и серверная логика рискуют оказаться в браузере.\n\n`process.env.DATABASE_URL` без префикса `NEXT_PUBLIC_` Next.js в бандл не встроит, но это не делает импорт безопасным: код модуля всё равно исполняется на клиенте. Чтобы поймать ошибку на сборке, серверный модуль помечают `import 'server-only'`.\n\nПравильный поток данных:\n\n```tsx\n// app/profile/page.tsx — Server Component\nimport { getUser } from '@/lib/user' // внутри: import 'server-only'\nimport { ProfileForm } from './profile-form'\n\nexport default async function Page() {\n  const user = await getUser()\n  return <ProfileForm name={user.name} email={user.email} />\n}\n```\n\nВ клиентский компонент передают только нужные сериализуемые поля, а не весь объект из БД: всё переданное попадёт в RSC Payload и будет видно в исходнике страницы и в сетевых ответах.",
+    "options": [
+      "Next.js сам заменит импорт на серверный вызов и передаст результат в браузер",
+      "Модуль станет частью клиентского графа: код уйдёт в бандл, сборка может упасть на Node-зависимостях, а секреты рискуют попасть в браузер",
+      "Код выполнится в браузере, но process.env.DATABASE_URL там будет доступен только для чтения, поэтому утечки нет",
+      "Next.js автоматически пометит файл как серверный и вернёт ошибку гидратации"
+    ],
+    "correctOption": 1,
+    "pitfalls": [
+      "Передаёт в клиентский компонент весь объект из БД целиком: он сериализуется в RSC Payload и виден в исходнике и сети.",
+      "Пытается получить секрет через process.env в клиенте и считает, что раз переменная undefined, то код безопасен.",
+      "Не ставит import 'server-only' в DAL и ловит случайный импорт из клиентского файла только в рантайме."
+    ],
+    "followUps": [
+      {
+        "q": "Помогает ли 'use client' скрыть код от браузера?",
+        "a": "Наоборот: всё, что импортируется в модуль с 'use client', компилируется для браузера. Для защиты серверного кода используют пакет `server-only` и DAL."
+      },
+      {
+        "q": "Что можно передать из Server Component в Client Component?",
+        "a": "Сериализуемые значения: примитивы, plain-объекты и массивы, Date, Map/Set, Promise, React-элементы. Функции, классы и объекты с методами — нельзя (исключение — Server Actions)."
+      }
+    ],
+    "tags": [
+      "serialization",
+      "server-only",
+      "security",
+      "client-components"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: Data Security",
+        "url": "https://nextjs.org/docs/app/guides/data-security"
+      },
+      {
+        "title": "Next.js: Server and Client Components",
+        "url": "https://nextjs.org/docs/app/getting-started/server-and-client-components"
+      },
+      {
+        "title": "React: 'use client' directive",
+        "url": "https://react.dev/reference/rsc/use-client"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-rendering-dynamic-rendering-suspense",
+    "track": "nextjs",
+    "topic": "Динамический рендеринг, Suspense и streaming",
+    "section": "next-rendering",
+    "topics": [
+      "nextjs",
+      "react-rendering"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Почему чтение cookies() или searchParams делает часть страницы динамической и как Suspense помогает не блокировать весь маршрут?",
+    "shortAnswer": "Runtime-данные известны только на запросе, поэтому читающий их кусок нельзя пререндерить заранее. Если обернуть его в Suspense, статическая оболочка и fallback уходят сразу, а динамическая часть стримится, когда данные готовы; без границы ожидание блокирует весь маршрут.",
+    "answer": "### Почему часть динамическая\n\n`cookies()`, `headers()`, `searchParams` и неизвестные `params` известны только на запросе. Код, который их читает, нельзя пререндерить, он выполняется на каждый запрос. В Next.js 16 с `cacheComponents: true` это нормально, если такой код изолирован в `<Suspense>`: тогда статическая оболочка и fallback уходят сразу, а динамическая часть стримится по готовности. Без Suspense сборка укажет на блокировку.\n\n```tsx\n// app/page.tsx\nimport { Suspense } from 'react'\nimport { cookies } from 'next/headers'\n\nasync function Greeting() {\n  const theme = (await cookies()).get('theme')?.value ?? 'light'\n  return <p>Тема: {theme}</p>\n}\n\nexport default function Page() {\n  return (\n    <>\n      <h1>Каталог</h1>\n      <Suspense fallback={<p>Загрузка профиля…</p>}>\n        <Greeting />\n      </Suspense>\n    </>\n  )\n}\n```\n\n### `connection()`\n\nЕсли данные не используют `cookies()`/`headers()`, но должны считаться на запросе, вызывают `await connection()` из `next/server`:\n\n```ts\nimport { connection } from 'next/server'\nawait connection()\nconst now = new Date()\n```\n\nПосле `connection()` код не пререндерится: время, случайные числа и runtime-переменные считаются на запросе. `<Suspense>` не ускоряет сам запрос — он позволяет не ждать его перед отправкой оболочки. Поэтому персонализацию прячут в маленький островок под Suspense, а не делают динамическим весь layout.",
+    "pitfalls": [
+      "Оборачивает в Suspense статическую часть, а cookies() читает в корне layout — динамическим становится всё окружение.",
+      "Думает, что Suspense сам делает компонент динамическим или ускоряет запрос данных.",
+      "Вызывает cookies()/headers() внутри 'use cache': кешируемая функция не может читать runtime-данные, значения передают аргументами."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен await connection() из next/server?",
+        "a": "Он явно говорит Next.js: код после него выполняется на каждый запрос. Это полезно для времени, случайных значений и runtime-конфигурации, когда cookies()/headers() не используются."
+      },
+      {
+        "q": "Что произойдёт с некэшируемым чтением cookies() вне Suspense при cacheComponents: true?",
+        "a": "Сборка или рендер укажет на блокировку маршрута: такую часть нужно обернуть в Suspense или закешировать, иначе статическую оболочку не отделить от динамики."
+      }
+    ],
+    "tags": [
+      "dynamic-rendering",
+      "suspense",
+      "streaming",
+      "connection"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: connection",
+        "url": "https://nextjs.org/docs/app/api-reference/functions/connection"
+      },
+      {
+        "title": "Next.js: Streaming",
+        "url": "https://nextjs.org/docs/app/guides/streaming"
+      },
+      {
+        "title": "Next.js: Caching",
+        "url": "https://nextjs.org/docs/app/getting-started/caching"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-rendering-root-use-client-rsc-payload",
+    "track": "nextjs",
+    "topic": "'use client' в корне, RSC Payload и утечки",
+    "section": "next-rendering",
+    "topics": [
+      "nextjs",
+      "react-rendering"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему 'use client' в корневом layout или page считают антипаттерном и что на самом деле уходит в браузер через RSC Payload?",
+    "shortAnswer": "Директива в корне не делает дочерние страницы клиентскими автоматически, если они приходят через children, но превращает сам layout и все его импорты в клиентский граф: провайдеры, навигацию, утилиты и серверные модули. В браузер уходит RSC Payload с сериализованными пропсами клиентских компонентов, поэтому лишние данные видны в исходнике и сети.",
+    "answer": "### Что делает директива в корне\n\n`'use client'` в `app/layout.tsx` или `app/page.tsx` помечает весь модуль и его импорты как клиентский граф. Layout теряет серверные возможности, а провайдеры, навигация, аналитика и утилиты уезжают в бандл. Но дочерние страницы, приходящие в layout как `children`, не становятся клиентскими — они рендерятся на сервере. «Убивает RSC» `'use client'` в `page.tsx`: страница и все её импорты становятся клиентскими.\n\n### RSC Payload\n\nСерверные компоненты рендерятся в **RSC Payload** — сериализованное описание дерева: результат рендера, ссылки на клиентские чанки и props клиентских компонентов. При первом заходе payload встроен в HTML, при навигации приходит отдельно. Клиентский JS гидрирует разметку и обновляет DOM по новым payload'ам.\n\n```tsx\n// app/layout.tsx — Server Component\nimport { Providers } from './providers' // 'use client' только здесь\n\nexport default function RootLayout({ children }: { children: React.ReactNode }) {\n  return <html lang='ru'><body><Providers>{children}</Providers></body></html>\n}\n```\n\n### Риски\n\n- Props клиентских компонентов сериализуются и видны в исходнике и DevTools: передавайте DTO, а не запись из БД с `passwordHash`.\n- Импорт серверного модуля или строки с секретом в файл с `'use client'` тащит его в бандл; DAL защищает пакет `server-only`.\n- Границу держите низко: серверный layout и маленькие клиентские островки.",
+    "pitfalls": [
+      "Утверждает, что 'use client' в layout автоматически превращает все page в клиентские: children могут остаться серверными, но layout и его импорты теряют серверные возможности.",
+      "Передаёт в клиентский компонент целый объект из БД: сериализованные props попадают в RSC Payload в HTML и сетевых ответах.",
+      "Импортирует серверный модуль или константу с секретом в файл с 'use client' и считает, что директива защищает серверный код."
+    ],
+    "followUps": [
+      {
+        "q": "Чем опасен 'use client' в app/page.tsx, а не в отдельной кнопке?",
+        "a": "Страница и все её импорты становятся клиентским графом: серверные запросы к БД и тяжёлые зависимости уходят в бандл или ломают сборку, а объём JS растёт."
+      },
+      {
+        "q": "Как отдать клиенту только нужные поля пользователя?",
+        "a": "Сформировать DTO в Data Access Layer и передать в клиентский компонент только нужные поля (name, avatarUrl), а не весь объект из БД."
+      }
+    ],
+    "tags": [
+      "use-client",
+      "rsc-payload",
+      "hydration",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: The Server and Client Boundary",
+        "url": "https://nextjs.org/docs/app/guides/server-and-client-boundary"
+      },
+      {
+        "title": "Next.js: Data Security",
+        "url": "https://nextjs.org/docs/app/guides/data-security"
+      },
+      {
+        "title": "React: Server Components",
+        "url": "https://react.dev/reference/rsc/server-components"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "next-rendering-cache-components-boundary",
+    "track": "nextjs",
+    "topic": "use cache, Suspense и PPR в Cache Components",
+    "section": "next-rendering",
+    "topics": [
+      "nextjs",
+      "react-rendering"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как в Next.js 16.5 с cacheComponents: true спроектировать страницу с персонализированной шапкой и общим каталогом: что кешировать через 'use cache', а что прятать под Suspense?",
+    "shortAnswer": "Каталог выносят в async-функцию или компонент с 'use cache' (+ cacheLife/cacheTag), и он попадает в статический shell. Персональные данные читают из cookies()/headers() в отдельном компоненте под Suspense — этот кусок стримится на каждый запрос, а оболочка и fallback отдаются сразу.",
+    "answer": "### Cache Components\n\nПри `cacheComponents: true` (Next.js 16) маршрут по умолчанию динамический, а кеш выбирают явно. `'use cache'` на async-функции или компоненте сохраняет результат между запросами; `cacheLife` задаёт срок, `cacheTag` — тег для инвалидации. Внутри кешируемого кода нельзя читать `cookies()`, `headers()` и `searchParams`: их читают снаружи и передают аргументом.\n\n```ts\n// lib/catalog.ts\nimport { cacheLife, cacheTag } from 'next/cache'\n\nexport async function getCatalog() {\n  'use cache'\n  cacheLife('hours')\n  cacheTag('catalog')\n  return db.product.findMany()\n}\n```\n\n### Где ставить Suspense\n\nPPR в Next.js 16.5 — поведение по умолчанию при `cacheComponents: true`: статический shell (разметка, закешированные данные и fallback'и) отдаётся сразу, динамические дыры стримятся.\n\n```tsx\n// app/catalog/page.tsx\nexport default async function Page() {\n  const items = await getCatalog() // в shell\n  return (\n    <>\n      <Suspense fallback={<p>Загрузка профиля…</p>}>\n        <UserGreeting /> {/* cookies() внутри, стримится */}\n      </Suspense>\n      <Catalog items={items} />\n    </>\n  )\n}\n```\n\nКаталог общий, его кешируем. `UserGreeting` читает cookie и рендерится на запросе под Suspense. После изменения товара Server Action вызывает `updateTag('catalog')`, сбрасывая кеш и префетчи. Нельзя кешировать компонент с пользовательскими cookie: в общий кеш попадут чужие данные.",
+    "pitfalls": [
+      "Читает cookies() внутри 'use cache' или кеширует компонент, зависящий от пользователя, и отдаёт чужие данные.",
+      "Ставит Suspense только вокруг всей страницы и получает пустой shell без шапки и каталога.",
+      "Полагает, что нужно включать experimental.ppr или dynamicIO в Next.js 16 — их заменил cacheComponents."
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт, если закешировать компонент, читающий cookies() внутри 'use cache'?",
+        "a": "Next.js не позволит читать request-time API внутри кешируемого скоупа: cookies()/headers() читают снаружи и передают значение аргументом, чтобы оно попало в ключ кеша."
+      },
+      {
+        "q": "Как инвалидировать закешированный каталог после изменения товара?",
+        "a": "В Server Action пометить данные cacheTag('catalog') и вызвать updateTag('catalog') для немедленного сброса (или revalidateTag с профилем); при немедленной инвалидации клиентские префетчи также очищаются."
+      }
+    ],
+    "tags": [
+      "cache-components",
+      "use-cache",
+      "suspense",
+      "ppr"
+    ],
+    "sources": [
+      {
+        "title": "Next.js: cacheComponents",
+        "url": "https://nextjs.org/docs/app/api-reference/config/next-config-js/cacheComponents"
+      },
+      {
+        "title": "Next.js: use cache",
+        "url": "https://nextjs.org/docs/app/api-reference/directives/use-cache"
+      },
+      {
+        "title": "Next.js: Caching",
+        "url": "https://nextjs.org/docs/app/getting-started/caching"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

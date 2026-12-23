@@ -1,0 +1,98 @@
+[
+  {
+    "id": "js-event-loop-await-yield",
+    "track": "javascript",
+    "topic": "Event loop и рендеринг",
+    "section": "js-event-loop",
+    "topics": [
+      "javascript-core",
+      "async-event-loop"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Поможет ли `await` внутри долгого цикла не блокировать интерфейс? Почему цикл с `await Promise.resolve()` всё равно «вешает» страницу?",
+    "shortAnswer": "Нет. `await` приостанавливает только функцию и ставит её продолжение в очередь микрозадач, а event loop разбирает эту очередь целиком до следующей макрозадачи и рендера. Поэтому цикл, который постоянно ждёт `await` уже готового промиса, не отдаёт поток браузеру.",
+    "answer": "### `await` — это не «уступить поток»\n\n`await` приостанавливает async-функцию и подписывает её продолжение на промис. Когда промис завершён, продолжение становится **микрозадачей**. После каждой макрозадачи движок опустошает очередь микрозадач полностью — включая те, что появились в процессе.\n\n```js\nbutton.addEventListener('click', async () => {\n  for (const item of hugeList) {\n    process(item);\n    await 0; // продолжение — микрозадача, а не новая задача\n  }\n});\n```\n\nЦикл выше выполняет `process` для всех элементов, не давая event loop перейти к следующей задаче: таймеры, следующий клик и отрисовка ждут, пока он не закончится.\n\n### Что реально уступает поток\n\nНужно вернуть управление event loop, чтобы браузер выполнил другие задачи и отрисовал кадр:\n\n- `await new Promise((r) => setTimeout(r, 0))` — продолжение станет новой макрозадачей;\n- `MessageChannel` — дешевле таймера и без его минимальной задержки;\n- `scheduler.yield()` — где поддерживается, ставит продолжение в приоритетную очередь.\n\nЕщё лучше уменьшить саму работу: вынести вычисления в Web Worker или разбить их на куски по бюджету времени.\n\n### Вывод\n\n`await` переключает только функции внутри одного потока, но не между задачами и не между кадрами. Для отзывчивости нужны макрозадачи, `scheduler.yield()` или воркер, а не `await 0` в цикле.",
+    "pitfalls": [
+      "Считать, что любой `await` отдаёт управление браузеру и даёт отрисовать кадр.",
+      "Забывать, что продолжение после `await` — микрозадача, а очередь микрозадач разбирается целиком.",
+      "Предлагать `await new Promise(r => setTimeout(r))` как бесплатное решение, не думая о задержке и числе итераций."
+    ],
+    "followUps": [
+      {
+        "q": "Почему тогда `await fetch()` не блокирует страницу?",
+        "a": "Пока запрос идёт в сети, функция приостановлена и стек свободен: event loop выполняет другие задачи и рендерит кадры. Проблема возникает, когда продолжения идут сплошным потоком без ожидания реального I/O."
+      },
+      {
+        "q": "Чем `scheduler.yield()` отличается от `setTimeout(r, 0)`?",
+        "a": "Он возвращает промис и ставит продолжение в приоритетную очередь задач (по умолчанию `user-visible`), а не в очередь таймеров. Поддерживается не во всех браузерах, поэтому нужна проверка и fallback."
+      }
+    ],
+    "tags": [
+      "event-loop",
+      "async-await",
+      "microtasks",
+      "rendering"
+    ],
+    "sources": [
+      {
+        "title": "MDN: JavaScript execution model",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model"
+      },
+      {
+        "title": "web.dev: Optimize long tasks",
+        "url": "https://web.dev/articles/optimize-long-tasks"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "js-event-loop-scheduler-yield",
+    "track": "javascript",
+    "topic": "Планирование задач",
+    "section": "js-event-loop",
+    "topics": [
+      "javascript-core",
+      "async-event-loop"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какими способами можно уступить главный поток между частями долгой задачи и как выбрать между `setTimeout`, `MessageChannel` и `scheduler.yield()`?",
+    "shortAnswer": "Чтобы браузер обработал ввод и отрисовал кадр, работу разбивают на отдельные макрозадачи: `setTimeout(fn, 0)` прост, но имеет минимальную задержку и throttling, `MessageChannel` дешевле и быстрее, а `scheduler.yield()` возвращает управление с приоритетом и продолжает с того же места. Выбор зависит от поддержки браузеров и потребности в приоритетах и отмене.",
+    "answer": "### Зачем уступать\n\nОдна долгая задача блокирует ввод, таймеры и отрисовку. Микрозадачи (`await 0`, `queueMicrotask`) не помогают: они разбираются до следующей задачи. Нужна именно новая макрозадача.\n\n### Варианты\n\n- **`setTimeout(fn, 0)`** — просто и везде. Но задержка округляется и растёт при вложенности и в фоновых вкладках, а продолжение встаёт в общую очередь таймеров.\n- **`MessageChannel`** — `port.postMessage(null)` ставит задачу без минимальной задержки таймера; используется в React Scheduler и polyfill'ах.\n- **`scheduler.postTask(fn, { priority })`** — явные приоритеты `user-blocking`, `user-visible`, `background`, опционально `delay` и `AbortSignal`.\n- **`scheduler.yield()`** — ставит продолжение текущей async-функции в приоритетную очередь (по умолчанию `user-visible`) и резолвит промис, когда можно продолжить:\n\n```js\nfor (const chunk of chunks) {\n  render(chunk);\n  if (globalThis.scheduler?.yield) await scheduler.yield();\n  else await new Promise((r) => setTimeout(r, 0));\n}\n```\n\n### Trade-offs\n\nScheduler API поддерживается не во всех браузерах, поэтому нужен feature detection и fallback. `MessageChannel` и `setTimeout` не дают приоритетов, а `scheduler.yield()` нельзя прервать напрямую — отмена работает через `AbortSignal` объемлющего `postTask`. Тяжёлые вычисления лучше вынести в Web Worker.",
+    "pitfalls": [
+      "Считать, что `await Promise.resolve()` или `queueMicrotask` уступают поток браузеру.",
+      "Использовать `scheduler.yield()` без feature detection и fallback для браузеров без поддержки.",
+      "Дробить задачу на тысячи крошечных кусков: накладные расходы на задачи могут съесть выигрыш."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `scheduler.yield()` не Baseline, хотя уже несколько лет есть в Chromium?",
+        "a": "Реализация и стандартизация в других браузерах отстают; MDN отмечает ограниченную доступность, поэтому в продакшене нужна проверка наличия API и запасной вариант."
+      },
+      {
+        "q": "Что произойдёт с продолжением `scheduler.yield()`, если задачу отменили через `AbortSignal`?",
+        "a": "Промис отклонится с причиной отмены (`signal.reason`), `await scheduler.yield()` выбросит её, и код после yield не выполнится."
+      }
+    ],
+    "tags": [
+      "event-loop",
+      "scheduler",
+      "yielding",
+      "long-tasks"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Scheduler",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Scheduler"
+      },
+      {
+        "title": "MDN: Scheduler.yield()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Scheduler/yield"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

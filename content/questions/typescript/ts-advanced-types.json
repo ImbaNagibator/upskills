@@ -1,0 +1,502 @@
+[
+  {
+    "id": "ts-advanced-type-alias-functions",
+    "track": "typescript",
+    "topic": "type-алиасы и функции",
+    "section": "ts-advanced-types",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Зачем нужны `type`-алиасы и можно ли с их помощью описывать функции? Покажи, как это сделать.",
+    "shortAnswer": "`type` даёт имя любому типу — объекту, union, примитиву или функции — и не создаёт новый тип. Функцию описывают сигнатурой `(value: number) => string`, которую можно переиспользовать в параметрах, колбэках и generic-аргументах.",
+    "answer": "### Зачем алиас\n\n`type` — это имя для типа. Он не создаёт новый тип и исчезает при компиляции, но убирает повторение и делает контракт читаемым.\n\n```ts\ntype UserId = string;\ntype Status = \"idle\" | \"loading\" | \"error\";\n```\n\n### Функции\n\nФункцию описывает функциональная сигнатура: параметры в скобках, затем `=>` и тип результата.\n\n```ts\ntype Formatter = (value: number, currency?: string) => string;\n\nconst money: Formatter = (value, currency = \"USD\") =>\n  `${value.toFixed(2)} ${currency}`;\n```\n\nТакой алиас работает как тип параметра, колбэка или generic-аргумента:\n\n```ts\nfunction apply(fn: Formatter, values: number[]): string[] {\n  return values.map((v) => fn(v));\n}\n```\n\n### Что важно\n\n- Стрелка `=>` в типе функции — не стрелочная функция в рантайме.\n- Для перегрузок одного алиаса недостаточно: описывают пересечение сигнатур или `interface` с call signature.\n- `type` нельзя расширить через `interface`, зато он подходит для union и кортежей.",
+    "pitfalls": [
+      "Думать, что `type` создаёт новый тип или существует в рантайме: это только псевдоним, который стирается при компиляции.",
+      "Путать запись `(x: number) => string` в типе со стрелочной функцией: в типе это сигнатура, а не реализация.",
+      "Пытаться расширить `type` через `interface ... extends` или объявить два одинаковых `type`: слияния не будет, получите ошибку."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `type Formatter = (x: number) => string` отличается от `interface Formatter { (x: number): string }`?",
+        "a": "Почти ничем в использовании: оба описывают callable-тип. Интерфейс можно расширять и сливать через declaration merging, а `type` удобнее для union и пересечений сигнатур."
+      },
+      {
+        "q": "Можно ли описать перегруженную функцию одним `type`-алиасом?",
+        "a": "Да, через пересечение сигнатур: `type Parse = ((x: string) => number) & ((x: number) => string)`. Но читаемее объявить перегрузки функции или интерфейс с несколькими call-сигнатурами."
+      }
+    ],
+    "tags": [
+      "type-alias",
+      "function-types",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Everyday Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: More on Functions",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/functions.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-advanced-keyof-simple",
+    "track": "typescript",
+    "topic": "keyof на объекте",
+    "section": "ts-advanced-types",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Что такое `keyof` и какой тип получится у `Keys`?",
+    "code": "type Profile = { id: number; name: string; nickname?: string };\ntype Keys = keyof Profile;",
+    "options": [
+      "\"id\" | \"name\" | \"nickname\"",
+      "number | string | undefined",
+      "{ id: number; name: string; nickname?: string }",
+      "\"id\" | \"name\" — необязательный ключ не входит",
+      "string"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "`keyof T` — это union имён свойств типа `T` в виде строковых (или числовых/символьных) литералов. Для `Profile` получится `\"id\" | \"name\" | \"nickname\"`: необязательное свойство тоже входит в ключи.",
+    "answer": "### Смысл keyof\n\n`keyof T` возвращает union всех публичных ключей типа — тех, к которым можно обратиться через `obj[key]`.\n\n```ts\ntype Profile = { id: number; name: string; nickname?: string };\n\ntype Keys = keyof Profile;\n// \"id\" | \"name\" | \"nickname\"\n\ntype IdType = Profile[\"id\"]; // number\n```\n\n### Почему остальные варианты неверны\n\n- `number | string | undefined` — это типы значений, а не имена ключей.\n- Сам `Profile` — объектный тип, а не union ключей.\n- `nickname` необязателен, но ключ у него есть, поэтому он входит в union.\n- `string` получится только у `keyof { [k: string]: unknown }` — индексной сигнатуры.\n\n### Практика\n\nОбычно `keyof` используют как ограничение для generic-параметра:\n\n```ts\nfunction get<T, K extends keyof T>(obj: T, key: K): T[K] {\n  return obj[key];\n}\n\nconst p: Profile = { id: 1, name: \"Ann\" };\nconst name = get(p, \"name\"); // string\n// get(p, \"age\");            // ошибка: \"age\" не ключ Profile\n```\n\nУ массива `keyof string[]` включает `number` и методы вроде `length` и `push`.",
+    "pitfalls": [
+      "Думать, что `keyof` возвращает типы значений (`number | string`): он возвращает имена ключей.",
+      "Исключать необязательные свойства из `keyof`: `nickname?` всё равно является ключом.",
+      "Забывать, что у индексной сигнатуры `keyof` даёт широкий `string | number`, а не список литералов."
+    ],
+    "followUps": [
+      {
+        "q": "Как получить тип значения по ключу?",
+        "a": "Через indexed access: `Profile[\"id\"]` — `number`, а `Profile[Keys]` — union всех значений (`string | number | undefined`)."
+      },
+      {
+        "q": "Что даст `keyof (A | B)` для двух объектов без общих полей?",
+        "a": "`never`: в union доступны только общие ключи, а их нет. У пересечения `A & B`, наоборот, объединяются ключи обоих типов."
+      }
+    ],
+    "tags": [
+      "keyof",
+      "type-operators",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Keyof Type Operator",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/keyof-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Everyday Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-advanced-type-erasure-output",
+    "track": "typescript",
+    "topic": "type-алиасы в runtime",
+    "section": "ts-advanced-types",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что выведет код и будет ли ошибка компиляции?",
+    "code": "type Formatter = (value: number) => string;\n\nconst format: Formatter = (value) => value.toFixed(1);\ntype Keys = keyof { id: number; name: string };\nconst keys: Keys[] = [\"id\", \"name\"];\n\nconsole.log(format(2), keys.length, typeof format);",
+    "options": [
+      "`2.0 2 function` — ошибок компиляции нет",
+      "`2.0 2 object` — ошибок компиляции нет",
+      "`2 2 function` — ошибок компиляции нет",
+      "Ошибка компиляции: `type`-алиасы нельзя использовать как значения",
+      "`undefined 2 function` — ошибок компиляции нет"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "Код выведет `2.0 2 function`: `type`-алиасы и `keyof` существуют только на этапе проверки типов и стираются при компиляции. В рантайме остаётся обычная функция `format` и массив строк.",
+    "answer": "### Что остаётся в JavaScript\n\n`type`-объявления, сигнатура `Formatter` и `type Keys` не порождают кода. После компиляции останется примерно так:\n\n```js\nconst format = (value) => value.toFixed(1);\nconst keys = [\"id\", \"name\"];\n\nconsole.log(format(2), keys.length, typeof format);\n```\n\n- `format(2)` вызывает стрелочную функцию и возвращает строку `\"2.0\"`.\n- `keys.length` — длина массива из двух элементов.\n- `typeof format` — `\"function\"`: это обычное значение.\n\n### Почему нет ошибки\n\nАннотация `: Formatter` и тип `Keys[]` проверяются компилятором, но в рантайме не нужны. Type-алиас нельзя использовать как значение (`console.log(Formatter)` — ошибка), но объявить тип массива через него можно.\n\n### Вывод\n\n`2.0 2 function`. Полезно помнить: типы не защищают рантайм, поэтому данные из сети всё равно валидируют.",
+    "pitfalls": [
+      "Ждать, что type-алиасы попадут в скомпилированный JS или что их можно вывести через `console.log`.",
+      "Забывать, что `typeof format` в рантайме — `\"function\"`, а не имя типа `Formatter`.",
+      "Проверять `Formatter` как значение: `const x = Formatter` — это ошибка компиляции, а не runtime-объект."
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт, если написать `console.log(Formatter)`?",
+        "a": "Ошибка компиляции: `Formatter` — тип, а не значение. В скомпилированном JS этого идентификатора не существует."
+      },
+      {
+        "q": "Где ещё типы исчезают, но проверяются компилятором?",
+        "a": "Аннотации параметров и возвращаемых типов, `interface`, `type`, generic-аргументы и `as`-утверждения: в JS от них остаётся только код вокруг."
+      }
+    ],
+    "tags": [
+      "type-erasure",
+      "runtime",
+      "type-alias"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Everyday Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Typeof Type Operator",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/typeof-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-advanced-mapped-partial",
+    "track": "typescript",
+    "topic": "Mapped types: свой Partial",
+    "section": "ts-advanced-types",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как написать свой `Partial`-подобный тип для обновления сущности и чем он отличается от встроенного `Partial<T>`?",
+    "shortAnswer": "Свой вариант — mapped type `{ [K in keyof T]?: T[K] }`: он проходит по ключам `T` и делает их необязательными, сохраняя типы значений. От `Partial<T>` он почти не отличается; на практике его сужают через `Pick`/`Omit`, чтобы запретить менять `id` или оставить часть полей обязательными.",
+    "answer": "### Базовая реализация\n\n```ts\ntype Patch<T> = { [K in keyof T]?: T[K] };\n\ntype User = { id: string; name: string; email: string };\ntype UserPatch = Patch<User>;\n// { id?: string; name?: string; email?: string }\n```\n\n`K in keyof T` перебирает ключи, `?` делает свойство необязательным, а `T[K]` сохраняет его тип. `readonly` из исходного типа при этом сохраняется.\n\n### Практика: запрещаем менять id\n\n```ts\ntype SafePatch = Partial<Omit<User, \"id\">> & { id?: never };\nconst ok: SafePatch = { name: \"Ann\" };\nconst bad: SafePatch = { id: \"u2\" }; // ошибка\n```\n\nЕсли менять можно только пару полей, проще собрать тип из готовых утилит:\n\n```ts\ntype UpdateUser = Partial<Pick<User, \"name\" | \"email\">>;\n```\n\n### Подводные камни\n\n- `Patch<User>` допускает `{}` — пустой патч проверяйте в рантайме.\n- При `exactOptionalPropertyTypes` `?` не разрешает явный `undefined`; если он нужен, пишите `T[K] | undefined`.\n- Вложенные объекты не становятся частичными: для этого нужна рекурсия (`DeepPartial`).",
+    "pitfalls": [
+      "Забыть `keyof T` и написать `[K in T]` — компилятор потребует перечислить ключи в ограничении.",
+      "Ждать, что mapped type сделает частичными вложенные объекты: он меняет только верхний уровень.",
+      "Передавать в патч `id` или вычисляемые поля: маскируйте их через `Omit`/`Pick`, иначе клиент сможет переписать ключ."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `Patch<User>` не ломает `readonly`-поля?",
+        "a": "Гомоморфный mapped type `[K in keyof T]` переносит модификаторы исходных свойств; `readonly` останется, пока его явно не снять через `-readonly`."
+      },
+      {
+        "q": "Чем `Patch<T>` отличается от `Partial<T>` из стандартной библиотеки?",
+        "a": "По сути только именем: `Partial` определён так же. Свой тип заводят, когда хотят добавить ограничения на ключи или зафиксировать семантику для домена."
+      }
+    ],
+    "tags": [
+      "mapped-types",
+      "partial",
+      "dry"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Mapped Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/mapped-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Utility Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-advanced-conditional-simple-output",
+    "track": "typescript",
+    "topic": "Conditional type с простым условием",
+    "section": "ts-advanced-types",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Какая строка вызовет ошибку компиляции?",
+    "code": "type Message<T extends \"info\" | \"error\"> =\n  T extends \"error\" ? { text: string; retry?: true } : { text: string };\n\ntype Info = Message<\"info\">;\ntype ErrorMsg = Message<\"error\">;\n\nconst a: Info = { text: \"ok\" };\nconst b: ErrorMsg = { text: \"fail\", retry: true };\nconst c: Info = { text: \"ok\", retry: true };\nconst d: ErrorMsg = { text: \"fail\" };",
+    "options": [
+      "Строка `a`",
+      "Строка `b`",
+      "Строка `c`",
+      "Строка `d`",
+      "Ошибок нет"
+    ],
+    "correctOption": 2,
+    "shortAnswer": "Ошибка в строке `c`: `Message<\"info\">` — это `{ text: string }`, поэтому лишнее свойство `retry` в объектном литерале запрещено. Остальные присваивания корректны: для `Message<\"error\">` поле `retry` необязательно.",
+    "answer": "### Что выбирает условие\n\n`T extends \"error\" ? ... : ...` проверяет, является ли `T` подтипом `\"error\"`. Для литерала `\"info\"` условие ложно, для `\"error\"` — истинно:\n\n```ts\ntype Message<T extends \"info\" | \"error\"> =\n  T extends \"error\" ? { text: string; retry?: true } : { text: string };\n\ntype Info = { text: string };\ntype ErrorMsg = { text: string; retry?: true };\n```\n\n### Проверка строк\n\n- `a` и `b` корректны по форме.\n- `d: ErrorMsg = { text: \"fail\" }` тоже корректен: `retry` необязателен.\n- `c: Info = { text: \"ok\", retry: true }` — ошибка: в `Info` нет свойства `retry`. Для свежего объектного литерала работает проверка лишних свойств.\n\nЕсли бы `retry` был обязательным (`retry: true`), ошибка возникла бы ещё и в `d`, а `c` всё равно осталась бы ошибочной.\n\n### Где применяют\n\nТак типизируют ответы API и пропсы, зависящие от режима: часть полей появляется только у одного варианта. Если `T` — union, простое условие с «голым» параметром распределится по вариантам, и каждый проверится отдельно.",
+    "pitfalls": [
+      "Считать, что `Message<\"info\" | \"error\">` — один объект с объединёнными полями: при распределении получится union двух вариантов.",
+      "Забывать про проверку лишних свойств у литералов: через промежуточную переменную строка `c` бы скомпилировалась.",
+      "Ожидать, что conditional type проверяет форму в рантайме: он работает только на этапе компиляции."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `const tmp = { text: \"ok\", retry: true }; const c: Info = tmp;` компилируется?",
+        "a": "Проверка лишних свойств срабатывает только для свежего объектного литерала; у переменной `tmp` выведен более широкий тип, и проверяется лишь совместимость по форме."
+      },
+      {
+        "q": "Что даст `Message<\"info\" | \"error\">`?",
+        "a": "Из-за дистрибутивности получится `{ text: string } | { text: string; retry?: true }` — union двух вариантов, а не единый тип."
+      }
+    ],
+    "tags": [
+      "conditional-types",
+      "object-literals",
+      "excess-property-check"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Conditional Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/conditional-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Object Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/objects.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-advanced-returntype-infer",
+    "track": "typescript",
+    "topic": "infer в ReturnType",
+    "section": "ts-advanced-types",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как устроен `ReturnType<T>` и что важно знать при его применении к async-функциям, generic-функциям и перегрузкам?",
+    "shortAnswer": "`ReturnType<T>` условным типом выводит результат функции через `infer R` и возвращает его. Для `async`-функции получается `Promise<...>` (нужен `Awaited`), у generic-функции параметры заменяются ограничениями или `unknown`, а от перегруженной функции берётся последняя сигнатура.",
+    "answer": "### Как он устроен\n\n```ts\ntype MyReturnType<T extends (...args: any) => any> =\n  T extends (...args: any) => infer R ? R : never;\n```\n\n`infer R` допустим только в `extends`-части conditional type: компилятор сопоставляет сигнатуру `T` с шаблоном и выводит `R` как тип результата. Ограничение `T extends (...args: any) => any` не даст передать число или объект.\n\n### Практика и ловушки\n\n```ts\nasync function loadUser(id: string) {\n  return { id, name: \"Ann\" };\n}\n\ntype P = ReturnType<typeof loadUser>;          // Promise<{ id: string; name: string }>\ntype U = Awaited<ReturnType<typeof loadUser>>; // { id: string; name: string }\n```\n\n- **async**: `ReturnType` снимает только функцию, но не `Promise`; результат оборачивают в `Awaited`.\n- **generic**: `ReturnType<<T>(x: T) => T[]>` даёт `unknown[]` — конкретный `T` из сигнатуры не выводится.\n- **перегрузки**: берётся последняя объявленная сигнатура, поэтому для нескольких вариантов нужна своя обёртка или конкретный тип.\n\nТак же устроены `Parameters`, `ConstructorParameters` и `InstanceType`: они выводят другие части сигнатуры через `infer`.",
+    "pitfalls": [
+      "Ждать, что `ReturnType` развернёт `Promise`: он возвращает `Promise<T>`, нужен `Awaited<ReturnType<...>>`.",
+      "Применять `ReturnType` к generic-функции и ждать точный тип: параметр заменится на `unknown` или ограничение.",
+      "Забывать, что у перегруженной функции берётся последняя сигнатура."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `ReturnType<typeof loadUser>` не равен `{ id: string; name: string }`?",
+        "a": "Потому что `loadUser` объявлена `async` и возвращает `Promise<{ ... }>`. Нужно `Awaited<ReturnType<typeof loadUser>>`."
+      },
+      {
+        "q": "Как достать типы параметров функции?",
+        "a": "`Parameters<T>`: `type P = Parameters<typeof loadUser>` → `[id: string]`. Внутри тоже используется `infer`."
+      }
+    ],
+    "tags": [
+      "infer",
+      "returntype",
+      "utility-types",
+      "async"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Utility Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Conditional Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/conditional-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-advanced-recursive-paths",
+    "track": "typescript",
+    "topic": "Рекурсивные типы: пути объекта",
+    "section": "ts-advanced-types",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как типизировать пути к вложенным полям объекта (`\"user.name\"`, `\"user.address.city\"`) рекурсивным типом?",
+    "shortAnswer": "Шаблонный literal type и conditional type рекурсивно обходят ключи: для примитивного поля добавляют сам ключ, а для вложенного объекта — ключ с префиксом и пути из значения. Нужен базовый случай для не-объектов и защита от массивов, функций и слишком глубокой рекурсии.",
+    "answer": "### Рекурсивный тип\n\n```ts\ntype Paths<T> = T extends object\n  ? {\n      [K in keyof T & string]: T[K] extends object\n        ? K | `${K}.${Paths<T[K]>}`\n        : K;\n    }[keyof T & string]\n  : never;\n\ntype User = { name: string; address: { city: string; zip: number } };\ntype UserPath = Paths<User>;\n// \"name\" | \"address\" | \"address.city\" | \"address.zip\"\n```\n\n### Как это работает\n\n1. Mapped type строит объект, где каждому ключу соответствует union путей через этот ключ.\n2. Индексация `[keyof T & string]` собирает значения в один union; `& string` отсекает числовые и символьные ключи.\n3. Conditional type выбирает ветку: лист даёт `K`, вложенный объект — ``K | `${K}.${Paths<T[K]>}` ``.\n4. На примитивах и других не-объектах рекурсия останавливается и возвращает `never`.\n\n### Подводные камни\n\n- Массивы — тоже объекты: `Paths<string[]>` начнёт перечислять `length`, методы и индексы. Их и `Date`/`Map` обычно исключают отдельной проверкой.\n- Циклические типы и очень глубокие структуры упираются в лимит инстанцирования.\n- Большие объекты дают огромные union и замедляют проверку; путь лучше получать для реально нужных полей.\n\nСам тип не проверяет рантайм-строку: значение пути всё равно нужно валидировать или строить через типизированный `get`.",
+    "pitfalls": [
+      "Забыть исключить массивы и встроенные объекты: `Paths<string[]>` выдаст методы и `length` вместо путей.",
+      "Использовать рекурсию без базового случая — компилятор упрётся в лимит глубины инстанцирования.",
+      "Считать, что тип проверит строку в рантайме: `get(obj, path as UserPath)` всё ещё может упасть."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `keyof T & string` берёт только строковые ключи?",
+        "a": "В `keyof T` могут попасть `number` и `symbol`; шаблон `` `${K}.${...}` `` работает со строками, поэтому остальные ключи отсекаются."
+      },
+      {
+        "q": "Как ограничить глубину такого типа?",
+        "a": "Добавить параметр-счётчик `Depth extends unknown[] = []` и на `Depth[\"length\"] extends 3 ? never : ...` останавливать рекурсию."
+      }
+    ],
+    "tags": [
+      "recursive-types",
+      "template-literal-types",
+      "paths"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Template Literal Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/template-literal-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Conditional Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/conditional-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-advanced-union-filter-never-output",
+    "track": "typescript",
+    "topic": "Фильтрация union через never",
+    "section": "ts-advanced-types",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Какие типы получатся у `A`, `B` и `C`?",
+    "code": "type Drop<T, K extends string> =\n  T extends { type: K } ? never : T;\n\ntype DropNonDist<T, K extends string> =\n  [T] extends [{ type: K }] ? never : T;\n\ntype A = Drop<{ type: \"a\" } | { type: \"b\" }, \"a\">;\ntype B = Drop<{ type: \"a\" } | { type: \"b\" }, \"a\" | \"b\">;\ntype C = DropNonDist<{ type: \"a\" } | { type: \"b\" }, \"a\">;",
+    "options": [
+      "`A = { type: \"b\" }`, `B = never`, `C = { type: \"a\" } | { type: \"b\" }`",
+      "`A = { type: \"b\" }`, `B = never`, `C = never`",
+      "`A = { type: \"a\" } | { type: \"b\" }`, `B = never`, `C = never`",
+      "`A = never`, `B = never`, `C = { type: \"b\" }`",
+      "`A = { type: \"b\" }`, `B = { type: \"a\" } | { type: \"b\" }`, `C = never`"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "`A = { type: \"b\" }`, `B = never`, `C = { type: \"a\" } | { type: \"b\" }`: в `Drop` параметр `T` стоит слева «голым», поэтому условие распределяется по каждому варианту union. В `DropNonDist` `T` завёрнут в кортеж — распределения нет, и условие проверяет union целиком.",
+    "answer": "### Распределение в Drop\n\nУсловие `T extends { type: K }` применяется к каждому варианту union отдельно, потому что `T` слева не обёрнут:\n\n```ts\ntype A = Drop<{ type: \"a\" } | { type: \"b\" }, \"a\">;\n// { type: \"a\" } → never\n// { type: \"b\" } → { type: \"b\" }\n// never | { type: \"b\" } = { type: \"b\" }\n```\n\nВо втором случае `K` — union `\"a\" | \"b\"`, поэтому ветка `never` срабатывает для обоих вариантов. `never | never` даёт `never`.\n\n### Ловушка с DropNonDist\n\nКортеж `[T]` отключает дистрибутивность: сравнивается весь union сразу.\n\n```ts\ntype C = DropNonDist<{ type: \"a\" } | { type: \"b\" }, \"a\">;\n// [{ type: \"a\" } | { type: \"b\" }] extends [{ type: \"a\" }]? Нет → исходный union\n```\n\n### Почему это полезно\n\nНа фильтрации через `never` построены `Exclude` и `Extract`. Тот же приём убирает ненужные варианты событий:\n\n```ts\ntype PlatformEvent = { type: \"click\" } | { type: \"key\" } | { type: \"touch\" };\ntype TouchOnly<T> = T extends { type: \"touch\" } ? T : never;\ntype Touches = TouchOnly<PlatformEvent>; // { type: \"touch\" }\n```\n\nБез распределения такой фильтр вернул бы `never` для всего union.",
+    "pitfalls": [
+      "Ждать, что `Drop<A | B, K>` отфильтрует union без распределения: если обернуть `T` в кортеж, получите исходный union или `never`.",
+      "Забывать, что `never` — нейтральный элемент union: `never | X` равен `X`, а `never | never` — `never`.",
+      "Строить фильтр на голом `T` там, где нужна проверка всего union сразу, и получать неожиданный union вместо `never`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `B` равен `never`, хотя в union было два варианта?",
+        "a": "Потому что `K = \"a\" | \"b\"`, и каждый вариант подходит под `{ type: K }`; оба дают `never`, а их объединение — `never`."
+      },
+      {
+        "q": "Как отфильтровать union, оставив только нужные варианты?",
+        "a": "Через distributive conditional type: `T extends { type: \"click\" } ? T : never`, а для одного варианта — `Extract<T, { type: \"click\" }>`."
+      }
+    ],
+    "tags": [
+      "distributive-types",
+      "never",
+      "conditional-types",
+      "union"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Conditional Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/conditional-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Utility Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-advanced-deep-readonly",
+    "track": "typescript",
+    "topic": "DeepReadonly и ограничение глубины",
+    "section": "ts-advanced-types",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как типизировать `DeepReadonly<T>` для вложенных объектов, массивов и кортежей и зачем ему ограничение глубины?",
+    "shortAnswer": "Нужен рекурсивный mapped type: объекты и массивы обходятся рекурсивно, а примитивы, функции и встроенные объекты вроде `Date`/`Map` остаются как есть. Параметр-счётчик глубины останавливает рекурсию, чтобы компилятор не ушёл в бесконечность на циклических типах и не тратил время на огромные структуры.",
+    "answer": "### Реализация\n\n```ts\ntype DeepReadonly<T, Depth extends unknown[] = []> =\n  Depth[\"length\"] extends 4 ? T :\n  T extends (...args: any[]) => unknown ? T :\n  T extends Date | Map<any, any> | Set<any> ? T :\n  T extends object\n    ? { readonly [K in keyof T]: DeepReadonly<T[K], [...Depth, 0]> }\n    : T;\n\ntype Config = { api: { url: string }; tags: string[] };\ntype Frozen = DeepReadonly<Config>;\n// { readonly api: { readonly url: string }; readonly tags: readonly string[] }\n```\n\n### Что происходит\n\n- `T extends object` рекурсивно обходит вложенные объекты; `readonly` добавляется на каждом уровне.\n- Массивы и кортежи — частный случай объекта: гомоморфный mapped type сохраняет их форму и превращает в `readonly`-массив или `readonly`-кортеж.\n- Функции и `Date`/`Map`/`Set` пропускаются как листья: иначе их методы стали бы странными, а `Map` всё равно остался бы изменяемым.\n- `Depth[\"length\"]` считает вложенность: на четвёртом уровне возвращается исходный `T`, и рекурсия останавливается.\n\n### Цена и ограничения\n\nБез лимита циклические типы и очень глубокие модели дают ошибку `Type instantiation is excessively deep` или резко замедляют проверку. Глубина 4–5 — компромисс для конфигов и DTO; если нужен полностью точный тип, лучше генерировать его из схемы. В рантайме это ничего не защищает: для реальной неизменяемости нужен `Object.freeze` или иммутабельные структуры.",
+    "pitfalls": [
+      "Забыть про массивы и кортежи: тогда `tags` останется изменяемым массивом или потеряет форму кортежа.",
+      "Не пропускать функции и встроенные объекты: методы `Date`/`Map` могут сломаться или остаться изменяемыми.",
+      "Считать, что `DeepReadonly` защищает в рантайме: объект по-прежнему можно изменить, если не заморозить его."
+    ],
+    "followUps": [
+      {
+        "q": "Почему рекурсивный тип может упасть с ошибкой excessively deep?",
+        "a": "Компилятор ограничивает глубину инстанцирования; на циклическом типе или слишком большой вложенности без лимита рекурсия не завершается. Счётчик глубины или проверка на повторяющиеся типы решают проблему."
+      },
+      {
+        "q": "Чем `DeepReadonly` отличается от `as const`?",
+        "a": "`as const` работает только с литеральными выражениями и даёт читаемый тип на этапе вывода, а `DeepReadonly<T>` — универсальная type-функция для любого типа. В рантайме ни то, ни другое не замораживает объект."
+      }
+    ],
+    "tags": [
+      "deep-readonly",
+      "recursive-types",
+      "mapped-types",
+      "immutability"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Mapped Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/mapped-types.html"
+      },
+      {
+        "title": "MDN: Object.freeze()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/freeze"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-advanced-awaited-infer",
+    "track": "typescript",
+    "topic": "Awaited-подобный тип",
+    "section": "ts-advanced-types",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Напишите упрощённый `Awaited<T>` и объясните, зачем в нём рекурсия, ветка `null | undefined` и `infer` в нескольких позициях.",
+    "shortAnswer": "`Awaited<T>` рекурсивно снимает `Promise` и `thenable`, пока не останется обычное значение. Рекурсия разворачивает вложенные промисы, ветка `null | undefined` возвращает их как есть, а несколько `infer` в сигнатуре `then` и её колбэка позволяют вывести тип разрешённого значения.",
+    "answer": "### Упрощённая реализация\n\n```ts\ntype MyAwaited<T> =\n  T extends null | undefined ? T :\n  T extends object & { then(onfulfilled: infer F, ...args: infer _): any }\n    ? F extends (value: infer V, ...args: infer _) => any\n      ? MyAwaited<V>\n      : never\n    : T;\n\ntype A = MyAwaited<Promise<number>>;                  // number\ntype B = MyAwaited<Promise<Promise<string>>>;         // string\ntype C = MyAwaited<{ then(cb: (v: boolean) => void): void }>; // boolean\n```\n\n### Как это работает\n\n- Условие `T extends object & { then(...): any }` отсекает всё, что `await` не разворачивает.\n- `infer F` и `infer _` в одной сигнатуре `then` вытаскивают тип функции-колбэка и игнорируют остальные параметры; затем `infer V` берёт тип значения, которое получает `onfulfilled`.\n- Рекурсия `MyAwaited<V>` разворачивает вложенные промисы до базового случая.\n- Ветка `null | undefined` — страховка для режима без `strictNullChecks`, когда они совместимы с `object`; в стандартной библиотеке она нужна именно для этого.\n\n### Ограничения\n\n- `infer` допустим только в `extends`-части conditional type.\n- Для перегруженного `then` выводится последняя сигнатура, поэтому настоящий `Awaited` в `lib.es5.d.ts` описывает thenable аккуратнее.\n- Глубина рекурсии ограничена компилятором; бесконечный `thenable` упрётся в лимит.",
+    "pitfalls": [
+      "Делать `infer V` только в `Promise<infer V>` и не поддерживать произвольные thenable: такой тип не развернёт `{ then(cb) }`.",
+      "Забыть рекурсию: вложенный `Promise<Promise<T>>` развернётся только на один уровень.",
+      "Считать, что `Awaited` проверяет значения в рантайме: это только тип, а `await` в JS сам решает, что разворачивать."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `infer` нельзя написать вне `extends`-части?",
+        "a": "`infer` — часть механизма сопоставления шаблону в conditional type: компилятор выводит переменную из сравнения `T extends Pattern`. В обычной аннотации или в правой ветке `infer` недопустим."
+      },
+      {
+        "q": "Что вернёт `MyAwaited<Promise<null>>`?",
+        "a": "`null`: рекурсия дойдёт до `V = null`, а ветка `null | undefined` вернёт его без изменений."
+      }
+    ],
+    "tags": [
+      "awaited",
+      "infer",
+      "recursive-types",
+      "promises"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Conditional Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/conditional-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Utility Types — Awaited",
+        "url": "https://www.typescriptlang.org/docs/handbook/utility-types.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

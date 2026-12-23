@@ -1,0 +1,551 @@
+[
+  {
+    "id": "ts-patterns-optional-prop",
+    "track": "typescript",
+    "topic": "Optional props",
+    "section": "ts-patterns-api",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое необязательный проп React-компонента и чем запись `size?: \"sm\" | \"lg\"` отличается от `size: \"sm\" | \"lg\" | undefined`?",
+    "shortAnswer": "`?` разрешает не передать проп или передать `undefined`; без `?` проп обязателен, даже если в его типе есть `undefined`. Внутри компонента такой проп имеет тип `... | undefined`, поэтому ему нужно значение по умолчанию или проверка.",
+    "answer": "### Два разных контракта\n\n```tsx\ntype BadgeProps = {\n  label: string;                          // обязателен\n  size?: \"sm\" | \"lg\";                     // можно не передавать\n  tone: \"neutral\" | \"danger\" | undefined; // передать нужно, но можно undefined\n};\n\n<Badge label=\"New\" tone=\"neutral\" />    // ok: size опущен\n<Badge label=\"New\" tone={undefined} />  // ok: undefined разрешён типом\n<Badge label=\"New\" />                   // error: tone обязателен\n```\n\nБез `?` свойство обязательно, даже если в его типе есть `undefined`: тогда придётся явно написать `tone={undefined}`. Знак `?` разрешает свойство опустить.\n\n### Внутри компонента\n\nПосле деструктуризации `size` имеет тип `\"sm\" | \"lg\" | undefined`, поэтому использовать его как `\"sm\" | \"lg\"` без дефолта или проверки нельзя:\n\n```tsx\nfunction Badge({ label, size = \"sm\", tone }: BadgeProps) {\n  return <span data-size={size} data-tone={tone}>{label}</span>;\n}\n```\n\nДефолт `size = \"sm\"` сужает тип до `\"sm\" | \"lg\"` в теле функции.\n\n### exactOptionalPropertyTypes\n\nЭтот флаг (в `strict` он не входит) запрещает для `size?: \"sm\" | \"lg\"` явное `size={undefined}`. Если такой вызов нужен, пишут `size?: \"sm\" | \"lg\" | undefined`. Без флага записи с `?` и с `| undefined` различаются только обязательностью передачи.",
+    "pitfalls": [
+      "Считать `size?: T` и `size: T | undefined` взаимозаменяемыми: второе требует явно передать проп, первое разрешает его опустить.",
+      "Забыть, что внутри компонента `size` всё ещё может быть `undefined`, и использовать его без дефолта или проверки.",
+      "Расширять литеральный union до `string`, теряя проверку допустимых значений и автодополнение в редакторе."
+    ],
+    "followUps": [
+      {
+        "q": "Как задать значение по умолчанию для необязательного пропа в функциональном компоненте?",
+        "a": "Деструктуризацией с дефолтом: `function Badge({ size = \"sm\" }: BadgeProps)` — внутри компонента `size` уже не содержит `undefined`."
+      },
+      {
+        "q": "Почему `children` обычно объявляют как `children?: React.ReactNode`?",
+        "a": "Компонент может не получать детей, а `ReactNode` покрывает JSX, строки, числа, `null`, массивы и порталы; `ReactElement` для этого слишком узок."
+      }
+    ],
+    "tags": [
+      "react",
+      "props",
+      "optional",
+      "typescript"
+    ],
+    "sources": [
+      {
+        "title": "React Docs: Passing Props to a Component",
+        "url": "https://react.dev/learn/passing-props-to-a-component"
+      },
+      {
+        "title": "TypeScript TSConfig: exactOptionalPropertyTypes",
+        "url": "https://www.typescriptlang.org/tsconfig/#exactOptionalPropertyTypes"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-patterns-array-of-objects",
+    "track": "typescript",
+    "topic": "Массив объектов",
+    "section": "ts-patterns-api",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "output",
+    "mustKnow": false,
+    "question": "Что произойдёт при компиляции этого кода?",
+    "code": "type Product = {\n  id: number;\n  title: string;\n  price?: number;\n};\n\nconst cart: Product[] = [\n  { id: 1, title: \"Book\", price: 500 },\n  { id: 2, title: \"Pen\" },\n  { id: 3, title: \"Bag\", price: \"300\" },\n];",
+    "options": [
+      "Код скомпилируется: `price` необязателен, поэтому компилятор не проверяет его тип",
+      "Ошибка только в третьем элементе: `price` должен быть `number`, а передан `string`",
+      "Ошибка в первом и третьем элементах: у элементов массива нельзя менять набор полей",
+      "Ошибка во втором элементе: без `price` объект не соответствует типу `Product`"
+    ],
+    "correctOption": 1,
+    "shortAnswer": "Ошибка только в третьем элементе: `Product` требует `id` и `title`, а `price` объявлен как `number | undefined`. Во втором элементе `price` можно опустить, потому что у свойства стоит `?`.",
+    "answer": "### Как читается тип\n\n`Product[]` — то же самое, что `Array<Product>`: массив, где каждый элемент обязан иметь `id: number`, `title: string` и может иметь `price: number | undefined`.\n\n```ts\nconst cart: Product[] = [\n  { id: 1, title: \"Book\", price: 500 },  // ok\n  { id: 2, title: \"Pen\" },               // ok: price опущен\n  { id: 3, title: \"Bag\", price: \"300\" }, // error: string не number\n];\n```\n\nTypeScript проверяет каждый объектный литерал в позиции `Product` и ловит несовместимые значения и лишние свойства.\n\n### Почему остальные варианты неверны\n\n- `price` необязателен, но если передан — его тип проверяется, поэтому `\"300\"` не подходит.\n- Второй элемент без `price` корректен: `?` разрешает опустить свойство.\n- Обязательны только `id` и `title`; набор полей у соседних элементов может различаться.\n\n### Полезно помнить\n\nДля массива только для чтения используют `readonly Product[]`. Тип `object[]` здесь не подходит: он не даёт доступа к `id` и `title`. Если форма элемента неизвестна, берут `unknown[]` и валидируют элементы на границе.",
+    "pitfalls": [
+      "Думать, что `price?: number` отключает проверку `price`: при передаче значение обязано быть `number` или `undefined`.",
+      "Описывать массив как `object[]` или `any[]`: теряется проверка полей элемента и автодополнение.",
+      "Забывать, что `Product[]` эквивалентен `Array<Product>`, и считать эти записи разными типами."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `Product[]` отличается от `readonly Product[]`?",
+        "a": "Второй запрещает мутировать массив и его элементы на уровне типов, первый разрешает `push`, `sort` и присваивание в поля."
+      },
+      {
+        "q": "Как описать массив, где элементы бывают двух разных форм?",
+        "a": "Через массив объединения: `(Book | Pen)[]`; чтобы удобно сужать элементы, в обе формы добавляют общее поле-дискриминант."
+      }
+    ],
+    "tags": [
+      "arrays",
+      "object-types",
+      "optional",
+      "react"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Everyday Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"
+      },
+      {
+        "title": "TypeScript Handbook: Object Types",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/objects.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-patterns-why-props-types",
+    "track": "typescript",
+    "topic": "Зачем типизировать пропсы",
+    "section": "ts-patterns-api",
+    "topics": [
+      "typescript"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Зачем типизировать пропсы React-компонента, если без них код тоже работает? Что именно ловит TypeScript?",
+    "shortAnswer": "Типы пропсов — это контракт компонента: они ловят опечатки в именах и неверные значения ещё до запуска, подсказывают допустимые варианты и позволяют безопасно рефакторить. Без них ошибка всплывёт только в рантайме или в интерфейсе.",
+    "answer": "### Контракт вместо догадок\n\n```tsx\ntype ButtonProps = {\n  label: string;\n  variant?: \"primary\" | \"secondary\";\n};\n\nfunction Button({ label, variant = \"primary\" }: ButtonProps) {\n  return <button className={`btn-${variant}`}>{label}</button>;\n}\n\n<Button label=\"Save\" variant=\"primry\" /> // error: опечатка в литерале\n<Button lable=\"Save\" />                  // error: лишний проп\n<Button />                               // error: нет label\n```\n\nБез `ButtonProps` эти строки скомпилируются и молча отрендерятся неправильно: кнопка получит класс `btn-undefined`, а `label` будет пустым. С типом ошибка видна в редакторе и в CI.\n\n### Что ещё даёт тип\n\n- Автодополнение: редактор подсказывает имена и допустимые значения пропсов.\n- Пространство значений: `variant` принимает только `\"primary\" | \"secondary\"`, а не любую строку.\n- Рефакторинг: переименовал поле в типе — компилятор покажет все места использования.\n- Документация: `ButtonProps` рядом с компонентом описывает его публичный API.\n\n### Что тип не ловит\n\nОн не заменяет тесты и валидацию данных: строку из API, приведённую через `as`, или ошибку в логике компонента компилятор не увидит. Для сложных форм и внешних данных нужны рантайм-проверки.",
+    "pitfalls": [
+      "Писать `props: any`, думая, что типизация только мешает: тогда не ловятся ни опечатки, ни неверные значения.",
+      "Расширять литеральный union до `string`, теряя защиту от опечаток вроде `variant=\"primry\"`.",
+      "Считать, что типы проверяют данные в рантайме: `as` и внешний JSON обходят компилятор."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `type` для пропсов отличается от `interface`?",
+        "a": "Для объектной формы почти ничем; `interface` участвует в слиянии объявлений, а `type` удобнее для union, пересечений и utility-типов."
+      },
+      {
+        "q": "Почему `variant: string` хуже, чем `variant: \"primary\" | \"secondary\"`?",
+        "a": "Широкий `string` принимает опечатки и не даёт автодополнения, а union фиксирует допустимые значения и ловит ошибку при компиляции."
+      }
+    ],
+    "tags": [
+      "react",
+      "props",
+      "type-safety",
+      "contracts"
+    ],
+    "sources": [
+      {
+        "title": "React Docs: Passing Props to a Component",
+        "url": "https://react.dev/learn/passing-props-to-a-component"
+      },
+      {
+        "title": "React Docs: Using TypeScript",
+        "url": "https://react.dev/learn/typescript"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-patterns-result-union",
+    "track": "typescript",
+    "topic": "Result-union в API",
+    "section": "ts-patterns-api",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как типизировать результат запроса как discriminated union `{ ok: true; data } | { ok: false; error }` и почему потребитель обязан обработать обе ветки?",
+    "shortAnswer": "`Result<T, E>` — объединение с общим литеральным полем `ok`: в ветке `ok: true` доступно `data`, в ветке `ok: false` — `error`. Сужение по `ok` или `switch` заставляет обработать ошибку явно, а `never` в `default` ловит добавление нового варианта.",
+    "answer": "### Тип\n\n```ts\ntype ApiError = {\n  code: \"not_found\" | \"forbidden\" | \"validation\";\n  message: string;\n  fields?: Record<string, string>;\n};\n\ntype Result<T> =\n  | { ok: true; data: T }\n  | { ok: false; error: ApiError };\n```\n\n### Использование\n\n```ts\ndeclare function fetchUser(id: string): Promise<Result<User>>;\n\nconst res = await fetchUser(id);\nif (!res.ok) {\n  return showError(res.error); // res.error: ApiError, res.data недоступен\n}\nres.data.name; // res сужен до { ok: true; data: User }\n```\n\nДо проверки `res.ok` свойства `res.data` и `res.error` недоступны: в union нет общих полей с такими именами.\n\n### Исчерпывающий switch\n\n```ts\nfunction describe(error: ApiError): string {\n  switch (error.code) {\n    case \"not_found\": return \"Не найдено\";\n    case \"forbidden\": return \"Нет доступа\";\n    case \"validation\": return \"Ошибка валидации\";\n    default: {\n      const _exhaustive: never = error;\n      return _exhaustive;\n    }\n  }\n}\n```\n\nЕсли в `code` добавить `\"conflict\"`, строка с `never` перестанет компилироваться, и компилятор покажет все необработанные места.\n\n### Почему это лучше исключений\n\nОжидаемые ошибки API (404, валидация, нет прав) — часть контракта, поэтому их возвращают значением: вызывающий код не забудет их обработать, а тип ошибки известен. Исключения оставляют для действительно исключительных ситуаций (баг, сеть недоступна).",
+    "pitfalls": [
+      "Обращаться к `res.data` до проверки `res.ok`: в union нет общего свойства `data`.",
+      "Делать `error: Error` или строку вместо union конкретных кодов: теряются структурированная обработка и исчерпывающая проверка.",
+      "Возвращать `Result` и одновременно бросать исключения для тех же ошибок — потребитель не знает, что обрабатывать."
+    ],
+    "followUps": [
+      {
+        "q": "Как сделать `Result` с типом ошибки-параметром?",
+        "a": "`type Result<T, E = ApiError> = { ok: true; data: T } | { ok: false; error: E }` — тогда для разных операций задают свои ошибки."
+      },
+      {
+        "q": "Почему `data` лучше не делать необязательным (`data?: T` в обеих ветках)?",
+        "a": "Тогда после `if (res.ok)` компилятор не будет уверен, что `data` есть, и придётся писать лишние проверки; к тому же ошибка станет доступна в успешной ветке."
+      }
+    ],
+    "tags": [
+      "result",
+      "discriminated-union",
+      "api",
+      "error-handling"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      },
+      {
+        "title": "TypeScript 2.0 Release Notes: Discriminated Unions",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-0.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-patterns-env-config",
+    "track": "typescript",
+    "topic": "Env-переменные",
+    "section": "ts-patterns-api",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "В `env.d.ts` объявили типы переменных окружения. Что произойдёт при запуске, если переменная `API_URL` не задана?",
+    "code": "// env.d.ts\ndeclare namespace NodeJS {\n  interface ProcessEnv {\n    API_URL: string;\n  }\n}\n\n// src/config.ts\nconst apiUrl: string = process.env.API_URL;",
+    "options": [
+      "Код не скомпилируется: без дополнительной проверки `process.env.API_URL` имеет тип `string | undefined`",
+      "Код скомпилируется, но в рантайме `apiUrl` будет `undefined`: объявление типа не проверяет окружение",
+      "Код скомпилируется, а `apiUrl` получит пустую строку: Node.js подставляет `\"\"` для отсутствующих переменных",
+      "Ошибка компиляции появится только с включённым `noUncheckedIndexedAccess`"
+    ],
+    "correctOption": 1,
+    "shortAnswer": "Объявление `ProcessEnv` через declaration merging лишь сообщает компилятору, что переменная есть: оно не проверяет окружение. Без него `process.env.API_URL` имеет тип `string | undefined`; надёжнее разобрать `process.env` валидатором на старте приложения.",
+    "answer": "### Почему env — это `string | undefined`\n\nNode.js хранит переменные окружения как строки или не хранит вовсе. Без дополнительных объявлений `process.env.API_URL` имеет тип `string | undefined`, и это честно:\n\n```ts\nconst apiUrl = process.env.API_URL; // string | undefined\n```\n\nПри `strict` передать `apiUrl` туда, где ждут `string`, нельзя — нужна проверка или значение по умолчанию.\n\n### Что делает declare\n\n`ProcessEnv` уже объявлен в `@types/node`, поэтому `interface ProcessEnv { API_URL: string }` — это слияние интерфейсов: новый член добавляется к существующему типу. Компилятор начинает верить, что `API_URL` всегда есть, но в рантайме `process.env` — обычный объект, и без переменной там `undefined`. В файле-модуле такую аугментацию оборачивают в `declare global { namespace NodeJS { ... } }` и подключают файл к сборке.\n\n### Надёжный подход\n\n1. Собрать схему окружения (Zod/Valibot) или явные проверки.\n2. Разобрать `process.env` один раз на старте приложения.\n3. Экспортировать уже провалидированный объект с выведенным типом.\n\n```ts\nconst Env = z.object({\n  API_URL: z.string().url(),\n  PORT: z.coerce.number().int().default(3000),\n});\nexport const env = Env.parse(process.env);\n```\n\nОшибка конфигурации падает сразу при старте, а не через час в проде. `satisfies` для конфигов проверяет форму объекта на этапе компиляции, но не заменяет валидацию `process.env`.",
+    "pitfalls": [
+      "Считать, что поле в `interface ProcessEnv` гарантирует наличие переменной в рантайме: это только обещание компилятору.",
+      "Приводить `process.env.X as string` — при отсутствии переменной получится `undefined`, и ошибка уедет вглубь.",
+      "Валидировать env при первом обращении вместо старта приложения: падение откладывается до продакшена."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `PORT` нужно преобразовывать в число?",
+        "a": "Все значения `process.env` — строки; `z.coerce.number()` или `Number(...)` с проверкой превращает строку в число и отсекает мусор."
+      },
+      {
+        "q": "Чем `satisfies` полезен для конфигов?",
+        "a": "Он проверяет, что объект соответствует типу, но сохраняет точные литеральные типы ключей и значений; при этом рантайм-значения из env он не валидирует."
+      }
+    ],
+    "tags": [
+      "env",
+      "runtime-validation",
+      "zod",
+      "config"
+    ],
+    "sources": [
+      {
+        "title": "Node.js Docs: process.env",
+        "url": "https://nodejs.org/api/process.html#processenv"
+      },
+      {
+        "title": "TypeScript Handbook: Declaration Merging",
+        "url": "https://www.typescriptlang.org/docs/handbook/declaration-merging.html"
+      },
+      {
+        "title": "Zod Docs: Basic usage",
+        "url": "https://zod.dev/basics"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-patterns-context-hook",
+    "track": "typescript",
+    "topic": "Контекст и tuple-возврат хука",
+    "section": "ts-patterns-api",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему контекст React часто создают как `createContext<Theme | undefined>(undefined)` и как правильно типизировать хук, который возвращает `[theme, setTheme]`?",
+    "shortAnswer": "`undefined` в типе контекста заставляет не забыть провайдер: хук проверяет значение и бросает ошибку, если его нет. Возврат хука описывают кортежем (`[Theme, Dispatch<SetStateAction<Theme>>]` или `as const`), иначе TypeScript выведет массив объединения, и деструктуризация потеряет точные типы.",
+    "answer": "### Контекст с проверкой\n\n```tsx\ntype Theme = \"light\" | \"dark\";\ntype ThemeContextValue = {\n  theme: Theme;\n  setTheme: React.Dispatch<React.SetStateAction<Theme>>;\n};\n\nconst ThemeContext = createContext<ThemeContextValue | undefined>(undefined);\n\nexport function ThemeProvider({ children }: { children: React.ReactNode }) {\n  const [theme, setTheme] = useState<Theme>(\"light\");\n  return (\n    <ThemeContext.Provider value={{ theme, setTheme }}>\n      {children}\n    </ThemeContext.Provider>\n  );\n}\n```\n\n`undefined` в типе — честный контракт: без провайдера значения действительно нет. Если объявить `createContext<Theme>(\"light\")`, то `useContext` вернёт `\"light\"` даже вне провайдера, и приложение молча получит чужую тему.\n\n### Хук с guard и tuple\n\n```tsx\nexport function useTheme(): [Theme, React.Dispatch<React.SetStateAction<Theme>>] {\n  const ctx = useContext(ThemeContext);\n  if (ctx === undefined) {\n    throw new Error(\"useTheme must be used within ThemeProvider\");\n  }\n  return [ctx.theme, ctx.setTheme];\n}\n```\n\nПосле `if` тип сужается до `ThemeContextValue`. Явная аннотация возврата фиксирует кортеж: `const [theme, setTheme] = useTheme()` даёт `theme: Theme` и `setTheme: Dispatch<...>`. Без аннотации или `as const` TypeScript вывел бы массив `(Theme | Dispatch<...>)[]`, и оба элемента получили бы union-тип вместо своих типов.",
+    "pitfalls": [
+      "Создавать контекст со значением по умолчанию, чтобы избавиться от `undefined`: тогда забытый провайдер не даст ошибку.",
+      "Возвращать из хука массив без `as const` или явного типа кортежа: после деструктуризации оба элемента получают union-тип.",
+      "Проверять `if (!ctx)`: пустая строка, `0` и `false` считаются отсутствием; сравнивайте с `undefined`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `useContext` может вернуть значение провайдера, если контекст объявлен с `undefined`?",
+        "a": "Рантайм-механизм React подставляет значение ближайшего провайдера; `undefined` в типе — только способ заставить код проверить наличие провайдера."
+      },
+      {
+        "q": "Чем `as const` в возврате хука отличается от явной аннотации кортежа?",
+        "a": "`as const` выводит `readonly`-кортеж с точными типами элементов; явная аннотация даёт изменяемый кортеж и служит явным контрактом для читателя."
+      }
+    ],
+    "tags": [
+      "react",
+      "context",
+      "hooks",
+      "tuple"
+    ],
+    "sources": [
+      {
+        "title": "React Docs: createContext",
+        "url": "https://react.dev/reference/react/createContext"
+      },
+      {
+        "title": "React Docs: useContext",
+        "url": "https://react.dev/reference/react/useContext"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-patterns-generic-select",
+    "track": "typescript",
+    "topic": "Generic-компонент Select",
+    "section": "ts-patterns-api",
+    "topics": [
+      "typescript"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как типизировать `Select<T>` и форму так, чтобы `name`, `value`, `options` и `onChange` были связаны одним union значений?",
+    "shortAnswer": "Компонент делают generic по union значений `T extends string`: `options: readonly { value: T; label: string }[]`, `value: T`, `onChange: (value: T) => void`. Для формы его параметризуют ключом `K extends keyof FormValues`, а `NoInfer` не даёт вывести `K` из `value`/`options` — ключ берётся только из `name`.",
+    "answer": "### Generic по значению\n\n```tsx\ntype Option<T extends string> = { value: T; label: string };\n\nfunction Select<T extends string>({ value, options, onChange }: {\n  value: T;\n  options: readonly Option<T>[];\n  onChange: (value: T) => void;\n}) {\n  return (\n    <select\n      value={value}\n      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>\n        onChange(e.target.value as T)\n      }\n    >\n      {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}\n    </select>\n  );\n}\n```\n\n`T` выводится из `value` и `options`. Литералы, переданные через `as const`, дают `T = \"admin\" | \"user\"`, и `onChange` знает точный union.\n\n### Связь с формой\n\n```tsx\ntype FormValues = { role: \"admin\" | \"user\"; plan: \"free\" | \"pro\" };\n\ntype FieldProps<K extends keyof FormValues> = {\n  name: K;\n  value: NoInfer<FormValues[K]>;\n  options: readonly Option<NoInfer<FormValues[K]>>[];\n  onChange: (v: NoInfer<FormValues[K]>) => void;\n};\n\nfunction SelectField<K extends keyof FormValues>(props: FieldProps<K>) {\n  return <Select {...props} />;\n}\n```\n\n`NoInfer` запрещает выводить `K` из `value`, `options` и `onChange`: ключ берётся только из `name`. Поэтому `<SelectField name=\"role\" value=\"pro\" ... />` — ошибка, для `role` допустимы только `\"admin\" | \"user\"`. В `.tsx` после `<K extends ...>` парсер уже понимает, что это generic.",
+    "pitfalls": [
+      "Расширять `T` до `string` без необходимости: `onChange` перестанет различать допустимые значения.",
+      "Передавать `options` как массив, выведенный с `value: string`: generic выведется как `string`, и проверка значений пропадёт.",
+      "Типизировать событие как DOM `Event` вместо `React.ChangeEvent<HTMLSelectElement>`: у `e.target` не будет `value`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему в `onChange(e)` приходится писать `e.target.value as T`?",
+        "a": "DOM-элемент хранит значение как строку, и TypeScript не может доказать, что это ровно один из вариантов `T`; приведение делает разработчик, а опции и `value` ограничены тем же union."
+      },
+      {
+        "q": "Как сохранить все пропсы нативного `<select>`?",
+        "a": "Пересечь свои пропсы с `React.ComponentPropsWithoutRef<\"select\">` и пробросить `...rest` на элемент, исключив конфликтующие поля через `Omit`."
+      }
+    ],
+    "tags": [
+      "react",
+      "generics",
+      "forms",
+      "events"
+    ],
+    "sources": [
+      {
+        "title": "React Docs: Using TypeScript",
+        "url": "https://react.dev/learn/typescript"
+      },
+      {
+        "title": "TypeScript Handbook: Generics",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      },
+      {
+        "title": "TypeScript 5.4 Release Notes: NoInfer",
+        "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-4.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-patterns-json-api-zod",
+    "track": "typescript",
+    "topic": "JSON API и Zod",
+    "section": "ts-patterns-api",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Сервер возвращает JSON, а `res.json()` даёт `any`. Как построить типизированную границу с `unknown`, схемой и generic-обёрткой запроса, чтобы тип ответа не был обещанием?",
+    "shortAnswer": "На границе считайте JSON значением `unknown` и пропускайте через схему: она проверяет данные в рантайме, а `z.infer<typeof Schema>` выводит из неё тип DTO. Generic-обёртка `apiGet<S extends z.ZodType>(url, schema: S)` возвращает `Promise<z.infer<S>>`, поэтому тип и проверка идут из одного источника.",
+    "answer": "### Схема — источник типов\n\n```ts\nconst UserSchema = z.object({\n  id: z.string(),\n  name: z.string(),\n  role: z.enum([\"admin\", \"user\"]),\n});\ntype UserDto = z.infer<typeof UserSchema>;\n```\n\nНе пишите `type UserDto` руками рядом со схемой: они разойдутся. `z.infer` извлекает выходной тип; для трансформаций различают `z.input` и `z.output`.\n\n### unknown на границе\n\n```ts\nasync function apiGet<S extends z.ZodType>(url: string, schema: S): Promise<z.infer<S>> {\n  const res = await fetch(url);\n  if (!res.ok) throw new HttpError(res.status, await res.text());\n  const raw: unknown = await res.json(); // res.json(): Promise<any>\n  return schema.parse(raw);\n}\n\nconst user = await apiGet(\"/api/me\", UserSchema);              // UserDto\nconst users = await apiGet(\"/api/users\", z.array(UserSchema)); // UserDto[]\n```\n\n`res.json()` типизирован как `Promise<any>`; аннотация `const raw: unknown` запрещает работать с данными без проверки. `schema.parse` принимает `unknown` и либо возвращает валидный DTO, либо бросает `ZodError`. `S extends z.ZodType` сохраняет конкретную схему, поэтому `z.array(UserSchema)` тоже работает.\n\n### DTO и домен\n\nDTO описывает форму ответа, а доменную модель (`User` с датами и branded ID) строит маппер после валидации. `apiGet<User>` с `as Promise<User>` — обещание, а не проверка; `res.json()` без `parse` пропускает `any` в компоненты.",
+    "pitfalls": [
+      "Аннотировать `const user = await res.json() as User`: приведение не проверяет ни одного поля.",
+      "Дублировать `type UserDto` и `UserSchema` вручную: со временем они расходятся; тип выводят через `z.infer` или `z.output`.",
+      "Считать, что `apiGet<User>` валидирует ответ: без схемы это только утверждение для компилятора."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `z.input` отличается от `z.output` и `z.infer`?",
+        "a": "`z.input` — тип до трансформаций и дефолтов (что подаём на вход), `z.output` — после них (что получаем); `z.infer` — псевдоним выходного типа."
+      },
+      {
+        "q": "Где лучше парсить ответ: в каждом компоненте или в API-слое?",
+        "a": "В API-слое: один раз на границе, чтобы внутрь приложения шли уже провалидированные DTO, а компоненты не зависели от формата сети."
+      }
+    ],
+    "tags": [
+      "zod",
+      "unknown",
+      "api",
+      "schema-first"
+    ],
+    "sources": [
+      {
+        "title": "Zod Docs: Defining schemas",
+        "url": "https://zod.dev/api"
+      },
+      {
+        "title": "TypeScript Handbook: Narrowing",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-patterns-polymorphic-as",
+    "track": "typescript",
+    "topic": "Полиморфный компонент",
+    "section": "ts-patterns-api",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как типизировать полиморфный компонент с пропом `as` (например, `<Box as=\"a\" href=\"/\">`), чтобы сохранялись пропсы целевого элемента и не терялась проверка?",
+    "shortAnswer": "Компонент делают generic по `C extends ElementType`: проп `as?: C` задаёт элемент, а пропсы берутся из `ComponentPropsWithoutRef<C>` и объединяются с собственными через `Omit`, чтобы избежать конфликтов. Тогда `<Box as=\"a\" href=\"...\">` проверяет `href`, а `<Box as=\"button\" disabled>` — `disabled` и тип события клика.",
+    "answer": "### Тип\n\n```tsx\nimport type { ComponentPropsWithoutRef, ElementType, ReactNode } from \"react\";\n\ntype Own = { children?: ReactNode; tone?: \"muted\" | \"strong\" };\n\ntype BoxProps<C extends ElementType> = Own & { as?: C } & Omit<\n  ComponentPropsWithoutRef<C>,\n  keyof Own | \"as\"\n>;\n\nexport function Box<C extends ElementType = \"div\">({\n  as, children, tone, ...rest\n}: BoxProps<C>) {\n  const Tag = (as ?? \"div\") as ElementType;\n  return <Tag {...rest}>{children}</Tag>;\n}\n```\n\n### Что получается\n\n```tsx\n<Box as=\"a\" href=\"/docs\" tone=\"muted\">Docs</Box> // ok\n<Box as=\"button\" disabled onClick={(e) => {}} /> // e: MouseEvent<HTMLButtonElement>\n<Box as=\"a\" disabled />                         // error: у <a> нет disabled\n<Box>Текст</Box>                                // as по умолчанию — \"div\"\n```\n\n`ComponentPropsWithoutRef<\"a\">` даёт пропсы якоря, включая `href`; для `\"button\"` появляются `disabled` и `onClick` с типом кнопки. `Omit` убирает конфликты с `children`, `tone` и `as`, а `ElementType` покрывает и теги, и компоненты.\n\n### Нюансы\n\n- `C extends ElementType = \"div\"` сохраняет вывод `C` из литерала и позволяет писать `<Box>` без `as`.\n- `ref` исключён намеренно: для него нужны `ComponentPropsWithRef<C>` и `ComponentRef<C>`.\n- Внутри реализации `as ElementType` — неизбежное приведение: TS не докажет совместимость spread-пропсов с generic-тегом. Наружу контракт остаётся строгим.",
+    "pitfalls": [
+      "Типизировать пропсы как `any` или `Record<string, unknown>`: пропадает проверка `href`, `disabled` и типа события.",
+      "Забыть `Omit` конфликтующих пропсов: собственный `children` или `tone` может пересечься с пропсами элемента.",
+      "Пытаться пробросить `ref` через `ComponentPropsWithoutRef` и удивляться, что он не принимается: для ref нужен `ComponentPropsWithRef<C>` и `ComponentRef<C>`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему в объявлении стоит `C extends ElementType = \"div\"`?",
+        "a": "Дефолт позволяет писать `<Box>` без `as`; компилятор подставит `C = \"div\"` и проверит пропсы div."
+      },
+      {
+        "q": "Как типизировать `ref` в таком компоненте?",
+        "a": "Добавить `ref?: Ref<ComponentRef<C>>` и использовать `ComponentPropsWithRef<C>`; в React 19 `ref` можно принимать как обычный проп функции-компонента."
+      }
+    ],
+    "tags": [
+      "react",
+      "polymorphic",
+      "component-props",
+      "generics"
+    ],
+    "sources": [
+      {
+        "title": "React Docs: Using TypeScript",
+        "url": "https://react.dev/learn/typescript"
+      },
+      {
+        "title": "TypeScript Handbook: Generics",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-patterns-branded-currency",
+    "track": "typescript",
+    "topic": "Branded типы для денег",
+    "section": "ts-patterns-api",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как применить branded types к деньгам и идентификаторам на практике: где создавать бренд, как валидировать внешние данные и какие операции его теряют?",
+    "shortAnswer": "Бренд навешивают только после рантайм-проверки: `parseCents(input: unknown): Cents | null` убеждается, что это безопасное целое, и возвращает branded-значение. Внутри системы `Cents` и `UserId` нельзя перепутать, а на границах (JSON, URL, форма, БД) данные снова становятся `unknown` или `string` и проходят парсер.",
+    "answer": "### Бренд\n\n```ts\ndeclare const brand: unique symbol;\ntype Brand<T, B extends string> = T & { readonly [brand]: B };\n\ntype Cents = Brand<number, \"Cents\">;\ntype Money = {\n  amount: Cents;\n  currency: \"RUB\" | \"USD\" | \"EUR\";\n};\n```\n\n`Cents` отличает копейки от рублей и от произвольного числа: два `Cents` сложить можно, а прибавить `number` — ошибка.\n\n### Валидация на границе\n\n```ts\nfunction parseCents(input: unknown): Cents | null {\n  return typeof input === \"number\" && Number.isSafeInteger(input)\n    ? (input as Cents)\n    : null;\n}\n\nconst raw: unknown = JSON.parse(payload);\nconst amount = parseCents(raw);\nif (amount === null) throw new Error(\"Некорректная сумма\");\nconst price: Money = { amount, currency: \"RUB\" };\n```\n\n`JSON.parse` возвращает `any`; до парсера это число без гарантий. `Number.isSafeInteger` отсекает `NaN`, `Infinity`, дробные и выход за безопасный диапазон. Приведение `as Cents` живёт только внутри парсера, где проверка выполнена. Для ID парсер устроен так же: регулярка и `as UserId`.\n\n### Что теряет бренд\n\n- Арифметика: `amount * 1.2` даёт `number`; результат округляют и снова проверяют.\n- `JSON`, БД, query-параметры и `FormData` — бренд не сериализуется, на входе снова нужен парсер.\n- Методы строки вроде `.trim()` на `UserId` возвращают `string`.\n\nБренд оправдан на границах модулей и в публичных API, где легко перепутать ID или единицы.",
+    "pitfalls": [
+      "Ставить `as Cents` после `Number(...)` без проверки: `NaN`, `Infinity` и `1.5` — тоже `number`.",
+      "Ждать, что бренд переживёт `JSON.parse` или `Number(input.value)`: на границе тип снова `string` или `number`.",
+      "Хранить деньги в `number` рублей: бренд не спасёт от дробных значений — лучше целые минимальные единицы."
+    ],
+    "followUps": [
+      {
+        "q": "Почему для денег выбирают целые копейки, а не `number` рублей?",
+        "a": "Целые числа не накапливают ошибку округления; бренд `Cents` дополнительно не даёт сложить копейки с рублями или другим числом."
+      },
+      {
+        "q": "Можно ли получить бренд автоматически из Zod?",
+        "a": "Да: `z.number().int().brand<\"Cents\">()` или `z.string().brand<\"UserId\">()` возвращает branded-тип после успешного `parse`."
+      }
+    ],
+    "tags": [
+      "branded-types",
+      "money",
+      "validation",
+      "boundaries"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Symbols",
+        "url": "https://www.typescriptlang.org/docs/handbook/symbols.html"
+      },
+      {
+        "title": "Zod Docs: Branded types",
+        "url": "https://zod.dev/api"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "ts-patterns-augment-library",
+    "track": "typescript",
+    "topic": "Module augmentation",
+    "section": "ts-patterns-api",
+    "topics": [
+      "typescript"
+    ],
+    "level": "senior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Библиотека `acme-client` экспортирует интерфейс `Client`, а её плагин в рантайме добавляет метод `metrics()`. Какой способ корректно расширит тип `Client`?",
+    "code": "// node_modules/acme-client/index.d.ts\nexport interface Client {\n  request(path: string): Promise<unknown>;\n}",
+    "options": [
+      "Создать `src/acme-client.d.ts` без импортов: `declare module \"acme-client\" { interface Client { metrics(): Promise<Metrics> } }`",
+      "В файле с `import \"acme-client\"` написать `declare module \"acme-client\" { interface Client { metrics(): Promise<Metrics> } }` и подключить файл к сборке",
+      "Объявить в `src/types.ts` свой `interface Client { metrics(): Promise<Metrics> }` — TypeScript сольёт его с библиотечным по имени",
+      "Добавить в файл приложения `declare global { interface Client { metrics(): Promise<Metrics> } }`",
+      "Отредактировать `node_modules/acme-client/index.d.ts`, добавив метод в интерфейс"
+    ],
+    "correctOption": 1,
+    "shortAnswer": "Нужен файл-модуль (с `import \"acme-client\"` или `export {}`), в котором через `declare module \"acme-client\"` расширяется существующий экспортируемый интерфейс `Client`. Глобальный `declare global` и локальный интерфейс с тем же именем не сработают, а правка `node_modules` не переживёт установку.",
+    "answer": "### Как работает module augmentation\n\nБиблиотека экспортирует `Client` как член модуля. Слияние объявлений работает внутри одной области видимости, поэтому расширять нужно модуль:\n\n```ts\n// src/types/acme-client.d.ts\nimport \"acme-client\";\n\ndeclare module \"acme-client\" {\n  interface Client {\n    metrics(): Promise<Metrics>;\n  }\n}\n```\n\n`Metrics` импортируют или объявляют рядом. Файл должен попасть в программу: через `include` в `tsconfig.json` или импорт из кода приложения.\n\n### Почему остальные варианты неверны\n\n- Без `import`/`export` файл считается глобальным скриптом: `declare module` описывает модуль с нуля, и экспорты `createClient`/`version` пропадают.\n- Локальный `interface Client` в другом модуле — другой тип; слияния «по имени во всём проекте» нет.\n- `declare global { interface Client ... }` создаёт глобальный `Client`, но код импортирует `Client` из `acme-client`.\n- Правка `node_modules` исчезнет после установки; для исправления чужих типов есть `patch-package` или форк с PR в библиотеку.\n\n### Ограничения\n\nАугментация глобальна для сборки: метод `metrics()` появится у всех `Client`, даже если плагин не подключён. Расширять можно только интерфейсы и namespace; `type`-алиас дополнить нельзя. Если библиотека не рассчитана на расширение, безопаснее обёртка `createMetricsClient(client): ClientWithMetrics`.",
+    "pitfalls": [
+      "Положить `declare module \"acme-client\"` в файл без `import`/`export`: получится ambient-объявление, а не дополнение существующего модуля.",
+      "Ожидать, что augmentation сделает метод обязательным в рантайме: тип лишь описывает контракт, плагин должен быть реально подключён.",
+      "Пытаться расширить экспортированный `type`: сливаются только интерфейсы и namespace, для type нужна обёртка или пересечение."
+    ],
+    "followUps": [
+      {
+        "q": "Почему файл аугментации должен быть модулем?",
+        "a": "Только в модуле `declare module \"...\"` трактуется как дополнение к существующему модулю; в скрипте это ambient-декларация модуля с нуля."
+      },
+      {
+        "q": "Когда лучше обёртка вместо module augmentation?",
+        "a": "Когда метод нужен только части клиентов или библиотека не рассчитана на расширение: обёртка локализует изменения и не меняет глобальный тип."
+      }
+    ],
+    "tags": [
+      "declaration-merging",
+      "module-augmentation",
+      "library-types"
+    ],
+    "sources": [
+      {
+        "title": "TypeScript Handbook: Declaration Merging",
+        "url": "https://www.typescriptlang.org/docs/handbook/declaration-merging.html"
+      },
+      {
+        "title": "TypeScript Handbook: Modules",
+        "url": "https://www.typescriptlang.org/docs/handbook/2/modules.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]
