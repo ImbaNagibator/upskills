@@ -200,7 +200,7 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
         description="Учебный ритм, оформление, синхронизация между телефоном и ноутбуком, резервные копии и офлайн-доступ."
       />
 
-      <div className="grid gap-4">
+      <div className="grid grid-cols-1 gap-4">
         {/* Goals + theme */}
         <section className="grid gap-4 md:grid-cols-2">
           <div className="card-flat p-5 sm:p-6">
@@ -502,7 +502,7 @@ function SyncSection() {
   };
 
   return (
-    <section id="sync" className="card-flat scroll-mt-24 p-5 sm:p-6">
+    <section id="sync" className="card-flat min-w-0 scroll-mt-24 p-5 sm:p-6">
       <div className="mb-4 flex flex-wrap items-center gap-2.5">
         <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-surface-2 text-fg">
           {configured ? <Cloud size={17} /> : <CloudOff size={17} />}
@@ -549,11 +549,11 @@ function SyncSection() {
         </div>
       ) : user ? (
         <div>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3.5">
-            <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3.5">
+            <div className="flex w-full min-w-0 flex-1 items-center gap-3 sm:w-auto">
               <AccountAvatar identity={user} size={40} />
-              <div className="min-w-0">
-                <p className="text-sm font-semibold">Вы вошли как {user.displayName}</p>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold">Вы вошли как {user.displayName}</p>
                 <p className="mt-0.5 truncate text-xs text-muted">
                   {user.providerLabel}
                   {user.email && user.email !== user.displayName ? ` · ${user.email}` : ""}
@@ -562,7 +562,7 @@ function SyncSection() {
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex w-full flex-wrap gap-2 sm:w-auto">
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
