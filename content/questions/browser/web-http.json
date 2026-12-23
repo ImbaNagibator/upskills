@@ -1,0 +1,438 @@
+[
+  {
+    "id": "web-http-message-structure",
+    "track": "browser",
+    "topic": "Структура HTTP-запроса и ответа",
+    "section": "web-http",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Из каких частей состоит HTTP-запрос и HTTP-ответ? Где в них передаются метод, путь, заголовки и тело?",
+    "shortAnswer": "HTTP-запрос состоит из стартовой строки (метод, путь, версия), заголовков, пустой строки и необязательного тела. Ответ устроен похоже: статусная строка с кодом и пояснением, заголовки и тело с данными.",
+    "answer": "### Запрос\n\n```http\nPOST /api/orders?draft=1 HTTP/1.1\nHost: shop.example.com\nContent-Type: application/json\nContent-Length: 27\n\n{\"productId\":\"book\",\"qty\":1}\n```\n\n- Стартовая строка: метод `POST`, путь с query-параметрами и версия протокола.\n- Заголовки — пары `Имя: значение`; `Host` обязателен в HTTP/1.1.\n- Пустая строка отделяет заголовки от тела.\n- Тело есть не у всех методов: обычно у `POST`/`PUT`/`PATCH`, но не у `GET`/`HEAD`.\n\n### Ответ\n\n```http\nHTTP/1.1 201 Created\nContent-Type: application/json\n\n{\"id\":42}\n```\n\nСтатусная строка содержит версию, код и текстовое пояснение. Заголовки описывают тело (`Content-Type`, `Content-Length`, правила кеширования), а тело несёт полезную нагрузку. У ответа на `HEAD` есть заголовки, но тела нет.\n\nВ HTTP/2 и HTTP/3 стартовая строка превращается в псевдозаголовки `:method`, `:path`, `:status`, но смысл частей остаётся тем же: метаданные отделены от тела.",
+    "pitfalls": [
+      "Говорить, что тело есть всегда, и путать `Content-Length` с размером заголовков.",
+      "Забывать обязательный заголовок `Host` в HTTP/1.1 и путать query-строку с телом запроса."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `Content-Length` важен для `POST`?",
+        "a": "Он сообщает серверу, сколько байт читать из тела; без него при отсутствии chunked-кодирования сервер не поймёт, где заканчивается запрос."
+      },
+      {
+        "q": "Может ли `GET` иметь тело?",
+        "a": "Спецификация его не запрещает, но семантика не определена, и многие серверы и прокси тело игнорируют, поэтому параметры передают в query или в `POST`."
+      }
+    ],
+    "tags": [
+      "http",
+      "request",
+      "response",
+      "headers"
+    ],
+    "sources": [
+      {
+        "title": "MDN: HTTP messages",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Messages"
+      },
+      {
+        "title": "RFC 9110: HTTP Semantics",
+        "url": "https://www.rfc-editor.org/rfc/rfc9110.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-http-accept-content-type",
+    "track": "browser",
+    "topic": "Заголовки Accept и Content-Type",
+    "section": "web-http",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Клиент отправляет JSON в теле `POST`. Какой набор заголовков корректен и что они означают?",
+    "shortAnswer": "`Content-Type: application/json` описывает формат тела запроса, а `Accept: application/json` сообщает серверу желаемый формат ответа. Это заголовки с разным направлением, и оба уместны в запросе.",
+    "answer": "`Content-Type` описывает **представление в теле самого сообщения** (запроса или ответа), а `Accept` — **какие типы представления клиент готов принять в ответе**. Это разные направления.\n\n```http\nPOST /api/orders HTTP/1.1\nHost: shop.example.com\nContent-Type: application/json\nAccept: application/json\n\n{\"productId\":\"book\",\"qty\":1}\n```\n\nСервер может ответить `415 Unsupported Media Type`, если не умеет разбирать присланный `Content-Type`, и `406 Not Acceptable`, если не может выдать ни один тип из `Accept`. Без `Content-Type` формат тела приходится угадывать; браузерный `fetch` со строковым телом сам подставит `text/plain;charset=UTF-8`, что для JSON обычно неверно.\n\n`Accept` допускает несколько типов с весами: `Accept: application/json, text/plain;q=0.9, */*;q=0.1`. Похожий принцип у пары `Content-Encoding` (как закодировано тело) и `Accept-Encoding` (что клиент умеет распаковывать). Для `multipart/form-data` заголовок с boundary браузер выставляет сам, вручную его дублировать не нужно.",
+    "options": [
+      "Content-Type: application/json — формат тела запроса; Accept: application/json — желаемый формат ответа",
+      "Content-Type: application/json — формат ответа; Accept: application/json — формат тела запроса",
+      "Достаточно только Accept: Content-Type сервер определит по расширению URL",
+      "Оба заголовка относятся только к ответу сервера, в запросе их не ставят"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Менять местами `Content-Type` и `Accept`.",
+      "Вручную писать `Content-Type: multipart/form-data` без boundary при отправке `FormData`.",
+      "Забывать `Content-Type` для JSON и получать `text/plain` от `fetch`."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `415` отличается от `406`?",
+        "a": "`415` — сервер не поддерживает формат присланного тела запроса, `406` — не может подобрать формат ответа под `Accept` клиента."
+      },
+      {
+        "q": "Что означает `q=0.9` в `Accept`?",
+        "a": "Относительный вес типа: чем выше значение от 0 до 1, тем сильнее предпочтение клиента."
+      }
+    ],
+    "tags": [
+      "http",
+      "headers",
+      "content-type",
+      "accept"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Content-Type",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Type"
+      },
+      {
+        "title": "MDN: Accept",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Accept"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-http-keep-alive",
+    "track": "browser",
+    "topic": "Постоянные соединения и Keep-Alive",
+    "section": "web-http",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что такое keep-alive и чем управляют заголовки `Connection` и `Keep-Alive`? Почему браузеры переиспользуют соединения?",
+    "shortAnswer": "Keep-alive позволяет отправлять несколько HTTP-запросов через одно TCP-соединение; в HTTP/1.1 оно включено по умолчанию, а `Connection: close` просит закрыть его после ответа. Это экономит DNS, TCP и TLS-рукопожатия, но простаивающие соединения занимают ресурсы.",
+    "answer": "### Как это работает\n\nВ HTTP/1.0 соединение закрывалось после каждого ответа. В HTTP/1.1 постоянное соединение включено по умолчанию: TCP остаётся открытым, и следующий запрос к тому же origin идёт без нового рукопожатия.\n\n```http\nGET /index.html HTTP/1.1\nHost: example.com\nConnection: keep-alive\n\nHTTP/1.1 200 OK\nConnection: keep-alive\nKeep-Alive: timeout=5, max=100\n```\n\n- `Connection` управляет переходными (hop-by-hop) опциями: `keep-alive`, `close`, `upgrade`.\n- `Keep-Alive` с `timeout` и `max` сообщает, сколько секунд простоя и сколько запросов допустимо. Значения задаёт сервер или прокси, и из браузерного JS на них полагаться нельзя.\n- В HTTP/2 и HTTP/3 заголовки `Connection` и `Keep-Alive` запрещены: соединение всегда постоянное, а потоки мультиплексируются.\n\n### Trade-offs\n\nПереиспользование экономит RTT на DNS, TCP и TLS, а также прогрев congestion window. Обратная сторона — «зависшие» соединения на прокси и балансировщиках, лимит браузера примерно в шесть соединений на origin в HTTP/1.1 и риск попасть в сокет, который сервер уже закрывает. Таймауты прокси должны быть согласованы с keep-alive, иначе запрос уйдёт в закрытое соединение и потребует повтора.",
+    "pitfalls": [
+      "Считать, что `Connection` и `Keep-Alive` работают в HTTP/2: там они запрещены.",
+      "Думать, что параметры `Keep-Alive` можно надёжно настроить из браузерного JS через `fetch`.",
+      "Забывать согласовать таймауты idle-соединений на прокси и сервере."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `Connection: close` полезен при отладке?",
+        "a": "Он заставляет закрыть соединение после ответа, поэтому каждый запрос проще увидеть отдельно в прокси и исключить влияние переиспользования."
+      },
+      {
+        "q": "Кто обычно управляет временем жизни idle-соединения?",
+        "a": "Сервер, обратный прокси или балансировщик; их таймаут должен быть больше интервала между запросами клиента."
+      }
+    ],
+    "tags": [
+      "http",
+      "keep-alive",
+      "connection",
+      "tcp"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Connection header",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Connection"
+      },
+      {
+        "title": "RFC 9112: HTTP/1.1",
+        "url": "https://www.rfc-editor.org/rfc/rfc9112.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-http-compression-chunked",
+    "track": "browser",
+    "topic": "Сжатие и chunked transfer encoding",
+    "section": "web-http",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем `Content-Encoding` отличается от `Transfer-Encoding`? Как работает `chunked` и зачем нужны `Accept-Encoding` и `Vary`?",
+    "shortAnswer": "`Content-Encoding` описывает сжатие самого представления (gzip, br), а `Transfer-Encoding: chunked` — способ передать тело кусками без заранее известного `Content-Length`. Клиент сообщает поддерживаемые алгоритмы в `Accept-Encoding`, а сервер добавляет `Vary: Accept-Encoding`, чтобы кеши не смешивали версии.",
+    "answer": "### Два разных уровня\n\n- `Content-Encoding: br` — представление сжато алгоритмом Brotli; это свойство самого ресурса, его учитывают кеши и клиент после распаковки.\n- `Transfer-Encoding: chunked` — кадрирование на уровне соединения: тело идёт серией чанков `размер в hex`, данных и завершается нулевым чанком. Нужно, когда длина ответа неизвестна заранее (стриминг, генерация на лету).\n\n```http\nGET /app.js HTTP/1.1\nAccept-Encoding: br, gzip;q=0.9\n\nHTTP/1.1 200 OK\nContent-Encoding: br\nVary: Accept-Encoding\nTransfer-Encoding: chunked\n```\n\nЕсли ответ разный для разных `Accept-Encoding`, `Vary` обязателен: иначе CDN отдаст gzip-версию клиенту, который просил только br, или наоборот. Сжимать стоит текстовые ресурсы (HTML, CSS, JS, JSON), а уже сжатые изображения и видео — нет: это лишняя нагрузка на CPU без выигрыша. Brotli обычно эффективнее gzip на статике и поддерживается современными браузерами.\n\n### Подводные камни\n\n`Content-Length` и `Transfer-Encoding` в одном сообщении одновременно не используют: это классическая причина ошибок парсинга и request smuggling на прокси. В HTTP/2 chunked не нужен — фреймы сами задают границы потока. Для небольших динамических ответов сжатие может увеличить CPU-стоимость и TTFB, поэтому его включают по размеру и типу контента.",
+    "pitfalls": [
+      "Путать `Content-Encoding` с `Transfer-Encoding` и считать chunked сжатием.",
+      "Забывать `Vary: Accept-Encoding` и получать из CDN версию в неподдерживаемом формате.",
+      "Сжимать уже сжатые JPEG/WebP/MP4 и тратить CPU впустую."
+    ],
+    "followUps": [
+      {
+        "q": "Почему chunked полезен для стриминга?",
+        "a": "Сервер отправляет первый чанк, не дожидаясь генерации всего ответа, поэтому браузер начинает обработку раньше."
+      },
+      {
+        "q": "Что произойдёт, если клиент не поддерживает br?",
+        "a": "Он не укажет br в `Accept-Encoding`, и сервер с корректным `Vary` отдаст gzip или несжатый ответ."
+      }
+    ],
+    "tags": [
+      "http",
+      "compression",
+      "chunked",
+      "vary"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Content-Encoding",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Encoding"
+      },
+      {
+        "title": "MDN: Transfer-Encoding",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Transfer-Encoding"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-http-redirects",
+    "track": "browser",
+    "topic": "Редиректы 3xx",
+    "section": "web-http",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "quiz",
+    "mustKnow": true,
+    "question": "Клиент отправил `POST /orders` и получил `302` с `Location: /orders/42`. Что произойдёт с методом и телом при переходе и какой код выбрать, чтобы сохранить `POST`?",
+    "shortAnswer": "`302` заставит браузер перейти на `/orders/42` методом `GET` без тела. Чтобы сохранить метод `POST` и тело, нужен `307 Temporary Redirect` (или `308 Permanent Redirect`, если редирект постоянный и кешируемый).",
+    "answer": "Коды перенаправления различаются не только кешированием, но и тем, что делать с методом:\n\n- `301 Moved Permanently` и `302 Found` исторически разрешают клиенту сменить `POST` на `GET` при переходе; браузеры так и делают.\n- `303 See Other` явно требует перейти на `Location` методом `GET` — удобно после `POST` формы (PRG-паттерн), чтобы обновление страницы не повторяло отправку.\n- `307 Temporary Redirect` и `308 Permanent Redirect` обязаны сохранить метод и тело. `308` дополнительно постоянный и кешируемый.\n\n```js\nconst res = await fetch('/api/orders', {\n  method: 'POST',\n  body: JSON.stringify(order),\n  headers: { 'Content-Type': 'application/json' },\n  redirect: 'follow', // 'manual' вернёт opaque-redirect, 'error' отклонит\n});\n```\n\nПри `redirect: 'follow'` браузер сам выполняет цепочку, а `res.url` и `res.redirected` показывают итог. При `redirect: 'manual'` в браузере ответ будет `opaqueredirect` без `Location`, поэтому API-клиенты часто отключают редиректы и обрабатывают их явно. Цепочки ограничены по длине (в браузерах обычно около 20 переходов), а цикл `A → B → A` приводит к сетевой ошибке. `Location` может быть относительным — его разрешают относительно URL запроса. Для API важно не отдавать `302` на HTML-страницу логина: `fetch` получит HTML с `200`, и парсинг JSON упадёт непонятной ошибкой.",
+    "options": [
+      "302 превратит запрос в GET без тела; чтобы сохранить метод POST и тело, нужен 307 (или 308)",
+      "302 сохранит POST и тело; чтобы превратить запрос в GET, нужен 307",
+      "Все 3xx сохраняют исходный метод и тело, различается только кеширование",
+      "302 запрещён для POST, браузер покажет ошибку и не выполнит переход"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Ждать, что 302 сохранит POST: браузер сделает GET и потеряет тело.",
+      "Считать 307 и 308 разными по методу: разница в постоянном кешировании.",
+      "Отдавать 302 на страницу логина для API и получать HTML вместо JSON."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем нужен PRG-паттерн?",
+        "a": "После POST сервер отвечает 303 на GET-страницу результата; обновление браузера повторяет GET, а не отправку формы."
+      },
+      {
+        "q": "Почему `redirect: 'manual'` не даёт прочитать `Location`?",
+        "a": "В браузере ручной редирект возвращает opaque-redirect ответ ради безопасности; `Location` доступен только на сервере или при переходе без редиректа."
+      }
+    ],
+    "tags": [
+      "http",
+      "redirects",
+      "status-codes",
+      "fetch"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Redirections in HTTP",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections"
+      },
+      {
+        "title": "MDN: 307 Temporary Redirect",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/307"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-http-range-requests",
+    "track": "browser",
+    "topic": "Range-запросы и частичный контент",
+    "section": "web-http",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как браузер догружает видео и возобновляет скачивание с середины файла? Что такое `Range`, `206` и `Accept-Ranges`?",
+    "shortAnswer": "Клиент запрашивает `Range: bytes=start-end`, а сервер при поддержке отвечает `206 Partial Content` с `Content-Range` и нужным куском. `Accept-Ranges: bytes` сообщает, что диапазоны поддерживаются; если сервер их не поддерживает, он вернёт `200` с файлом целиком.",
+    "answer": "### Как устроено\n\nСервер может сообщить `Accept-Ranges: bytes`, а клиент — попросить часть представления:\n\n```http\nGET /video.mp4 HTTP/1.1\nRange: bytes=1048576-2097151\n\nHTTP/1.1 206 Partial Content\nContent-Range: bytes 1048576-2097151/10485760\nContent-Length: 1048576\n```\n\nФайл весит 10 МБ, отдана вторая часть, границы включительные; `Content-Range` показывает диапазон и полный размер. Если диапазон выходит за пределы файла, корректный ответ — `416 Range Not Satisfiable` с `Content-Range: bytes */10485760`. Если сервер не поддерживает диапазоны, он может вернуть `200 OK` и весь файл — клиент обязан обработать оба случая.\n\n### Где используется\n\n- **Видео и аудио**: перемотка и адаптивные плееры запрашивают нужные байты.\n- **Докачка**: после обрыва клиент продолжает с последнего полученного байта; заголовок `If-Range` с `ETag` или `Last-Modified` не даёт смешать версии изменившегося файла.\n- **PDF-просмотрщики**: подгружают страницы по мере надобности.\n\n### Нюансы\n\nДиапазоны работают для статики и объектов в S3/CDN; CDN должен уметь кешировать или проксировать `206`. Для сжатых ответов диапазоны могут считаться от итогового представления, а не от исходного файла. Несколько диапазонов возвращают как `multipart/byteranges`, но чаще проще запросить один. Не полагайтесь на `206` как на гарантию: всегда ветвите логику на `res.status`.",
+    "pitfalls": [
+      "Ждать 206 при каждом Range-запросе: сервер вправе вернуть 200 и весь ресурс.",
+      "Забывать про `416` при выходе за границы файла и `If-Range` при докачке изменившегося файла.",
+      "Считать, что Range всегда работает поверх сжатого представления так же, как поверх исходного файла."
+    ],
+    "followUps": [
+      {
+        "q": "Что делает `If-Range`?",
+        "a": "Он запрашивает диапазон только если валидатор (`ETag` или дата) совпал; при несовпадении сервер отдаёт `200` с актуальным файлом целиком."
+      },
+      {
+        "q": "Почему range-запросы важны для видео?",
+        "a": "Они позволяют перематывать и начинать воспроизведение до загрузки всего файла, экономя трафик и время старта."
+      }
+    ],
+    "tags": [
+      "http",
+      "range",
+      "streaming",
+      "video"
+    ],
+    "sources": [
+      {
+        "title": "MDN: HTTP range requests",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Range_requests"
+      },
+      {
+        "title": "RFC 9110: Range Requests",
+        "url": "https://www.rfc-editor.org/rfc/rfc9110.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-http-early-hints",
+    "track": "browser",
+    "topic": "103 Early Hints и ранние подсказки",
+    "section": "web-http",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое `103 Early Hints` и как он ускоряет загрузку? Почему его не стоит включать без оглядки на кеширование и прокси?",
+    "shortAnswer": "Это промежуточный информационный ответ до финального статуса: сервер заранее шлёт заголовки `Link` с `preload` или `preconnect`, и браузер начинает грузить критичные ресурсы, пока приложение ещё генерирует HTML. Выигрыш заметен при высоком TTFB, но требует согласованности с HTML и аккуратности с кешами и прокси.",
+    "answer": "### Механика\n\nОбычно браузер узнаёт о CSS и шрифте только из HTML, то есть после TTFB и начала парсинга. `103 Early Hints` — информационный ответ, который приходит раньше финальных заголовков и тела:\n\n```http\nHTTP/1.1 103 Early Hints\nLink: </app.css>; rel=preload; as=style\nLink: </hero.avif>; rel=preload; as=image\n\nHTTP/1.1 200 OK\nContent-Type: text/html\n```\n\nПока сервер ждёт базу или рендерит страницу, браузер уже открывает соединение и скачивает ресурсы. В HTTP/2 и HTTP/3 подсказки передаются в тех же потоках, что и финальный ответ; в HTTP/1.1 — на том же соединении.\n\n### Где выигрыш\n\n- Высокий TTFB: SSR, холодный старт функции, медленный бэкенд.\n- Критичные ресурсы с известными URL: CSS, шрифт, hero-картинка, ключевой скрипт.\n- `Link: <https://cdn.example.com>; rel=preconnect` для стороннего домена.\n\n### Риски и ограничения\n\nПодсказки должны совпадать с реальным HTML: если `preload` указывает на другой URL или ресурс не используется, браузер потратит канал и покажет предупреждение в DevTools. Нельзя слать персональные данные или nonce-зависимые ссылки в общем кеше. Не все CDN, прокси и серверные рантаймы корректно пропускают `103`, а фреймворкам часто нужен явный API для раннего ответа. Измеряйте LCP до и после: при быстром TTFB выигрыш может быть в пределах шума.",
+    "pitfalls": [
+      "Считать, что `103` заменяет финальный ответ: после него всё равно приходит `200` или `302`.",
+      "Отдавать в подсказках URL, не совпадающие с итоговым HTML, и получать двойную загрузку.",
+      "Включать `103` для персонализированных страниц без учёта `Vary` и общего кеша."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `103 Early Hints` лучше `<link rel=preload>` в HTML?",
+        "a": "Подсказка приходит до тела HTML, поэтому браузер стартует загрузку раньше, особенно если TTFB велик, а HTML формируется медленно."
+      },
+      {
+        "q": "Можно ли отправить `103` несколько раз?",
+        "a": "Да, спецификация допускает несколько информационных ответов; браузер объединяет подсказки до финального ответа, но злоупотреблять этим не стоит."
+      }
+    ],
+    "tags": [
+      "http",
+      "early-hints",
+      "performance",
+      "preload"
+    ],
+    "sources": [
+      {
+        "title": "RFC 8297: An HTTP Status Code for Indicating Hints",
+        "url": "https://www.rfc-editor.org/rfc/rfc8297.html"
+      },
+      {
+        "title": "MDN: 103 Early Hints",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/103"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-http-vary-cache-keys",
+    "track": "browser",
+    "topic": "Vary и ключи кеша",
+    "section": "web-http",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как `Vary` влияет на ключ кеша? Какие ошибки с ним приводят к утечке данных или промахам кеша в CDN?",
+    "shortAnswer": "`Vary` добавляет значения перечисленных заголовков запроса к ключу кеша: ответы для разных `Accept-Encoding`, `Origin` или `Accept-Language` хранятся отдельно. Забытый `Vary: Origin` приведёт к выдаче чужого CORS-заголовка, а `Vary: Cookie` или `User-Agent` почти полностью убивает кешируемость.",
+    "answer": "### Как работает\n\nКлюч кеша — это метод и URL плюс значения заголовков, перечисленных в `Vary` **ответа**. Если сервер выбирает язык или CORS-заголовок по запросу, но не указал `Vary`, кеш или CDN отдаст первый сохранённый вариант всем.\n\n```http\nHTTP/1.1 200 OK\nCache-Control: public, max-age=60\nVary: Accept-Encoding, Origin\nAccess-Control-Allow-Origin: https://app.example.com\n```\n\nЗдесь ответ для `https://app.example.com` не будет отдан `https://evil.example`. При этом `Vary: Origin` увеличивает число вариантов в кеше пропорционально числу разрешённых origin.\n\n### Типичные ошибки\n\n- **Динамический `Access-Control-Allow-Origin` без `Vary: Origin`** — классический cache poisoning: CDN кеширует чужой origin и раздаёт его всем.\n- **`Vary: Cookie`** — почти каждый пользователь получает уникальный ключ, кеш перестаёт работать; для персонализации лучше `Cache-Control: private` или фрагментный кеш.\n- **`Vary: User-Agent`** — тысячи вариантов и низкий hit rate; для адаптации под устройство лучше Client Hints с осознанным `Vary`.\n- **`Vary: *`** означает, что ответ нельзя кешировать повторно.\n\n`Vary` учитывает и браузерный кеш: запрос с другим `Origin` или `Accept-Language` пойдёт мимо сохранённой копии. Проверяйте это на CDN по `Age` и `X-Cache` с разными `Origin`.",
+    "pitfalls": [
+      "Забывать `Vary: Origin` при динамическом CORS-заголовке и кешировать ответ для чужого origin.",
+      "Ставить `Vary: Cookie` на публичные страницы и удивляться нулевому cache hit.",
+      "Считать, что `Vary` влияет только на CDN: браузерный кеш тоже разделяет варианты."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `Vary: Accept-Encoding` отличается от `Content-Encoding`?",
+        "a": "`Content-Encoding` сообщает, как сжато текущее тело, а `Vary` говорит кешу, что ответ зависит от заголовка запроса `Accept-Encoding`."
+      },
+      {
+        "q": "Как кешировать персонализированные страницы без `Vary: Cookie`?",
+        "a": "Использовать `Cache-Control: private, no-cache` для HTML или кешировать общую оболочку и CDN-фрагменты, а персональные данные подгружать отдельным запросом."
+      }
+    ],
+    "tags": [
+      "http",
+      "caching",
+      "vary",
+      "cdn"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Vary",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Vary"
+      },
+      {
+        "title": "RFC 9111: HTTP Caching",
+        "url": "https://www.rfc-editor.org/rfc/rfc9111.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-http-forwarded-proxies",
+    "track": "browser",
+    "topic": "Прокси-заголовки и доверие границам",
+    "section": "web-http",
+    "topics": [
+      "browser-network-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как за прокси или CDN узнать реальный IP и протокол клиента? Почему нельзя бездумно доверять `X-Forwarded-For`, `Forwarded` и `X-Forwarded-Proto`?",
+    "shortAnswer": "Прокси добавляют к запросу `Forwarded` или `X-Forwarded-For`/`X-Forwarded-Proto`/`X-Forwarded-Host`. Клиент может подделать эти заголовки, поэтому приложение должно доверять им только от известных доверенных прокси, очищать входящие значения на внешней границе и вычислять IP с учётом числа доверенных хопов.",
+    "answer": "### Зачем это нужно\n\nМежду браузером и приложением обычно стоят CDN, балансировщик и reverse proxy. Для приложения `req.socket.remoteAddress` — это IP прокси, а схема — `http`, хотя клиент пришёл по HTTPS. Прокси сообщают исходные данные:\n\n```http\nForwarded: for=203.0.113.7;proto=https;host=app.example.com\nX-Forwarded-For: 203.0.113.7, 198.51.100.2\nX-Forwarded-Proto: https\n```\n\n`Forwarded` стандартизован в RFC 7239 и строже по синтаксису; `X-Forwarded-*` распространены шире, но не стандартизованы.\n\n### Почему нельзя доверять слепо\n\nКлиент может сам прислать `X-Forwarded-For: 127.0.0.1` или `X-Forwarded-Proto: https` и подменить IP для rate limit, аудита и whitelist'ов, а также повлиять на ссылки и редиректы. Правильная схема:\n\n- Внешняя граница (CDN/WAF) **перезаписывает** входящие `Forwarded`/`X-Forwarded-*` своими значениями.\n- Приложение доверяет заголовкам только если TCP-соединение пришло с известного IP доверенного прокси.\n- Реальный IP вычисляют справа налево с учётом числа своих доверенных хопов.\n- Схему берут из доверенного `Forwarded: proto`/`X-Forwarded-Proto`, а не из произвольного значения.\n\n### Ещё нюансы\n\n`Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade` — hop-by-hop заголовки: прокси обрабатывает их и не пересылает дальше как есть. В Node.js включайте `trust proxy` только на известное число хопов.",
+    "pitfalls": [
+      "Брать первый IP из `X-Forwarded-For`: его подставляет клиент.",
+      "Доверять `X-Forwarded-Proto` без проверки источника соединения.",
+      "Пробрасывать hop-by-hop заголовки через прокси без обработки."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `Forwarded` безопаснее `X-Forwarded-For`?",
+        "a": "Он стандартизован и может содержать сразу `for`, `proto`, `host`, но доверять ему всё равно можно только от известного прокси: клиент тоже может его прислать."
+      },
+      {
+        "q": "Что такое hop-by-hop заголовки?",
+        "a": "Заголовки, действующие только на одно соединение между соседними узлами; прокси обязан обработать их и не пересылать дальше как есть."
+      }
+    ],
+    "tags": [
+      "http",
+      "proxy",
+      "forwarded",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Forwarded",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Forwarded"
+      },
+      {
+        "title": "RFC 7239: Forwarded HTTP Extension",
+        "url": "https://www.rfc-editor.org/rfc/rfc7239.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

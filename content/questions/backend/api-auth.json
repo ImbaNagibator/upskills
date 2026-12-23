@@ -1,0 +1,433 @@
+[
+  {
+    "id": "api-jwt-structure-parts",
+    "track": "backend",
+    "topic": "Структура JWT",
+    "section": "api-auth",
+    "topics": [
+      "backend-api-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Из каких частей состоит JWT и что означает каждая из них?",
+    "shortAnswer": "JWT — это три base64url-сегмента через точку: header с типом и алгоритмом подписи, payload с claims вроде sub, exp, iss и signature для проверки целостности. Header и payload только закодированы и читаются любым, кто получил токен, поэтому секреты в них не хранят.",
+    "answer": "### Три части токена\n\n```text\nbase64url(header).base64url(payload).signature\n```\n\n- **Header** — JSON с метаданными: `alg` (алгоритм подписи, например `RS256` или `ES256`), `typ: \"JWT\"`, часто `kid` — идентификатор ключа. Заголовок тоже подписан.\n- **Payload** — JSON с claims. Стандартные: `iss` (кто выпустил), `sub` (о ком токен), `aud` (для кого), `exp` (истечение), `nbf`, `iat`, `jti`. Остальные — пользовательские: роли, tenant.\n- **Signature** — подпись отправителя над строкой `header.payload`, обычно RSA/ECDSA/EdDSA или HMAC. Сервер проверяет её ключом и убеждается, что токен не подменяли.\n\n### Что важно понимать\n\n- Base64url — **кодирование, а не шифрование**. Любой может декодировать payload:\n\n```js\nconst [header, payload] = token.split(\".\");\nconsole.log(JSON.parse(Buffer.from(payload, \"base64url\").toString()));\n// читаем, но не проверяем подпись!\n```\n\n- Подлинность даёт только проверенная подпись; для конфиденциальности нужен JWE (RFC 7516), а не обычный JWT.\n- Не кладите в payload пароли, документы, медицинские данные и другие секреты: токены оседают в логах, браузерных хранилищах и прокси.\n- Проверка `exp` и других claims — обязанность того, кто принимает токен; клиент может лишь посмотреть на дату.\n\nСтруктуру определяет RFC 7519, а подпись — JWS (RFC 7515).",
+    "pitfalls": [
+      "Считают, что JWT зашифрован и payload скрыт от пользователя.",
+      "Кладут в payload пароль, документы или чувствительные персональные данные.",
+      "Декодируют токен на клиенте и верят его полям без проверки подписи на сервере."
+    ],
+    "followUps": [
+      {
+        "q": "Чем JWS отличается от JWE?",
+        "a": "JWS — подписанный токен из трёх частей: содержимое читаемо, но защищено от изменений. JWE — шифрованный токен из пяти частей: содержимое скрыто от посторонних; в OAuth/OIDC обычно используют JWS."
+      },
+      {
+        "q": "Зачем в header поле `kid`?",
+        "a": "Это идентификатор ключа, которым подписан токен. Он позволяет серверу выбрать нужный ключ из JWKS при ротации, не перебирая все ключи."
+      }
+    ],
+    "tags": [
+      "jwt",
+      "auth",
+      "tokens",
+      "basics"
+    ],
+    "sources": [
+      {
+        "title": "RFC 7519: JSON Web Token (JWT)",
+        "url": "https://www.rfc-editor.org/rfc/rfc7519"
+      },
+      {
+        "title": "RFC 7515: JSON Web Signature (JWS)",
+        "url": "https://www.rfc-editor.org/rfc/rfc7515"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-mfa-factors-basics",
+    "track": "backend",
+    "topic": "Многофакторная аутентификация",
+    "section": "api-auth",
+    "topics": [
+      "backend-api-security"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое MFA и какие категории факторов аутентификации бывают?",
+    "shortAnswer": "MFA требует подтвердить личность как минимум двумя разными категориями факторов: знанием (пароль, PIN), владением (TOTP-приложение, аппаратный ключ, passkey) и свойством личности (биометрия). Два пароля или пароль с секретным вопросом — это не MFA, потому что оба относятся к знанию.",
+    "answer": "### Три категории факторов\n\n| Категория | Примеры | Слабое место |\n|---|---|---|\n| Знание | пароль, PIN, секретный вопрос | фишинг, перебор, утечка базы |\n| Владение | TOTP-приложение, аппаратный ключ, passkey | кража устройства, SIM-swap |\n| Свойство | отпечаток, Face ID, голос | компрометация биометрии |\n\nКонтекст (сеть, устройство, поведение) иногда выделяют отдельно, но сам по себе он редко считается полноценным фактором.\n\n### Что считается MFA\n\nMFA — два и более фактора **из разных категорий**. Пароль + SMS-код — MFA (знание + владение), а пароль + секретный вопрос — нет: оба относятся к знанию. 2FA — частный случай MFA ровно с двумя факторами.\n\n```text\nПароль + TOTP-код (знание + владение)        → MFA ✓\nПароль + секретный вопрос (знание + знание)  → не MFA ✗\n```\n\n### Что выбрать на практике\n\n- **TOTP** (RFC 6238) — совместимо и дёшево, но код можно зафиксировать фишинговой страницей.\n- **Аппаратный ключ или passkey (WebAuthn/FIDO2)** — фишинг-устойчивый вариант: ключ привязан к origin и не отдаёт секрет сайту.\n- **SMS-код** слабее из-за SIM-swap и перехвата, но лучше, чем только пароль.\n- Нужны резервные коды и сценарий восстановления; иначе потеря телефона заблокирует аккаунт.\n\nMFA не отменяет rate limiting, проверку паролей по утечкам и мониторинг подозрительных входов.",
+    "pitfalls": [
+      "Считают MFA пароль плюс секретный вопрос: это два фактора одной категории.",
+      "Добавляют MFA, но оставляют слабое восстановление доступа без второго фактора.",
+      "Используют только SMS-коды и не учитывают SIM-swap и перехват."
+    ],
+    "followUps": [
+      {
+        "q": "Почему passkeys считаются устойчивыми к фишингу?",
+        "a": "Ключ привязан к origin в аутентификаторе, и браузер не даст подписать challenge поддельного домена; секрета, который можно ввести на чужой странице, нет."
+      },
+      {
+        "q": "Что такое MFA fatigue и как от неё защититься?",
+        "a": "Это поток push-уведомлений, пока пользователь не подтвердит вход. Защита — number matching, rate limiting запросов на подтверждение, отказ от простого «Approve» и уведомления о подозрительной активности."
+      }
+    ],
+    "tags": [
+      "mfa",
+      "2fa",
+      "auth",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "NIST SP 800-63B: Digital Identity Guidelines",
+        "url": "https://pages.nist.gov/800-63-4/sp800-63b.html"
+      },
+      {
+        "title": "OWASP: Multifactor Authentication Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-bearer-token-header-quiz",
+    "track": "backend",
+    "topic": "Передача Bearer-токена",
+    "section": "api-auth",
+    "topics": [
+      "backend-api-security"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Как корректно передать access-токен в запросе к API?",
+    "shortAnswer": "Access-токен передают в заголовке Authorization: Bearer <token> только по HTTPS. URL, query-параметры и самописные заголовки для этого не подходят: токен утекает в логи, историю браузера и Referer, а Basic — другая схема аутентификации.",
+    "options": [
+      "В URL: GET /v1/orders?access_token=<token>",
+      "В заголовке Authorization: Bearer <token> по HTTPS",
+      "В заголовке Authorization: Basic <token>",
+      "В заголовке X-Auth-Token: Bearer <token> — это единственный стандартный способ"
+    ],
+    "correctOption": 1,
+    "answer": "### Правильный способ\n\n```http\nGET /v1/orders HTTP/1.1\nHost: api.example.com\nAuthorization: Bearer eyJhbGciOiJSUzI1NiIs...\n```\n\nСхема `Bearer` описана в RFC 6750: тот, кто предъявил токен, получает доступ. Поэтому токен передают только по HTTPS, не логируют заголовок `Authorization` и не кладут в поля, которые попадают в аналитику.\n\n### Почему остальные варианты плохи\n\n- **`?access_token=...` в URL** — URL пишутся в access-логи серверов и прокси, попадают в историю браузера, Referer при переходах и аналитику. Токен легко утекает третьим лицам.\n- **`Authorization: Basic`** — это другая схема: в ней передаются `логин:пароль` в base64 (часто `client_id` и секрет). Токен туда не подставляют: получатель будет разбирать его не по той схеме.\n- **Самописный `X-Auth-Token`** — не стандарт; сторонние клиенты и инструменты не знают о нём, а промежуточные прокси могут не так маршрутизировать или редактировать заголовок.\n\n### Что ждёт клиент при ошибке\n\nЕсли токена нет, он просрочен или неверен, ресурсный сервер отвечает `401 Unauthorized` и заголовком `WWW-Authenticate: Bearer error=\"invalid_token\"`. Если токен валиден, но не хватает прав (scope), это `403 Forbidden`. Клиент не должен бесконечно повторять запрос без обновления токена.",
+    "pitfalls": [
+      "Передают токен в query-параметре и светят его в логах, истории и Referer.",
+      "Путают `Bearer` с `Basic` и отправляют access-токен в заголовке Basic.",
+      "Логируют заголовок `Authorization` целиком на прокси или в приложении."
+    ],
+    "followUps": [
+      {
+        "q": "Что вернуть, если токен не указан?",
+        "a": "`401 Unauthorized` с `WWW-Authenticate: Bearer`; если токен невалиден или просрочен — с `error=\"invalid_token\"`, но без деталей, помогающих атакующему."
+      },
+      {
+        "q": "Можно ли хранить access-токен в cookie?",
+        "a": "Можно для браузерной сессии, но тогда нужны `HttpOnly`, `Secure`, `SameSite` и защита от CSRF; для межсервисных вызовов и мобильных клиентов стандартнее заголовок `Authorization: Bearer`."
+      }
+    ],
+    "tags": [
+      "bearer",
+      "http",
+      "auth",
+      "tokens"
+    ],
+    "sources": [
+      {
+        "title": "RFC 6750: The OAuth 2.0 Authorization Framework: Bearer Token Usage",
+        "url": "https://www.rfc-editor.org/rfc/rfc6750"
+      },
+      {
+        "title": "MDN: Authorization header",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Authorization"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-passkeys-webauthn",
+    "track": "backend",
+    "topic": "Passkeys и WebAuthn",
+    "section": "api-auth",
+    "topics": [
+      "backend-api-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как работает вход по passkeys (WebAuthn) и почему он устойчив к фишингу?",
+    "shortAnswer": "При регистрации аутентификатор создаёт пару ключей, привязанную к origin, а серверу отдаёт только публичный ключ; закрытый ключ остаётся на устройстве или в менеджере паролей. При входе сервер присылает случайный challenge, и аутентификатор подписывает его с привязкой к origin — поэтому поддельный сайт не сможет воспользоваться ключом.",
+    "answer": "### Как устроен вход\n\nPasskey — credential WebAuthn/FIDO2 на публичной криптографии. Закрытый ключ хранится в аутентификаторе (Touch ID, Windows Hello, менеджер паролей, YubiKey) и не покидает его.\n\n1. **Регистрация.** Сервер выдаёт `challenge`, `rp.id` и данные пользователя. `navigator.credentials.create()` создаёт пару ключей и возвращает credential id, публичный ключ и подписанные `clientDataJSON` и `authenticatorData`; сервер проверяет origin, `rpIdHash` и challenge.\n2. **Вход.** Сервер присылает новый `challenge`. `navigator.credentials.get()` возвращает подпись; сервер проверяет её публичным ключом, а также origin, `rpIdHash` и challenge.\n\n### Почему это фишинг-устойчиво\n\nБраузер передаёт аутентификатору origin, и ключ не работает на другом домене: поддельный `app.example.evil.com` не сможет попросить подпись для `app.example.com`. Секрета, который можно ввести на чужой странице, нет — в отличие от пароля или TOTP. Защита держится на владении аутентификатором и локальной биометрии/PIN.\n\n### Что важно на сервере\n\n- `challenge` одноразовый, с коротким TTL; проверяйте `origin`, `rpIdHash` и подпись строго.\n- Привяжите несколько passkeys и резервный вход, иначе потеря устройства заблокирует аккаунт.\n- Восстановление доступа не должно быть слабее основного входа.",
+    "pitfalls": [
+      "Не проверяют origin и `rpIdHash` и принимают подпись с фишингового домена.",
+      "Считают passkey заменой резервным способам входа и теряют аккаунт вместе с устройством.",
+      "Разрешают один и тот же challenge многократно или хранят его без TTL."
+    ],
+    "followUps": [
+      {
+        "q": "Чем passkey отличается от TOTP-кода?",
+        "a": "TOTP — общий секрет, который пользователь вводит на сайте; фишинговая страница может перехватить код. Passkey — асимметричная пара ключей, привязанная к origin: сайт получает только подпись challenge, а закрытый ключ не покидает аутентификатор."
+      },
+      {
+        "q": "Что делать, если пользователь потерял устройство?",
+        "a": "Дать войти через другой зарегистрированный passkey или резервный фактор после дополнительной проверки; не отключать MFA целиком и уведомлять пользователя о новом способе входа."
+      }
+    ],
+    "tags": [
+      "passkeys",
+      "webauthn",
+      "fido2",
+      "auth"
+    ],
+    "sources": [
+      {
+        "title": "W3C: Web Authentication: An API for accessing Public Key Credentials (Level 3)",
+        "url": "https://www.w3.org/TR/webauthn-3/"
+      },
+      {
+        "title": "FIDO Alliance: Passkeys",
+        "url": "https://fidoalliance.org/passkeys/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-session-lifecycle-fixation",
+    "track": "backend",
+    "topic": "Жизненный цикл и безопасность сессий",
+    "section": "api-auth",
+    "topics": [
+      "backend-api-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как безопасно управлять серверной сессией: создание, ротация, сроки жизни и logout?",
+    "shortAnswer": "Идентификатор сессии должен быть случайным и непредсказуемым, передаваться в HttpOnly; Secure; SameSite cookie и обязательно перевыпускаться после входа и повышения привилегий — так закрывают session fixation. Сервер хранит сессию в общем хранилище, задаёт idle- и абсолютный таймауты, а logout удаляет сессию на сервере, а не только cookie в браузере.",
+    "answer": "### Создание и cookie\n\nИдентификатор сессии генерируйте из CSPRNG не короче 128 бит и делайте непрозрачным: никаких `userId`, ролей и времени внутри. Cookie — `HttpOnly; Secure; SameSite=Lax` (или `Strict`), `Path=/`, по возможности с префиксом `__Host-`.\n\n```ts\nconst sid = randomBytes(32).toString(\"base64url\");\nawait redis.set(`sess:${sha256(sid)}`, JSON.stringify({ userId, createdAt: Date.now() }), { EX: 30 * 60 });\nres.cookie(\"__Host-sid\", sid, { httpOnly: true, secure: true, sameSite: \"lax\", path: \"/\" });\n```\n\n### Session fixation и ротация\n\nАтакующий может заранее навязать жертве известный идентификатор, а после её входа использовать его. Поэтому при логине, повышении привилегий и смене пароля **удаляйте старую сессию и выдавайте новый id**; никогда не принимайте id из query или тела запроса.\n\n### Сроки жизни и logout\n\n- **Idle timeout** (15–30 минут без активности) и **абсолютный максимум** (часы или дни): продлевайте TTL только при активности; для «запомнить меня» — отдельный долгоживущий токен с ротацией.\n- **Logout** удаляет запись сессии на сервере и очищает cookie с теми же атрибутами; «выйти на всех устройствах» удаляет все сессии пользователя.\n- **Смена пароля, сброс MFA, компрометация** инвалидируют все активные сессии.\n- Сессии храните в Redis/БД с хешем id, а не в памяти инстанса.",
+    "pitfalls": [
+      "Оставляют старый session id после логина и не закрывают session fixation.",
+      "Делают logout только удалением cookie на клиенте, оставляя сессию живой на сервере.",
+      "Хранят сессии в памяти инстанса и теряют их при деплое или масштабировании."
+    ],
+    "followUps": [
+      {
+        "q": "Чем idle timeout отличается от абсолютного?",
+        "a": "Idle timeout завершает сессию после периода без активности и продлевается при запросах. Абсолютный ограничивает общий срок жизни сессии независимо от активности, поэтому украденная сессия не живёт вечно."
+      },
+      {
+        "q": "Зачем перевыпускать id при повышении привилегий?",
+        "a": "Чтобы зафиксированный ранее идентификатор не получил новые права. Новая сессия с новым id и уровнем аутентификации разрывает связь со старым."
+      }
+    ],
+    "tags": [
+      "sessions",
+      "cookies",
+      "session-fixation",
+      "auth"
+    ],
+    "sources": [
+      {
+        "title": "OWASP: Session Management Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
+      },
+      {
+        "title": "OWASP: Authentication Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-email-otp-magic-links",
+    "track": "backend",
+    "topic": "Одноразовые коды и magic links",
+    "section": "api-auth",
+    "topics": [
+      "backend-api-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как безопасно реализовать вход по одноразовому коду из письма или magic link?",
+    "shortAnswer": "Токен ссылки или код должны быть случайными, храниться только в виде хеша, иметь короткий TTL и гаситься при первом успешном использовании. Нужны привязка к аккаунту и цели, ограничение попыток и отправок, одинаковый ответ для существующих и несуществующих адресов, а ссылка не должна утекать в логи, Referer и историю браузера.",
+    "answer": "### Генерация и хранение\n\nДля magic link нужен CSPRNG не менее 128 бит (`randomBytes(32).toString(\"base64url\")`), для кода — 6–8 цифр с жёстким лимитом попыток. В БД храните хеш, `userId`, `purpose`, `expiresAt`, `consumedAt` и счётчик попыток; токен одного назначения не годится для другого.\n\n```ts\nconst raw = randomBytes(32).toString(\"base64url\");\nawait db.loginToken.create({\n  data: { userId, purpose: \"login\", tokenHash: sha256(raw), expiresAt: new Date(Date.now() + 10 * 60_000) },\n});\n```\n\nПогашение — атомарным `UPDATE ... WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now() RETURNING user_id`, иначе два параллельных перехода сработают оба.\n\n### Ловушки magic link\n\n- **Утечка через URL.** Токен попадает в логи, историю, `Referer` и скриншоты. Ставьте `Referrer-Policy: no-referrer` и обменивайте токен по `POST` после нажатия кнопки.\n- **Почтовые сканеры.** Фильтры и мессенджеры могут открыть ссылку раньше пользователя и «сжечь» токен, поэтому GET не должен подтверждать вход.\n- **TTL.** 5–15 минут; старые токены инвалидируйте при выпуске нового.\n\n### Коды и перебор\n\nОграничивайте число проверок на код, аккаунт, IP и устройство; после исчерпания попыток код аннулируйте. Ответ на запрос кода одинаков для известного и неизвестного email; отправляйте коды только на подтверждённый адрес.",
+    "pitfalls": [
+      "Хранят токен ссылки в открытом виде и дают ему жить часами или днями.",
+      "Подтверждают вход по GET-запросу, и ссылку «съедает» почтовый сканер или превью.",
+      "Отвечают по-разному на известный и неизвестный email, раскрывая базу пользователей."
+    ],
+    "followUps": [
+      {
+        "q": "Почему ссылка не должна гаситься при первом GET от почтового сканера?",
+        "a": "Корпоративные фильтры и мессенджеры часто открывают ссылки заранее, чтобы проверить их. Если GET сразу погасит токен, пользователь получит ошибку; поэтому вход подтверждают отдельным POST после нажатия кнопки."
+      },
+      {
+        "q": "Как ограничивать перебор 6-значного кода?",
+        "a": "Считать попытки на код, аккаунт, IP и устройство, после нескольких ошибок аннулировать код, добавлять задержку и rate limiting, а также не раскрывать, существует ли аккаунт."
+      }
+    ],
+    "tags": [
+      "otp",
+      "magic-link",
+      "auth",
+      "passwordless"
+    ],
+    "sources": [
+      {
+        "title": "OWASP: Forgot Password Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html"
+      },
+      {
+        "title": "OWASP: Authentication Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-client-credentials-service-auth",
+    "track": "backend",
+    "topic": "Client Credentials для сервис-сервис",
+    "section": "api-auth",
+    "topics": [
+      "backend-api-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как сервисы аутентифицируют друг друга через OAuth 2.0 Client Credentials и какие ограничения важно соблюдать?",
+    "shortAnswer": "В потоке Client Credentials сервис-клиент получает access-токен у authorization server, предъявляя client_id и секрет или подписанный JWT-ассерт, а затем вызывает API с Authorization: Bearer. Токен делают короткоживущим, с узкими scope и audience конкретного API, а для идентичности каждого сервиса заводят отдельного клиента.",
+    "answer": "### Поток\n\nClient Credentials (RFC 6749, §4.4) — машинный поток без пользователя. Сервис аутентифицируется у authorization server и получает access-токен:\n\n```http\nPOST /oauth/token\nAuthorization: Basic <base64(client_id:client_secret)>\nContent-Type: application/x-www-form-urlencoded\n\ngrant_type=client_credentials&scope=orders:read\n```\n\nВ ответе — `access_token`, `token_type: \"Bearer\"` и `expires_in`; refresh-токен обычно не выдаётся, по истечении сервис запрашивает новый. Затем запрос идёт в API с `Authorization: Bearer <token>`.\n\n### Как настроить безопасно\n\n- **Отдельный клиент на сервис.** По токену видно, кто вызывает API; отзыв и ротация не ломают соседей.\n- **Сильная аутентификация.** Секрет храните в секрет-менеджере, а не в коде; для строгих контуров — `private_key_jwt` или mTLS-bound токены (RFC 8705).\n- **Короткий TTL и кеш.** Токен живёт минуты; кешируйте до истечения и обновляйте через single-flight.\n- **Scope и audience.** Минимальные права, `aud` обязателен: токен биллинга не должен приниматься сервисом заказов. Ресурсный сервер проверяет подпись или интроспекцию, `iss`, `aud`, `exp` и scope.\n- **Ограничения.** Client Credentials не знает пользователя: для действий от его имени нужны authorization code или token exchange.\n\nПри утечке секрет отзывают и ротируют; выданные токены живут не дольше TTL.",
+    "pitfalls": [
+      "Выдают один общий `client_id` и секрет всем сервисам и не могут понять, кто вызывает API.",
+      "Принимают токен без проверки `aud` и scope, поэтому токен одного сервиса открывает чужие API.",
+      "Хранят клиентский секрет в репозитории или конфиге сборки и не ротируют его."
+    ],
+    "followUps": [
+      {
+        "q": "Почему в Client Credentials обычно нет refresh-токена?",
+        "a": "Сервис может сам в любой момент запросить новый токен, предъявив свои учётные данные; долгоживущий refresh-токен только увеличил бы риск утечки."
+      },
+      {
+        "q": "Чем Client Credentials отличается от Authorization Code?",
+        "a": "Client Credentials аутентифицирует само приложение без пользователя. Authorization Code требует входа пользователя и выдаёт токен от его имени, поэтому подходит для доступа к пользовательским данным."
+      }
+    ],
+    "tags": [
+      "oauth2",
+      "client-credentials",
+      "service-to-service",
+      "auth"
+    ],
+    "sources": [
+      {
+        "title": "RFC 6749: The OAuth 2.0 Authorization Framework (Section 4.4)",
+        "url": "https://datatracker.ietf.org/doc/html/rfc6749#section-4.4"
+      },
+      {
+        "title": "RFC 9700: Best Current Practice for OAuth 2.0 Security",
+        "url": "https://datatracker.ietf.org/doc/html/rfc9700"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-jwt-validation-attacks",
+    "track": "backend",
+    "topic": "Валидация JWT и типовые атаки",
+    "section": "api-auth",
+    "topics": [
+      "backend-api-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Какие атаки на JWT встречаются чаще всего и как ресурсный сервер должен валидировать токен?",
+    "shortAnswer": "Сервер проверяет подпись только заранее разрешённым алгоритмом и ключом из доверенного JWKS, а затем iss, aud, exp/nbf с небольшим допустимым расхождением и тип токена. Атаки эксплуатируют alg: none, подмену алгоритма на HMAC с публичным ключом, инъекцию в kid, внешние jku/x5u, отсутствие проверки audience и путаницу ID-токена с access-токеном.",
+    "answer": "### Порядок проверки\n\n1. `alg` — только из белого списка (например, `RS256` или `ES256`); никогда `none` и не значение из токена как источник доверия.\n2. Ключ выбирайте по `kid` из настроенного JWKS доверенного issuer; `jku`, `x5u` и встроенный `jwk` не загружайте.\n3. Проверьте подпись проверенной библиотекой, затем `iss`, вхождение `aud` этого API, `exp`/`nbf` с clock skew до минуты.\n4. ID-токен (audience — клиент) нельзя принимать как access-токен; проверьте scope и при необходимости отзыв (`jti`, `token_version`).\n\n```ts\nconst { payload } = await jwtVerify(token, async (header) => {\n  if (header.alg !== \"RS256\") throw new Error(\"bad alg\");\n  return jwks.getKey(issuer, header.kid);\n}, { issuer, audience: \"https://api.example.com\", clockTolerance: 30 });\n```\n\n### Типовые атаки\n\n- **`alg: none`** — библиотека принимает неподписанный токен, если ей разрешили все алгоритмы.\n- **Algorithm confusion** — публичный RSA-ключ как секрет HS256; нужен строгий allowlist алгоритмов и типа ключа.\n- **`kid` injection** — `kid` подставляют в путь к файлу или SQL; допустимы только ключи из JWKS по точному совпадению.\n- **`jku`/`x5u`/`jwk`** — сервер сам скачивает ключ атакующего; доверяйте только статическим источникам.\n- **Нет проверки `aud` и `exp`** — токен одного сервиса принимается другим, а украденный живёт слишком долго.",
+    "pitfalls": [
+      "Берут алгоритм из заголовка токена и разрешают `none` или HMAC с публичным ключом.",
+      "Загружают ключ по `jku` или `kid` без сверки с доверенным JWKS.",
+      "Проверяют только подпись и не проверяют `aud`, `iss`, `exp` и тип токена."
+    ],
+    "followUps": [
+      {
+        "q": "Как безопасно ротировать ключи подписи?",
+        "a": "Публиковать новый ключ в JWKS с новым `kid` заранее, подписывать новые токены им, а старый держать в JWKS, пока не истекут все выданные им токены."
+      },
+      {
+        "q": "Зачем проверять ID-токен отдельно от access-токена?",
+        "a": "ID-токен предназначен клиенту и имеет `aud`, равный `client_id`, а не API. Если API примет его за access-токен, возможна путаница ролей и обход проверок; тип и аудиторию нужно проверять явно."
+      }
+    ],
+    "tags": [
+      "jwt",
+      "jws",
+      "validation",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "RFC 8725: JSON Web Token Best Current Practices",
+        "url": "https://www.rfc-editor.org/rfc/rfc8725"
+      },
+      {
+        "title": "RFC 7517: JSON Web Key (JWK)",
+        "url": "https://www.rfc-editor.org/rfc/rfc7517"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "api-sender-constrained-tokens-dpop-mtls",
+    "track": "backend",
+    "topic": "Привязанные к клиенту токены: DPoP и mTLS",
+    "section": "api-auth",
+    "topics": [
+      "backend-api-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Почему bearer-токен опасен при краже и как привязать access-токен к клиенту через DPoP или mTLS?",
+    "shortAnswer": "Bearer-токен — предъявительский ключ: любой, кто его украл, может пользоваться им до истечения срока. DPoP (RFC 9449) требует подписанный клиентом proof-of-possession JWT и привязывает токен к отпечатку ключа через cnf.jkt, а mTLS-bound tokens (RFC 8705) привязывают токен к клиентскому сертификату взаимного TLS.",
+    "answer": "### Проблема bearer-токена\n\nAccess-токен — как наличные: сервер не отличает владельца от вора. Утечка через XSS, лог или прокси даёт доступ до `exp`. TLS защищает только канал; короткий TTL сужает окно, но не устраняет кражу.\n\n### DPoP (RFC 9449)\n\nКлиент генерирует пару ключей и добавляет заголовок `DPoP` с подписанным JWT:\n\n```ts\nconst proof = await new SignJWT({ htm: \"GET\", htu: \"https://api.example.com/orders\", jti: randomUUID() })\n  .setProtectedHeader({ typ: \"dpop+jwt\", alg: \"ES256\", jwk: publicJwk })\n  .setIssuedAt()\n  .sign(privateKey);\n```\n\nНа token endpoint proof привязывает токен к ключу: в токене появляется `cnf: { jkt: \"<thumbprint JWK>\" }`. К API клиент шлёт `Authorization: DPoP <token>` и новый proof с `htm`, `htu`, `iat`, `jti` и хешем токена `ath`; сервер проверяет подпись, метод, URL, свежесть и `jkt`. Украденный токен без закрытого ключа бесполезен.\n\n### mTLS-bound tokens (RFC 8705)\n\nКлиент аутентифицируется клиентским сертификатом при TLS, а AS привязывает токен к его отпечатку (`cnf.x5t#S256`). Ресурсный сервер сверяет сертификат и отпечаток. Это сильно и привычно для service-to-service, но требует PKI, выпуска и ротации сертификатов; браузерам неудобно.\n\n### Ограничения\n\nОба механизма требуют поддержки на AS и API, коротких TTL и неэкспортируемых ключей на клиенте. DPoP не скрывает токен и не заменяет HTTPS.",
+    "pitfalls": [
+      "Считают, что HTTPS сам защищает токен от использования после кражи.",
+      "Принимают DPoP-proof без проверки `htm`, `htu`, `jti` и совпадения с `cnf.jkt`.",
+      "Внедряют mTLS без плана выдачи, ротации и отзыва клиентских сертификатов."
+    ],
+    "followUps": [
+      {
+        "q": "Зачем в DPoP-запросе к API поле `ath`?",
+        "a": "Это хеш access-токена, привязанный к proof. Он не даёт подставить украденный proof к другому токену и связывает подтверждение владения с конкретным access-токеном."
+      },
+      {
+        "q": "Подходит ли mTLS-bound token для браузерных SPA?",
+        "a": "Практически нет: клиентский сертификат в браузере сложно распространять и ротировать. Для браузеров чаще используют DPoP или обычные короткоживущие токены с привязкой к сессии."
+      }
+    ],
+    "tags": [
+      "dpop",
+      "mtls",
+      "oauth2",
+      "tokens",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "RFC 9449: OAuth 2.0 Demonstrating Proof of Possession (DPoP)",
+        "url": "https://www.rfc-editor.org/rfc/rfc9449"
+      },
+      {
+        "title": "RFC 8705: OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens",
+        "url": "https://www.rfc-editor.org/rfc/rfc8705"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

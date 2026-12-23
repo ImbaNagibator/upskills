@@ -1,0 +1,346 @@
+[
+  {
+    "id": "node-runtime-event-loop-basics",
+    "track": "nodejs",
+    "topic": "Event loop",
+    "section": "node-runtime-event-loop",
+    "topics": [
+      "nodejs",
+      "async-event-loop"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое event loop в Node.js и почему Node называют однопоточным?",
+    "shortAnswer": "Event loop — цикл, который по фазам разбирает готовые таймеры, I/O-колбэки и отложенные задачи и выполняет их в основном потоке. JavaScript исполняется в одном потоке, а конкурентность даёт libuv: ОС сообщает о готовности неблокирующего I/O, а блокирующие вызовы уходят в пул потоков.",
+    "answer": "### Основная идея\n\nNode.js исполняет JavaScript в одном главном потоке с одним event loop. «Однопоточный» значит, что в каждый момент JS-код выполняется только в одном стеке вызовов: два обработчика запросов не работают буквально одновременно.\n\n### Откуда берётся конкурентность\n\nЗа асинхронность отвечает libuv:\n\n- **неблокирующий I/O** (сокеты, pipes) — ОС через `epoll`/`kqueue`/`IOCP` сообщает о готовности, а колбэк выполняется позже в основном потоке;\n- **блокирующие вызовы** (`fs`, `dns.lookup`, `zlib`, часть `crypto`) — выполняются в пуле потоков libuv (по умолчанию 4);\n- **event loop** проходит фазы (timers → poll → check и другие) и вызывает готовые колбэки по одному.\n\n```js\nconst fs = require('node:fs');\nconsole.log('start');\nsetTimeout(() => console.log('timer'), 0);\nfs.readFile('a.txt', () => console.log('file'));\nconsole.log('end');\n// start, end, timer, file — порядок timer/file зависит от готовности I/O\n```\n\nПоэтому долгий синхронный цикл или `readFileSync` блокируют весь сервер: пока стек занят, цикл не забирает новые события из poll. CPU-bound работу выносят в `worker_threads` или отдельные процессы.\n\n**Вывод:** один поток для JS + event loop для планирования + пул/ОС для ожидания = конкурентность без потока на каждый запрос.",
+    "pitfalls": [
+      "Говорить, что в Node всё выполняется параллельно, потому что «есть пул потоков»: JS-колбэки всё равно идут в одном потоке.",
+      "Считать, что event loop сам выполняет файловые операции: он получает готовые результаты из пула libuv.",
+      "Забывать, что синхронный код в обработчике блокирует и таймеры, и приём новых соединений."
+    ],
+    "followUps": [
+      {
+        "q": "Если JS однопоточный, почему два запроса к БД не ждут друг друга?",
+        "a": "Пока один запрос ждёт ответа в сети, его колбэк ещё не готов, стек свободен, и event loop запускает обработчики других событий."
+      },
+      {
+        "q": "Что произойдёт, если в обработчике запроса выполнить `while (true) {}`?",
+        "a": "Главный поток и event loop зависнут: сервер перестанет принимать соединения, отвечать на health-check и выполнять таймеры."
+      }
+    ],
+    "tags": [
+      "event-loop",
+      "libuv",
+      "thread-pool",
+      "nodejs"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: The Node.js Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      },
+      {
+        "title": "Node.js: Process",
+        "url": "https://nodejs.org/api/process.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-runtime-timers-unref",
+    "track": "nodejs",
+    "topic": "Таймеры и жизненный цикл",
+    "section": "node-runtime-event-loop",
+    "topics": [
+      "nodejs",
+      "async-event-loop"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Почему `setTimeout(fn, 100)` может сработать позже, и как `timer.unref()`/`ref()` влияют на завершение процесса?",
+    "shortAnswer": "Таймер лишь просит выполнить колбэк в фазе timers после истечения задержки: если event loop занят или спит в poll, срабатывание задерживается. Активный таймер удерживает процесс, а `unref()` разрешает Node завершиться, даже если колбэк ещё не выполнен.",
+    "answer": "### Почему `setTimeout` не точен\n\n`delay` задаёт не момент вызова, а минимальный порог: колбэк попадёт в фазу **timers**, когда event loop до неё дойдёт. Если стек занят тяжёлым кодом или в poll много I/O-событий, задержка растёт.\n\n- задержка меньше `1` или `NaN` трактуется как `1` мс;\n- дробные значения обрезаются до целого;\n- точное время и порядок колбэков Node не гарантирует.\n\n```js\nconst start = Date.now();\nsetTimeout(() => console.log(Date.now() - start), 100); // обычно >= 100\n```\n\n### `ref()` и `unref()`\n\nNode завершает процесс, когда в event loop не осталось активных ссылок (ref'd handles). Таймер по умолчанию удерживает цикл, а `unref()` снимает эту обязанность:\n\n```js\nconst timer = setTimeout(() => console.log('поздно'), 5000);\ntimer.unref();        // процесс может выйти раньше\n// timer.ref();       // вернуть удержание цикла\n```\n\nТипичный приём — фоновый периодический таймер, который не должен мешать остановке сервиса. Но `clearTimeout` всё равно нужен, чтобы не копить колбэки. У серверов и сокетов тоже есть `unref()`.\n\n**Вывод:** `setTimeout` гарантирует «не раньше», а не «ровно через»; `unref()` управляет тем, считается ли таймер работой, удерживающей процесс.",
+    "pitfalls": [
+      "Обещать точное срабатывание через `delay` миллисекунд и забывать про фазу timers и занятость цикла.",
+      "Думать, что `unref()` отменяет таймер: колбэк может выполниться, если процесс ещё жив по другим причинам.",
+      "Оставлять `setInterval` без `clearInterval`/`unref()` и удивляться, что сервис не завершается или копит колбэки."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `setTimeout(fn, 0)` иногда выполняется после `setImmediate`?",
+        "a": "В главном модуле порядок недетерминирован и зависит от того, истёк ли таймер до входа в poll; внутри I/O-колбэка check-фаза с `setImmediate` идёт раньше timers следующей итерации."
+      },
+      {
+        "q": "Чем `timeout.refresh()` отличается от нового `setTimeout`?",
+        "a": "Он перезапускает существующий Timeout с тем же колбэком и задержкой от текущего момента, не создавая новый объект таймера."
+      }
+    ],
+    "tags": [
+      "timers",
+      "unref",
+      "event-loop",
+      "lifecycle"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Timers",
+        "url": "https://nodejs.org/api/timers.html"
+      },
+      {
+        "title": "Node.js: The Node.js Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-runtime-output-async-await-order",
+    "track": "nodejs",
+    "topic": "Порядок выполнения",
+    "section": "node-runtime-event-loop",
+    "topics": [
+      "nodejs",
+      "async-event-loop"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что выведет код и в каком порядке?",
+    "code": "console.log('start');\n\nasync function run() {\n  console.log('async');\n  await Promise.resolve();\n  console.log('after await');\n}\n\nrun();\nprocess.nextTick(() => console.log('nextTick'));\nqueueMicrotask(() => console.log('microtask'));\nconsole.log('end');",
+    "options": [
+      "start, async, end, nextTick, after await, microtask",
+      "start, async, end, after await, microtask, nextTick",
+      "start, async, end, nextTick, microtask, after await",
+      "start, async, nextTick, end, after await, microtask"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "Синхронно выводятся start, async и end; затем дренируется очередь nextTick, потом микрозадачи в порядке добавления: сначала продолжение run после await, затем queueMicrotask. Итог: start, async, end, nextTick, after await, microtask.",
+    "answer": "### Разбор\n\n1. Синхронно печатается `start`, затем вызов `run()` печатает `async`, встречает `await Promise.resolve()` и приостанавливается, поставив продолжение в очередь **микрозадач**.\n2. Регистрируются `nextTick` и `queueMicrotask`, затем синхронно печатается `end`.\n3. Стек опустел. Сначала Node полностью разбирает очередь **nextTick** → `nextTick`.\n4. Затем идёт очередь микрозадач в порядке добавления: продолжение `run()` → `after await`, потом `queueMicrotask` → `microtask`.\n\n`await` даже уже выполненного промиса не продолжает функцию синхронно: продолжение всегда становится микрозадачей. `process.nextTick` имеет приоритет над промисами, поэтому `nextTick` оказывается раньше `after await`, хотя зарегистрирован позже вызова `run()`.\n\nЕсли бы `run()` вызывался после `process.nextTick`, порядок не изменился бы: очередь nextTick всё равно дренируется целиком до микрозадач. А вот `queueMicrotask` и продолжение `await` делят одну очередь, и здесь решает порядок постановки.\n\nПроверка в Node.js: `start async end nextTick after await microtask`.",
+    "pitfalls": [
+      "Считать, что `await Promise.resolve()` продолжает функцию сразу или в той же очереди, что и синхронный код.",
+      "Ставить `queueMicrotask` раньше `after await`, забывая, что продолжение await попало в очередь первым.",
+      "Менять `nextTick` и микрозадачи местами: очередь nextTick всегда дренируется раньше промисов."
+    ],
+    "followUps": [
+      {
+        "q": "Что изменится, если заменить `await Promise.resolve()` на `await new Promise(r => setTimeout(r, 0))`?",
+        "a": "Продолжение станет макрозадачей в фазе timers и выполнится после nextTick и всех микрозадач, а `after await` окажется последним."
+      },
+      {
+        "q": "Где окажется `console.log('after await')`, если внутри `run` после await запланировать ещё один `Promise.then`?",
+        "a": "Новый `then` встанет в конец очереди микрозадач и выполнится после уже запланированных `queueMicrotask` того же тика."
+      }
+    ],
+    "tags": [
+      "async-await",
+      "microtasks",
+      "nexttick",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "MDN: JavaScript execution model",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model"
+      },
+      {
+        "title": "Node.js: The Node.js Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-runtime-microtask-starvation",
+    "track": "nodejs",
+    "topic": "Event loop starvation",
+    "section": "node-runtime-event-loop",
+    "topics": [
+      "nodejs",
+      "async-event-loop"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Обработчик в Node-сервере перестал отвечать, хотя в нём нет тяжёлых синхронных вычислений — только цикл с `await Promise.resolve()`. В чём причина и как уступить event loop?",
+    "shortAnswer": "Такой `await` не отдаёт управление циклу: продолжение становится микрозадачей, а Node разбирает очередь микрозадач до конца, прежде чем перейти к poll и таймерам. Чтобы уступить поток, нужно запланировать настоящую макрозадачу через `setImmediate` или `timers/promises`.",
+    "answer": "### Почему цикл блокирует сервер\n\n`await Promise.resolve()` приостанавливает функцию, но её продолжение ставится в очередь микрозадач. Event loop опустошает эту очередь **целиком** после каждого колбэка, включая новые микрозадачи, созданные внутри. Такой код не доходит до фазы poll:\n\n```js\nasync function work() {\n  while (true) {\n    doSmallPart();\n    await Promise.resolve(); // микрозадача, а не уступка I/O\n  }\n}\n```\n\nНовые соединения и таймеры не обслуживаются, процессор загружен на 100%, хотя синхронных тяжёлых вычислений в коде нет.\n\n### Как действительно уступить цикл\n\nПродолжение нужно запланировать в следующей фазе event loop:\n\n```js\nconst { setImmediate: defer } = require('node:timers/promises');\nwhile (running) {\n  doSmallPart();\n  await defer(); // check-фаза, затем poll снова обслуживает I/O\n}\n```\n\nПодойдут `await new Promise(r => setImmediate(r))`, `timers/promises` или `setTimeout(r, 0)`. Дополнительно работу ограничивают бюджетом времени и размером порции, а тяжёлый CPU выносят в `worker_threads`.\n\n**Вывод:** `await` переключает функции внутри одного потока, но не между фазами event loop; для отзывчивости нужна настоящая макрозадача или воркер.",
+    "pitfalls": [
+      "Считать, что любой `await` отдаёт управление серверу и даёт обработать новые запросы.",
+      "Планировать `await Promise.resolve()` или `await 0` в надежде на yield — продолжение снова окажется микрозадачей.",
+      "Это путать с обычной блокировкой синхронным кодом: здесь виноват голод очереди микрозадач, а не долгий стек."
+    ],
+    "followUps": [
+      {
+        "q": "Почему настоящий `await fetch()` не блокирует сервер?",
+        "a": "Пока сетевой запрос в полёте, функция приостановлена и стек свободен: цикл обслуживает другие события, а продолжение возобновится, когда придёт ответ."
+      },
+      {
+        "q": "Как отличить starvation микрозадач от утечки памяти?",
+        "a": "По метрикам: event loop delay и CPU загружены, при этом heap может быть стабильным; профиль показывает бесконечную цепочку микрозадач, а не рост памяти."
+      }
+    ],
+    "tags": [
+      "event-loop",
+      "microtasks",
+      "async-await",
+      "starvation"
+    ],
+    "sources": [
+      {
+        "title": "MDN: JavaScript execution model",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model"
+      },
+      {
+        "title": "Node.js: Timers Promises API",
+        "url": "https://nodejs.org/api/timers.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-runtime-dns-lookup-threadpool",
+    "track": "nodejs",
+    "topic": "DNS и libuv",
+    "section": "node-runtime-event-loop",
+    "topics": [
+      "nodejs",
+      "async-event-loop"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Почему сервис с `dns.lookup` может страдать от задержек, хотя API асинхронный? Чем `dns.lookup` отличается от `dns.resolve*`?",
+    "shortAnswer": "`dns.lookup` внутри вызывает блокирующий `getaddrinfo` в пуле потоков libuv (по умолчанию 4 потока), учитывает `/etc/hosts` и настройки ОС. `dns.resolve*` работает через c-ares и не занимает пул, поэтому эти функции по-разному влияют на конкурентность и задержки.",
+    "answer": "### Что общего и в чём разница\n\nОбе функции асинхронны по API, но устроены по-разному:\n\n| | `dns.lookup()` | `dns.resolve*()` |\n|---|---|---|\n| Механизм | `getaddrinfo` в пуле libuv | DNS-запрос через c-ares |\n| `/etc/hosts`, nsswitch | учитывает | не учитывает |\n| Пул потоков | занимает поток на время запроса | не использует пул |\n| Результат | адрес(а) по правилам ОС | RR-записи: A, AAAA, MX, TXT… |\n\n```js\nconst dns = require('node:dns/promises');\nconst addr = await dns.lookup('api.example.com');      // getaddrinfo, пул\nconst records = await dns.resolve4('api.example.com'); // c-ares, сеть\n```\n\n### Почему возникают задержки\n\nПул потоков общий на процесс: если 4 долгих `lookup` или медленные `fs`/`crypto.pbkdf2` заняли его, остальные операции ждут в очереди. При подключении по домену через `http`/`https` `dns.lookup` вызывается неявно.\n\nЧто помогает:\n\n- кешировать адреса и переиспользовать соединения/`Agent`;\n- применять `dns.resolve*`, когда не нужны `/etc/hosts` и логика ОС;\n- увеличить `UV_THREADPOOL_SIZE` при достаточном числе ядер;\n- задать таймаут и передавать уже готовый IP, если резолв сделан раньше.\n\n**Вывод:** асинхронность `dns.lookup` — лишь обёртка над блокирующим вызовом ОС; для массовых резолвов это общее бутылочное горлышко thread pool.",
+    "pitfalls": [
+      "Считать `dns.lookup` полностью неблокирующим и не замечать конкуренцию за пул потоков с `fs` и `crypto`.",
+      "Думать, что `dns.resolve*` учитывает `/etc/hosts` и локальные правила ОС, как `lookup`.",
+      "Бесконечно увеличивать `UV_THREADPOOL_SIZE`, не учитывая число ядер и память процесса."
+    ],
+    "followUps": [
+      {
+        "q": "Почему в Kubernetes с частыми запросами к внешним API полезно кешировать DNS?",
+        "a": "Каждое новое соединение по имени вызывает `dns.lookup` и занимает поток пула; кеш на TTL снижает число обращений и задержку, но нужно учитывать смену IP при деплое."
+      },
+      {
+        "q": "Когда всё же выбрать `dns.lookup`, а не `resolve`?",
+        "a": "Когда важна согласованность с ОС: `/etc/hosts`, локальный резолвер, nsswitch, корпоративные правила и IPv4/IPv6-порядок."
+      }
+    ],
+    "tags": [
+      "dns",
+      "thread-pool",
+      "libuv",
+      "performance"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: DNS",
+        "url": "https://nodejs.org/api/dns.html"
+      },
+      {
+        "title": "Node.js: Command-line options (UV_THREADPOOL_SIZE)",
+        "url": "https://nodejs.org/api/cli.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-runtime-libuv-poll-internals",
+    "track": "nodejs",
+    "topic": "libuv и poll",
+    "section": "node-runtime-event-loop",
+    "topics": [
+      "nodejs",
+      "async-event-loop"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как libuv понимает, когда выполнять I/O, и почему event loop не сжигает CPU в простое? Как вычисляется таймаут ожидания в poll?",
+    "shortAnswer": "libuv регистрирует дескрипторы в мультиплексоре ОС (epoll, kqueue, IOCP) и в фазе poll ждёт события с таймаутом до ближайшего таймера или до нуля, если есть `setImmediate`. Готовые события ядро возвращает без активного опроса, поэтому спящий сервер не тратит CPU.",
+    "answer": "### Мультиплексор ОС вместо опроса\n\nlibuv не проверяет сокеты в бесконечном цикле. Каждый активный handle (сокет, pipe, сервер) регистрируется в механизме ОС: `epoll` в Linux, `kqueue` в macOS/BSD, `IOCP` в Windows. В фазе **poll** libuv вызывает ожидание готовности дескрипторов, и ядро само будит поток при появлении данных или освобождении буфера отправки.\n\n```text\ntimers → poll(epoll_wait, timeout) → check(setImmediate) → ...\n```\n\n### Откуда берётся таймаут poll\n\nПеред ожиданием libuv оценивает ближайшие источники работы:\n\n- время ближайшего таймера (`setTimeout`, `setInterval`);\n- наличие `setImmediate` — тогда таймаут `0`, чтобы сразу пройти check;\n- незавершённые запросы пула потоков: их результаты приходят через внутренний канал и считаются событиями.\n\nЕсли работы нет, поток засыпает без потребления CPU. Если нет ни активных handles, ни запросов, цикл завершается и процесс выходит. Блокирующие `fs`/`crypto` не блокируют poll: их выполняют потоки пула, а готовый результат будит цикл.\n\nТонкость: poll обслуживает только уже готовые события. Один долгий синхронный колбэк задерживает и таймеры, и обработку накопившихся событий.\n\n**Вывод:** эффективность Node — в readiness-модели ОС: event loop спит до события или ближайшего таймера и просыпается только по делу.",
+    "pitfalls": [
+      "Утверждать, что libuv постоянно опрашивает сокеты в цикле, тратя CPU на холостом ходу.",
+      "Забывать, что блокирующие операции пула завершаются через внутренний механизм пробуждения цикла, а не напрямую в poll.",
+      "Считать, что таймаут poll фиксирован: он зависит от ближайшего таймера и наличия `setImmediate`."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `setImmediate` внутри I/O-колбэка гарантированно раньше `setTimeout(0)`?",
+        "a": "I/O-колбэк выполняется в poll; следующая фаза — check с `setImmediate`, а timers будут только на новой итерации цикла."
+      },
+      {
+        "q": "Что удерживает процесс Node от завершения?",
+        "a": "Активные ref'd handles и requests: незакрытые серверы, сокеты, таймеры, операции пула; `unref()` снимает удержание."
+      }
+    ],
+    "tags": [
+      "libuv",
+      "epoll",
+      "poll",
+      "event-loop"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: The Node.js Event Loop",
+        "url": "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      },
+      {
+        "title": "Node.js: Command-line options",
+        "url": "https://nodejs.org/api/cli.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "node-runtime-gc-pauses-event-loop",
+    "track": "nodejs",
+    "topic": "Память и event loop",
+    "section": "node-runtime-event-loop",
+    "topics": [
+      "nodejs",
+      "async-event-loop"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как паузы сборки мусора V8 влияют на задержки event loop и что делать с хвостовыми задержками?",
+    "shortAnswer": "Сборка мусора идёт в том же процессе V8, и её stop-the-world фазы останавливают основной поток вместе с event loop. Молодые сборки обычно короткие, но большая куча и всплески аллокаций увеличивают паузы; помогают контроль event loop delay, снижение аллокаций и вынос тяжёлой работы в воркеры.",
+    "answer": "### Как GC связан с event loop\n\nJavaScript-поток один, и V8 собирает мусор в том же процессе. Orinoco большую часть marking и sweeping делает параллельно и конкурентно, но остаются **stop-the-world** фазы: скан корней, часть young-generation scavenge, weak/finalization. Event loop в это время стоит.\n\n```js\nconst { monitorEventLoopDelay } = require('node:perf_hooks');\nconst h = monitorEventLoopDelay({ resolution: 20 });\nh.enable();\nsetInterval(() => {\n  console.log('p99, ms:', (h.percentile(99) / 1e6).toFixed(1));\n  h.reset();\n}, 5000).unref();\n```\n\nРост p99 без тяжёлых CPU-обработчиков указывает на паузы GC или синхронный код.\n\n### Что делать\n\n- **Меньше аллокаций на запрос:** тела обрабатывать потоками, кеши ограничивать по размеру.\n- **Следить за кучей и semi-space:** `--max-semi-space-size` уменьшает частоту молодых сборок, но увеличивает память и может удлинить паузы — проверять нагрузочным тестом.\n- **Разделять нагрузку:** тяжёлые JSON-задачи и вычисления выносить в `worker_threads`, чтобы пауза не била по всем запросам.\n- **Не привязывать ресурсы к GC:** `FinalizationRegistry` не гарантирует время вызова; файлы и соединения закрываются явно.\n\n**Вывод:** GC — ещё один источник блокировок основного потока; им управляют через профиль задержек, снижение аллокаций и архитектуру.",
+    "pitfalls": [
+      "Считать, что вся сборка мусора идёт в фоне и не влияет на latency основного потока.",
+      "Крутить `--max-semi-space-size` без замеров: рост памяти и длины пауз может ухудшить ситуацию.",
+      "Полагаться на `FinalizationRegistry` для освобождения файлов, сокетов или нативных ресурсов."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `monitorEventLoopDelay` показывает высокий p99, а CPU процесса невелик?",
+        "a": "Возможны stop-the-world паузы GC, ожидание на синхронных блокировках или приостановка процесса ОС; нужно сопоставить с GC-логами и профилем."
+      },
+      {
+        "q": "Как связаны размер кучи и частота сборок мусора?",
+        "a": "Большой heap отодвигает major GC, но каждая такая сборка дольше; маленький semi-space чаще запускает молодые сборки, но они короче."
+      }
+    ],
+    "tags": [
+      "gc",
+      "memory",
+      "event-loop",
+      "latency"
+    ],
+    "sources": [
+      {
+        "title": "Node.js: Performance hooks",
+        "url": "https://nodejs.org/api/perf_hooks.html"
+      },
+      {
+        "title": "Node.js: Command-line options (V8 options)",
+        "url": "https://nodejs.org/api/cli.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

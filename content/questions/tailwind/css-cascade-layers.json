@@ -1,0 +1,480 @@
+[
+  {
+    "id": "css-cascade-specificity-quiz",
+    "track": "tailwind",
+    "topic": "Специфичность и порядок правил",
+    "section": "css-cascade-layers",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "junior",
+    "type": "quiz",
+    "mustKnow": false,
+    "question": "Какой цвет получит текст в этом примере?",
+    "code": ".card p { color: #1d4ed8; }     /* 0-1-1 */\n.text-red { color: #dc2626; }   /* 0-1-0 */\np { color: #16a34a; }           /* 0-0-1 */\n\n<div class=\"card\">\n  <p class=\"text-red\">Текст</p>\n</div>",
+    "options": [
+      "Синий `#1d4ed8`: селектор `.card p` специфичнее `.text-red`, хотя класс стоит на самом абзаце",
+      "Красный `#dc2626`: класс на элементе всегда важнее селектора с потомком",
+      "Зелёный `#16a34a`: правило для тега `p` идёт последним",
+      "Цвет не определится: браузер выберет последнее по алфавиту правило"
+    ],
+    "correctOption": 0,
+    "shortAnswer": "Синий. `.card p` состоит из класса и тега (0-1-1) и весит больше, чем `.text-red` (0-1-0), а порядок правил в файле сравнивается только при равной специфичности. То, что `text-red` висит прямо на `<p>`, ничего не меняет.",
+    "answer": "### Как считается вес\nСпецифичность — это три счётчика: (id, классы/атрибуты/псевдоклассы, теги/псевдоэлементы).\n- `.card p` → (0, 1, 1)\n- `.text-red` → (0, 1, 0)\n- `p` → (0, 0, 1)\n\nПобеждает `.card p`: 0-1-1 больше 0-1-0. Наследование тут ни при чём — оно вообще проигрывает любому правилу, которое напрямую матчит элемент.\n\n### Почему не побеждает `.text-red`\nСелектор `.text-red` матчит абзац напрямую, а `.card p` — через предка. Но каскад не награждает за «близость» к элементу: сравниваются только счётчики. Правило `p` с весом (0,0,1) меньше обоих и в расчёт не идёт. Порядок объявления пригодился бы, только если бы веса были равны, например у `.card .text-red` и `.text-red`: тогда победил бы тот, что ниже в файле.\n\n```html\n<div class=\"card\">\n  <p class=\"text-red\">Текст</p>\n</div>\n<!-- текст синий -->\n```\n\n### Как исправить, если нужен красный\n- Поднять вес: `.card .text-red` или `.card p.text-red`.\n- Понизить вес `.card p` с помощью `:where(.card) p` — `:where()` обнуляет специфичность.\n- В Tailwind такие конфликты решают не весом, а слоями: `.card p` живёт в `components`, а `.text-red-600` — в `utilities`, и слой важнее специфичности.",
+    "pitfalls": [
+      "Считать, что класс на самом элементе сильнее селектора «класс + тег».",
+      "Думать, что последнее правило в файле всегда побеждает: порядок работает только при равной специфичности.",
+      "Чинить такое через !important вместо :where() или правильного слоя."
+    ],
+    "followUps": [
+      {
+        "q": "Сколько весит `:where(.card) p`?",
+        "a": "Столько же, сколько p: :where() всегда даёт (0,0,0), поэтому (0,0,1)."
+      },
+      {
+        "q": "А если бы `.card p` было в `@layer components`, а `.text-red` — в `@layer utilities`?",
+        "a": "Победил бы красный: слой utilities имеет приоритет над components ещё до сравнения специфичности."
+      }
+    ],
+    "tags": [
+      "specificity",
+      "cascade",
+      "quiz",
+      "css"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Specificity",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Specificity"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-cascade-layer-basics",
+    "track": "tailwind",
+    "topic": "Каскадные слои: основы",
+    "section": "css-cascade-layers",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое каскадные слои `@layer` и как они меняют порядок применения стилей?",
+    "shortAnswer": "Слой — это именованная группа правил, которая сравнивается в каскаде раньше специфичности. Слои применяются в порядке объявления: кто объявлен позже, тот и побеждает при равной важности, а любые неслойные нормальные правила сильнее всех слоёв.",
+    "answer": "### Зачем нужны слои\nБез слоёв борьба идёт специфичностью и порядком. Слои позволяют выстроить уровни приоритета явно — например, `base → components → utilities` — и не накручивать селекторы.\n\n```css\n@layer base, components, utilities;\n\n@layer utilities {\n  .text-red { color: #dc2626; }\n}\n@layer components {\n  .card p { color: #1d4ed8; } /* специфичность выше, но слой раньше */\n}\n```\nЗдесь `.text-red` перекроет `.card p`, хотя у того специфичность больше: каскад сравнивает слои раньше, чем специфичность.\n\n### Ключевые правила\n- Порядок слоёв задаёт первое объявление: `@layer a, b;` или первый встреченный блок.\n- Внутри одного слоя действуют обычные правила: специфичность, потом порядок.\n- Неслойные нормальные стили сильнее любых слоёных. Это самая частая ловушка при подключении старого CSS к Tailwind.\n- Для `!important` порядок слоёв переворачивается.\n\nСлои поддерживаются всеми актуальными браузерами и лежат в основе Tailwind v4: `theme, base, components, utilities`.",
+    "pitfalls": [
+      "Думать, что специфичность важнее слоя: слой сравнивается раньше.",
+      "Забывать про неслойные стили, которые перебивают любые слои.",
+      "Объявлять слои в разном порядке в разных файлах и получать неожиданный результат."
+    ],
+    "followUps": [
+      {
+        "q": "Что сильнее: `.card p` в слое components или `.text-red` в слое utilities?",
+        "a": "Утилита из более позднего слоя utilities: слой сравнивается раньше специфичности."
+      },
+      {
+        "q": "Где объявляют порядок слоёв?",
+        "a": "В @layer statement, например @layer theme, base, components, utilities; — до импортов и обычных правил."
+      }
+    ],
+    "tags": [
+      "cascade-layers",
+      "layer",
+      "basics",
+      "css"
+    ],
+    "sources": [
+      {
+        "title": "MDN: @layer",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/@layer"
+      },
+      {
+        "title": "MDN: Cascade",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Cascade"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-cascade-inline-important",
+    "track": "tailwind",
+    "topic": "Inline-стили и !important",
+    "section": "css-cascade-layers",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "junior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что сильнее: инлайновый `style` или `!important` в таблице стилей, и когда `!important` оправдан?",
+    "shortAnswer": "Обычный инлайновый `style` сильнее любого селектора в таблице стилей, но авторский `!important` в таблице стилей сильнее обычного inline-стиля. Сильнее всего — inline-стиль с `!important`. На практике `!important` оставляют для крайних случаев вроде сторонних виджетов или легаси-правил с огромной специфичностью.",
+    "answer": "### Порядок силы\nДля обычных (неважных) авторских деклараций:\n1. обычные стили в слоях — слабее всего;\n2. обычные неслойные стили и селекторы;\n3. обычный inline `style=\"...\"`;\n4. авторский `!important` (а inline с `!important` — ещё выше).\n\n```html\n<p class=\"note\" style=\"color: #dc2626\">Текст</p>\n```\n```css\n.note { color: #1d4ed8 !important; } /* победит: синий */\n```\nИнлайн без `!important` проигрывает важному правилу. А `style=\"color: #16a34a !important\"` перебьёт уже почти всё, кроме другого важного inline-стиля.\n\n### Когда !important уместен\n- Переопределение стилей сторонней библиотеки или виджета, которую нельзя обернуть в `@layer`.\n- Вынужденное противостояние легаси-правилу с огромной специфичностью, когда рефакторинг недоступен.\n- В Tailwind v4 важный модификатор пишется суффиксом: `bg-red-500!`.\n\nВ остальном это долг: `!important` ломает предсказуемость и провоцирует цепочку таких же правил. Лучше вынести конфликтующий CSS в слой или понизить специфичность через `:where()`.",
+    "pitfalls": [
+      "Считать inline-стиль высшей инстанцией: авторский !important его перебивает.",
+      "Ставить !important по умолчанию в компонентах, а потом воевать с ним же.",
+      "Писать в Tailwind v4 !bg-red-500 — там суффикс bg-red-500!."
+    ],
+    "followUps": [
+      {
+        "q": "Что сильнее: inline `style=\"color: red\"` или `p { color: blue !important }`?",
+        "a": "Синий: авторский !important в таблице стилей перебивает обычный инлайн."
+      },
+      {
+        "q": "Как перебить чужой !important?",
+        "a": "Более специфичным important-правилом в том же слое или inline-стилем с !important; но обычно это сигнал пересмотреть каскад."
+      }
+    ],
+    "tags": [
+      "important",
+      "inline-styles",
+      "cascade",
+      "css"
+    ],
+    "sources": [
+      {
+        "title": "MDN: !important",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/important"
+      },
+      {
+        "title": "MDN: Specificity",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Specificity"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-cascade-layer-order-mechanics",
+    "track": "tailwind",
+    "topic": "Порядок слоёв и вложенные слои",
+    "section": "css-cascade-layers",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Как определяется порядок каскадных слоёв, если они объявлены в разных файлах, и как работают вложенные слои?",
+    "shortAnswer": "Порядок задаётся первым появлением имени слоя: сначала срабатывает `@layer a, b, c;` или первый блок, а новые имена дописываются в конец. Одноимённые слои в разных файлах — это один слой. Вложенный `@layer components.buttons` живёт внутри `components` и по приоритету уступает правилам, написанным прямо в `components`.",
+    "answer": "### Первое появление задаёт порядок\n```css\n@layer base, components, utilities; /* порядок на всю страницу */\n\n@layer utilities { .mt-4 { margin-top: 1rem; } }\n@layer base { p { margin: 0; } } /* написано позже, но слой раньше */\n```\nИмена `base`, `components`, `utilities` зафиксированы первым statement, поэтому блок `base` можно писать где угодно. Второй блок `@layer utilities` в другом файле попадёт в тот же слой, а не создаст новый. Если имя впервые встречается только в блоке, слои добавляются в порядке появления блоков. `@layer` statement разрешён до `@import`; обычные правила перед импортом ломают его.\n\n### Вложенные слои\n```css\n@layer components {\n  @layer buttons { .btn { border-radius: 0.5rem; } }\n}\n```\nЭто слой `components.buttons`. Внутри `components` вложенные слои идут раньше правил самого `components`, поэтому нормальное правило прямо в `components` сильнее `components.buttons`. А `utilities` сильнее и того, и другого.\n\n### Что из этого следует\n- Анонимные `@layer { }` каждый раз создают новый слой и дописываются в конец.\n- Порядок в дев- и прод-сборке должен совпадать: не переставляйте импорты и `@layer` statement.\n- Порядок слоёв глобален для документа, поэтому объявляйте его в одном месте.",
+    "pitfalls": [
+      "Считать, что блок @layer во втором файле создаёт новый слой: это тот же слой.",
+      "Писать правила перед @import и ломать импорт или его порядок.",
+      "Думать, что components.buttons сильнее правил самого components: вложенные слои идут раньше."
+    ],
+    "followUps": [
+      {
+        "q": "Где должен стоять @layer statement?",
+        "a": "До @import и любого содержательного CSS: @import допустим только после @charset и @layer statement."
+      },
+      {
+        "q": "Что сильнее — `components` или `components.buttons`?",
+        "a": "При обычной важности правило прямо в components: вложенные слои идут раньше implicit sub-layer родителя."
+      }
+    ],
+    "tags": [
+      "cascade-layers",
+      "layer-order",
+      "nested-layers",
+      "css"
+    ],
+    "sources": [
+      {
+        "title": "MDN: @layer",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/@layer"
+      },
+      {
+        "title": "MDN: @import",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/@import"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-cascade-revert-layer",
+    "track": "tailwind",
+    "topic": "revert-layer и CSS-wide keywords",
+    "section": "css-cascade-layers",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что делает `revert-layer` и чем он отличается от `revert`, `unset` и `initial`?",
+    "shortAnswer": "`revert-layer` откатывает значение свойства к правилу из предыдущего каскадного слоя, как будто в текущем слое его не задавали. `revert` откатывает к предыдущему origin (обычно к user-agent), `unset` работает как `inherit` или `initial` в зависимости от наследуемости свойства, а `initial` ставит начальное значение по спецификации.",
+    "answer": "### Четыре способа «сбросить»\n| Ключевое слово | Куда откатывает |\n| --- | --- |\n| `initial` | Начальное значение свойства по спецификации (`margin` → 0) |\n| `inherit` | Значение родителя |\n| `unset` | `inherit` для наследуемых свойств, `initial` для остальных |\n| `revert` | К предыдущему origin: из author — к user и user-agent |\n| `revert-layer` | К предыдущему слою в текущем origin |\n\n### Пример с `revert-layer`\n```css\n@layer base, components, utilities;\n@layer base { button { color: #111; } }\n@layer components { button { color: #2563eb; } }\n@layer utilities {\n  .reset-color { color: revert-layer; } /* вернёт #2563eb из components */\n}\n```\nВ слое `utilities` правило `revert-layer` «выключает» собственное значение и ищет следующее подходящее правило ниже по каскаду — из `components`, затем `base`, затем UA-стилей. Удобно, когда компонент должен вернуть базовое значение вместо цвета, заданного утилитой.\n\n### Ловушки\n- Вне слоя `revert-layer` откатывает почти как `revert` — к стилям презентационных подсказок и UA.\n- Для `!important` порядок слоёв обратный, и откат идёт в другую сторону.\n- `all: revert-layer` сбрасывает обычные свойства, но не трогает кастомные свойства (`--*`), `direction` и `unicode-bidi`.",
+    "pitfalls": [
+      "Думать, что revert-layer сбрасывает к значению браузера: для author-стилей это откат к предыдущему слою, а не к UA.",
+      "Путать unset с initial: для наследуемого color unset даст цвет родителя, а не начальный.",
+      "Ожидать, что all: revert-layer сбросит и CSS-переменные: кастомные свойства остаются."
+    ],
+    "followUps": [
+      {
+        "q": "Чем revert отличается от revert-layer?",
+        "a": "revert откатывает к предыдущему origin (author → user → user-agent), а revert-layer — к предыдущему слою внутри того же origin."
+      },
+      {
+        "q": "Что сделает `all: revert-layer` в слое utilities?",
+        "a": "Вернёт все обычные свойства к значениям из предыдущих слоёв, но кастомные свойства, direction и unicode-bidi не тронет."
+      }
+    ],
+    "tags": [
+      "revert-layer",
+      "css-wide-keywords",
+      "cascade",
+      "css"
+    ],
+    "sources": [
+      {
+        "title": "MDN: revert-layer",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/revert-layer"
+      },
+      {
+        "title": "MDN: @layer",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/@layer"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-cascade-where-is-specificity",
+    "track": "tailwind",
+    "topic": ":where(), :is() и :has() в каскаде",
+    "section": "css-cascade-layers",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Какую специфичность дают `:where()`, `:is()` и `:has()` и почему Tailwind использует `:where()` в селекторах вариантов?",
+    "shortAnswer": "`:where()` всегда весит ноль, поэтому селектор в нём ничего не добавляет к весу. `:is()` и `:has()` берут специфичность самого тяжёлого аргумента списка. Tailwind оборачивает в `:where()` имена групп (`group`, `peer`, `.dark`), чтобы варианты не раздували специфичность и утилиты оставались предсказуемо перекрываемыми.",
+    "answer": "### Формула\n- `:where(A, B)` — всегда (0,0,0).\n- `:is(A, B)` — специфичность `max(A, B)`; остальные части селектора прибавляются как обычно.\n- `:has(A)` — как `:is(A)`: вес самого тяжёлого аргумента.\n\n```css\n:where(.card) p        /* (0,0,1) — вес как у p */\n:is(.card, #app) p     /* (1,0,1) — победил #app */\narticle:has(> .lead)   /* (0,1,1) — article + .lead */\n```\n\n### Зачем это Tailwind\nКомпилятор прячет имена групп и кастомных вариантов в `:where()`, чтобы они не добавляли специфичности:\n\n```css\n/* group-hover:underline */\n.group-hover\\:underline:is(:where(.group):hover *) { … } /* (0,2,0) */\n\n/* dark:bg-black при @custom-variant dark (&:where(.dark, .dark *)); */\n.dark\\:bg-black:where(.dark, .dark *) { … }              /* (0,1,0) */\n```\nБез `:where()` селектор получил бы лишний класс и перебивал бы другие утилиты и компоненты. `:is()` при этом сохраняет вес того, что реально важно: `:hover` или `[data-state=\"open\"]`.\n\n### Где :where() помогает вам\nСброс веса легаси-селекторов (`:where(.legacy) .btn`), базовые стили в `@layer base` и обёртки над сторонними классами. В `:is()` и `:has()` список «прощающий»: невалидный селектор просто игнорируется, в отличие от обычного перечисления.",
+    "pitfalls": [
+      "Думать, что :where() удаляет часть селектора из матчинга: он обнуляет только специфичность.",
+      "Ждать, что :is(.a, #b) даст вес .a: берётся максимальный вес, то есть #b.",
+      "Считать, что все варианты Tailwind имеют нулевую специфичность: hover/, data-* и aria-* добавляют псевдокласс или атрибут."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `group-hover` не превращается в `.group:hover .group-hover\\:underline`?",
+        "a": "Такой селектор весил бы (0,3,0) и требовал бы переписывать его более тяжёлыми классами. :is(:where(.group):hover *) оставляет (0,2,0)."
+      },
+      {
+        "q": "Где ещё в Tailwind встречается :where()?",
+        "a": "В селекторах group/peer, кастомных вариантах вроде dark, сбросах preflight и там, где важно не поднимать специфичность."
+      }
+    ],
+    "tags": [
+      "where",
+      "is",
+      "specificity",
+      "css"
+    ],
+    "sources": [
+      {
+        "title": "MDN: :where()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/:where"
+      },
+      {
+        "title": "MDN: :is()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/:is"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-cascade-utility-order-output",
+    "track": "tailwind",
+    "topic": "Порядок утилит в сгенерированном CSS",
+    "section": "css-cascade-layers",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Какой padding получит кнопка и почему?",
+    "code": "<button class=\"px-4 p-2 rounded-lg\">Сохранить</button>",
+    "options": [
+      "`padding: 0.5rem` со всех сторон: `p-2` стоит последним в атрибуте `class` и перекрывает `px-4`",
+      "`padding-block: 0.5rem; padding-inline: 1rem`: в сгенерированном CSS правило `.px-4` идёт позже `.p-2`, а порядок классов в атрибуте на каскад не влияет",
+      "`padding-inline: 1rem`, а `padding-block: 0`: `p-2` будет отброшен как конфликтующий",
+      "Стили не применятся, пока порядок классов не нормализует `tailwind-merge`"
+    ],
+    "correctOption": 1,
+    "shortAnswer": "`padding-block: 0.5rem; padding-inline: 1rem`. Порядок классов в атрибуте не важен: каскад сравнивает позицию правил в сгенерированном CSS, где `.px-4` идёт после `.p-2`. Поэтому горизонтальный padding берётся из `px-4`, а вертикальный — из `p-2`.",
+    "answer": "### Кто победит\nTailwind сортирует сгенерированные правила детерминированно, независимо от порядка классов в разметке:\n\n```css\n.p-2  { padding: calc(var(--spacing) * 2); }        /* 0.5rem */\n.px-4 { padding-inline: calc(var(--spacing) * 4); } /* 1rem */\n```\nОбе утилиты применяются: `padding-inline` перекрывает горизонтальную часть, `padding-block` остаётся от `p-2`. Итог: сверху и снизу 0.5rem, слева и справа 1rem. Если поменять местами на `class=\"p-2 px-4\"`, результат не изменится — порядок в атрибуте на каскад не влияет.\n\n### Почему это важно\n- Документация Tailwind советует не вешать на элемент два конфликтующих класса: победит тот, что позже в таблице стилей, а не «последний в строке».\n- `tailwind-merge` нужен для другого случая: когда классы приходят из пропсов и условий (`cn(\"px-4\", isCompact && \"px-2\")`) и вы хотите явно оставить один. Для статичной строки он не нужен.\n- Полностью перекрыть ту же ось можно через `p-2!` или более поздний слой.\n\n### Родственный случай\n`class=\"grid flex\"` даст `display: grid`, даже если `flex` написан последним: в CSS `.grid` идёт позже `.flex`.",
+    "pitfalls": [
+      "Верить, что последний класс в атрибуте побеждает.",
+      "Добавлять tailwind-merge в каждый элемент, хотя конфликт возникает только при слиянии классов из разных источников.",
+      "Ждать, что px-4 отменит вертикальные отступы из p-2: перекрывается только горизонтальная ось."
+    ],
+    "followUps": [
+      {
+        "q": "Как гарантировать, что p-2 перебьёт px-4?",
+        "a": "Добавить ! к нужной утилите или не комбинировать их: p-2 и px-4 конфликтуют частично, и предсказуемее выбрать один класс."
+      },
+      {
+        "q": "Почему `grid flex` даёт grid, хотя flex последний в атрибуте?",
+        "a": "Сгенерированный CSS располагает .grid после .flex, а каскад смотрит на порядок в таблице стилей, а не в атрибуте class."
+      }
+    ],
+    "tags": [
+      "utility-order",
+      "output",
+      "cascade",
+      "tailwind-v4"
+    ],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Styling with utility classes",
+        "url": "https://tailwindcss.com/docs/styling-with-utility-classes"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-cascade-precedence-full",
+    "track": "tailwind",
+    "topic": "Полный порядок каскада и !important",
+    "section": "css-cascade-layers",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Перечислите порядок, в котором каскад выбирает победителя, и объясните, почему для `!important` порядок слоёв переворачивается.",
+    "shortAnswer": "Каскад сравнивает origin и важность (важные сильнее обычных, transition — сильнее всего), затем слой (позже объявленный сильнее, неслойные author сильнее слоёных), затем специфичность, близость scope и порядок появления. Для `!important` порядок обращается: важные декларации в слоях сильнее важных вне слоёв, а среди слоёв побеждает объявленный раньше.",
+    "answer": "### Ступени каскада\nСледующая ступень включается только при равенстве предыдущих.\n\n| Ступень | Кто сильнее |\n| --- | --- |\n| Origin и важность | normal UA < normal user < normal author < анимации < important author < important user < important UA < transitions |\n| Слой внутри author | объявленный позже сильнее; неслойные normal сильнее любых слоёв |\n| Специфичность | id > классы/атрибуты/псевдоклассы > теги |\n| Proximity в `@scope` | ближайший scope-корень |\n| Порядок появления | кто позже в коде |\n\nNormal inline `style` стоит на вершине нормальных авторских стилей, а `style=\"…!important\"` — на вершине важных авторских.\n\n### Почему !important переворачивает слои\nДля normal порядок слоёв — лестница от `base` к `utilities`: последний слой сильнее. Для important всё наоборот: `!important` в `base` перебивает `!important` в `utilities`, а `!important` вне слоёв слабее любого слоёного `!important`. Логика в том, что important — это явное «не трогать»: если нижний слой настаивает на значении, верхние не должны его случайно перекрыть.\n\nПрактический вывод: важные декларации в базовых слоях — оружие последней надежды. Чем их больше, тем труднее предсказать результат, особенно когда в проект добавляются сторонние стили.",
+    "pitfalls": [
+      "Сравнивать специфичность раньше origin и слоёв: до неё дело доходит только при их равенстве.",
+      "Забывать, что у important порядок слоёв обратный, и пытаться перебить important из base важной утилитой.",
+      "Думать, что анимации сильнее !important: important перебивает keyframes, но transition перебивает и important."
+    ],
+    "followUps": [
+      {
+        "q": "Где в этой лестнице inline-стили?",
+        "a": "Normal inline сильнее любых author-селекторов, но слабее author !important; important inline сильнее author !important в слоях."
+      },
+      {
+        "q": "Зачем нужен обратный порядок для !important?",
+        "a": "Чтобы автор утилиты не мог случайно перебить важное требование базового слоя или пользовательскую настройку."
+      }
+    ],
+    "tags": [
+      "cascade",
+      "important",
+      "cascade-layers",
+      "senior"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Cascade",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Cascade"
+      },
+      {
+        "title": "MDN: @layer",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/@layer"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-cascade-legacy-integration-strategy",
+    "track": "tailwind",
+    "topic": "Встраивание Tailwind в проект с легаси-CSS",
+    "section": "css-cascade-layers",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как безопасно встроить Tailwind v4 в существующее приложение с легаси-CSS и сторонней UI-библиотекой, не переписывая всё сразу?",
+    "shortAnswer": "Главный враг — неслойный CSS, который в каскаде сильнее любых слоёв. Легаси и чужие стили импортируют в слои, порядок которых объявляют заранее (`theme, base, components, legacy, utilities`), новые компоненты пишут на Tailwind, а точечные конфликты решают `!`-суффиксом или временными `prefix()`/`important` на импорте.",
+    "answer": "### Почему «просто подключить» ломается\nПравила Tailwind лежат в слоях. Старый `.btn { background: … }` вне слоя сильнее и preflight, и `bg-blue-500`: нормальные неслойные стили перебивают любые слои.\n\n### Стратегия внедрения\n1. Объявить порядок слоёв в корневом CSS до импорта Tailwind и подключить легаси в слой:\n\n```css\n@layer theme, base, components, legacy, utilities;\n@import \"tailwindcss\";\n@import \"./legacy.css\" layer(legacy);\n```\nТеперь нормальные утилиты сильнее легаси, а новые компоненты не конфликтуют со старыми.\n2. Стороннюю библиотеку подключать в слой `vendor` между `components` и `legacy`.\n3. Новые экраны писать на Tailwind, старые мигрировать по мере переписывания, не смешивая `.btn` и `px-4` в одном элементе.\n4. Временные компромиссы: `bg-white!` для точечного переопределения; `@import \"tailwindcss\" prefix(tw);`, чтобы развести имена с легаси; `@import \"tailwindcss\" important;` — если старый CSS иначе не перебить.\n\n### Риски и цена\n- Импорт с `layer()` должен идти до обычных правил; порядок слоёв объявляют один раз.\n- `important` на импорте делает все утилиты `!important` и блокирует обычные переопределения — только временный костыль.\n- Ленивые чанки и CSS Modules могут подключать CSS позже: слой объявляйте в общем энтрипоинте, иначе порядок будет зависеть от порядка загрузки.",
+    "pitfalls": [
+      "Подключить Tailwind и легаси без слоёв, а потом чинить всё через !important.",
+      "Объявлять порядок слоёв в разных энтрипоинтах по-разному — первый объявивший побеждает, остальные дописываются.",
+      "Использовать important на импорте как постоянное решение: это блокирует обычные переопределения утилит."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `@import \"tailwindcss\" important` — временная мера?",
+        "a": "Он помечает все утилиты !important, и переопределить их можно только более важными правилами; каскад снова становится хрупким."
+      },
+      {
+        "q": "Как изолировать новый виджет, если нельзя трогать глобальные слои?",
+        "a": "Например, теневым DOM или iframe; @scope ограничивает область селекторов, но не изолирует от внешних стилей."
+      }
+    ],
+    "tags": [
+      "migration",
+      "legacy-css",
+      "cascade-layers",
+      "architecture"
+    ],
+    "sources": [
+      {
+        "title": "Tailwind CSS: Upgrade guide to v4",
+        "url": "https://tailwindcss.com/docs/upgrade-guide"
+      },
+      {
+        "title": "MDN: @layer",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/@layer"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "css-cascade-scope-layers-shadow",
+    "track": "tailwind",
+    "topic": "@scope, слои и Shadow DOM",
+    "section": "css-cascade-layers",
+    "topics": [
+      "css-tailwind"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Чем `@scope`, каскадные слои и Shadow DOM отличаются как инструменты изоляции стилей и когда что выбирать?",
+    "shortAnswer": "`@layer` управляет приоритетом в глобальном каскаде, но не ограничивает область селекторов. `@scope` ограничивает селекторы поддеревом и добавляет близость scope-корня в каскад, но не изолирует наследование. Shadow DOM даёт настоящую инкапсуляцию стилей и DOM, но CSS-переменные и наследуемые свойства проникают внутрь.",
+    "answer": "### Три разных механизма\n| Инструмент | Что делает | Чего не делает |\n| --- | --- | --- |\n| `@layer` | Задаёт порядок приоритета в каскаде | Не ограничивает область правил |\n| `@scope` | Ограничивает селекторы поддеревом и добавляет scoping proximity | Не блокирует наследование и внешние правила |\n| Shadow DOM | Инкапсулирует DOM и стили компонента | Не защищает от наследуемых свойств и CSS-переменных |\n\n### @scope\n```css\n@scope (.card) to (.content) {\n  img { border-radius: 0.5rem; } /* только между .card и .content */\n}\n```\n`@scope` ограничивает действие правил потомками `.card` с нижней границей `to`. При равной специфичности побеждает правило с более близким scope-корнем; близость — отдельная ступень каскада после специфичности.\n\n### Shadow DOM\nСтили внутри shadow root не протекают наружу и не перебиваются внешними селекторами. Исключения — CSS-переменные и наследуемые свойства вроде `color` и `font`. Tailwind-классы внутри работают, только если CSS подключён и к shadow root.\n\n### Когда что\n- **@layer** — управлять приоритетом своих, легаси- и сторонних стилей в одном документе.\n- **@scope** — стилизовать виджеты и карточки без уникальных префиксов и без утечки на вложенные однотипные блоки.\n- **Shadow DOM** — веб-компоненты, виджеты на чужих страницах и микрофронтенды, где нужна настоящая инкапсуляция.",
+    "pitfalls": [
+      "Ждать, что @scope изолирует наследование: цвет и шрифт всё ещё наследуются от внешнего DOM.",
+      "Считать @layer механизмом изоляции области действия: он влияет только на приоритет в каскаде.",
+      "Забывать, что в Shadow DOM не попадает глобальный CSS, включая сгенерированные Tailwind стили, если не подключить их отдельно."
+    ],
+    "followUps": [
+      {
+        "q": "В каком порядке каскад сравнивает близость scope и специфичность?",
+        "a": "Сначала origin и важность, потом слой, затем специфичность, и только при её равенстве — scoping proximity и порядок появления."
+      },
+      {
+        "q": "Что произойдёт со стилями Tailwind внутри shadow root?",
+        "a": "Внешний CSS туда не применяется; нужно либо подключать таблицу стилей внутрь shadow root, либо стилизовать через CSS-переменные и ::part()."
+      }
+    ],
+    "tags": [
+      "scope",
+      "shadow-dom",
+      "cascade-layers",
+      "isolation"
+    ],
+    "sources": [
+      {
+        "title": "MDN: @scope",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/@scope"
+      },
+      {
+        "title": "MDN: Using shadow DOM",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

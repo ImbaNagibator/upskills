@@ -1,0 +1,341 @@
+[
+  {
+    "id": "web-postmessage-origin-check",
+    "track": "browser",
+    "topic": "postMessage и проверка origin",
+    "section": "web-security",
+    "topics": [
+      "browser-network-security",
+      "backend-api-security"
+    ],
+    "level": "middle",
+    "type": "output",
+    "mustKnow": true,
+    "question": "Что выведет консоль после четырёх сообщений и почему проверка `origin` через `endsWith` ненадёжна?",
+    "code": "// Страница https://app.example.com\nwindow.addEventListener('message', (event) => {\n  if (!event.origin.endsWith('example.com')) return;\n  console.log('ok', event.data);\n});\n\n// В iframe пришли сообщения:\n// 1) origin https://app.example.com, data 'a'\n// 2) origin https://evil-example.com, data 'b'\n// 3) origin http://app.example.com, data 'c'\n// 4) origin https://example.com.evil.net, data 'd'",
+    "shortAnswer": "`endsWith('example.com')` пропускает `https://evil-example.com` и `http://app.example.com`: суффикс совпадает, а origin другой. В консоли появятся `ok a`, `ok b`, `ok c`, а сообщение с `https://example.com.evil.net` будет отклонено.",
+    "answer": "### Почему проверка дырявая\n`event.origin` — строка вида `scheme://host[:port]`, и сравнивать её нужно целиком, а не по суффиксу:\n\n- `https://evil-example.com` оканчивается на `example.com` → проходит;\n- `http://app.example.com` тоже проходит: схема другая, значит origin другой;\n- `https://example.com.evil.net` отклоняется.\n\nСравнение по суффиксу не учитывает границу домена и схему, поэтому в консоли будет `ok a`, `ok b`, `ok c`.\n\n### Как правильно\n```js\nwindow.addEventListener('message', (event) => {\n  if (event.origin !== 'https://app.example.com') return;\n  if (event.source !== iframe.contentWindow) return;\n  handle(event.data); // данные всё равно недоверенные\n});\n```\n\nПри отправке указывайте точный `targetOrigin` вместо `'*'`: иначе сообщение с токеном достанется любому документу, встроившему ваш iframe. Проверка `event.source` привязывает отправителя, но не заменяет проверку origin.",
+    "options": [
+      "ok a, ok b, ok c",
+      "ok a",
+      "ok a, ok b",
+      "ok a, ok b, ok c, ok d"
+    ],
+    "correctOption": 0,
+    "pitfalls": [
+      "Проверять origin через `endsWith` или `includes`: так проходят `evil-example.com` и другой протокол.",
+      "Отправлять сообщение с `targetOrigin` равным `'*'`, когда в нём токен или персональные данные.",
+      "Считать `event.source` заменой проверке `event.origin`: источник всё равно нужно сверять."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `postMessage('*')` опасен при отправке токена?",
+        "a": "Сообщение получит любое окно или iframe, которое открыло отправителя, включая чужой origin; `targetOrigin` должен быть точным origin получателя."
+      },
+      {
+        "q": "Нужно ли валидировать `event.data`, если origin прошёл проверку?",
+        "a": "Да: доверенный домен тоже могут взломать или он может передать пользовательские данные; данные из сообщения валидируют как любой внешний ввод."
+      }
+    ],
+    "tags": [
+      "postmessage",
+      "iframe",
+      "security",
+      "output"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Window.postMessage()",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage"
+      },
+      {
+        "title": "MDN: Window: message event",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/message_event"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-iframe-sandbox",
+    "track": "browser",
+    "topic": "Sandbox iframe",
+    "section": "web-security",
+    "topics": [
+      "browser-network-security",
+      "backend-api-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Что ограничивает атрибут `sandbox` у iframe и почему опасно одновременно включать `allow-scripts` и `allow-same-origin`?",
+    "shortAnswer": "`sandbox` переводит встроенный документ в ограниченный режим: без явных разрешений блокируются скрипты, формы, попапы, top-navigation и доступ к same-origin. Комбинация `allow-scripts allow-same-origin` позволяет документу с того же origin снять атрибут `sandbox` со своего iframe и выйти из изоляции.",
+    "answer": "### Что делает `sandbox`\nБез значения (`sandbox=\"\"`) документ получает уникальный opaque-origin и не может выполнять скрипты, отправлять формы, открывать попапы, менять `top.location`, использовать плагины и скачивать файлы. Возможности возвращают точечными флагами:\n\n| Флаг | Что разрешает |\n|---|---|\n| `allow-scripts` | выполнение JS |\n| `allow-same-origin` | сохранить исходный origin |\n| `allow-forms` | отправку форм |\n| `allow-popups` | `window.open` и новые окна |\n| `allow-top-navigation-by-user-activation` | переходы верхнего окна по клику |\n\n```html\n<iframe src=\"https://widget.example\"\n  sandbox=\"allow-scripts allow-forms\"\n  referrerpolicy=\"no-referrer\"></iframe>\n```\n\n### Ловушка\nЕсли контент и родитель с одного origin и включены `allow-scripts` и `allow-same-origin`, скрипт внутри может получить доступ к родительскому DOM, найти свой iframe и вызвать `removeAttribute('sandbox')` — ограничения исчезнут. Для чужого контента выбирайте минимальный набор флагов, а для общения используйте `postMessage` с проверкой `origin`.",
+    "pitfalls": [
+      "Думать, что `sandbox` запрещает только скрипты: без флагов блокируются ещё формы, попапы, плагины и навигация.",
+      "Ставить `allow-scripts allow-same-origin` на same-origin контент и считать, что изоляция сохраняется.",
+      "Забывать `allow-forms` или `allow-popups` и удивляться, что легитимный виджет перестал работать."
+    ],
+    "followUps": [
+      {
+        "q": "Можно ли снять `sandbox` изнутри iframe?",
+        "a": "Да, если контент same-origin с родителем и разрешены `allow-scripts` и `allow-same-origin`: скрипт найдёт свой iframe в родительском документе и удалит атрибут."
+      },
+      {
+        "q": "Какой origin видит скрипт в sandbox без `allow-same-origin`?",
+        "a": "Уникальный opaque-origin: `localStorage` и cookies родителя недоступны, а в `postMessage` такой документ представляется origin `'null'`."
+      }
+    ],
+    "tags": [
+      "iframe",
+      "sandbox",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "MDN: <iframe> — sandbox",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe"
+      },
+      {
+        "title": "HTML Standard: The iframe element",
+        "url": "https://html.spec.whatwg.org/multipage/iframe-embed-object.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-window-opener-tabnabbing",
+    "track": "browser",
+    "topic": "window.opener и tabnabbing",
+    "section": "web-security",
+    "topics": [
+      "browser-network-security",
+      "backend-api-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое reverse tabnabbing и как `rel=\"noopener\"` и `noreferrer` защищают ссылки и `window.open`?",
+    "shortAnswer": "Страница, открытая через `target=\"_blank\"` или `window.open`, получает ссылку `window.opener` и может увести исходную вкладку на фишинговый сайт. `rel=\"noopener\"` обнуляет `opener`, `noreferrer` дополнительно скрывает Referer, а в `window.open` флаг `noopener` передают в windowFeatures.",
+    "answer": "### Атака\nСсылка `<a href=\"https://partner.example\" target=\"_blank\">` без `rel` открывает вкладку, у которой в `window.opener` лежит ваше окно. Скрипт партнёра или внедрённый через XSS код может выполнить `window.opener.location = 'https://phish.example'`: пользователь возвращается на вкладку и видит поддельный логин. Это reverse tabnabbing.\n\n### Защита\n```html\n<a href=\"https://partner.example\" target=\"_blank\" rel=\"noopener noreferrer\">Открыть</a>\n```\n\n- `noopener` — новая вкладка получает `window.opener === null` и не управляет исходной.\n- `noreferrer` — дополнительно не отправляет `Referer` и подразумевает `noopener`.\n- Для `window.open` передавайте фичу: `window.open(url, '_blank', 'noopener,noreferrer')` либо после открытия ставьте `win.opener = null`.\n\nСовременные браузеры часто сами применяют `noopener` для `target=\"_blank\"`, но старые встроенные webview и `window.open` остаются зоной риска, а явный `rel` ничего не стоит. Если ссылка ведёт на ваш же домен и нужен `opener`, не давайте чужому коду доступ к нему и проверяйте `origin` сообщений. Для полной изоляции окон служит заголовок COOP.",
+    "pitfalls": [
+      "Оставлять `window.open(url)` без `noopener` и давать новой вкладке доступ к `window.opener`.",
+      "Думать, что `noopener` скрывает Referer: для этого нужен `noreferrer`.",
+      "Полагаться только на авто-`noopener` современных браузеров в старых webview и при `window.open`."
+    ],
+    "followUps": [
+      {
+        "q": "Чем `noreferrer` отличается от `noopener`?",
+        "a": "Оба убирают доступ к `window.opener`, но `noreferrer` ещё и не передаёт заголовок `Referer` новому документу."
+      },
+      {
+        "q": "Как открыть новое окно из JS, не отдавая ему исходную вкладку?",
+        "a": "`window.open(url, '_blank', 'noopener,noreferrer')` или сразу после открытия присвоить `win.opener = null`."
+      }
+    ],
+    "tags": [
+      "security",
+      "links",
+      "opener",
+      "tabnabbing"
+    ],
+    "sources": [
+      {
+        "title": "MDN: rel=\"noopener\"",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/rel/noopener"
+      },
+      {
+        "title": "MDN: Window.opener",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/opener"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-subresource-integrity",
+    "track": "browser",
+    "topic": "Subresource Integrity",
+    "section": "web-security",
+    "topics": [
+      "browser-network-security",
+      "backend-api-security"
+    ],
+    "level": "middle",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как Subresource Integrity защищает от компрометации CDN и почему для кросс-доменного скрипта нужен `crossorigin`?",
+    "shortAnswer": "В атрибуте `integrity` указывают криптографический хеш файла (`sha256`/`sha384`/`sha512`), и браузер выполняет ресурс, только если хеш совпал. Для ресурса с другого origin нужен `crossorigin`, чтобы получить файл в CORS-режиме и не смешать его с непрозрачным ответом.",
+    "answer": "### Как работает\nХеш вычисляют на этапе сборки и кладут в `integrity`; браузер сверяет его после загрузки и блокирует скрипт или стиль при несовпадении. Если CDN взломан и отдаёт другой JS, код не выполнится.\n\n```html\n<script\n  src=\"https://cdn.example.com/react.production.min.js\"\n  integrity=\"sha384-oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC\"\n  crossorigin=\"anonymous\"></script>\n```\n\n### Нюансы\n- `crossorigin=\"anonymous\"` обязателен для чужого домена: SRI требует CORS-проверенного ответа, иначе загрузка завершится ошибкой; сам CDN должен отдавать `Access-Control-Allow-Origin`.\n- Если при загрузке нужны cookies, используют `crossorigin=\"use-credentials\"` и точный origin в ACAO.\n- Поддерживаются SHA-256/384/512; можно перечислить несколько хешей через пробел.\n- SRI не защищает HTML, inline-скрипты и содержимое, попавшее в DOM через `innerHTML`; для динамических запросов сверку делает `fetch(url, { integrity })`.\n- Хеш фиксирует версию: после обновления библиотеки его нужно пересобрать, иначе новый файл будет заблокирован.",
+    "pitfalls": [
+      "Ставить `integrity` на кросс-доменный скрипт без `crossorigin` — браузер заблокирует загрузку.",
+      "Считать SRI защитой от XSS: он проверяет целостность конкретного файла, а не доверенность его содержимого.",
+      "Забывать обновлять хеш при обновлении библиотеки — новый файл будет отклонён."
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт, если CDN вернёт подменённый файл?",
+        "a": "Браузер заблокирует выполнение или применение ресурса и сообщит об ошибке integrity; код из подменённого файла не выполнится."
+      },
+      {
+        "q": "Можно ли использовать SRI с динамическим `import()`?",
+        "a": "У `import()` нет атрибута `integrity`; для проверяемой загрузки используют `fetch(url, { integrity })` и дальнейший импорт полученного модуля, а CDN должен отдавать CORS-заголовки."
+      }
+    ],
+    "tags": [
+      "sri",
+      "security",
+      "cdn",
+      "integrity"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Subresource Integrity",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity"
+      },
+      {
+        "title": "W3C: Subresource Integrity",
+        "url": "https://www.w3.org/TR/SRI/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-cross-origin-isolation",
+    "track": "browser",
+    "topic": "COOP, COEP и CORP",
+    "section": "web-security",
+    "topics": [
+      "browser-network-security",
+      "backend-api-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": true,
+    "question": "Зачем нужны COOP, COEP и CORP? Как включить cross-origin isolation и что при этом ломается?",
+    "shortAnswer": "COOP изолирует browsing context и рвёт связи с открывавшими окнами, COEP требует, чтобы все кросс-доменные подресурсы разрешали встраивание через CORP или CORS. Вместе они включают `crossOriginIsolated`, открывая `SharedArrayBuffer` и точные таймеры, но без CORP-заголовков сторонние картинки и iframe перестают грузиться.",
+    "answer": "### Зачем\nSpectre показал, что CPU-атаки могут читать память соседних origin в том же процессе. Cross-origin isolation гарантирует, что в документе нет кросс-доменных данных, которые можно «подсмотреть» через таймеры и разделяемую память.\n\n### Заголовки\n```http\nCross-Origin-Opener-Policy: same-origin\nCross-Origin-Embedder-Policy: require-corp\n```\n\n- **COOP: same-origin** — окно теряет ссылки на opener и popup других origin; общение остаётся через `postMessage`.\n- **COEP: require-corp** — каждый кросс-доменный подресурс (картинка, скрипт, iframe) должен прийти с `Cross-Origin-Resource-Policy: cross-origin` или CORS-заголовком, иначе загрузка блокируется. Режим `credentialless` позволяет запросы без credentials, но поддержка не везде.\n- **CORP** на стороне ресурса решает, кто может его встраивать: `same-origin`, `same-site` или `cross-origin`.\n\nКогда оба заголовка применены, `self.crossOriginIsolated === true` и доступны `SharedArrayBuffer`, точные `performance.now()` и `measureUserAgentSpecificMemory()`. Цена — ломаются сторонние виджеты без нужных заголовков, поэтому для каждого ресурса настраивают CORP/CORS либо проксируют его через свой origin.",
+    "pitfalls": [
+      "Думать, что достаточно одного COOP или COEP: `crossOriginIsolated` включается только при обоих заголовках.",
+      "Забывать про CORP/CORS у сторонних ресурсов: с `COEP: require-corp` картинки и iframe без заголовков перестают грузиться.",
+      "Считать cross-origin isolation защитой от XSS: она изолирует процесс и память, но не заменяет экранирование и CSP."
+    ],
+    "followUps": [
+      {
+        "q": "Что ломается после включения `COEP: require-corp`?",
+        "a": "Кросс-доменные изображения, шрифты, iframe и скрипты без CORP или CORS-заголовков; для них настраивают заголовки или проксируют через свой origin."
+      },
+      {
+        "q": "Зачем нужен `Cross-Origin-Resource-Policy`?",
+        "a": "Он разрешает или запрещает встраивание ресурса в другие origin (`same-origin`, `same-site`, `cross-origin`); без него COEP заблокирует ресурс."
+      }
+    ],
+    "tags": [
+      "coop",
+      "coep",
+      "security",
+      "isolation"
+    ],
+    "sources": [
+      {
+        "title": "web.dev: Why you need cross-origin isolation",
+        "url": "https://web.dev/articles/why-coop-coep"
+      },
+      {
+        "title": "MDN: Cross-Origin-Opener-Policy",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Opener-Policy"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-trusted-types",
+    "track": "browser",
+    "topic": "Trusted Types и DOM XSS",
+    "section": "web-security",
+    "topics": [
+      "browser-network-security",
+      "backend-api-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Как Trusted Types защищают от DOM-based XSS и что даёт директива CSP `require-trusted-types-for 'script'`?",
+    "shortAnswer": "Trusted Types превращают опасные DOM-sinks (`innerHTML`, `script.src`, `eval`) в типизированные значения: строка больше не принимается, нужен объект из политики. Политика очищает разметку через санитайзер, а CSP-директива включает проверку для всего документа и позволяет собирать нарушения в отчётах.",
+    "answer": "### Проблема\nDOM XSS возникает, когда строка из `location`, `postMessage` или хранилища попадает в sink: `el.innerHTML = data`, `script.src = data`, `eval(data)`, `setTimeout(data, 0)`. Обычный CSP не отличает доверенную строку от пользовательской.\n\n### Как работают Trusted Types\nС директивой `require-trusted-types-for 'script'` браузер отклоняет строку в таких sinks и требует `TrustedHTML`, `TrustedScript` или `TrustedScriptURL`:\n\n```js\n// CSP: require-trusted-types-for 'script'; trusted-types app\nconst policy = trustedTypes.createPolicy('app', {\n  createHTML: (input) => DOMPurify.sanitize(input),\n  createScriptURL: (url) =>\n    new URL(url, location.origin).origin === location.origin ? url : '',\n});\n\nel.innerHTML = policy.createHTML(userHtml);\nscript.src = policy.createScriptURL(userSrc);\n```\n\n### Практика\n- Политику с санитайзером создают один раз; `createHTML: (s) => s` недопустим.\n- Директива `trusted-types` в CSP ограничивает имена разрешённых политик; политика `default` — опасный костыль для легаси, её лучше не разрешать.\n- Нарушения приходят в `securitypolicyviolation` и CSP-отчёты — удобно внедрять через `Content-Security-Policy-Report-Only`.\n- Поддержка есть не во всех браузерах, поэтому Trusted Types — дополнительный слой к экранированию и санитайзингу, а не замена.",
+    "pitfalls": [
+      "Разрешить политику `default` или `createHTML: (s) => s` — это возвращает XSS и сводит защиту на нет.",
+      "Считать Trusted Types заменой санитайзеру: политика должна очищать HTML, а не доверять строке.",
+      "Забыть про `trusted-types` в CSP: без ограничения имён любой скрипт сможет создать собственную политику."
+    ],
+    "followUps": [
+      {
+        "q": "Что произойдёт при `el.innerHTML = '<b>x</b>'` с включённым `require-trusted-types-for 'script'`?",
+        "a": "Браузер выбросит `TypeError`: sink ожидает `TrustedHTML`, а получил строку; нарушение попадёт в CSP-отчёт."
+      },
+      {
+        "q": "Как внедрять Trusted Types постепенно?",
+        "a": "Сначала включить `Content-Security-Policy-Report-Only`, собрать отчёты о нарушениях, перевести опасные sinks на политику с санитайзером и только потом включить блокировку."
+      }
+    ],
+    "tags": [
+      "trusted-types",
+      "xss",
+      "csp",
+      "security"
+    ],
+    "sources": [
+      {
+        "title": "MDN: Trusted Types API",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API"
+      },
+      {
+        "title": "W3C: Trusted Types",
+        "url": "https://www.w3.org/TR/trusted-types/"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  },
+  {
+    "id": "web-dom-clobbering",
+    "track": "browser",
+    "topic": "DOM clobbering",
+    "section": "web-security",
+    "topics": [
+      "browser-network-security",
+      "backend-api-security"
+    ],
+    "level": "senior",
+    "type": "theory",
+    "mustKnow": false,
+    "question": "Что такое DOM clobbering и как он может обойти проверки безопасности или превратить санитайзер в XSS?",
+    "shortAnswer": "DOM clobbering — подмена ожидаемых глобальных имён и свойств через HTML-элементы с `id`/`name`: `window.config` или `form.action` начинают указывать на элемент. Скрипт, доверяющий таким значениям, может пройти неверную проверку или получить XSS-гаджет.",
+    "answer": "### Механика\nБраузер создаёт глобальные свойства для элементов с `id` и некоторых `name`. Если пользовательский HTML с разрешёнными санитайзером `id`/`name` занимает такое имя, скрипт получает неожиданный объект:\n\n```html\n<img id=\"config\" src=\"x\">\n<form id=\"auth\">\n  <input name=\"action\" value=\"https://evil.example\">\n</form>\n```\n\n```js\nif (window.config) init(window.config); // HTMLImageElement вместо настроек\nsubmit(auth.action); // input, а не строка URL\n```\n\nИменованные элементы формы могут перекрывать её свойства, а `window` и `document` — отдавать узлы вместо ожидаемых значений.\n\n### Защита\n- Не верьте глобальным переменным: используйте `const`/`let` в модулях, `document.getElementById` и проверки `instanceof`.\n- В санитайзере убирайте или переименовывайте `id`/`name` (например, опция `SANITIZE_NAMED_PROPS` в DOMPurify).\n- Валидируйте значения как данные: URL — через `new URL()` и allowlist, а не как объект с полями.\n- Дополняйте Trusted Types и CSP; пишите тесты с clobbering-разметкой.",
+    "pitfalls": [
+      "Проверять `if (window.config)` и считать, что это объект настроек: это может быть `<img id='config'>`.",
+      "Разрешать в санитайзере произвольные `id`/`name`: они становятся вектором clobbering.",
+      "Использовать `form.action` или `document.forms.x` как доверенный URL без валидации."
+    ],
+    "followUps": [
+      {
+        "q": "Почему `let config` в модуле менее уязвим, чем `window.config`?",
+        "a": "Модульные и локальные привязки не создаются из DOM-элементов, поэтому `<img id='config'>` не перекроет такую переменную."
+      },
+      {
+        "q": "Как DOMPurify помогает против clobbering?",
+        "a": "Опция `SANITIZE_NAMED_PROPS` переименовывает или убирает `name` и `id` у пользовательской разметки, не давая занять глобальные имена."
+      }
+    ],
+    "tags": [
+      "dom-clobbering",
+      "xss",
+      "security",
+      "dom"
+    ],
+    "sources": [
+      {
+        "title": "OWASP: DOM Clobbering Prevention Cheat Sheet",
+        "url": "https://cheatsheetseries.owasp.org/cheatsheets/DOM_Clobbering_Prevention_Cheat_Sheet.html"
+      }
+    ],
+    "verifiedAt": "2026-12"
+  }
+]

@@ -60,7 +60,7 @@ export const TRACKS: Track[] = [
       "Рендеринг, DOM, события, HTTP, cookies, CORS, CSP, XSS/CSRF, производительность и Core Web Vitals.",
     color: "#2fb7a5",
     prefix: "web-",
-    count: 32,
+    count: 100,
     order: 3,
   },
   {
@@ -96,7 +96,7 @@ export const TRACKS: Track[] = [
       "Tailwind v4, каскад и слои, современная вёрстка, container queries, доступность и архитектура стилей.",
     color: "#16a8c7",
     prefix: "css-",
-    count: 18,
+    count: 100,
     order: 6,
   },
   {
@@ -108,7 +108,7 @@ export const TRACKS: Track[] = [
       "Event loop и libuv, потоки, buffers, worker threads, cluster, модули, ошибки, память и профилирование.",
     color: "#5fa04e",
     prefix: "node-",
-    count: 40,
+    count: 100,
     order: 7,
   },
   {
@@ -120,7 +120,7 @@ export const TRACKS: Track[] = [
       "HTTP и REST, идемпотентность, пагинация, валидация, сессии и JWT, OAuth/OIDC, rate limiting, очереди, наблюдаемость.",
     color: "#e07a5f",
     prefix: "api-",
-    count: 38,
+    count: 100,
     order: 8,
   },
   {
