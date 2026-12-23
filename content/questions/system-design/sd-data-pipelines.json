@@ -44,7 +44,34 @@
         "url": "https://iceberg.apache.org/docs/latest/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "ETL and ELT",
+      "question": "How does ETL differ from ELT, and when do you choose each approach?",
+      "shortAnswer": "ETL transforms data before loading it into the warehouse, while ELT loads raw data into the warehouse or lake first and transforms it there using the warehouse's compute. ELT is cheaper and more flexible for large volumes, but demands discipline around data quality and raw data governance.",
+      "answer": "### Definitions\n- **ETL (Extract → Transform → Load):** data is extracted, cleaned, and transformed in an external compute engine (Spark, Python, an integration tool) and only then loaded into the warehouse in its final schema.\n- **ELT (Extract → Load → Transform):** raw data is loaded into the warehouse or lake first, and transformations run there — as SQL models (dbt) or through a lakehouse engine.\n\n### When to use each\n| Criterion | ETL | ELT |\n|---|---|---|\n| Compute | outside the warehouse | inside the warehouse |\n| Raw data | often not kept | retained for reprocessing |\n| Flexibility | lower: logic is baked into the pipeline | higher: models are versioned |\n| Cost | your own cluster/tooling | warehouse compute billing |\n\nETL fits strict PII requirements (raw data must not enter the warehouse), legacy warehouses with little compute, or sources that already deliver clean data. ELT is the default for cloud warehouses and lakehouses: elastic compute, cheap raw storage, and the ability to rebuild marts after logic changes. Both need contracts, data quality checks, and idempotent loads.",
+      "pitfalls": [
+        "Claiming ELT is always better: without quality controls a lake turns into a dump.",
+        "Forgetting that with ELT raw and sensitive data land in the warehouse.",
+        "Treating ETL and ELT as different tools instead of different orders of steps."
+      ],
+      "followUps": [
+        {
+          "q": "Why did ELT become popular with cloud warehouses?",
+          "a": "Cloud compute and storage are elastic and separated: raw data sits cheaply in object storage, and transformations run on demand and can be recalculated without extracting from the source again."
+        },
+        {
+          "q": "What matters most in a pipeline regardless of the approach?",
+          "a": "Idempotent loads, versioned transformations, schema contracts, and quality checks; otherwise errors quietly propagate into every mart."
+        }
+      ],
+      "tags": [
+        "etl",
+        "elt",
+        "dbt",
+        "pipelines"
+      ]
+    }
   },
   {
     "id": "sd-pipeline-batch-vs-stream",
@@ -91,7 +118,34 @@
         "url": "https://kafka.apache.org/documentation/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Batch and stream",
+      "question": "How does batch processing differ from stream processing, and how do you choose between them for an orders mart?",
+      "shortAnswer": "Batch processes accumulated data in scheduled chunks, while stream processes events as they arrive with latency in seconds. Batch is simpler and cheaper for yesterday's reporting; stream is needed when decisions depend on fresh events. The two are often combined.",
+      "answer": "### Batch\nProcesses a bounded dataset in chunks on a schedule: nightly recalculation, hourly aggregates. Pros: simplicity, high throughput, easy to restart and recompute. Cons: latency from minutes to hours, peak load on the cluster, freshness limited by the schedule.\n\n### Stream\nProcesses an unbounded event stream as it arrives: Kafka → Flink or Spark Structured Streaming. Pros: freshness in seconds, event-driven reactions (fraud detection, inventory, alerts). Cons: event time, late data, state and checkpoints, exactly-once semantics, harder operations.\n\n### How to choose\n- A \"yesterday's revenue\" report reconciled with accounting — **batch**: accuracy and simplicity matter more than seconds.\n- A real-time sales dashboard, limits, and notifications — **stream**.\n- Often both are used: stream for operational decisions and batch for reconciliation/recalculation. In Kappa, a single stream is replayed from history; in Lambda, batch and speed layers are maintained side by side.\n\nStart with batch if there is no latency requirement: it is cheaper and easier to debug.",
+      "pitfalls": [
+        "Choosing stream just because it is trendy, without a freshness requirement.",
+        "Assuming stream guarantees ordering and no duplicates by default.",
+        "Not considering that batch is easier for historical recomputation and reconciliation."
+      ],
+      "followUps": [
+        {
+          "q": "When is stream truly necessary?",
+          "a": "When a few minutes of delay changes a decision or costs money: fraud detection, inventory levels, personalized offers at the moment of an event, and metric alerts."
+        },
+        {
+          "q": "What are Lambda and Kappa architectures?",
+          "a": "Lambda keeps a batch layer for accurate history and a speed layer for freshness, duplicating logic; Kappa removes the batch layer and replays a single stream from the log when the source retains enough history."
+        }
+      ],
+      "tags": [
+        "batch",
+        "streaming",
+        "kafka",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "sd-pipeline-delivery-semantics-quiz",
@@ -145,7 +199,40 @@
         "url": "https://www.postgresql.org/docs/current/ddl-constraints.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Delivery semantics",
+      "question": "What does at-least-once delivery semantics mean, and what requirement does it impose on the receiver?",
+      "shortAnswer": "At-least-once guarantees that an event is delivered at least once, but duplicates are possible during failures and retries. The receiver must therefore be idempotent: deduplicate by event id or use an upsert.",
+      "options": [
+        "The event is delivered exactly once; duplicates are eliminated by the transport",
+        "The event is delivered at least once; duplicates are possible, so the receiver must be idempotent",
+        "The event may be lost on failure, but it is never duplicated",
+        "Events are delivered in send order, even across partitions"
+      ],
+      "answer": "### Three semantics\n| Semantics | Behavior on failure | Risk |\n|---|---|---|\n| at-most-once | ack before processing | event loss |\n| at-least-once | retry after error/timeout | duplicate |\n| exactly-once | exactly one effect | expensive; achieved via idempotency/transactions |\n\nAt-least-once is the workhorse: the broker keeps a message until the consumer acknowledges it and resends it on failure or timeout. The catch is that an ack can be lost after processing: the consumer wrote the result, crashed before acking, and the message arrives again.\n\n### What the receiver should do\nMake processing idempotent: `UNIQUE(event_id)` or an upsert by key, a deduplication table with a TTL, or a transaction that writes the result together with the offset. For external side effects (payments, emails), use an idempotency key in the receiving API. Ordering is a separate property: it is guaranteed only within a partition/queue, not across them.\n\n### Why not just \"enable exactly-once\"\nA transport can guarantee transactional writes and offsets within its own scope, but an HTTP call or an external database is not part of that transaction. Final correctness is therefore at-least-once plus an idempotent receiver and an idempotency key for side effects.",
+      "pitfalls": [
+        "Assuming at-least-once rules out duplicates.",
+        "Confusing delivery semantics with ordering guarantees across partitions.",
+        "Relying on broker \"exactly-once\" without an idempotent receiver."
+      ],
+      "followUps": [
+        {
+          "q": "Why can at-most-once lose messages?",
+          "a": "The ack is sent before processing: if the handler crashes after acknowledging, the broker has already deleted the message and will not resend it."
+        },
+        {
+          "q": "How do you achieve exactly-once effect?",
+          "a": "At-least-once delivery plus an idempotent receiver: a unique event key, upsert/MERGE, or a transaction that stores the result together with the offset."
+        }
+      ],
+      "tags": [
+        "delivery-semantics",
+        "at-least-once",
+        "idempotency",
+        "messaging"
+      ]
+    }
   },
   {
     "id": "sd-pipeline-data-lake-warehouse",
@@ -192,7 +279,34 @@
         "url": "https://docs.delta.io/latest/index.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Data lake, warehouse, and lakehouse",
+      "question": "Why do you need a data lake and a data warehouse, and what is a lakehouse?",
+      "shortAnswer": "A data warehouse stores structured, already modeled data for fast analytics; a data lake stores raw files in any format cheaply and allows reprocessing. A lakehouse adds table formats with ACID, schemas, and warehouse-grade metadata on top of the lake.",
+      "answer": "### Three approaches\n- **Data warehouse (DWH):** structured data with a predefined schema and model (star/snowflake) for SQL analytics. Examples include BigQuery, Snowflake, and Redshift. Fast queries and mature governance, but storing raw and unstructured content is expensive and awkward.\n- **Data lake:** object storage (S3/GCS) with files as received: JSON, CSV, Parquet, logs, images. The schema is applied on read (schema-on-read), and storage is cheap. Without a catalog, quality controls, and governance, it easily turns into a data swamp.\n- **Lakehouse:** a table format on top of the lake (Apache Iceberg, Delta Lake, Hudi) adds ACID transactions, schema enforcement and evolution, time travel, and `MERGE`. Storage stays cheap while queries and updates feel like a warehouse.\n\n### How to choose\nDWH for strictly modeled reporting and BI with predictable queries. A lake for raw data, ML, and long-term retention of everything. A lakehouse when you need both: data is typically organized into bronze → silver → gold layers.",
+      "pitfalls": [
+        "Treating a data lake as just a folder of files without a catalog or quality controls.",
+        "Claiming a lakehouse is an ordinary lake without ACID or schemas.",
+        "Storing raw data in a DWH at DWH prices when object storage is enough."
+      ],
+      "followUps": [
+        {
+          "q": "What does a table format add to a lakehouse?",
+          "a": "ACID transactions, snapshot isolation, schema evolution, time travel, and MERGE over cheap object storage; table metadata lets engines see a consistent state."
+        },
+        {
+          "q": "Why bronze/silver/gold layers?",
+          "a": "Bronze stores data as it arrives, silver holds cleaned data conformed to keys, and gold contains ready marts and aggregates for BI; this makes recomputation and debugging easier."
+        }
+      ],
+      "tags": [
+        "data-lake",
+        "warehouse",
+        "lakehouse",
+        "iceberg"
+      ]
+    }
   },
   {
     "id": "sd-pipeline-kafka-partitions-ordering",
@@ -235,7 +349,34 @@
         "url": "https://kafka.apache.org/documentation/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Kafka: partitions and ordering",
+      "question": "Why does Kafka guarantee ordering only within a partition, how should you choose a key, and what happens when you increase the partition count?",
+      "shortAnswer": "A partition is the unit of ordering and parallelism: messages with the same key land in one partition and are read in order, while there is no global order across partitions. Pick a key by entity (for example, orderId), but a hot key limits parallelism, and increasing the partition count changes key mapping and breaks order relative to older messages.",
+      "answer": "### Why order is per partition only\nA topic is split into partitions, each an append-only log with monotonic offsets. A producer writes to one partition, and a consumer group reads each partition with one consumer. There is no global order across partitions: they are independent and processed in parallel.\n\n### Key and parallelism\nA producer computes `partition = hash(key) % numPartitions` (murmur2 by default). All events for one `orderId` go to the same partition and are read in order. The cost: a hot key (one large customer) overloads a single partition and caps parallelism while the rest sit idle. A composite key (`orderId + shard`) with per-shard processing, or overprovisioning partitions, helps.\n\n### What increasing partitions breaks\nAfter the partition count grows, the key mapping changes: new events for the same key may go to a different partition, breaking order relative to older ones. Provision partitions with headroom; to change the count, create a new topic and migrate traffic. A consumer group rebalance pauses consumption, so a stable consumer count matters.",
+      "pitfalls": [
+        "Expecting global ordering across partitions.",
+        "Choosing a low-cardinality key and creating a hot partition.",
+        "Increasing partitions on a live topic without accounting for the key mapping change."
+      ],
+      "followUps": [
+        {
+          "q": "How do you increase parallelism without losing order?",
+          "a": "Provision more partitions up front or use a composite key and process shards independently, merging results later; changing the partition count of an existing topic is risky for per-key ordering."
+        },
+        {
+          "q": "What does an idempotent producer give you?",
+          "a": "It eliminates duplicates on retries within a producer session and preserves ordering for messages sent to one partition using sequence numbers and acks=all."
+        }
+      ],
+      "tags": [
+        "kafka",
+        "partitions",
+        "ordering",
+        "streaming"
+      ]
+    }
   },
   {
     "id": "sd-pipeline-exactly-once",
@@ -282,7 +423,34 @@
         "url": "https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/stateful-stream-processing/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Exactly-once in practice",
+      "question": "What does exactly-once mean in a pipeline in practice, and how do you assemble it from at-least-once delivery?",
+      "shortAnswer": "Exactly-once is not a transport property but the end effect: an event is applied to the receiver exactly once. In practice you take at-least-once with retries and add an idempotent write (dedupe by event_id, upsert, or a transaction that stores the offset), and for streaming engines a transactional commit of the offset together with the result.",
+      "answer": "### What it really is\n\"Exactly-once delivery\" is unattainable as a network property when acks can be lost: if the response disappears, the sender cannot know whether the event was applied. In practice, people talk about **exactly-once effect**: the receiver applies each event exactly once even though the transport delivers at-least-once.\n\n### How to assemble it\n1. **Source and processing:** Kafka/Flink read an offset and store it together with the result (checkpoint/transaction). On failure they replay from the last committed offset.\n2. **Idempotent sink:** `INSERT ... ON CONFLICT (event_id) DO NOTHING`, `MERGE` in a lakehouse, or an upsert by key. Reprocessing does not create a row or add a sum twice.\n3. **Side effects:** emails, payments, and webhooks go through an API with an idempotency key; the service stores the key and returns the same result.\n4. **Deduplication:** the key retention window must be at least as long as the maximum retry and backlog window.\n\n### Trade-offs\nTransactional offsets and two-phase commit reduce throughput and complicate operations. Often at-least-once plus an idempotent sink is simpler and cheaper. Exactly-once without an idempotent receiver is an illusion.",
+      "pitfalls": [
+        "Promising exactly-once delivery without an idempotent receiver.",
+        "Committing the offset before or after the result write without atomicity between them.",
+        "Forgetting side effects (payments, emails) that need an idempotency key."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't you just enable exactly-once in the broker?",
+          "a": "The broker can guarantee transactional writes and offsets within its own scope, but an external receiver or HTTP call does not join the transaction — its effect still has to be idempotent."
+        },
+        {
+          "q": "How long should deduplication keys be kept?",
+          "a": "Longer than the maximum retry window and possible backlog (for example, 7–30 days); otherwise a very old message after a long outage gets applied again."
+        }
+      ],
+      "tags": [
+        "exactly-once",
+        "idempotency",
+        "kafka",
+        "streaming"
+      ]
+    }
   },
   {
     "id": "sd-pipeline-cdc",
@@ -329,7 +497,34 @@
         "url": "https://debezium.io/documentation/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "CDC from OLTP to analytics",
+      "question": "How does CDC from PostgreSQL to an analytics warehouse work, and why shouldn't you do incremental extraction with updated_at queries?",
+      "shortAnswer": "CDC reads the change log (WAL in PostgreSQL) and turns commits into a stream of inserts, updates, and deletes with a log position, so it does not miss fast changes or deletions. Querying by updated_at misses transactions with the same timestamp, cannot see hard deletes, and loads the OLTP database with heavy queries.",
+      "answer": "### How CDC works\nPostgreSQL writes all changes to the WAL. With `wal_level = logical` and a replication slot, logical decoding emits a stream of inserts, updates, and deletes with their LSN. Debezium/Kafka Connect turns that into events in Kafka. The flow is: initial snapshot → streaming from the LSN position; the sink applies `upsert`/`delete` by primary key.\n\n### Why not updated_at\n- **Missed rows:** two transactions can share the same `updated_at` or commit later; a `WHERE updated_at > last` query loses rows.\n- **Deletes:** a hard delete leaves no trace; you need soft deletes or another mechanism.\n- **Load:** frequent queries on a mutable column without a suitable index scan the table and interfere with OLTP.\n- **Ordering and races:** a row can change during extraction; you need a safety lag and repeated passes.\n\nCDC reads the log without query load, sees deletes, and preserves order by LSN. But a slot retains WAL on disk until the consumer catches up, so monitor lag and cap slot size.",
+      "pitfalls": [
+        "Treating updated_at as a reliable cursor and losing rows with the same timestamp.",
+        "Ignoring hard deletes and the need for tombstone events.",
+        "Not monitoring replication slots and filling the disk with WAL."
+      ],
+      "followUps": [
+        {
+          "q": "How does CDC make the initial load without gaps?",
+          "a": "The slot is created before taking a consistent snapshot: the change stream starts from a fixed LSN, and the snapshot and subsequent events are applied to the same version."
+        },
+        {
+          "q": "What do you do when the source schema changes?",
+          "a": "Use a schema registry and contracts, version events, and add columns in a backward-compatible way; coordinate source migrations with rebuilding the affected tables."
+        }
+      ],
+      "tags": [
+        "cdc",
+        "debezium",
+        "postgresql",
+        "wal"
+      ]
+    }
   },
   {
     "id": "sd-pipeline-backfill",
@@ -376,7 +571,34 @@
         "url": "https://iceberg.apache.org/docs/latest/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Backfill and reprocessing",
+      "question": "How do you safely recalculate a mart for six months (backfill) without overloading the source or duplicating data?",
+      "shortAnswer": "Make the backfill idempotent: write results with a deterministic partition key and overwrite or merge instead of appending. Run it in bounded partitions with checkpoints and limited parallelism, rate-limit the source, write to a shadow or a new partition version, and switch readers to the new result only after reconciliation.",
+      "answer": "### Backfill plan\n1. **Boundaries and idempotency.** Recompute by date partitions; write results with `INSERT OVERWRITE PARTITION` or `MERGE` by key, not `INSERT` — reruns must not create duplicates.\n2. **Isolation from production.** Use a separate worker queue/pool, limit parallelism, read from a source replica or snapshot, and rate-limit APIs. Otherwise the backfill takes down OLTP and regular jobs.\n3. **Checkpoints.** Track progress per partition in a table; after a failure, resume from the last unfinished partition rather than from scratch.\n4. **Shadow and reconciliation.** Write to a new table or partition version; compare row counts, sums, hashes, and samples with the current mart.\n5. **Cutover.** Atomically swap the partition/view so readers never see a half-written state. Keep the old version for rollback.\n\n### Organization\nA backfill is the same parameterized pipeline with an explicit date range, not a manual script. Run it through an orchestrator (Airflow/Dagster), pause dependent downstream tasks, and resume them afterwards. Track partitions processed, duration, errors, and lag.",
+      "pitfalls": [
+        "Appending recalculated rows to the same table and doubling totals.",
+        "Running a six-month recomputation at maximum parallelism and overloading the source.",
+        "Changing the mart in front of readers without shadow writes and reconciliation."
+      ],
+      "followUps": [
+        {
+          "q": "How do you restart a backfill after a failure in the middle?",
+          "a": "Store a checkpoint of processed partitions and resume from the first unfinished one; idempotent partition writes guarantee that reprocessing creates no duplicates."
+        },
+        {
+          "q": "How do you know the recalculated data is correct?",
+          "a": "Compare checksums, row counts, distributions, and a sample of records with the current mart and the source; resolve discrepancies before switching."
+        }
+      ],
+      "tags": [
+        "backfill",
+        "reprocessing",
+        "idempotency",
+        "orchestration"
+      ]
+    }
   },
   {
     "id": "sd-pipeline-dedupe-output",
@@ -431,7 +653,40 @@
         "url": "https://kafka.apache.org/documentation/#semantics"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Deduplication in the handler",
+      "question": "What will the code print, and why does redelivering events not distort the totals?",
+      "shortAnswer": "It prints `15 7 2`: the duplicate e1 and the redelivered e2 are rejected by the `processed` set keyed by id, so u1 = 10 + 5, u2 = 7, and `totals` holds two entries.",
+      "options": [
+        "15 7 2",
+        "20 7 2",
+        "25 7 2",
+        "15 7 3"
+      ],
+      "answer": "### Trace\n- `e1` (u1, 10): new id → added to `processed`, `totals.u1 = 10`.\n- `e2` (u1, 5): new id → `totals.u1 = 15`.\n- `e1` again: the id is already in `processed` → skipped.\n- `e3` (u2, 7): new id → `totals.u2 = 7`.\n- `apply(batch[1])` redelivers `e2` after the \"restart\" → skipped.\n\nResult: `15 7 2`.\n\n### Where the trap is\nThe `processed` set lives in process memory. A real consumer restart clears the set, and `e2` gets applied a second time — producing `20`. In a real pipeline, deduplication belongs in the receiver: `UNIQUE(event_id)`, `ON CONFLICT DO NOTHING`, or `MERGE` by id, with the result and the processed-event marker written in one transaction. Keep keys longer than the maximum retry window and backlog.\n\nWhy this is at-least-once: the broker guarantees retries but cannot exclude duplicates, and correctness comes from an idempotent receiver.\n\n### Self-check for the interview\nRun the variants: without `processed`, u1 would become `10 + 5 + 5 + 10 = 30`; the correct key is the event id, not the user. `totals.size` is 2 because there are entries for two users, not four events.",
+      "pitfalls": [
+        "Assuming an in-memory Set survives a consumer restart.",
+        "Updating the total and marking the event in separate operations without a transaction.",
+        "Keeping deduplication keys for less than the retry and backlog window."
+      ],
+      "followUps": [
+        {
+          "q": "What changes after a real consumer restart?",
+          "a": "An empty `processed` set lets the e2 duplicate through, and `totals.u1` becomes 20 instead of 15; the set must be persistent and updated atomically with the result."
+        },
+        {
+          "q": "How do you do the same thing in SQL?",
+          "a": "An events table with `PRIMARY KEY(event_id)` and `INSERT ... ON CONFLICT DO NOTHING`, then recompute aggregates from it or update them in the same transaction after a successful insert."
+        }
+      ],
+      "tags": [
+        "dedupe",
+        "idempotency",
+        "output",
+        "at-least-once"
+      ]
+    }
   },
   {
     "id": "sd-pipeline-watermarks-late-data",
@@ -478,7 +733,34 @@
         "url": "https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/time/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Event time and late data",
+      "question": "How do streaming systems handle late events: what are event time, watermarks, and allowed lateness, and what trade-offs do you choose?",
+      "shortAnswer": "Event time is when the event actually happened, and a watermark is an estimate that no events earlier than it will arrive; a window closes when the watermark passes its end, while late events within allowed lateness are still accepted and update the result. More allowed lateness means more accuracy but higher latency and state cost; after a window closes, late events are dropped or sent to a side stream for reconciliation.",
+      "answer": "### Times and watermarks\n- **Event time** is when the event occurred (an `event_ts` field); **processing time** is when the engine saw it.\n- **Watermark** is the assertion \"events earlier than this time will not arrive anymore\", usually `max(event_ts) − delay`.\n- A window closes once the watermark passes its end; until then the engine keeps the window state.\n\n### Late events\nIf an event arrives after the watermark but still within **allowed lateness**, the window is not deleted: the result is recalculated and re-emitted (retraction/update). Once lateness expires, the event is too late: drop it, log it, or send it to a side output for manual reconciliation.\n\n### Trade-offs\n- More lateness — more accurate results, but state lives longer and latency grows.\n- A tiny window or no lateness — fresher results, but data is lost.\n- The sink must be idempotent: re-emitting a window must not duplicate rows (upsert by `window_start, key`).\n- An idle partition does not advance the watermark, so an idle-partition timeout is needed.\n\nA watermark is a heuristic, not a guarantee: events beyond lateness still happen, so reconcile with a batch layer.",
+      "pitfalls": [
+        "Treating a watermark as a guarantee that no late events will appear.",
+        "Closing the window immediately and silently dropping late events without a side output or loss accounting.",
+        "Publishing window updates non-idempotently and duplicating rows in the sink."
+      ],
+      "followUps": [
+        {
+          "q": "Why does an idle partition hold back the watermark?",
+          "a": "The watermark is the minimum across active partitions/streams: if one partition sends no events, its time does not advance and windows do not close; an idle timeout excludes it from the calculation."
+        },
+        {
+          "q": "How do you handle events later than allowed lateness?",
+          "a": "Send them to a side output or a separate topic, periodically reconcile with a batch recomputation, and if needed recalculate the affected windows with an idempotent backfill."
+        }
+      ],
+      "tags": [
+        "event-time",
+        "watermark",
+        "late-data",
+        "streaming"
+      ]
+    }
   },
   {
     "id": "sd-pipeline-data-quality",
@@ -525,7 +807,34 @@
         "url": "https://docs.getdbt.com/docs/build/tests"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Data quality",
+      "question": "How do you build data quality control into a pipeline: contracts, checks, quarantine, and alerts so bad data never reaches the mart?",
+      "shortAnswer": "Build quality into the pipeline: the source owner agrees to a schema and semantics contract, every layer runs checks (completeness, uniqueness, ranges, freshness), and violations either block partition publication or quarantine rows. Monitor quality metrics and lag together with alerts and owners, or the checks are just decoration.",
+      "answer": "### Contracts and checks\n- **Source contract:** schema (Avro/Protobuf/JSON Schema), field semantics, owner, and freshness SLA. Validate schema compatibility in CI.\n- **Technical checks:** key uniqueness, no unexpected NULLs, ranges and formats, referential integrity.\n- **Semantic and volume checks:** row counts and sums for a period within expected bounds, comparison with the source, distribution anomalies, partition freshness.\n\n### What to do on failure\nEmbed checks into the pipeline before publication: a \"block\" severity stops partition publication and keeps data out of the mart, while a \"warn\" severity only notifies. Rows that fail validation go to quarantine/DLQ with a reason rather than being silently dropped. For marts, switch atomically after checks pass.\n\n### Operations\n- Put quality and freshness metrics on dashboards and alerts with an owner.\n- On an incident: find the root cause through lineage, fix it, replay affected partitions with an idempotent backfill.\n- Check more than just the end of the pipeline: the earlier a problem is caught, the cheaper it is.",
+      "pitfalls": [
+        "Checking data only at the end of the pipeline and discovering the problem in the mart.",
+        "Stopping the whole pipeline on any warning, or conversely only logging blocking errors.",
+        "Dropping bad rows without quarantine and a reason — the incident becomes impossible to investigate."
+      ],
+      "followUps": [
+        {
+          "q": "How does a data contract differ from a post-load check?",
+          "a": "A contract fixes expectations at the boundary (schema, semantics, SLA) and is verified before writing, while post-load checks catch the actual behavior of the data; both levels are needed."
+        },
+        {
+          "q": "What should a quality alert contain?",
+          "a": "Dataset and partition name, which check failed and by how much, the owner, a lineage link, and a runbook; otherwise the on-call engineer cannot tell what to fix or whom to call."
+        }
+      ],
+      "tags": [
+        "data-quality",
+        "contracts",
+        "quarantine",
+        "alerting"
+      ]
+    }
   },
   {
     "id": "sd-pipeline-lakehouse-design",
@@ -572,6 +881,33 @@
         "url": "https://debezium.io/documentation/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Lakehouse platform",
+      "question": "How would you build a lakehouse analytics platform with CDC from PostgreSQL, a Kafka event stream, bronze/silver/gold layers, and daily reports? How do you choose storage, partitioning, updates, and reprocessing?",
+      "shortAnswer": "Raw CDC and Kafka data lands in object storage in a table format (Iceberg/Delta) as a lossless bronze layer; silver cleans and deduplicates with MERGE by key and event id, and gold builds aggregates for reports. Date partitioning and key clustering, small-file compaction, a metadata catalog, and idempotent partition overwrites provide ACID and reproducibility.",
+      "answer": "### Data flow\n1. **Ingest.** CDC from PostgreSQL (Debezium) and Kafka events land in the bronze object-storage layer: raw append-only tables with `ingested_at` and `source_lsn/offset` metadata. Nothing is lost, and everything can be replayed.\n2. **Silver.** Cleaning, typing, deduplication by `event_id/key`, `MERGE` upserts, PII removal, and validation. Late data is caught up here too.\n3. **Gold.** Aggregates and marts for reports, refreshed incrementally or on a schedule.\n\n### Storage and format\nA table format (Iceberg/Delta/Hudi) over S3 provides ACID, snapshot isolation, schema evolution, time travel, and `MERGE`. Store data as Parquet, partition by event/ingestion date, and cluster by query keys. Compact small files regularly and expire old snapshots by retention. A catalog (REST/Glue) is the single source of truth for Trino/Spark/the warehouse engine.\n\n### Reliability and reprocessing\nIdempotency comes from a key (PK + LSN/version) and `MERGE`, plus ingest checkpoints. Backfill rewrites date partitions from bronze raw data without touching OLTP. An orchestrator (Airflow/Dagster) runs the DAG, and quality gates block publication. Trade-offs: batch updates are cheaper; streaming is more expensive but fresher.",
+      "pitfalls": [
+        "Running analytics directly against OLTP with heavy queries on the production database.",
+        "Storing everything in small files without compaction and partitioning — queries become expensive.",
+        "Recalculating history by querying the source instead of replaying raw bronze data."
+      ],
+      "followUps": [
+        {
+          "q": "Why keep LSN/offset in bronze?",
+          "a": "It records the source position for deduplication and resuming ingest after a failure, and lets you reproduce the order of changes when rebuilding silver."
+        },
+        {
+          "q": "Why is partitioning by date not always optimal?",
+          "a": "It speeds up time-range queries, but queries by customer/region without clustering have to read many partitions; key selection depends on the query profile and requires compaction."
+        }
+      ],
+      "tags": [
+        "lakehouse",
+        "iceberg",
+        "cdc",
+        "medallion"
+      ]
+    }
   }
 ]

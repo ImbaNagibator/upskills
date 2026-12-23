@@ -43,7 +43,33 @@
     "section": "qa-unit-integration",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "What is the test pyramid and the testing trophy? What unit, integration, and e2e proportions do you consider reasonable for a web application?",
+      "shortAnswer": "The pyramid means many fast unit tests, fewer integration tests, and very few e2e tests. Kent Dodds's testing trophy puts integration tests at the center: for frontend and product code they catch more real breakages than isolated function checks.",
+      "answer": "### The pyramid\n- Base — **unit tests**: milliseconds, no network or DB, verify logic and branches.\n- Middle — **integration**: several modules together, a real DB/HTTP/component render.\n- Top — **e2e**: browser and the whole stack, the slowest and most expensive, so keep it small.\n\nProportions like 70/20/10 are Mike Cohn's heuristic; Ham Vocke's \"The Practical Test Pyramid\" (martinfowler.com) shows they depend on the project's risks, not a standard.\n\n### The trophy\nFor frontend, Kent Dodds centers **integration** tests: static checks (TypeScript, linter) at the base, then a thin layer of unit tests, the largest part integration tests (RTL), and a little e2e on top. Testing components in isolation with mocks is costly; real behavior gives more confidence.\n\n### Interview answer\n- In a monorepo: unit tests for domain logic, integration for API + DB (Testcontainers) and components (RTL), e2e for 10–20 critical user journeys.\n- Choose by feedback cost and risk, not percentages: expensive failures deserve higher-level tests.\n- E2E does not duplicate every unit case: only what cannot be verified lower.\n\n```ts\n// unit: pure function, milliseconds\nexpect(calcDiscount(cart, percent(10))).toBe(1800);\n\n// integration: HTTP + real DB, no browser\nawait request(app).post(\"/orders\").send(order).expect(201);\n\n// e2e: one critical user path\nawait page.getByRole(\"button\", { name: \"Checkout\" }).click();\nawait expect(page.getByText(\"Order placed\")).toBeVisible();\n```",
+      "pitfalls": [
+        "Treating 70/20/10 as dogma without explaining what the proportions depend on.",
+        "Treating e2e as the main level and putting every scenario there — slow and flaky CI.",
+        "Confusing an integration test with a \"test where everything is mocked\"."
+      ],
+      "followUps": [
+        {
+          "q": "Why are there more integration tests than unit tests on the frontend?",
+          "a": "A component breaks at the seam of markup, state, and events; an RTL test renders it whole and checks what the user sees, while still taking seconds."
+        },
+        {
+          "q": "How is an API integration test different from e2e?",
+          "a": "It boots the app and a real DB/dependencies without a browser and checks the HTTP contract and persistence; e2e goes through the UI."
+        }
+      ],
+      "topic": "Test pyramid",
+      "tags": [
+        "testing",
+        "test-pyramid",
+        "strategy"
+      ]
+    }
   },
   {
     "id": "qa-behavior-vs-implementation",
@@ -89,7 +115,33 @@
     "section": "qa-unit-integration",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "How does testing behavior differ from testing implementation, and why does the latter make tests brittle? Give an example.",
+      "shortAnswer": "A behavior test checks an observable result through the public interface: what the user saw or what the API returned. An implementation test relies on internal calls and state, so refactoring breaks tests even though the product still works.",
+      "answer": "### The difference\n**Behavior** is the outward contract: the user typed text → saw a result; the service received a request → returned 422 and saved the order. **Implementation** is how it is done inside: which hook was called, how many times `fetch` ran, which private method executed.\n\n### React example\n```tsx\n// Bad: the test knows about the internal hook and state shape\nvi.mock(\"./useOrders\");\nrender(<OrdersPage />);\nexpect(useOrders).toHaveBeenCalledWith({ status: \"paid\" });\n\n// Good: assert what the user sees\nrender(<OrdersPage />);\nexpect(await screen.findByRole(\"row\", { name: /order #42/i })).toBeInTheDocument();\nexpect(screen.getByRole(\"button\", { name: /pay/i })).toBeEnabled();\n```\n\n### Why it matters\n- **Refactoring.** Renamed the hook, split the component, added a cache — behavior tests stay green, implementation tests have to be rewritten.\n- **False confidence.** Mocked `useOrders` returned data and the test is green, yet the real request fails because of a wrong URL.\n- **Mocking internal modules is implementation testing too.** Mock the boundary (HTTP via MSW, SDK, DB gateway), not the neighboring hook.\n\n### Where the line is\nTest through the public API of a module, component, or HTTP endpoint. Mock external systems, not your own code. The exception is a side effect that cannot be observed externally (for example, a payment provider call): a boundary mock is justified, and you assert the payload sent rather than the fact that an internal function was called.",
+      "pitfalls": [
+        "Mocking internal hooks/modules and asserting that a call happened.",
+        "Asserting internal component state or private class fields.",
+        "Believing a fully isolated unit test is always better than a real render."
+      ],
+      "followUps": [
+        {
+          "q": "How do you test a side effect that is not visible in the UI?",
+          "a": "Mock the external boundary (SDK, HTTP client, queue) and assert the payload; the fact that the call happened is the only thing observable."
+        },
+        {
+          "q": "Won't behavior tests become too slow?",
+          "a": "No: an RTL component test takes tens of milliseconds; browser and real external networks make tests slow, not the behavior-based approach."
+        }
+      ],
+      "topic": "Testing behavior",
+      "tags": [
+        "testing",
+        "rtl",
+        "test-design"
+      ]
+    }
   },
   {
     "id": "qa-test-data-fixtures",
@@ -135,7 +187,33 @@
     "section": "qa-unit-integration",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "How do you organize test data and fixtures so tests are independent, readable, and don't break when the schema changes?",
+      "shortAnswer": "Each test creates the data it needs through factories/builders with sensible defaults and unique values, while shared fixtures cover only immutable environment setup. Isolation comes from a transaction or cleanup per test, and fixed time replaces new Date().",
+      "answer": "### Principles\n- **The test creates its own data.** It must not depend on rows left by a previous test or a shared seed.\n- **Factory + override.** Defaults live in one place; a test overrides only what matters:\n```ts\nlet seq = 0;\nexport const orderFactory = (over: Partial<Order> = {}): Order => ({\n  id: `ord_${++seq}`,\n  userId: userFactory().id,\n  status: \"pending\",\n  totalCents: 1990,\n  createdAt: new Date(\"2026-01-01T00:00:00Z\"),\n  ...over,\n});\n```\n- **Uniqueness.** Generate emails, logins, and numbers with a suffix (faker or a counter); otherwise unique indexes fail under parallel runs.\n- **Fixed time.** Use a constant or fake timers instead of `new Date()`, or tests drift at month and timezone boundaries.\n\n### Fixtures\nA fixture is a known state prepared in advance: an API JSON response, a file, a DB row, a Playwright `storageState`. Keep it next to the test; a shared fixture is justified only when it is truly shared and stable. For the DB: migrations plus a transaction rolled back around each test, or a clean schema per worker. For e2e: a separate database seeded through the API, not manual `INSERT`s.\n\n### What to avoid\n- One huge seed for the whole suite: tests depend on execution order.\n- Real production data and PII in fixtures.\n- Hardcoded ids `1`, `2`: they collide in parallel tests.\n- Unseeded random data: failures are not reproducible.",
+      "pitfalls": [
+        "One shared dataset for all tests and dependence on execution order.",
+        "Unseeded random data — failures reproduce intermittently.",
+        "Copying a production API response into a fixture without checking the schema stays current."
+      ],
+      "followUps": [
+        {
+          "q": "Clean the DB after each test or roll back a transaction?",
+          "a": "Rolling back a transaction or using a template DB per worker is faster; for e2e, clean through the API or truncate before the scenario."
+        },
+        {
+          "q": "Where should Playwright fixtures live?",
+          "a": "In `tests/fixtures/*.json`, exposed through `test.extend`; prepare authentication once in `storageState`."
+        }
+      ],
+      "topic": "Test data and fixtures",
+      "tags": [
+        "testing",
+        "fixtures",
+        "test-data"
+      ]
+    }
   },
   {
     "id": "qa-vitest-mocks-snapshots",
@@ -186,7 +264,34 @@
     "section": "qa-unit-integration",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "How do module mocks work in Vitest/Jest, how does vi.mock differ from vi.spyOn, and what is dangerous about snapshot tests?",
+      "shortAnswer": "vi.mock/jest.mock are hoisted to the top of the file and replace the module for every import, whereas vi.spyOn/jest.spyOn wraps a single object method and is easy to restore. Snapshots are cheap to write but easy to update blindly, so they suit stable formats rather than logic.",
+      "answer": "### Module mocks\n`vi.mock(\"./api\")` (Jest: `jest.mock`) is hoisted above imports, so it replaces the module before the code under test receives it. The factory cannot reference outer variables directly — declare them via `vi.hoisted`:\n```ts\nconst mocks = vi.hoisted(() => ({ send: vi.fn() }));\nvi.mock(\"./mailer\", () => ({ send: mocks.send }));\n\nimport { register } from \"./register\";\n\ntest(\"sends an email\", async () => {\n  mocks.send.mockResolvedValue(undefined);\n  await register(\"a@b.c\");\n  expect(mocks.send).toHaveBeenCalledWith(\"a@b.c\");\n});\n```\nPartial mock:\n```ts\nvi.mock(\"./api\", async (importOriginal) => ({\n  ...(await importOriginal<typeof import(\"./api\")>()),\n  send: mocks.send,\n}));\n```\n\n### spyOn and vi.fn\n- `vi.fn()` creates a new spy: `mockResolvedValue`, `mockImplementation`, `mockRejectedValueOnce`.\n- `vi.spyOn(obj, \"method\")` wraps an existing method; `mockRestore()` returns the original.\n- `vi.restoreAllMocks()` in `afterEach` or `restoreMocks: true` — otherwise mocks leak into following tests.\n\n### Snapshots\n`toMatchSnapshot()` compares a value with a stored file; `toMatchInlineSnapshot()` keeps it in the test. They are cheap regression checks for large stable output (compiler messages, serialized structures). Danger: a developer presses `-u` without reading the diff, and a snapshot locks in a bug; large HTML snapshots are unreadable and break on harmless edits. For UI prefer explicit role/text assertions and use snapshots sparingly.",
+      "pitfalls": [
+        "Asserting that internal functions were called instead of checking the result.",
+        "Updating snapshots automatically without reviewing the diff.",
+        "Forgetting to restore spyOn, so the mock leaks into following tests."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't the vi.mock factory see variables from the test?",
+          "a": "Because hoisting moves the call above declarations; share mocks via `vi.hoisted`."
+        },
+        {
+          "q": "How does toMatchSnapshot differ from toMatchInlineSnapshot?",
+          "a": "The latter stores the snapshot right in the test file, so it is visible in code review."
+        }
+      ],
+      "topic": "Vitest/Jest: mocks and snapshots",
+      "tags": [
+        "vitest",
+        "jest",
+        "mocks",
+        "snapshots"
+      ]
+    }
   },
   {
     "id": "qa-fake-timers-quiz",
@@ -245,7 +350,40 @@
     "section": "qa-unit-integration",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "Why does this test with fake timers hang, and how do you fix it?",
+      "shortAnswer": "The test hangs: advanceTimersByTime(1000) runs synchronously before catch has executed and registered the timer. You must first let microtasks run, or use await vi.advanceTimersByTimeAsync(1000).",
+      "answer": "### What happens\n1. `retry(fn, 1000)` calls `fn()`. The promise rejects, but `catch` is a continuation after `await` and runs in a microtask, not synchronously.\n2. The line `vi.advanceTimersByTime(1000)` runs immediately, while `setTimeout(resolve, 1000)` has not been called yet. There is nothing to advance.\n3. Then `await expect(promise)` yields to microtasks: `catch` runs and schedules a 1000 ms timer, but nobody advances it anymore. The promise never resolves → test timeout.\n\n### How to fix it\n```ts\nconst promise = retry(fn, 1000);\nawait vi.advanceTimersByTimeAsync(1000);\nawait expect(promise).resolves.toBe(\"ok\");\n```\n`advanceTimersByTimeAsync` (Vitest) advances time and awaits the microtask queue between steps, so the timer gets registered and fires. There are also `runAllTimersAsync` and `advanceTimersToNextTimerAsync`. In Jest it is similar: flush microtasks before `jest.advanceTimersByTime`, or use `jest.advanceTimersByTimeAsync` in newer versions. Fake timers replace `setTimeout`, `setInterval`, `Date`, etc., but do not make promises synchronous. Restore real timers at the end: `vi.useRealTimers()` in `afterEach`.\n\n### Why a plain await is not enough\n`vi.advanceTimersByTime` is synchronous by contract: it does not have to wait for `catch` or `then` to schedule a new timer. The async variant does that for you.",
+      "pitfalls": [
+        "Thinking that advanceTimersByTime flushes microtasks and await continuations.",
+        "Forgetting vi.useRealTimers() and breaking the other tests.",
+        "Testing retry with a real setTimeout(1000), making the test slow."
+      ],
+      "followUps": [
+        {
+          "q": "How does runAllTimers differ from advanceTimersByTime?",
+          "a": "runAllTimers runs every scheduled timer, including recursive ones, and can loop forever; advanceTimersByTime moves time by a fixed interval."
+        },
+        {
+          "q": "How do you test debounce with fake timers?",
+          "a": "Call the function several times, advance time by less than the delay (no call), then by the rest — exactly one call with the last argument."
+        }
+      ],
+      "options": [
+        "The test hangs: by the time advanceTimersByTime is called the timer has not been created yet — catch runs later, in a microtask",
+        "The test passes: advanceTimersByTime synchronously runs both timers and microtasks",
+        "The test passes, but the retry happens without delay — fake timers ignore setTimeout inside async functions",
+        "The test fails immediately: mockRejectedValueOnce cannot be combined with fake timers"
+      ],
+      "topic": "Fake timers",
+      "tags": [
+        "vitest",
+        "fake-timers",
+        "async",
+        "testing"
+      ]
+    }
   },
   {
     "id": "qa-rtl-queries-userevent",
@@ -292,7 +430,34 @@
     "section": "qa-frontend-testing",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "How should you query elements in React Testing Library, why is querying by role better than testid, and how does userEvent differ from fireEvent?",
+      "shortAnswer": "Query the way a user would: getByRole with an accessible name, then label, placeholder, text, and testid only as a last resort. userEvent fires the full browser event sequence (focus, keydown, input) and is async, while fireEvent dispatches a single event.",
+      "answer": "### Query priority\n1. `getByRole(\"button\", { name: /save/i })` — accessibility and behavior; `name` comes from text, `aria-label`, `alt`, `title`.\n2. `getByLabelText(\"Email\")` — form fields.\n3. `getByText`, `getByDisplayValue`, `getByPlaceholderText` — as needed.\n4. `getByTestId` — last resort when no semantics exist.\n\n`getBy*` throws when not found; `queryBy*` returns `null` (to assert absence); `findBy*` waits and returns a promise. `within(container)` scopes the search; prefer `screen`.\n\n```tsx\nconst user = userEvent.setup();\nrender(<LoginForm onSubmit={onSubmit} />);\n\nawait user.type(screen.getByLabelText(\"Email\"), \"user@example.com\");\nawait user.click(screen.getByRole(\"button\", { name: /sign in/i }));\n\nexpect(await screen.findByText(\"Invalid password\")).toBeInTheDocument();\nexpect(onSubmit).not.toHaveBeenCalled();\n```\n\n### userEvent vs fireEvent\n`fireEvent.click` just invokes the handler — no focus, `keydown`/`keyup`, or `disabled` checks. `userEvent` (v14) reproduces user actions: pointer/mouse/keyboard events, focus, text input. Hence `await user.click(...)`, `await user.type(...)`: without `await` assertions run before the action completes.\n\nFor async UI use `findBy*` or `waitFor` around a specific assertion.\n\n### What to avoid\n- `fireEvent` instead of `userEvent` and a forgotten `await`.\n- `getByTestId` by default; asserting classes and DOM structure.\n- Same text on multiple elements without `within` or a narrower role: use `getAllBy*` or accessible name.",
+      "pitfalls": [
+        "fireEvent instead of userEvent and a forgotten await.",
+        "getByTestId by default and asserting classes or DOM structure.",
+        "Multiple getByText calls for the same text without within or a narrower role."
+      ],
+      "followUps": [
+        {
+          "q": "Why might getByRole fail to find an icon button?",
+          "a": "The icon has no accessible name: add text, aria-label, or aria-labelledby — fixing accessibility at the same time."
+        },
+        {
+          "q": "When is data-testid still needed?",
+          "a": "When the element has no role and cannot be uniquely named by text or label — for example, rows in a virtualized list."
+        }
+      ],
+      "topic": "React Testing Library",
+      "tags": [
+        "rtl",
+        "testing-library",
+        "react",
+        "userevent"
+      ]
+    }
   },
   {
     "id": "qa-playwright-fixtures",
@@ -343,7 +508,34 @@
     "section": "qa-frontend-testing",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "How do you achieve isolation and code reuse in Playwright: why are fixtures, context, and storageState needed, and how do you organize visual testing?",
+      "shortAnswer": "Playwright isolates each test with its own browser context, so state is clean by default. Shared setup goes into fixtures via test.extend, authentication is stored once in storageState, and visual checks run in a stable environment with dynamic content masked and a pixel-diff threshold.",
+      "answer": "### Isolation\nEach test gets a fresh `context` (cookies, localStorage, cache) and `page`, so tests never share a session and run in parallel. Suite-wide setup goes in `globalSetup` (migrations, seed).\n\n### Fixtures\nFixtures are dependencies Playwright creates and tears down itself:\n```ts\nimport { test as base } from \"@playwright/test\";\n\nexport const test = base.extend<{ checkoutPage: CheckoutPage; user: User }>({\n  user: async ({ request }, use) => {\n    const user = await createUser(request);\n    await use(user);\n    await deleteUser(request, user.id);\n  },\n  checkoutPage: async ({ page, user }, use) => {\n    await page.goto(\"/login\");\n    await use(new CheckoutPage(page));\n  },\n});\n```\n`{ auto: true }` makes a fixture mandatory; `request` is a built-in API fixture.\n\n### Authentication\n`storageState` saves cookies and localStorage after login (`context.storageState({ path })`); enable via `use: { storageState }`. Tokens expire, so refresh it in a setup project.\n\n### Visual testing\n`expect(page).toHaveScreenshot()` compares with a baseline (`maxDiffPixels`/`threshold`). Avoid flakes with fixed viewport/fonts (Playwright Docker image), disabled animations, masking dates/avatars/ads (`mask`), and per-platform baselines. Screenshots aid review; they don't replace functional checks.\n\n### E2E stability\nRole and `data-testid` locators, auto-waiting instead of `sleep`; traces on failure (`trace: \"on-first-retry\"`), `retries` in CI, `webServer` to start the app.",
+      "pitfalls": [
+        "Keeping authentication in one shared test and depending on execution order.",
+        "Comparing full screenshots across OSes and fonts without masking dynamic content.",
+        "Putting assertions inside Page Objects and hiding business logic there."
+      ],
+      "followUps": [
+        {
+          "q": "Why is test.extend better than beforeAll?",
+          "a": "A fixture is typed, created lazily only when used, cleans up after itself, and works with parallel tests."
+        },
+        {
+          "q": "Why do screenshot tests fail only in CI?",
+          "a": "Different fonts and rendering; generate baselines in the same Docker image as CI."
+        }
+      ],
+      "topic": "Playwright: isolation, fixtures, and visual tests",
+      "tags": [
+        "playwright",
+        "e2e",
+        "fixtures",
+        "visual-testing"
+      ]
+    }
   },
   {
     "id": "qa-flaky-async-tests",
@@ -394,7 +586,34 @@
     "section": "qa-frontend-testing",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "Why do tests become flaky, and how do you test asynchronous code and races so the result is deterministic?",
+      "shortAnswer": "A flaky test sometimes fails without code changes: races, real time, shared state, network, animations. The fix is not retries but removing the source of nondeterminism: controlled promises, fake timers, isolation, and waiting for state instead of sleeping.",
+      "answer": "### Typical sources\n- **Races and promises:** missing `await`, response arriving after the assertion, requests overwriting state.\n- **Time and shared state:** `Date.now()`, `setTimeout`, timezones, shared user/order/table, order dependence.\n- **Environment and randomness:** third-party APIs, DNS, animations, `sleep`, unseeded `Math.random()`/UUIDs.\n\n### Deterministic async tests\nControl timing:\n```ts\nfunction deferred<T>() {\n  let resolve!: (v: T) => void, reject!: (e: unknown) => void;\n  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });\n  return { promise, resolve, reject };\n}\n\ntest(\"shows loading, then data\", async () => {\n  const first = deferred<Order[]>();\n  const api = { list: vi.fn().mockReturnValueOnce(first.promise) };\n  render(<Orders api={api} />);\n\n  expect(screen.getByText(/loading/i)).toBeInTheDocument();\n  first.resolve([orderFactory()]);\n  expect(await screen.findByRole(\"row\", { name: /ord_/ })).toBeInTheDocument();\n});\n```\nUse `vi.useFakeTimers()` with `advanceTimersByTimeAsync`/`runAllTimersAsync`; MSW for network; `await user.click`, `findBy*`, `waitFor` for React. Test races by resolving promises in different orders and ignoring stale responses.\n\n### In CI\n1. Reproduce with `--repeat-each` and parallel runs.\n2. Find the cause; fix code or test.\n3. Temporary retries (`retries: 1–2`) only with a ticket.\n4. Quarantine with a deadline.\n\nNever \"fix\" flakiness with `sleep(2000)` or larger timeouts: it hides the problem and slows CI.",
+      "pitfalls": [
+        "Fixing flakiness with longer sleeps and retries instead of investigating.",
+        "Testing races with real delays instead of controlled promises.",
+        "Sharing one DB and user across tests and wondering why they are unstable."
+      ],
+      "followUps": [
+        {
+          "q": "How do you reproduce a test that fails once in 50 runs?",
+          "a": "Run it in a loop locally and in CI with --repeat-each, enable traces and logs; parallel execution makes the race show up sooner."
+        },
+        {
+          "q": "How does RTL waitFor differ from sleep?",
+          "a": "It retries the check until the condition holds or the timeout expires, without guessing a delay."
+        }
+      ],
+      "topic": "Flaky tests and asynchrony",
+      "tags": [
+        "testing",
+        "flaky",
+        "async",
+        "playwright"
+      ]
+    }
   },
   {
     "id": "qa-contract-api-testing",
@@ -444,7 +663,33 @@
     "section": "qa-api-contracts",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "How do you test APIs and contracts between services: what to check at the HTTP level, why consumer-driven contracts matter, and how they differ from e2e?",
+      "shortAnswer": "An API test boots the app with a real database and checks the HTTP contract: statuses, body, validation, authorization, side effects. A contract test captures a consumer's expectations of a provider and is verified on each side separately, without spinning up the whole system.",
+      "answer": "### API tests\nTest over HTTP with a real DB (Testcontainers), migrations, and per-test isolation.\n```ts\nconst res = await request(app)\n  .post(\"/orders\")\n  .send({ items: [{ sku: \"A1\", qty: 2 }] })\n  .expect(201);\nexpect(res.body).toMatchObject({ status: \"pending\", totalCents: 3980 });\nconst row = await db.query(\"select status from orders where id = $1\", [res.body.id]);\nexpect(row.rows[0].status).toBe(\"pending\");\n```\nCover 400/422, 401/403, 404, 409, idempotency (same `Idempotency-Key` creates no duplicate), boundaries, pagination, error shape; parameterize the matrix.\n\n### Contract tests\nConsumer-driven contract testing (Pact): the consumer records expectations (request → minimally required response with matchers) and publishes them to a Pact Broker; the provider verifies them in CI, so breaking changes surface before deploy without both services.\n```ts\nawait provider\n  .uponReceiving(\"request for order 42\")\n  .withRequest({ method: \"GET\", path: \"/orders/42\" })\n  .willRespondWith({ status: 200, body: like({ id: 42, status: \"paid\" }) })\n  .executeTest(async (mock) => {\n    const res = await fetch(`${mock.url}/orders/42`);\n    expect(await res.json()).toMatchObject({ id: 42 });\n  });\n```\nOpenAPI schema validation is cheaper but weaker. Contracts do not replace e2e: they check interface compatibility, not a multi-service journey.\n\nA contract is about compatibility, not business logic: the consumer owns expectations, the provider verifies, and `can-i-deploy` gates deploy.",
+      "pitfalls": [
+        "Testing the API against a mocked DB and missing SQL and transaction bugs.",
+        "Duplicating every e2e scenario at the API level and expecting contracts to verify business processes.",
+        "Versioning the contract \"verbally\", without publishing and verifying it in CI."
+      ],
+      "followUps": [
+        {
+          "q": "Who owns the contract?",
+          "a": "The consumer describes what it needs; the provider must pass verification. Both sides see the result in the broker."
+        },
+        {
+          "q": "What if the provider is not deployed yet?",
+          "a": "Verification runs in the provider's CI before deploy; a canary deploy starts only after can-i-deploy passes."
+        }
+      ],
+      "topic": "API and contract testing",
+      "tags": [
+        "api",
+        "contract-testing",
+        "pact"
+      ]
+    }
   },
   {
     "id": "qa-coverage-quiz",
@@ -498,7 +743,40 @@
     "section": "qa-unit-integration",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "A checkout module has 96% line coverage and 100% branch coverage, yet cancelling a paid order broke in production. Which conclusion is more accurate?",
+      "shortAnswer": "Coverage measures which code executed, not the quality of assertions: a test without expect or without the cancellation scenario still yields a high percentage. It is a useful diagnostic metric, not a correctness guarantee.",
+      "answer": "### What coverage shows\nLine and branch coverage answer \"which lines and branches were executed by tests\". They do not know whether you asserted the result or whether a test covered cancelling a paid order. Example:\n```ts\ntest(\"creates an order\", async () => {\n  await createOrder({ items: [item] }); // lines executed, zero expects\n});\n```\nSuch a test raises coverage while guaranteeing nothing. A bug in \"cancel a paid order\" is a missing requirement, not an unexecuted line.\n\n### Where the trap is\n- **Goodhart's law:** assertion-free tests, getter tests, and blind snapshot updates appear.\n- **Exclusions and ignores:** `/* istanbul ignore */`, `coverage.exclude` easily paint a nice number.\n- **Legacy:** a high global percentage hides 0% in a new critical module.\n- **Metric types:** lines ≠ branches ≠ functions; branch coverage is more useful but still does not check semantics.\n- **Mutation testing** is more honest: Stryker mutates code and checks whether tests fail.\n\n### How to use it sensibly\n- As diagnostics: \"where are the holes and what code never runs\".\n- **Diff coverage** on PRs (e.g. ≥ 80% of changed lines) instead of a global cult, raising thresholds gradually:\n```ts\n// vitest.config.ts\ntest: {\n  coverage: {\n    provider: \"v8\",\n    thresholds: { lines: 80, branches: 70, functions: 80 },\n  },\n}\n```\n- Discuss risk, not the number: test payments, permissions, and taxes deeper than configs.\n- Coverage does not replace behavior, contract, and e2e tests.",
+      "pitfalls": [
+        "Chasing 100% and writing tests without assertions.",
+        "Excluding complex code from the report to make the metric look green.",
+        "Judging test quality by percentage alone, without reviewing scenarios and assertions."
+      ],
+      "followUps": [
+        {
+          "q": "What is mutation testing?",
+          "a": "A tool (Stryker, mutmut) changes operators and conditions in the code and checks that tests fail; surviving mutants reveal weak spots in the tests."
+        },
+        {
+          "q": "What coverage threshold should a new project set?",
+          "a": "Start with diff coverage on PRs and thresholds for new modules, then raise the global percentage gradually; a hard 100% at the start usually hurts."
+        }
+      ],
+      "options": [
+        "Coverage is always useless — the metric should be removed from CI",
+        "Raise coverage to 100% — then this bug would have been impossible",
+        "Coverage shows which code the tests executed, but not which scenarios and assertions were checked; the cancellation scenario may have been missing, and lines ran without asserting the result",
+        "100% branch coverage guarantees the module has no defects"
+      ],
+      "topic": "Test coverage",
+      "tags": [
+        "coverage",
+        "testing",
+        "metrics",
+        "vitest"
+      ]
+    }
   },
   {
     "id": "qa-tdd",
@@ -544,7 +822,33 @@
     "section": "qa-api-contracts",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "When is TDD genuinely useful, and when does it turn into bureaucracy? Describe the cycle and give an example where it pays off.",
+      "shortAnswer": "TDD is the red → green → refactor cycle, where the test is written before the code and shapes the interface. It shines where requirements can be stated up front: algorithms, parsers, rules, bug reproduction; in exploratory work and UI experiments it often gets in the way.",
+      "answer": "### The cycle\n1. **Red** — write a small failing test for one requirement; run it and make sure it fails for the right reason.\n2. **Green** — write the minimum code to make it pass, nothing \"for the future\".\n3. **Refactor** — remove duplication in code and tests while keeping them green.\n\n### Where it pays off\n- Clear rules: discounts, pricing tiers, taxes, access control.\n- A bug report: first a test that reproduces the bug, then the fix.\n- Parsers, converters, algorithms with edge cases.\n- API design: writing the test first forces you to think about the caller's code and names.\n```ts\ntest(\"a 10% discount does not apply to gift cards\", () => {\n  const cart = cartWith({ items: [giftCard(1000), book(2000)] });\n  expect(applyDiscount(cart, percent(10)).totalCents).toBe(2800);\n});\n```\n\n### Where not to be dogmatic\n- Spikes and prototypes: first find out whether the solution is feasible.\n- UI and design exploration, where requirements change after seeing the result.\n- Legacy without test infrastructure: start with characterization tests for current behavior.\n- TDD does not replace integration tests; \"test after code\" is also fine when the tests are meaningful.\n\n### What matters in the interview\nTDD is a design and confidence tool, not a religion: it lowers the cost of change but requires skill in writing small tests that do not mirror the implementation. Bad TDD tests private methods and blocks refactoring. A good sign: the test fails first and passes after minimal code.",
+      "pitfalls": [
+        "Writing the test after the code and calling it TDD.",
+        "Trying to write one large test for the whole feature before designing it.",
+        "Dogmatically demanding TDD everywhere, including prototypes and spikes."
+      ],
+      "followUps": [
+        {
+          "q": "What is \"fake it till you make it\" in TDD?",
+          "a": "First return a constant so the test turns green, then replace it with real logic on the next test (triangulation)."
+        },
+        {
+          "q": "How does TDD affect design?",
+          "a": "Writing the test first exposes an awkward interface: long call chains, hidden dependencies, and extra parameters show up before implementation."
+        }
+      ],
+      "topic": "TDD",
+      "tags": [
+        "tdd",
+        "testing",
+        "process"
+      ]
+    }
   },
   {
     "id": "qa-a11y-testing",
@@ -595,7 +899,34 @@
     "section": "qa-frontend-testing",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "How do you integrate accessibility checks into tests and CI? What does axe catch, and what can it fundamentally not verify?",
+      "shortAnswer": "Tools like axe-core catch markup violations: contrast, alt text, field labels, ARIA attributes, but not whether focus order makes sense or how a screen reader actually behaves. Integrate them into component tests, e2e, and CI, and complement with manual keyboard checks.",
+      "answer": "### What axe checks\nWCAG rules: `alt` presence, `label` linked to a field, text contrast, valid ARIA roles and attributes, unique `id`, `lang`, headings. Deque estimates automation finds roughly half the issues. It cannot check logical focus order, understandable text, screen reader output, or keyboard usability of complex widgets.\n\n### Where to integrate\n- **Component tests (Vitest + jest-dom):** `toHaveAccessibleName`, `toBeInvalid`, `toHaveFocus`, plus `jest-axe`:\n```tsx\nimport { axe, toHaveNoViolations } from \"jest-axe\";\nexpect.extend(toHaveNoViolations);\n\ntest(\"form has no axe violations\", async () => {\n  const { container } = render(<CheckoutForm />);\n  expect(await axe(container)).toHaveNoViolations();\n});\n```\n- **E2E (Playwright):** `@axe-core/playwright` — `new AxeBuilder({ page }).analyze()` on key pages, including open modals and error states. `getByRole` and `ariaSnapshot` assert the accessibility tree.\n- **CI:** a step or `@a11y` tag, failing on `critical`/`serious`, with a report naming the node and rule.\n\n### Don't forget\n- Keyboard: Tab order, focus trap in a modal, focus return, `Escape`, visible `:focus-visible`.\n- `prefers-reduced-motion`, 200% zoom, contrast in dark mode.\n- Dynamic UI: `aria-live` for errors and toasts, `aria-busy` for loading.\n- Accessible names for icon buttons and \"learn more\" links.\n\nAutomated tests are a regression barrier, not a certification; for a public product, audit with screen readers and disabled users.",
+      "pitfalls": [
+        "Adding aria-label just to make axe green and breaking semantics.",
+        "Checking only the landing page and forgetting modals, errors, and menus.",
+        "Treating a green axe test as proof of full accessibility."
+      ],
+      "followUps": [
+        {
+          "q": "Why did axe pass an empty icon button?",
+          "a": "If the icon has aria-label or title, it technically has a name; but if the icon is decorative and there is no action, that is a question of meaning, not a rule."
+        },
+        {
+          "q": "How do you test a focus trap in a modal?",
+          "a": "In e2e press Tab N times and assert with toHaveFocus that focus never leaves the dialog, and returns to the trigger on Escape."
+        }
+      ],
+      "topic": "Accessibility testing",
+      "tags": [
+        "accessibility",
+        "a11y",
+        "axe",
+        "testing"
+      ]
+    }
   },
   {
     "id": "qa-output-bad-test",
@@ -650,7 +981,40 @@
     "section": "qa-unit-integration",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "What is wrong with this test? Choose the main problem.",
+      "shortAnswer": "The user.click call is missing await, and a synchronous getByText does not wait for the error to appear. You need to await the action and use findByText (or waitFor), otherwise the assertion runs before the click and render finish.",
+      "answer": "### Breaking down the issues\n1. **`user.click(...)` without `await`.** `userEvent` is async: the test moves on before the click and form handler finish. Use `await user.click(...)`.\n2. **Synchronous `getByText` right after the action.** `onSubmit` resolves asynchronously (`mockResolvedValue`), and the error renders after a microtask. `getByText` does not wait and fails with \"Unable to find element\". Use `await screen.findByText(...)` or `waitFor` around the assertion.\n3. **Asserting by text** is acceptable, but an error notification should have `role=\"alert\"` and be queried by role: `await screen.findByRole(\"alert\")`.\n\n### Fixed version\n```tsx\ntest(\"shows an error for a wrong password\", async () => {\n  const onSubmit = vi.fn().mockResolvedValue({ error: \"Invalid password\" });\n  const user = userEvent.setup();\n  render(<LoginForm onSubmit={onSubmit} />);\n\n  await user.type(screen.getByLabelText(\"Email\"), \"user@example.com\");\n  await user.type(screen.getByLabelText(\"Password\"), \"wrong\");\n  await user.click(screen.getByRole(\"button\", { name: /sign in/i }));\n\n  expect(await screen.findByText(\"Invalid password\")).toBeInTheDocument();\n  expect(onSubmit).toHaveBeenCalledWith({\n    email: \"user@example.com\",\n    password: \"wrong\",\n  });\n});\n```\nLabel and role queries are fine, and `mockResolvedValue` fits an async handler. `waitFor` around a synchronous `getByText` does not help. Instead of raising the `timeout`, find the cause: a missing `await` or a too-early synchronous query.",
+      "pitfalls": [
+        "Forgetting await before user.type and user.click.",
+        "Checking an async result with a synchronous getByText.",
+        "Increasing timeout instead of looking for a missing await."
+      ],
+      "followUps": [
+        {
+          "q": "When do you need waitFor, and when findBy?",
+          "a": "For a single element assertion findBy is enough; waitFor is needed for an arbitrary condition or several assertions."
+        },
+        {
+          "q": "Why wouldn't fireEvent be better here?",
+          "a": "fireEvent.click does not reproduce focus and the full event sequence, and it is synchronous too; the waiting problem would remain."
+        }
+      ],
+      "options": [
+        "Everything is fine: the test queries fields by label, the button by role, and checks the visible error text",
+        "The problem is that mockResolvedValue cannot be used for onSubmit — mockImplementation is required",
+        "user.click is missing await, and synchronous getByText does not wait for the error: you need await user.click(...) and await screen.findByText(...)",
+        "The problem is that getByLabelText does not work for form fields — getByTestId is required"
+      ],
+      "topic": "What's wrong with this test",
+      "tags": [
+        "rtl",
+        "userevent",
+        "async",
+        "output"
+      ]
+    }
   },
   {
     "id": "qa-ci-pipeline-stages",
@@ -702,7 +1066,34 @@
     "topics": [
       "testing-quality",
       "ci-cd-release"
-    ]
+    ],
+    "en": {
+      "question": "How do you structure a CI pipeline for a web application: which stages, how to speed it up with caching and parallel jobs, and what must be required to merge?",
+      "shortAnswer": "Fast checks first — install, lint, typecheck, unit — then build and heavier integration/e2e; independent jobs run in parallel and dependencies are cached by lockfile. Required checks should be what protects main, and deploy depends on all checks passing.",
+      "answer": "### Stages\n1. **Install** — `npm ci` from the lockfile once; then artifacts or cache.\n2. **Fast checks** — lint, typecheck, unit (minutes, fail fast).\n3. **Build** — build once and pass the artifact (`upload-artifact`/`download-artifact`).\n4. **Integration** — API + DB, migrations (Testcontainers/service containers).\n5. **E2E** — Playwright against the built app, sharded.\n6. **Security and quality** — `npm audit`/SCA, licenses, SAST if needed.\n7. **Deploy** — only after required jobs are green: to staging automatically, to prod per environment rules.\n\n```yaml\njobs:\n  test:\n    strategy:\n      matrix: { shard: [1, 2, 3, 4] }\n    steps:\n      - run: npx vitest run --shard=${{ matrix.shard }}/4\n```\nCheckout and dependency install are omitted for brevity.\n\n### Speeding it up\n- **Cache**: dependencies by lockfile hash (`cache: npm` in setup-node or `actions/cache`), build cache only with reliable keys.\n- **Parallelism**: independent jobs (lint, typecheck, unit) run together; e2e in shards; heavy tests after `needs`.\n- **Concurrency**: cancel superseded runs on the same branch or PR.\n- In a monorepo, test only affected packages.\n\n### Required checks\nPut only stable, fast checks in branch protection: lint, typecheck, unit, build, needed integration/e2e. Never make a flaky job required — stabilize it first. Require a fresh run on the latest commit and block merge on failure. Deploy needs all checks and the built artifact.",
+      "pitfalls": [
+        "Rebuilding the project in every job and running everything sequentially.",
+        "Caching without tying it to the lockfile — a green CI on stale dependencies.",
+        "Making a flaky e2e job required and training the team to accept a red main."
+      ],
+      "followUps": [
+        {
+          "q": "Why npm ci instead of npm install in CI?",
+          "a": "npm ci installs strictly from the lockfile, fails on a mismatch, and never modifies it — the build is reproducible."
+        },
+        {
+          "q": "How do you make e2e 2–3 times faster?",
+          "a": "Shard across workers and jobs, reuse the built artifact and an authenticated storageState, and start the app once."
+        }
+      ],
+      "topic": "CI pipeline",
+      "tags": [
+        "ci",
+        "cd",
+        "github-actions",
+        "caching"
+      ]
+    }
   },
   {
     "id": "qa-github-actions-quiz",
@@ -762,7 +1153,40 @@
     "topics": [
       "testing-quality",
       "ci-cd-release"
-    ]
+    ],
+    "en": {
+      "question": "In a workflow, the deploy job is declared with needs: [lint, test] and if: always(). What happens to the deployment if the test job fails?",
+      "shortAnswer": "deploy runs even when test fails: with needs, GitHub Actions implicitly applies success(), but an explicit if: always() replaces that condition. To make deploy depend on tests, use success() in the condition or remove the if.",
+      "answer": "### How conditions work\nJobs without `needs` start in parallel. `needs: [lint, test]` sets ordering and, by default, the `success()` condition: the job runs only if all dependencies succeeded. But an explicit `if:` **replaces** the default. `always()` is always true, so deploy runs even when test fails (and even when the workflow is cancelled), unless environment protection stops it.\n\n```yaml\ndeploy:\n  needs: [lint, test]\n  if: github.ref == 'refs/heads/main' && success()\n  environment: production\n  # ...\n```\n`environment: production` with required reviewers pauses the job until approval, but does not replace the test success check. `if: failure()` is useful for notifications and dumps; `always()` is for steps that must run regardless (for example, uploading reports), and should be used with care in deploy.\n\n### GitHub Actions basics\n- `on` — triggers: `push`, `pull_request`, `workflow_dispatch`, `schedule`.\n- `jobs.<id>.steps` — steps with `uses` (prebuilt actions) or `run`.\n- `strategy.matrix` — copies of a job with different parameters; `needs` — dependencies; `needs.<id>.outputs` — passing values.\n- `permissions` — `GITHUB_TOKEN` scopes; set them explicitly.\n- `secrets.*` — secrets; `pull_request` from forks does not receive them.\n- `concurrency` — cancel stale runs.",
+      "pitfalls": [
+        "Assuming needs guarantees safety when if: always() is explicit.",
+        "Keeping secrets in pull_request_target while checking out PR code.",
+        "Putting deploy in the same workflow without environment protection for prod."
+      ],
+      "followUps": [
+        {
+          "q": "How do you run a step only when previous steps failed?",
+          "a": "Use if: failure() on the step or job; always() is for when a step is needed regardless of outcome, such as saving artifacts."
+        },
+        {
+          "q": "How does pull_request differ from pull_request_target?",
+          "a": "The latter runs in the base branch context with access to secrets; it is safe only if it does not check out or run code from the PR."
+        }
+      ],
+      "options": [
+        "deploy runs, because if: always() overrides the implicit success() check on jobs with needs",
+        "deploy does not run: needs blocks dependent jobs on any failure",
+        "deploy runs only after manual approval via environment protection",
+        "The workflow becomes invalid: always() cannot be used together with needs"
+      ],
+      "topic": "GitHub Actions",
+      "tags": [
+        "github-actions",
+        "ci",
+        "yaml",
+        "deployment"
+      ]
+    }
   },
   {
     "id": "qa-output-bad-pipeline",
@@ -822,7 +1246,40 @@
     "topics": [
       "testing-quality",
       "ci-cd-release"
-    ]
+    ],
+    "en": {
+      "question": "What is wrong with this CI workflow? Choose the main problem.",
+      "shortAnswer": "deploy does not depend on lint and test: without needs the jobs run in parallel, so deployment can happen while tests are failing. Also the trigger is only push to main, so PRs get no checks.",
+      "answer": "### The main problem — dependencies\nAll three jobs start at the same time. `if: github.ref == 'refs/heads/main'` checks only the branch, not the check results, so `deploy` can ship to production while `test` is still running or has already failed. Fix:\n```yaml\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n  deploy:\n    needs: [lint, test]\n    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n    environment: production\n    permissions:\n      contents: read\n    steps: # ...\n```\n`needs` implies `success()`: deploy runs only after both jobs finish successfully. `environment: production` adds protection and approval. Even better: build the image once in a separate job and pass it as an artifact to deploy instead of rebuilding.\n\n### Secondary remarks\n- **No `on: pull_request`** — PRs are not checked; CI only runs after merging to main.\n- **Duplication:** lint and test repeat checkout and install; caching helps, but you can extract installation into a shared job or cache `~/.npm` keyed by the lockfile.\n- **Actions pinned by tags** (`@v4`): for third-party actions pinning a commit SHA is safer; take `node-version` from `.nvmrc` or `engines` to avoid drift from local.\n- **No `permissions` or `concurrency`:** grant the token minimal scopes and cancel superseded runs.\n- `cache: npm` with `npm ci` is correct: setup-node caches `~/.npm` keyed by the lockfile hash.",
+      "pitfalls": [
+        "Thinking a branch filter guarantees that tests passed.",
+        "Forgetting on: pull_request and discovering breakage only after merge.",
+        "Deploying without environment protection and without a single built artifact."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if lint fails but deploy only has needs: [test]?",
+          "a": "Deploy runs after test succeeds: lint is not one of its dependencies. So list every required check."
+        },
+        {
+          "q": "Why use concurrency in CI?",
+          "a": "When new commits are pushed, old runs on the same branch are cancelled, saving minutes and avoiding deployment races."
+        }
+      ],
+      "options": [
+        "Everything is fine: deploy is restricted to the main branch, so tests have already passed",
+        "The problem is that cache: npm cannot be used together with npm ci",
+        "Jobs cannot run in parallel without needs — the workflow is invalid",
+        "deploy has no needs: [lint, test], so it starts in parallel with the checks and may deploy code even if they fail; also, the workflow does not run on pull_request"
+      ],
+      "topic": "What's wrong with this pipeline",
+      "tags": [
+        "ci",
+        "github-actions",
+        "deployment",
+        "output"
+      ]
+    }
   },
   {
     "id": "qa-trunk-based-review",
@@ -873,7 +1330,34 @@
     "section": "qa-git-collaboration",
     "topics": [
       "testing-quality"
-    ]
+    ],
+    "en": {
+      "question": "Compare trunk-based development and GitFlow. Why are small PRs and fast code review more important than the perfect branching model?",
+      "shortAnswer": "Trunk-based means short-lived branches (hours, not days) and frequent merges into main, with unfinished work hidden behind feature flags; GitFlow uses long-lived develop/release/hotfix branches for versioned releases. Small PRs get reviewed faster, conflict less, and carry less risk.",
+      "answer": "### Comparison\n| | Trunk-based | GitFlow |\n|---|---|---|\n| Branches | main + short feature branches (< 1–2 days) | develop, release/*, hotfix/*, feature/* |\n| Integration | continuous, small batches | at branch/release end |\n| Release | tag/artifact from main, feature flags | release branch, stabilization |\n| Fits | SaaS/web with continuous delivery | versioned product with supported versions |\n| Risk | requires strong CI and tests | merge hell, late conflicts, freezes |\n\n### Small PRs\n- **~200–400 lines of diff** lets a reviewer hold context and catch logic errors.\n- One PR, one reason to change; keep refactoring and features separate.\n- Description: the \"why\", task link, verification steps, screenshots for UI.\n\n### Code review\n- Automation (lint, types, tests) goes before a human; don't spend review on formatting.\n- Focus on correctness, readability, security, testability; mark taste with `nit:` and don't block.\n- SLA: first response within a business day; a small PR takes 15–30 minutes.\n\n### Unfinished work\nIf work does not fit in a day or two, merge behind a disabled flag or as behavior-preserving refactoring PRs; the trunk stays green.\n\n```bash\ngit switch -c fix/order-total   # hours, not weeks\n# 1–2 small commits, PR <= ~400 lines\ngit fetch origin && git rebase origin/main\n# after green CI and review — squash-merge into main\n```\n\nWithout fast CI and trust in tests, trunk-based means frequent main breakages: batch size, feedback speed, and review culture matter more.",
+      "pitfalls": [
+        "Keeping a branch alive for weeks and heroically resolving conflicts at the end.",
+        "A 2000-line PR \"because that's faster\".",
+        "Mixing refactoring, renames, and behavior changes in one PR."
+      ],
+      "followUps": [
+        {
+          "q": "How do you handle an unfinished feature in trunk-based development?",
+          "a": "Merge it behind a disabled feature flag: the code is in main, behavior does not change, CI stays green."
+        },
+        {
+          "q": "What if a reviewer does not respond for two days?",
+          "a": "Escalate per team agreement, but better to shrink the PR and assign reviewers automatically; slow review is an organizational problem, not a reason for GitFlow."
+        }
+      ],
+      "topic": "Trunk-based development, PRs, and code review",
+      "tags": [
+        "git",
+        "code-review",
+        "trunk-based",
+        "process"
+      ]
+    }
   },
   {
     "id": "qa-feature-flags-canary",
@@ -925,7 +1409,34 @@
     "topics": [
       "testing-quality",
       "ci-cd-release"
-    ]
+    ],
+    "en": {
+      "question": "How do you roll out changes safely: feature flags, canary, and blue-green — how do they differ, and what must be set up so it does not turn into chaos?",
+      "shortAnswer": "A feature flag separates deploying code from enabling a feature and lets you turn it off without a release. Canary sends a small share of traffic to the new version and expands it based on metrics, while blue-green switches traffic between environments and allows instant rollback. All of this needs schema compatibility and monitoring.",
+      "answer": "### Feature flags\nThe new feature's code is already in production but gated by a flag:\n```ts\nif (await flags.isEnabled(\"new-checkout\", { userId, role })) {\n  return <NewCheckout />;\n}\nreturn <LegacyCheckout />;\n```\nTypes: **release** (progressive rollout), **experiment** (A/B), **ops/kill switch** (emergency off), **permission** (role access). Rules: every flag has an owner, a removal date, and a ticket; evaluation is cheap with a safe default (`false` when the flag service is unavailable); no nested flags. Flags at 100% must be removed — they are tech debt.\n\n### Canary\n1. Deploy the new version alongside the old one.\n2. Send 1–5% of traffic routed by user, not per request, so sessions don't break.\n3. Watch SLO signals, not average CPU: error rate, p95/p99 latency, business conversion, logs.\n4. Automation expands 5 → 25 → 50 → 100% or rolls back when a threshold is breached.\nYou need per-version metrics (`version`/`deployment`) and predefined thresholds; otherwise canary is self-deception.\n\n### Blue-green\nTwo environments: blue (current), green (new). After checks, switch the router or load balancer to green; blue remains for a fast rollback. Costs double resources and requires DB compatibility: migrations must work for both versions (expand-contract).\n\n### Common ground\n- Deploy ≠ release: flags and traffic decide when the user sees a change.\n- A rollback plan before rollout and metrics that trigger an automatic rollback.\n- Schema changes must be backward compatible.",
+      "pitfalls": [
+        "Hardcoding a flag and forgetting to remove it after rollout — flag debt and unpredictable behavior.",
+        "Running a canary without per-version metrics or automatic rollback.",
+        "Blue-green with an incompatible DB migration: rollback corrupts data."
+      ],
+      "followUps": [
+        {
+          "q": "How do you turn a feature off if the flag service is unavailable?",
+          "a": "Cache the last known state locally and use a safe default; the kill switch must take priority over experiments."
+        },
+        {
+          "q": "How does a canary differ from an A/B test?",
+          "a": "A canary reduces release risk: a small traffic share compared with control for reliability; A/B tests a product hypothesis and statistical significance."
+        }
+      ],
+      "topic": "Feature flags and deployment strategies",
+      "tags": [
+        "deployment",
+        "feature-flags",
+        "canary",
+        "blue-green"
+      ]
+    }
   },
   {
     "id": "qa-rollback-migrations",
@@ -977,7 +1488,34 @@
     "topics": [
       "testing-quality",
       "ci-cd-release"
-    ]
+    ],
+    "en": {
+      "question": "How do you roll back releases that included database migrations? Why can't you rely on down migrations, and what is expand-contract?",
+      "shortAnswer": "Code rolls back instantly to the previous artifact or by turning a flag off, but the database schema does not: a reverse migration can lose data. So migrations are kept backward compatible with the previous app version using expand-contract across several releases.",
+      "answer": "### Why a simple rollback fails\nThe app rolls back to N-1, but the schema is still from N: if a migration dropped a column or renamed a table, the old version breaks. `down` migrations are dangerous: `DROP COLUMN` is irreversible, and data written in the new format is lost on rollback. A backup restore takes hours.\n\n### Expand-contract across three releases\n**1. Expand (release N):** add the new thing without touching the old.\n```sql\nALTER TABLE users ADD COLUMN email_normalized text;\nCREATE INDEX CONCURRENTLY idx_users_email_norm ON users (email_normalized);\n```\nIn PostgreSQL, `ADD COLUMN` with a constant `DEFAULT` is metadata-only (since v11); `CONCURRENTLY` cannot run in a transaction. The app writes both columns and reads the old one.\n\n**2. Migrate (release N+1):** backfill old rows in the background or in batches, switch reads to the new column, verify with a reconciliation check. Deploy only after data has caught up.\n\n**3. Contract (release N+2):** nothing runs the old version — drop the column and code.\n\n### Practices\n- Every migration is safe for the previous release: only nullable columns and new tables, `CONCURRENTLY` indexes, `NOT VALID` + `VALIDATE CONSTRAINT` for foreign keys and CHECKs.\n- Run heavy operations separately from the app deploy, with lock monitoring.\n- Rule: rolling back the app must not require rolling back the DB. Verify N-1 works with the new schema.\n- Rollback plan: feature flag, previous image, traffic switch; data migrations are forward-only.",
+      "pitfalls": [
+        "Writing irreversible migrations in the same release as the code and hoping down will save you.",
+        "Running CREATE INDEX without CONCURRENTLY on a large table during peak hours.",
+        "Rolling back code without checking schema compatibility."
+      ],
+      "followUps": [
+        {
+          "q": "What if release N corrupted data writes?",
+          "a": "Stop the rollout, disable the feature with a flag, shift traffic to N-1; repair new data surgically or with a backfill, without dropping the schema."
+        },
+        {
+          "q": "Why are down migrations almost never run in production?",
+          "a": "Risk of data loss and drift from the real state; rolling forward with a new migration is safer."
+        }
+      ],
+      "topic": "Rollbacks and database migrations",
+      "tags": [
+        "migrations",
+        "rollback",
+        "database",
+        "deployment"
+      ]
+    }
   },
   {
     "id": "qa-docker-multistage",
@@ -1029,7 +1567,34 @@
     "topics": [
       "testing-quality",
       "ci-cd-release"
-    ]
+    ],
+    "en": {
+      "question": "How do you build an efficient Docker image for a Node.js app: layers and cache, multi-stage, non-root, ENTRYPOINT, and HEALTHCHECK?",
+      "shortAnswer": "Copy only dependency manifests first and install them — that layer is cached until the lockfile changes. Multi-stage leaves only artifacts and prod dependencies in the final image, run as a non-root user, with signals handled via exec-form ENTRYPOINT.",
+      "answer": "### Layers and cache\nEach instruction is a layer; the cache invalidates from the first changed one. Copy `package*.json` first, then `npm ci`, then sources:\n```dockerfile\nFROM node:26-slim AS build\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npm run build && npm prune --omit=dev\n\nFROM node:26-slim AS runtime\nENV NODE_ENV=production\nWORKDIR /app\nCOPY --from=build --chown=node:node /app/node_modules ./node_modules\nCOPY --from=build --chown=node:node /app/dist ./dist\nCOPY --chown=node:node package.json ./\nUSER node\nEXPOSE 3000\nHEALTHCHECK --interval=30s --timeout=3s --retries=3 \\\n  CMD node -e \"fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"\nENTRYPOINT [\"node\", \"dist/server.js\"]\n```\n`.dockerignore` excludes `node_modules`, `.git`, `.env`, `dist` — smaller context, fewer leaks.\n- Multi-stage `build` → `runtime`: no devDependencies, sources, or compilers in the final image; `node:26-slim` or distroless, pinned.\n\n### Runtime\n- **USER node** — no root in the container\n- **Exec-form ENTRYPOINT** (`[\"node\", \"dist/server.js\"]`) — PID 1 gets SIGTERM; `sh -c` does not forward signals. `CMD` sets defaults.\n- **HEALTHCHECK** — for Docker/Compose; Kubernetes uses liveness/readiness probes, so expose `/health` and `/ready`.\n- Never pass secrets via `ARG`/`ENV`: they persist in layer history. Use BuildKit secrets (`RUN --mount=type=secret`) or runtime env.\n\n### CI cache\nUse `--cache-from`/`--cache-to` to reuse layers.",
+      "pitfalls": [
+        "COPY . . before installing dependencies — the dependency cache breaks on every code change.",
+        "Running as root with sh -c as PID 1: signals are not delivered and the container is killed on timeout.",
+        "Secrets and .env in image layers or ARG."
+      ],
+      "followUps": [
+        {
+          "q": "Why have a healthcheck if there is an orchestrator?",
+          "a": "Docker and Compose restart unhealthy containers and stop routing traffic; Kubernetes uses separate probes but the same endpoint."
+        },
+        {
+          "q": "Why npm ci in the image instead of copying node_modules from the host?",
+          "a": "Native dependencies depend on platform (glibc/musl, arm64/amd64); installing inside the image is reproducible."
+        }
+      ],
+      "topic": "Docker for the application",
+      "tags": [
+        "docker",
+        "containers",
+        "ci",
+        "security"
+      ]
+    }
   },
   {
     "id": "qa-12-factor-secrets",
@@ -1081,7 +1646,34 @@
     "topics": [
       "testing-quality",
       "ci-cd-release"
-    ]
+    ],
+    "en": {
+      "question": "How do you apply 12-factor to configuration and secrets: how do dev, staging, and prod differ, how do you store secrets in CI, and what must you never do with environment variables?",
+      "shortAnswer": "Configuration lives in the environment, not in code, and differs per environment; the build is the same. Secrets are never committed or baked into the image, are stored in a secure vault in CI, and are injected at deploy time rather than at build time.",
+      "answer": "### 12-factor: configuration\nFactor III: config lives in env vars. Factor V: dev/prod parity — same stack and process, only config and scale differ. Factor X: dev, staging, and prod are separate but as similar as possible; staging is not \"a smaller copy on different versions\".\n- Promote one artifact (image) from staging to prod without rebuilding; only variables and secrets differ.\n- Validate config at startup (zod/envalid); fail immediately rather than an hour later.\n- `NODE_ENV=production` is about optimizations, not secrets. No hardcoded keys behind `if (env === \"prod\")`.\n- Anything in the client bundle (`NEXT_PUBLIC_*`, `VITE_*`) is public.\n\n### Secrets in CI\n```yaml\npermissions:\n  contents: read\n  id-token: write   # for OIDC\njobs:\n  deploy:\n    environment: production\n    steps:\n      - run: ./deploy.sh\n        env:\n          DATABASE_URL: ${{ secrets.DATABASE_URL }}\n```\n- Actions secrets are masked in logs, but `pull_request` from forks does not receive them; `pull_request_target` with PR checkout is dangerous.\n- Prefer OIDC (short-lived cloud tokens) over long-lived keys.\n- Minimal `permissions` for `GITHUB_TOKEN`; environment protection for prod (approval, branch restrictions).\n- Rotate on leak, audit access; never print `env` or config in logs and errors.\n\n### Never do\n- Store `.env` in the repo, secrets in Docker layers or `ARG`, or pass secrets into the frontend build.\n- Use different variable names across environments or edit configs manually on the server.",
+      "pitfalls": [
+        "Committing .env or NEXT_PUBLIC_ secrets that are visible in the browser.",
+        "Building a separate image per env with baked-in values.",
+        "Using pull_request_target and exposing secrets to PRs from forks."
+      ],
+      "followUps": [
+        {
+          "q": "Why shouldn't secrets be passed via build args?",
+          "a": "ARG and ENV are visible in docker history and image layers; use BuildKit secrets for builds, or better, have no secrets at build time at all."
+        },
+        {
+          "q": "How should staging differ from prod?",
+          "a": "Data, scale, and possibly external integrations (sandbox); code versions, app configuration, and the deployment method should be the same."
+        }
+      ],
+      "topic": "12-factor, environments, and secrets",
+      "tags": [
+        "12-factor",
+        "secrets",
+        "ci",
+        "configuration"
+      ]
+    }
   },
   {
     "id": "qa-supply-chain",
@@ -1133,7 +1725,34 @@
     "topics": [
       "testing-quality",
       "ci-cd-release"
-    ]
+    ],
+    "en": {
+      "question": "What does supply chain security cover: lockfile, audit, Dependabot/Renovate, SBOM, and pinning GitHub Actions?",
+      "shortAnswer": "The supply chain is every dependency, build tool, and CI action. The baseline: commit the lockfile and install with npm ci, update dependencies regularly via Dependabot or Renovate, scan for vulnerabilities, generate an SBOM, and pin third-party actions to commit SHAs with minimal permissions.",
+      "answer": "### Dependencies\n- **Lockfile in the repository**, install with `npm ci`; review lockfile PRs separately.\n- **Updates:** Dependabot or Renovate, grouped by ecosystem; auto-merge only patch updates after green CI.\n- **Audit:** `npm audit --omit=dev` and SCA in CI; what matters is a remediation SLA by severity (critical — days), not \"zero alerts\". Never suppress without a reason and expiry.\n- **Minimization:** fewer dependencies, check for abandonment and typosquatting, prefer `ignore-scripts`.\n\n### CI and build\n- Pin third-party GitHub Actions to a full commit SHA (`uses: org/action@<sha> # v4`): tags can move.\n- Default `permissions: contents: read`, elevate per job; OIDC instead of static keys.\n- Never run untrusted PR code with secrets or write tokens.\n\n### SBOM\nAn SBOM (Software Bill of Materials) is a machine-readable component list (CycloneDX, SPDX). Generate it in CI (Syft or built-in tooling) and store it with the release; it answers \"are we affected by CVE X?\" fast. It gives visibility, not protection.\n```yaml\nversion: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n    schedule: { interval: weekly }\n    groups:\n      minor-and-patch:\n        update-types: [\"minor\", \"patch\"]\n  - package-ecosystem: github-actions\n    directory: /\n    schedule: { interval: weekly }\n```\nRisks: transitive packages, unmaintained packages, compromised maintainers. Protection is fast updates and visibility, not bans. `npm audit fix --force` may bring major breaking changes.",
+      "pitfalls": [
+        "npm install in CI and a lockfile that drifts from package.json.",
+        "Pinning an action by the @v4 tag and granting write-all permissions.",
+        "Assuming npm audit fix --force solves the problem: it may bring major breaking changes."
+      ],
+      "followUps": [
+        {
+          "q": "Why an SBOM if npm ls exists?",
+          "a": "An SBOM is a standard format for sharing and matching against CVEs, covering system packages and images, not just the npm tree."
+        },
+        {
+          "q": "How do you upgrade major versions safely?",
+          "a": "In separate PRs, after tests pass and with a rollback plan; Renovate and Dependabot can group updates and assign reviewers."
+        }
+      ],
+      "topic": "Supply chain security",
+      "tags": [
+        "supply-chain",
+        "security",
+        "sbom",
+        "dependencies"
+      ]
+    }
   },
   {
     "id": "qa-observability-logs",
@@ -1185,7 +1804,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "What makes a good production log: structure, levels, correlation id, and what must never be logged?",
+      "shortAnswer": "Logs are structured (JSON) with levels, timestamp, service, trace/request id, and a clear message, written to stdout as an event stream. They must never contain passwords, tokens, payment data, or unnecessary personal data.",
+      "answer": "### Structure and levels\nWrite a JSON object, not a concatenated string: fields can be searched and aggregated.\n```ts\nlogger.info({ requestId, userId, orderId, amountCents }, \"order created\");\nlogger.error({ err, requestId, route }, \"payment provider failed\");\n```\nLevels: `debug` (locally or behind a flag), `info` (business events), `warn` (degradation, retries), `error` (a failure needing attention). Do not log `error` for every expected 400/404 — noise and false alerts. A log line is an event, not a debug `console.log`.\n\n### Correlation / trace id\n- On ingress, generate or accept `X-Request-Id` (or W3C `traceparent`) and propagate it through calls and background jobs.\n- Log `requestId`, `trace_id`, `span_id`; one id reconstructs the request story in Loki, Graylog, or Datadog.\n- Use a logger with child context (pino, winston), not globals; in Node.js, `AsyncLocalStorage`.\n\n### Privacy\nNever log passwords and tokens, full `Authorization`/`Cookie` headers, card numbers and CVV, full request bodies with personal data, or config secrets. Email, phone, and name only when truly needed, masked or hashed, with a retention policy. DB and HTTP errors may contain a connection string — sanitize them.\n\n### Operations\n- Logs are a stream to stdout/stderr; collection is the platform's job (12-factor).\n- Sampling and retention by cost; never enable global `debug` in prod, only per user or request for a limited time.\n- Never log whole `req`/`user` objects: use a field allowlist.",
+      "pitfalls": [
+        "Logging console.log(JSON.stringify(user)) with personal data and tokens.",
+        "Logging error for expected validation failures.",
+        "Not propagating the request id to background jobs and workers."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a metric better than a log for alerting?",
+          "a": "A metric aggregates all requests, is cheap and stable; a log holds details of one event. Alert on metrics and SLOs, use logs for investigation."
+        },
+        {
+          "q": "How do you log in microservices?",
+          "a": "A single JSON format, a shared trace id via headers, centralized collection; local files inside containers are not needed."
+        }
+      ],
+      "topic": "Logs and observability",
+      "tags": [
+        "observability",
+        "logging",
+        "pii",
+        "opentelemetry"
+      ]
+    }
   },
   {
     "id": "qa-metrics-tracing",
@@ -1238,7 +1884,35 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "What are RED and USE, why does average latency mislead, and how do histograms and percentiles work? What role do OpenTelemetry and spans play?",
+      "shortAnswer": "RED (rate, errors, duration) describes a service in terms of requests, USE (utilization, saturation, errors) describes resources. You should look at percentiles from histograms, not averages. Tracing links spans of one request and shows where time went.",
+      "answer": "### RED and USE\n- **RED** for request-driven services: **R**ate (rps), **E**rrors (error ratio), **D**uration (latency).\n- **USE** for resources (CPU, memory, disk, connection pool): **U**tilization, **S**aturation (queue and wait), **E**rrors.\n- Add business metrics (orders/min, conversion) and saturation (queue size, consumer lag).\n\n### Histograms and percentiles\nAverages hide the tail: 95% of requests at 50 ms and 5% at 5 s average ~300 ms, while each twentieth user waits 5 s. So look at p50/p90/p95/p99.\n```promql\nhistogram_quantile(0.95,\n  sum(rate(http_request_duration_seconds_bucket[5m])) by (le, route)\n)\n```\nA histogram is bucket counters (`le`) for computing quantiles. Never average p95 values from instances — sum buckets first. Buckets must cover the SLO threshold (e.g. 0.1, 0.3, 0.5, 1, 2, 5 s). Labels must be low-cardinality (`route`, `method`, `status`), never `userId`/`requestId`.\n\n### Tracing and OpenTelemetry\nA trace is a tree of spans; each span has a name, duration, status, attributes, and `trace_id`/`span_id`. Context travels via W3C Trace Context (`traceparent`). OpenTelemetry is the standard API/SDK and OTLP protocol for traces, metrics, and logs; data flows through a Collector to a backend (Jaeger, Tempo, Datadog). Tail sampling keeps slow and failed traces.\n\n### Using them together\nMetrics show \"what is burning\" (p99 up), traces \"where\" (a DB or API span), logs \"why\" (error and context). Alert on metrics and SLOs; use traces and logs for investigation.",
+      "pitfalls": [
+        "Alerting on averages and missing tail latency degradation.",
+        "Averaging p95 values across instances and getting a meaningless number.",
+        "High-cardinality labels (user id, URLs with ids) and unlimited trace sampling."
+      ],
+      "followUps": [
+        {
+          "q": "How do counters differ from gauges and histograms?",
+          "a": "A counter only increases (requests, errors), a gauge is an instantaneous value (memory, connections), a histogram buckets observations and yields quantiles."
+        },
+        {
+          "q": "Why do you need the OpenTelemetry Collector?",
+          "a": "It receives OTLP, batches, samples, enriches, and routes telemetry so the application is not tied to a specific vendor."
+        }
+      ],
+      "topic": "Metrics and tracing",
+      "tags": [
+        "observability",
+        "metrics",
+        "prometheus",
+        "tracing",
+        "opentelemetry"
+      ]
+    }
   },
   {
     "id": "qa-slo-alerts",
@@ -1286,7 +1960,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "What are SLI, SLO, and error budget? How do you design alerts so they are not noisy and react to symptoms rather than causes?",
+      "shortAnswer": "An SLI is a measurable quality signal (successful request ratio, latency), an SLO is the target threshold, and the error budget is the allowed failure share. Alert on budget burn rate for user-facing symptoms, and keep causes like high CPU on dashboards.",
+      "answer": "### SLI, SLO, error budget\n- **SLI** — good events divided by valid events: share of requests without 5xx, share of responses faster than 300 ms.\n- **SLO** — the target over a window: e.g. 99.9% successful requests over 30 days; an agreement on acceptable risk.\n- **Error budget** — `1 − SLO`: 99.9% over 30 days is ~43 minutes of full outage. With budget left, ship risky changes; at zero, only fixes and stabilization.\n\n### Burn-rate alerts\nAlerting on every spike is noise. Use multi-window burn rate: how many times faster than normal the budget burns.\n```promql\n# error ratio over 5 minutes / allowed error ratio (1 - SLO)\nsum(rate(http_requests_total{status=~\"5..\"}[5m]))\n/ sum(rate(http_requests_total[5m]))\n/ (1 - 0.999)\n```\n- **14.4×** over 1 h and 5 min windows — the 30-day budget would burn in about 2 days: page.\n- **6×** over 6 h and 30 min — a ticket, not urgent.\n- **1×** over 3 days — a note for review.\nBoth windows must exceed the threshold: the short one clears after recovery, the long one filters isolated spikes. Multipliers are from the Google SRE Workbook; tune them.\n\n### Symptoms vs causes\n- **Page** only on user-visible symptoms: errors, latency, unavailability, budget burn.\n- **Causes** (CPU 95%, disk, OOM, queue growth) go to dashboards, tickets, or autoscaling; alert on a cause only if it predicts a symptom early.\n- Hygiene: every alert has an owner, runbook, and dashboard link; group and deduplicate; silence during maintenance; delete alerts that never matter.",
+      "pitfalls": [
+        "Alerting on every CPU and memory spike and flooding on-call with hundreds of emails.",
+        "A threshold like \"average latency > X\" without windows or percentiles.",
+        "An SLO nobody measures or revisits; an error budget with no consequences."
+      ],
+      "followUps": [
+        {
+          "q": "Why do burn-rate alerts need two windows?",
+          "a": "The long window confirms the problem is sustained, the short one clears the alert quickly after recovery and avoids false positives on spikes."
+        },
+        {
+          "q": "What do you do when the budget is exhausted?",
+          "a": "Freeze risky releases except fixes, run a review, and focus on reliability; or deliberately revisit the SLO if the target is unattainable."
+        }
+      ],
+      "topic": "SLOs, error budgets, and alerts",
+      "tags": [
+        "sre",
+        "slo",
+        "alerting",
+        "observability"
+      ]
+    }
   },
   {
     "id": "qa-incidents-postmortem",
@@ -1338,7 +2039,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How do you run a blameless incident postmortem, and what must the document contain so it actually changes the system?",
+      "shortAnswer": "First mitigate the incident and restore service, then build a timeline and run a blameless review: look for causes in systems and processes, not people. The outcome is concrete actions with owners and deadlines, checked at the next review.",
+      "answer": "### During the incident\n- Roles: **Incident Commander** (coordinates, not debugging), **Ops/tech lead** (mitigates), **Comms** (updates stakeholders); small ones combine roles.\n- Reduce impact first: roll back, flip a feature flag, shift traffic; diagnose later.\n- Keep a timeline (detection, actions, recovery) and preserve the incident channel, logs, and traces.\n\n### Blameless postmortem\nPeople are not malicious; if an engineer clicked the wrong button, ask why the system allowed it (no confirmation, broad permissions, unreadable dashboard). The point is not \"no blame\" but keeping the truth visible. Hold it a few days later, when emotions settled but details are fresh.\n\n```md\n# Postmortem: 5xx spike in checkout 2026-11-12\nStatus: final · Severity: SEV-2 · Author: ...\n## Impact\n~8% of orders failed for 25 minutes; ~N orders lost.\n## Timeline (UTC)\n10:02 — burn-rate alert; 10:07 — rollback; 10:27 — 5xx back to normal.\n## Causes\n- Migration ... + no canary ...\n- Alert fired only at 14.4x burn rate ...\n## Action items\n| Action | Owner | Due | Ticket |\n```\nReview within 2–5 business days; publish internally.\n\n### Good action items\n- Fix the class: auto-rollback on SLO, compatible migration, a regression test, a symptom alert.\n- 3–7 items, each with an owner and date; track them at a monthly review.\n- \"Be more careful\" and \"improve code review\" are not actions: they cannot be verified.\n- Process health: time to detect and recover, share of incidents with completed actions.",
+      "pitfalls": [
+        "Looking for someone to blame and punishing them — the next incident will be hidden.",
+        "A huge document without owners or deadlines that nobody rereads.",
+        "Writing \"the developer was at fault\" instead of \"why the process allowed the error\"."
+      ],
+      "followUps": [
+        {
+          "q": "Who should write the postmortem?",
+          "a": "Any participant can author it, preferably the incident lead; draft it together, reviewed by the tech lead and SRE."
+        },
+        {
+          "q": "What if the incident caused no visible damage?",
+          "a": "Still run a short review if an alert fired or it was a near miss: it is a cheap way to find a weak spot."
+        }
+      ],
+      "topic": "Incidents and postmortems",
+      "tags": [
+        "incidents",
+        "postmortem",
+        "sre",
+        "culture"
+      ]
+    }
   },
   {
     "id": "qa-load-testing-k6",
@@ -1390,7 +2118,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How do you run load testing with k6: what test types exist, what are VUs and scenarios, and how do you connect results to CI?",
+      "shortAnswer": "k6 is a load testing tool where scenarios are written in JavaScript and run on a Go runtime. You define scenarios (VUs or arrival rate), assert thresholds on latency and errors, and run smoke, load, stress, and soak tests against a dedicated environment.",
+      "answer": "### k6 basics\nVirtual users (VUs) loop over `default`. Scenarios (`options.scenarios`) set the profile: `constant-vus`, `ramping-vus`, `constant-arrival-rate` (requests/s, not VUs), `shared-iterations`. Types:\n- **Smoke** — 1–2 VUs, script works.\n- **Load** — expected peak for 10–30+ min.\n- **Stress** — above peak, find the limit.\n- **Soak** — long run at average load: leaks, connections, queues.\n- **Spike** — sudden traffic jump.\n\n### Script\n```js\nimport http from \"k6/http\";\nimport { check, sleep } from \"k6\";\n\nexport const options = {\n  stages: [\n    { duration: \"2m\", target: 50 },   // ramp up\n    { duration: \"10m\", target: 50 },  // plateau\n    { duration: \"1m\", target: 0 },    // ramp down\n  ],\n  thresholds: {\n    http_req_duration: [\"p(95)<500\", \"p(99)<1000\"],\n    http_req_failed: [\"rate<0.01\"],\n    checks: [\"rate>0.99\"],\n  },\n};\n\nexport default function () {\n  const res = http.get(`${__ENV.BASE_URL}/api/products`);\n  check(res, { \"status 200\": (r) => r.status === 200 });\n  sleep(1);\n}\n```\n`check` is a functional assertion; built-in metrics include `http_req_duration`, `http_req_failed`, and `iterations`. A violated `threshold` makes k6 exit non-zero — a CI step.\n\n### Practice\n- Test an environment close to prod (data, instances, DB); never load prod without approval.\n- Create users and tokens in `setup`, not through the UI.\n- Define p95/p99 and allowed error rate up front, from SLOs.\n- Load testing does not replace profiling: the bottleneck may be the DB or locks.",
+      "pitfalls": [
+        "Running \"just 1000 VUs\" without goals, thresholds, or a traffic profile.",
+        "Testing against an empty DB or a tiny dataset — unrealistic results.",
+        "Loading prod without limits and turning the test into an incident."
+      ],
+      "followUps": [
+        {
+          "q": "Why is an arrival-rate scenario better than constant-vus?",
+          "a": "It holds a fixed request rate even when the server slows down, whereas constant-vus lowers RPS under degradation — making runs hard to compare."
+        },
+        {
+          "q": "Why a p95 threshold rather than an average?",
+          "a": "Load exposes the tail: the average can be low while rare multi-second requests ruin the user experience."
+        }
+      ],
+      "topic": "Load testing (k6)",
+      "tags": [
+        "performance",
+        "load-testing",
+        "k6",
+        "ci"
+      ]
+    }
   },
   {
     "id": "qa-cwv-budget-quiz",
@@ -1449,6 +2204,39 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "What are the \"good\" Core Web Vitals thresholds in field data at the 75th percentile, and how does that relate to Lighthouse in CI?",
+      "shortAnswer": "Good means LCP ≤ 2.5 s, INP ≤ 200 ms, and CLS ≤ 0.1 at the 75th percentile of real loads. Lighthouse is a lab measurement; in CI it serves as a regression barrier alongside budgets for weight and timing.",
+      "answer": "### Core Web Vitals thresholds\n\"Good\" at the 75th percentile of users (field data, CrUX):\n| Metric | Good | Poor |\n|---|---|---|\n| LCP — Largest Contentful Paint | ≤ 2.5 s | > 4 s |\n| INP — Interaction to Next Paint | ≤ 200 ms | > 500 ms |\n| CLS — Cumulative Layout Shift | ≤ 0.1 | > 0.25 |\n\nFID was replaced by INP (March 2024); LCP and CLS remained. TTFB (≤ 800 ms) and TBT are diagnostic and lab metrics, not part of the CWV trio. The 75th percentile means three quarters of loads must be \"good\", not the average.\n\n### Lab vs field\nLighthouse in CI is a lab measurement: stable network and CPU, good for before/after comparisons and catching regressions, but not equal to field data. So in CI:\n- **Lighthouse CI** (`@lhci/cli autorun`) on key pages, several runs and the median, assertions as build failures:\n```json\n{\n  \"ci\": {\n    \"collect\": { \"numberOfRuns\": 3, \"url\": [\"http://localhost:3000/\"] },\n    \"assert\": {\n      \"assertions\": {\n        \"categories:performance\": [\"error\", { \"minScore\": 0.9 }],\n        \"largest-contentful-paint\": [\"error\", { \"maxNumericValue\": 2500 }],\n        \"cumulative-layout-shift\": [\"error\", { \"maxNumericValue\": 0.1 }]\n      }\n    }\n  }\n}\n```\n- **Performance budgets** — limits on JS/CSS/image size, request count, and load time defined in config (for example, `size-limit` or Lighthouse CI budgets). Exceeding them fails CI.\n- Watch regressions on PRs and track field CWV via RUM/CrUX: a lab score of 95 does not guarantee a real 2.5 s LCP on a slow phone.",
+      "pitfalls": [
+        "Relying on averages and the Lighthouse score instead of the 75th percentile in the field.",
+        "Thresholding only the overall Performance score while ignoring LCP/CLS/INP and bundle size.",
+        "Forgetting mobile devices and slow networks in lab measurements."
+      ],
+      "followUps": [
+        {
+          "q": "Why is LCP 2.0 s in Lighthouse but 4.5 s in the field?",
+          "a": "The lab does not reproduce real devices, networks, caches, and personalization; check RUM/CrUX and break down the worst segments (mobile, specific countries)."
+        },
+        {
+          "q": "What is a performance budget in CI in practice?",
+          "a": "A set of limits (JS ≤ N KB, LCP ≤ 2.5 s, requests ≤ M) in config; the build fails when exceeded, and the budget is revised deliberately."
+        }
+      ],
+      "options": [
+        "LCP ≤ 1 s, INP ≤ 100 ms, CLS ≤ 0.01",
+        "LCP ≤ 4 s, FID ≤ 100 ms, CLS ≤ 0.25",
+        "LCP ≤ 2.5 s, TTFB ≤ 200 ms, TBT ≤ 200 ms",
+        "LCP ≤ 2.5 s, INP ≤ 200 ms, CLS ≤ 0.1"
+      ],
+      "topic": "Core Web Vitals and performance budgets",
+      "tags": [
+        "web-vitals",
+        "performance",
+        "lighthouse",
+        "ci"
+      ]
+    }
   }
 ]

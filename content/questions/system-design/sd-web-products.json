@@ -37,7 +37,33 @@
         "url": "https://github.com/donnemartin/system-design-primer"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Pagination: offset and cursor",
+      "question": "What is pagination and how does `LIMIT/OFFSET` differ from cursor (keyset) pagination? When does `OFFSET` start to slow down and why?",
+      "shortAnswer": "Pagination splits results into pages. `LIMIT/OFFSET` skips the first N rows and forces the DB to read and discard them at large offsets, and inserts shift pages causing duplicates; keyset pagination seeks by the last `(created_at, id)` via an index.",
+      "answer": "### What it is\nThe client sends `limit=20` and a position, and the server returns 20 items plus a way to fetch the next ones. Feeds, order lists, comments, and search work this way.\n\n### Two approaches\n**OFFSET:**\n```sql\nSELECT * FROM posts\nORDER BY created_at DESC, id DESC\nLIMIT 20 OFFSET 10000;\n```\nThe DB sorts, skips 10,000 rows, and returns the next 20. On page 500 that means reading 10,000 rows per request — time and memory grow linearly.\n\n**Keyset / cursor:**\n```sql\nSELECT * FROM posts\nWHERE (created_at, id) < ('2026-12-20 10:00:00', 12345)\nORDER BY created_at DESC, id DESC\nLIMIT 20;\n```\nThe index `(created_at DESC, id DESC)` jumps straight to the position and reads 20 rows. The cursor is an encoded `(created_at, id)` pair of the last item; the client receives it as an opaque token.\n\n### Why OFFSET is also unstable\nIf a new post is inserted between page requests, items shift by one: the last item of page one appears again on page two, and a deletion makes an item disappear. Keyset continues from a fixed position and avoids this.\n\n### When OFFSET is fine\nSmall reference lists and admin panels with few pages, where jumping to an arbitrary page matters. Limit the depth or cache the results.",
+      "pitfalls": [
+        "Thinking OFFSET reads only 20 rows: on deep pages the DB scans all preceding rows.",
+        "Using OFFSET for a feed where new items arrive between page requests.",
+        "Sorting only by a non-unique column and losing or duplicating items at the boundary."
+      ],
+      "followUps": [
+        {
+          "q": "Why does the cursor include an id?",
+          "a": "`created_at` can be equal for several rows; the pair `(created_at, id)` defines a strict unique order, so the page boundary is unambiguous."
+        },
+        {
+          "q": "How do you jump to page 50 with keyset?",
+          "a": "You cannot directly: the position depends on previous pages. Usually you only offer next/prev, while random access uses offset with a depth limit or a separate aggregate."
+        }
+      ],
+      "tags": [
+        "pagination",
+        "cursor",
+        "sql"
+      ]
+    }
   },
   {
     "id": "sd-web-pagination-offset-output",
@@ -85,7 +111,39 @@
         "url": "https://github.com/donnemartin/system-design-primer"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Pagination: offset and cursor",
+      "question": "The frontend fetches feed pages with `limit`/`offset` while a new post appears between requests. What will the code output and how do you fix it?",
+      "shortAnswer": "Output: `10,9,8 | 8,7,6 | 7,6,5`. OFFSET 3 shifts the window after 11 is inserted and repeats post 8, while the cursor keyed on the last `id=8` continues strictly with 7,6,5.",
+      "options": [
+        "10,9,8 | 8,7,6 | 7,6,5 — offset duplicates 8, cursor continues with 7,6,5",
+        "10,9,8 | 11,10,9 | 7,6,5 — offset always restarts the list",
+        "10,9,8 | 7,6,5 | 8,7,6 — cursor shifts the output forward",
+        "10,9,8 | 8,7,6 | 11,10,9 — cursor returns new posts"
+      ],
+      "answer": "### What happens\n1. First page: `slice(0, 3)` → **10,9,8**.\n2. New post `11` is inserted at the front, indices shift by one.\n3. `slice(3, 6)` takes indices 3–5 of the new array → **8,7,6**: post 8 is shown twice.\n4. The cursor query filters `id < 8` → **7,6,5**, with no duplicates or gaps.\n\n### Why\n`offset` is a position in the current list, not the identifier of the last seen item. Any insert or delete above the window shifts it. On deep pages the DB also reads all skipped rows.\n\n### Fixing it on the backend\n```sql\nSELECT id, created_at, text FROM posts\nWHERE (created_at, id) < ($1, $2)\nORDER BY created_at DESC, id DESC\nLIMIT 20;\n```\nYou need an index on `(created_at DESC, id DESC)`; the `(created_at, id)` cursor is base64-encoded and returned as `nextCursor`. The client neither builds it nor sends an arbitrary offset.\n\n### Feed nuance\nDo not insert new posts into the middle of the current feed — show a \"N new posts\" badge and reload the first page on click. Otherwise the user still sees a shift, even with keyset.",
+      "pitfalls": [
+        "Fixing only the client while leaving OFFSET on the server: duplicates remain.",
+        "Building the cursor on `created_at` alone without id and losing posts with the same timestamp.",
+        "Inserting new items into an already scrolled feed and breaking the reading position."
+      ],
+      "followUps": [
+        {
+          "q": "Why is an opaque cursor better?",
+          "a": "The client should not construct or modify the cursor: the format may change, and a tampered cursor causes unexpected result sets. An opaque base64 token hides details and simplifies evolution."
+        },
+        {
+          "q": "How do you show that there are new posts with keyset?",
+          "a": "Remember the `(created_at, id)` of the first row on page one and run a separate lightweight count of rows newer than that cursor using the index."
+        }
+      ],
+      "tags": [
+        "pagination",
+        "cursor",
+        "bug"
+      ]
+    }
   },
   {
     "id": "sd-web-search-index-basics",
@@ -125,7 +183,33 @@
         "url": "https://www.postgresql.org/docs/current/textsearch-indexes.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Full-text search: indexes",
+      "question": "Why doesn't `LIKE '%term%'` scale to millions of rows, and how does a full-text index work? What are an inverted index, stemming, and relevance?",
+      "shortAnswer": "`LIKE '%...%'` with a leading percent cannot use a B-tree and scans every row. A full-text index stores an inverted list \"lexeme → documents\" (GIN/tsvector in PostgreSQL or a search engine), while stemming and ranking provide relevance.",
+      "answer": "### Why LIKE does not work\n```sql\nSELECT * FROM products WHERE title ILIKE '%headphones%';\n```\nA leading `%` prevents using a regular B-tree index: the DB reads every row. On 50M products that means seconds and a full scan on every search. Trigrams (`pg_trgm`) help with typos but do not solve relevance and facets.\n\n### Inverted index\nText is split into tokens, normalized (case, stop words, stemming: \"headphones\" → \"headphon\") and laid out as a \"lexeme → documents\" list:\n| Lexeme | Documents |\n| --- | --- |\n| headphon | 12, 47, 108 |\n| wireless | 12, 47 |\n| bluetooth | 12, 90 |\n\nA query looks up lexemes and intersects the lists without reading the texts. In PostgreSQL that is `tsvector` + `GIN`:\n```sql\nCREATE INDEX products_fts ON products\nUSING gin (to_tsvector('english', title || ' ' || description));\n```\nA search engine adds sharding, facets, fuzzy matching, and aggregations.\n\n### Relevance\nBM25/TF-IDF weighs term frequency, rarity, and document length; fields are boosted (`title^3`, `brand^2`). Filters (price, brand) do not affect the score, run as `filter`, and are cached.\n\n### Trade-offs\nThe index takes space (20–50% of the text) and updates asynchronously: changes are visible with a delay. In return, queries over millions of documents take tens of milliseconds instead of a full scan. The source of truth stays in the main DB; the index is derived.",
+      "pitfalls": [
+        "Searching a large table with `LIKE '%q%'` and calling it search.",
+        "Treating the search index as the source of truth and writing to it directly.",
+        "Forgetting language analysis and stemming, and failing to find other word forms."
+      ],
+      "followUps": [
+        {
+          "q": "When is built-in PostgreSQL search enough?",
+          "a": "When the volume is up to a few million documents, queries are mostly text plus simple filters, and typos and complex facets are not critical. `tsvector` + GIN is simpler to operate and needs no sync with a separate cluster."
+        },
+        {
+          "q": "How do you search with typos?",
+          "a": "Trigrams (`pg_trgm`), Levenshtein distance, or fuzzy queries in a search engine; usually applied only to the last query word to avoid exploding the candidate set."
+        }
+      ],
+      "tags": [
+        "search",
+        "indexes",
+        "fulltext"
+      ]
+    }
   },
   {
     "id": "sd-web-url-shortener-base62-quiz",
@@ -172,7 +256,39 @@
         "url": "https://www.postgresql.org/docs/current/indexes-unique.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Short code generation",
+      "question": "A URL shortener generates 7-character codes over the base62 alphabet (A–Z, a–z, 0–9). How many codes are there in total, and how many years does the space last at 1 million new links per day?",
+      "shortAnswer": "62⁷ ≈ 3.52·10¹² codes. At 1 million links per day that is 365 million per year, so the space lasts about 9,650 years even accounting for taken and reserved codes.",
+      "options": [
+        "≈ 3.5·10⁹ codes; lasts ~10 days",
+        "≈ 3.5·10¹² codes; lasts about 9,600 years",
+        "≈ 2.2·10¹² codes; lasts about 6,000 years",
+        "≈ 3.5·10¹⁴ codes; lasts about 960,000 years"
+      ],
+      "answer": "### Math\n- Base62 alphabet: 26 uppercase + 26 lowercase + 10 digits = 62 characters.\n- 7-character codes: `62⁷ = 3,521,614,206,208 ≈ 3.52·10¹²`.\n- Consumption: `1,000,000 × 365 = 3.65·10⁸` codes per year.\n- Years available: `3.52·10¹² / 3.65·10⁸ ≈ 9,648` years.\n\n### Why it matters\n7 characters leave enormous headroom even under 100× growth, so there is no need to overcomplicate generation. A counter that issues unique numbers and encodes them in base62 is enough: `0 → \"AAAAAAA\"`, `1 → \"AAAAAAB\"`, and so on. Such codes are short, predictably unique, and need no collision checks.\n\n### Pitfalls\n- **Counter vs hash:** a hash requires collision checks and retries; a counter does not, but needs coordination (DB sequence, Redis INCR, Snowflake-like generator) and protection against guessing other people's links.\n- **Short custom aliases** occupy a separate namespace — enforce uniqueness with a unique index and do not mix them with auto-generation.\n- **Exhaustion rate** should be estimated from peak throughput: even 10× of 1M per day leaves thousands of years.",
+      "pitfalls": [
+        "Getting the exponent wrong: 62⁷ is trillions, not billions.",
+        "Mixing up units and not converting days to years when estimating the headroom.",
+        "Proposing random 7-character codes with a SELECT check per link instead of a counter and a unique index."
+      ],
+      "followUps": [
+        {
+          "q": "Why not use a random base62 string?",
+          "a": "You can, but then you need a unique index and collision handling with retries; with 7 characters collisions are rare, yet at billions of links that is extra complexity compared with a counter."
+        },
+        {
+          "q": "What do you do after exhausting 7 characters?",
+          "a": "Move to 8 characters: the counter keeps growing, codes get one character longer, and the space grows 62× with no change in storage format."
+        }
+      ],
+      "tags": [
+        "url-shortener",
+        "estimation",
+        "base62"
+      ]
+    }
   },
   {
     "id": "sd-web-moderation-queue",
@@ -212,7 +328,33 @@
         "url": "https://owasp.org/www-project-automated-threats-to-web-applications/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "User-generated content moderation",
+      "question": "In a web product with comments and reviews: how do you organize moderation — pre-moderation or post-moderation, queues, statuses, appeals — so publishing is not blocked and spam is not missed?",
+      "shortAnswer": "Content is stored immediately with status `pending` and shown after approval or hidden on a report. Automated checks run in a queue: rules and ML scoring, with human moderation for ambiguous cases; status transitions are idempotent, and actions and appeals are audited.",
+      "answer": "### Policy\n**Pre-moderation** checks before publishing: safe but slow and expensive. **Post-moderation** publishes immediately and checks on reports: fast but requires quick hiding and reputation. A common choice is a hybrid: automated checks for everyone, pre-moderation for new users.\n\n### Flow\n1. `POST /comments` stores the comment with status `pending` (or `published` for trusted users) and writes an event to the queue.\n2. A worker runs spam heuristics, blocklists, duplicate checks, links, ML scoring; when confident it sets `published` or `hidden`, otherwise `needs_review`.\n3. Human moderation: a task queue prioritized by reports and author reputation, with decisions `approve`, `reject`, or `hide`.\n\n### Data and reliability\nTables `comments`, `moderation_tasks(comment_id, reason, priority, status)`, `moderation_actions` for audit, and `moderation_appeals`. A unique index on `comment_id` prevents duplicates; the task is idempotent by `(comment_id, version)`, and the queue has a DLQ. Status changes use conditional `UPDATE ... WHERE status = expected`. Hidden content disappears from feeds immediately (invalidate by `comment_id`). Report storms: rate limits, deduplication by `(comment_id, user_id)`, auto-hide after N reports.\n\n### Trade-offs\nPre-moderation gives cleanliness at the cost of latency and expense; post-moderation gives speed and risk. Metrics: automated check share, human queue time, false blocks.",
+      "pitfalls": [
+        "Publishing everything immediately without quick hiding or a report queue.",
+        "Changing status without a condition and overwriting a moderator's decision due to a race.",
+        "Not keeping an audit trail of decisions and offering no way to appeal."
+      ],
+      "followUps": [
+        {
+          "q": "How do you defend against a flood of reports on a post?",
+          "a": "Deduplicate reports by `(comment_id, user_id)`, rate-limit them per minute, aggregate the signal, auto-hide content after a threshold of independent reports, and send it to priority human review."
+        },
+        {
+          "q": "Why not just write to the DB from the moderator UI?",
+          "a": "You need a queue, priorities, task locking between moderators (lease or status), SLA metrics, and a DLQ. Otherwise the volume is unmanageable, tasks duplicate, and stuck items go unanswered."
+        }
+      ],
+      "tags": [
+        "moderation",
+        "ugc",
+        "queues"
+      ]
+    }
   },
   {
     "id": "sd-web-inapp-notifications",
@@ -252,7 +394,33 @@
         "url": "https://www.postgresql.org/docs/current/indexes-partial.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "In-app notifications",
+      "question": "A web product needs a \"bell\" with in-app notifications: a list, an unread counter, and mark-as-read. 5M users, about 20 notifications per day each, plus mass broadcasts. How do you design storage and delivery?",
+      "shortAnswer": "Store notifications in a table indexed by `(user_id, created_at)` plus a separate denormalized unread counter; paginate with a cursor and make mark-as-read idempotent up to `last_read_id`. Mass broadcasts are not fanned out into rows per user; they are merged at read time or processed in batches.",
+      "answer": "### Requirements and estimates\nFeed (newest first), unread count, mark one/all read; broadcast to 5M users; p99 < 200 ms. 5M × 20 = **100M/day** ≈ 1,160 writes/s, peak 3–5k/s; at ~200 B that is **20 GB/day** — PostgreSQL, time partitions, 30–90 day retention.\n\n### API and data\n`GET /notifications?cursor=&limit=20` → `{items, nextCursor, unreadCount}`; `POST /notifications/{id}/read`; `POST /notifications/read-all`. Table `notifications(id, user_id, payload, read_at)` with index `(user_id, created_at, id)` and a partial index on unread; `notification_cursors(user_id, unread_count, last_seen_broadcast_id)` for the counter; `broadcasts(id, type, payload)` for mass events with no per-user rows.\n\n### Flow and failures\nAn individual event is written to the table (or batched via a queue) and the counter is incremented atomically. Lists are read from a replica; broadcasts are merged by `last_seen_broadcast_id`. If the counter drifts, a background job recounts via the partial index and alerts. If the queue is down, the outbox delivers later and the main operation is unaffected. Polling every 15–30 s is enough for the bell.\n\n### Trade-offs\n- **Rows vs merged broadcasts:** rows are simpler, but a broadcast to 5M is expensive; merging is cheaper but complicates ordering.\n- **Denormalized counter vs COUNT:** faster, but needs reconciliation.\n- **Push vs polling:** push is fresher, polling is simpler.",
+      "pitfalls": [
+        "Creating a row for every one of 5M users on each mass broadcast.",
+        "Running `COUNT(*) WHERE read_at IS NULL` on every bell poll without an index.",
+        "Deleting a notification on read and losing history and accurate counters."
+      ],
+      "followUps": [
+        {
+          "q": "How do you keep the unread counter fast without COUNT(*)?",
+          "a": "Keep a denormalized counter in the user row and change it atomically on insert and read; periodically reconcile with `COUNT(*)` over the partial index `WHERE read_at IS NULL`."
+        },
+        {
+          "q": "Why not write a mass broadcast into every user's inbox?",
+          "a": "5M rows per broadcast is expensive in writes and storage, and most users may never open it. It is cheaper to store one event and merge it at read time while tracking a read cursor."
+        }
+      ],
+      "tags": [
+        "notifications",
+        "inbox",
+        "fanout"
+      ]
+    }
   },
   {
     "id": "sd-web-feed-syndication",
@@ -292,7 +460,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc9110.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "RSS/Atom feeds and caching",
+      "question": "A site with 1M subscribers serves an RSS/Atom feed of the latest 50 publications. New posts appear several times a day, and aggregators poll the feed every 5–15 minutes. How do you design feed generation and delivery to handle the polling load, avoid stale content, and not generate XML on every request?",
+      "shortAnswer": "The feed is a shared immutable artifact: on publish, rebuild the XML, store it in object storage and CDN, and serve it with ETag and Last-Modified. Conditional requests return 304 for most polls, while versioning and a short TTL keep it fresh without per-request generation.",
+      "answer": "### Requirements and load\nValid Atom/RSS, latest 50–100 entries, stable ids and dates, archive via `rel=next`. The feed is shared by everyone; 1M subscribers × poll every 5–15 minutes is **1–3k rps** of background traffic, so XML must not be generated per request.\n\n### How to build it\n1. **Event-driven generation.** Publishing a post enqueues a debounced feed rebuild.\n2. **Cache and CDN.** Put the ready XML in Redis and object storage/CDN with `Cache-Control: public, max-age=60, stale-while-revalidate=300`; aggregators fetch it from the edge.\n3. **Conditional requests.** Serve `ETag` and `Last-Modified`; answer `If-None-Match` and `If-Modified-Since` with `304 Not Modified` and no body.\n4. **Invalidation.** A new post triggers a rebuild with a new ETag and an object push or a short TTL; archive pages are cached for a long time.\n\n### Data and failures\nIndex `(published_at DESC, id DESC)`; fetching 50 rows takes milliseconds. If rebuild fails, the CDN serves the previous version. A spike after invalidation is handled by singleflight against 1,000 rebuilds.\n\n### Trade-offs\n- **Static vs dynamic:** static is fast and cacheable but needs rebuilds; dynamic is fresher but expensive.\n- **Long TTL vs freshness:** a 5-minute cache removes load but delays post visibility.\n- **Full feed vs pagination:** full is simpler but grows; pagination bounds size but is not supported everywhere.",
+      "pitfalls": [
+        "Generating XML from the DB on every GET from a million subscribers.",
+        "Not serving ETag and Last-Modified and sending the full feed on every poll.",
+        "Invalidating the CDN on every publish without stampede protection."
+      ],
+      "followUps": [
+        {
+          "q": "Why isn't a personalized, ranked feed suitable for RSS?",
+          "a": "A feed is by definition shared and cacheable: if it depends on the user, CDN and conditional requests stop working and load multiplies. Personalization belongs to the app's feed, not RSS."
+        },
+        {
+          "q": "How do you serve an archive of old posts?",
+          "a": "As separate `?page=2` pages with long caching and `rel=prev/next`, or an archive feed. They change rarely, so they are cached almost forever and invalidated only on retroactive edits."
+        }
+      ],
+      "tags": [
+        "feeds",
+        "rss",
+        "caching",
+        "cdn"
+      ]
+    }
   },
   {
     "id": "sd-web-cache-stampede",
@@ -332,7 +527,34 @@
         "url": "https://redis.io/docs/latest/develop/reference/eviction/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Cache under load: stampede and degradation",
+      "question": "A service serves product cards from Redis with a 60-second TTL at 10k rps. After a popular product is invalidated, the DB starts to fall over. Describe cache stampede, hot keys, and what you do when Redis fails so the system stays up.",
+      "shortAnswer": "When a TTL expires or a key is invalidated, thousands of requests miss at once and hit the DB. Fix it with per-key singleflight, stale-while-revalidate, TTL jitter, a local cache, and limited DB concurrency. If Redis fails, fall back to the local cache and degrade rather than flooding the DB.",
+      "answer": "### What happens\nWhen key `product:123` expires, all requests miss and hit the DB at once — a **cache stampede**: at 10k rps a hot key turns into thousands of DB queries. A **hot key** is a key read so often that it saturates a Redis shard.\n\n### Mechanisms\n| Problem | Solution |\n| --- | --- |\n| Stampede | singleflight/lock: one loader, others wait or get stale data |\n| TTL expiry | jitter `TTL + random(0..10%)`, background refresh |\n| Hot key | local L1 cache with short TTL, key replicas |\n\nSingleflight (or a `SET NX` lock with a 1–5 s TTL) lets one leader into the DB while others wait. Without downtime, use stale-while-revalidate and stale-if-error.\n\n### Invalidation and consistency\nDo not just delete the key on every node: publish an invalidation event or update the key (write-through). A version/`updated_at` fixes the \"old overwrites new\" race. TTL is a safety net, not a replacement for invalidation.\n\n### Redis failure\nUse a 10–50 ms timeout with no endless retries. A local LRU cache with a 5–15 s TTL absorbs hot traffic. Cap concurrent DB queries and enable load shedding: `503` is better than a dead DB.\n\n### Trade-offs\n- **TTL vs freshness:** short is fresher, long is cheaper but risks staleness.\n- **Singleflight vs lock:** does not block other keys but waits for the leader.\n- **Local cache:** survives Redis failure, but instances may see different data.",
+      "pitfalls": [
+        "Just increasing the TTL while leaving simultaneous misses on a hot key.",
+        "Letting all misses into the DB without concurrency limits and causing a cascading failure.",
+        "Treating Redis as the source of truth and returning emptiness when it is down."
+      ],
+      "followUps": [
+        {
+          "q": "How does singleflight differ from a distributed lock on a key?",
+          "a": "Singleflight coalesces concurrent requests inside one process; a distributed lock (`SET NX` + TTL) coalesces requests across instances. Usually you use both: local singleflight plus a short Redis lock so only one instance hits the DB."
+        },
+        {
+          "q": "How do you find hot keys in Redis?",
+          "a": "Hot-key analysis (`--hotkeys`), per-prefix metrics, client-side or proxy sampling. Once found — local caching, replicating the key, or sharding by suffix."
+        }
+      ],
+      "tags": [
+        "caching",
+        "redis",
+        "stampede",
+        "reliability"
+      ]
+    }
   },
   {
     "id": "sd-web-cdn-edge-caching",
@@ -372,6 +594,33 @@
         "url": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Introduction.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "CDN and cache invalidation",
+      "question": "A web product serves static assets, images, and public API responses via CDN in 30 regions. How do you configure the cache key, TTLs, and invalidation so personalized data is never leaked and new frontend deploys are handled?",
+      "shortAnswer": "Build the cache key from the normalized path and meaningful query parameters, without cookies or Authorization on public objects. Hash-named assets are cached as immutable, HTML with a short TTL or revalidation, private data as no-store or signed URLs. Invalidate by versioning and purge selectively.",
+      "answer": "### Cache key\nThe CDN caches by key: path and meaningful query parameters. Normalize the query (order, drop UTM). Do not include cookies and headers in the key: `Vary: User-Agent` kills hit rate. Never publicly cache responses with `Set-Cookie`, `Authorization`, or personal data.\n\n### TTLs and headers\n| Resource | Header |\n| --- | --- |\n| Hashed JS/CSS | `public, max-age=31536000, immutable` |\n| `index.html` | `max-age=60, stale-while-revalidate=60` |\n| Private data | `private, no-store` |\n\n`s-maxage` is a CDN-only TTL. `stale-while-revalidate` serves stale content while the CDN refreshes it in the background; `stale-if-error` does the same when the origin is down.\n\n### Invalidation and deploys\nThe main technique is **versioning**: a content hash in the asset name and a short cache for `index.html`; old files stop being referenced. Path purge is expensive and may not reach every edge node in time — use it selectively.\n\n### Security and failures\nPrivate files use signed URLs with a short TTL, verified at the edge; only GET/HEAD are cacheable. If the origin is down, the CDN serves stale via `stale-if-error` instead of `502`. On a miss spike, use an origin shield and request collapsing so misses for one key hit the origin once.\n\n### Trade-offs\nA long TTL saves origin load but complicates updates; a short TTL and frequent purges are fresher but costlier. Versioning beats manual purge but requires hashes in file names.",
+      "pitfalls": [
+        "Caching everything on the CDN, including authorized responses and `Set-Cookie`.",
+        "Invalidating the whole cache on every release instead of content-hash versioning.",
+        "Enabling `Vary: User-Agent` on all responses and losing hit rate."
+      ],
+      "followUps": [
+        {
+          "q": "How does `s-maxage` differ from `max-age`?",
+          "a": "`max-age` sets freshness for the browser and other caches, while `s-maxage` applies only to shared caches (CDN, proxies) and overrides `max-age` for them. That lets the browser and the edge cache an object differently."
+        },
+        {
+          "q": "What are origin shield and request collapsing?",
+          "a": "An origin shield is an intermediate cache layer in front of the origin that aggregates requests from many POPs; request collapsing merges simultaneous misses on the same key so only one request reaches the origin. Both protect the origin from stampedes on invalidation or a cold start."
+        }
+      ],
+      "tags": [
+        "cdn",
+        "caching",
+        "http",
+        "invalidation"
+      ]
+    }
   }
 ]

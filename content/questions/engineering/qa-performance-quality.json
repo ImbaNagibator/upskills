@@ -45,7 +45,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How does latency differ from throughput, and what is a bottleneck? Why can a server with high throughput still respond slowly?",
+      "shortAnswer": "Latency is how long one request takes, throughput is how many requests a server handles per second. They are linked through the number of requests processed concurrently: at fixed concurrency, higher latency lowers throughput as the system hits a bottleneck.",
+      "answer": "### Definitions\n- **Latency** — time from sending a request to receiving the response, usually in milliseconds. Look at percentiles, not the average: p50, p95, p99.\n- **Throughput** — how much work is done per unit of time: RPS, events per second, MB/s.\n- **Bottleneck** — the resource or stage that reaches its limit first and caps the whole system: CPU, memory, disk, database connection pool, locks, an external API, network.\n\n### How they are related\nLittle's Law: `L = λ × W`, where `L` is the average number of requests in the system, `λ` is throughput, and `W` is average latency. With a fixed number of workers, if each request takes longer (for example, because of a slow database), throughput drops. Conversely, add more parallel workers and throughput rises — but if they contend for a single resource, latency starts to grow and throughput plateaus.\n\n### Example\nA single worker waits 50 ms for a database response: latency is 50 ms, throughput up to 20 rps. Add 10 parallel workers and throughput rises to roughly 200 rps. If the database can only handle 50 queries/s, extra workers queue up, latency grows, and throughput stays around 50 rps.\n\n### Interview takeaway\nYou cannot improve latency and throughput 'in general': optimization moves the bottleneck. Measure where it is first, and make sure the test itself is not the limit (client, network, load generator).",
+      "topic": "Latency, throughput, and bottlenecks",
+      "pitfalls": [
+        "Talking about average latency and ignoring the p95/p99 tail.",
+        "Assuming more workers always yields more throughput.",
+        "Not checking whether the load test itself is bottlenecked by the load generator."
+      ],
+      "followUps": [
+        {
+          "q": "Why can throughput drop as load increases?",
+          "a": "When the system hits a resource limit, requests pile up in queues, contention and retries grow, processing time increases, useful work drops, and some requests time out."
+        },
+        {
+          "q": "What is Little's Law?",
+          "a": "L = λ × W: the average number of requests in the system equals throughput multiplied by average latency; it is handy for sizing concurrency."
+        }
+      ],
+      "tags": [
+        "performance",
+        "latency",
+        "throughput",
+        "bottlenecks"
+      ]
+    }
   },
   {
     "id": "qa-performance-cwv-quiz",
@@ -100,7 +127,40 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "Which Core Web Vitals metric measures a page's responsiveness to user actions (clicks, input, taps)?",
+      "shortAnswer": "Responsiveness is measured by INP (Interaction to Next Paint): it measures the delay from a user action to the next frame being painted. LCP measures main content load speed, CLS measures visual stability, and TTFB is server response time and not part of the Core Web Vitals trio.",
+      "answer": "### The Core Web Vitals trio\n| Metric | What it measures | Good (75th percentile) |\n|---|---|---|\n| **LCP** | when the largest element above the fold is painted | ≤ 2.5 s |\n| **INP** | delay from a click/input/tap to the next paint | ≤ 200 ms |\n| **CLS** | how much content shifts without user input | ≤ 0.1 |\n\nINP replaced FID: FID only measured the delay until event handling started, whereas INP covers the whole chain — input delay + processing time + presentation delay — and takes the worst interaction over the page's lifetime.\n\n### Why not TTFB\nTTFB is a diagnostic metric of server speed and is not part of Core Web Vitals. A fast TTFB helps LCP, but the page can still take a long time to show useful content because of heavy scripts and images.\n\n### Where it is measured\nField data (RUM, CrUX) comes from real devices at the 75th percentile; Lighthouse gives lab measurements for development and CI.\n\nThe correct answer is **INP**, option 3.",
+      "topic": "Core Web Vitals: what the metrics measure",
+      "pitfalls": [
+        "Confusing INP with FID: FID only measures the delay before event handling starts.",
+        "Treating TTFB as part of Core Web Vitals.",
+        "Mixing up lab Lighthouse scores with field percentiles."
+      ],
+      "followUps": [
+        {
+          "q": "Why did INP replace FID?",
+          "a": "FID did not see how long processing and rendering took after the first event; INP measures the full delay until the next frame and is sensitive to long tasks."
+        },
+        {
+          "q": "What is CLS?",
+          "a": "The cumulative shift of visible elements without user input; it comes from late-loading images, fonts, ads, and banners that do not reserve space."
+        }
+      ],
+      "options": [
+        "LCP (Largest Contentful Paint) — main content load speed",
+        "CLS (Cumulative Layout Shift) — visual stability",
+        "INP (Interaction to Next Paint) — delay from an interaction to the next paint",
+        "TTFB (Time to First Byte) — time until the server's first response byte"
+      ],
+      "tags": [
+        "core-web-vitals",
+        "inp",
+        "performance",
+        "web"
+      ]
+    }
   },
   {
     "id": "qa-performance-load-testing-basics",
@@ -148,7 +208,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "Why do you need load testing, and how does it differ from functional testing? What is a virtual user (VU), and which types of load tests do you know?",
+      "shortAnswer": "Functional tests check that the system does the right thing; load tests check how it behaves under a stream of requests and concurrency. A virtual user (VU) is a thread executing a scenario; test types include smoke, load, stress, soak, and spike.",
+      "answer": "### Why\nA functional test answers 'is the result correct?' for a single request. A load test answers 'will the system handle N concurrent users, and what breaks first?'. Load exposes problems invisible in a normal test: connection pool races, database locks, memory leaks, slow queries, degradation under queues, wrong timeouts.\n\n### Virtual user (VU)\nA VU is a lightweight thread or process that loops through a scenario: open catalog → search → add to cart → checkout, with pauses (think time). In k6 a VU is a JS function run in a loop, and in Locust it is the task methods of a User class. A VU is not a real browser: it sends requests instead of rendering a page.\n\n### Test types\n| Type | Goal |\n|---|---|\n| Smoke | 1–2 VUs: verify the scenario and environment work |\n| Load | expected traffic peak, check SLO/p95 |\n| Stress | above the peak: find the limit and the degradation pattern |\n| Soak | an hour or more at average load: leaks, growing queues |\n| Spike | a sudden jump, check autoscaling and recovery |\n\n### Key point\nWithout a goal and thresholds (for example, p95 < 500 ms, errors < 1%), a load test becomes 'run and look at the chart'. Take thresholds from SLOs instead of inventing them after seeing the graph.",
+      "topic": "Load testing basics",
+      "pitfalls": [
+        "Running load without a goal, traffic profile, and acceptance thresholds.",
+        "Treating a VU as a full browser and expecting rendering metrics from it.",
+        "Testing against an empty database and a tiny dataset — the results are unrealistic."
+      ],
+      "followUps": [
+        {
+          "q": "How does a load test differ from a stress test?",
+          "a": "A load test verifies behavior at the expected peak; a stress test goes beyond the peak to find the limit and see how the system degrades and recovers."
+        },
+        {
+          "q": "Why do you need a soak test?",
+          "a": "It exposes slow leaks of memory and connections and growing queues that a short run will not reveal."
+        }
+      ],
+      "tags": [
+        "load-testing",
+        "performance",
+        "k6",
+        "basics"
+      ]
+    }
   },
   {
     "id": "qa-performance-load-profile",
@@ -196,7 +283,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How do you plan a load profile for a load test: what traffic data do you need, how does an open load model differ from a closed one, and why do you need ramp-up, think time, and realistic data?",
+      "shortAnswer": "First capture the production profile: share and RPS of key scenarios, distribution over time, think time, data sizes, and peaks. A closed model holds a fixed number of VUs (RPS depends on latency), while an open model sets a request arrival rate. Ramp-up, think time, and production-like data make the test realistic.",
+      "answer": "### Traffic data\n- Top 5–10 scenarios and their share of requests, from logs and analytics.\n- RPS over time: average, peak, seasonality, weekdays and weekends.\n- Read/write ratio, response sizes, think time between steps.\n- Database size: an empty table and a table with 10⁸ rows are different systems.\n- An environment comparable to production: replicas, database, cache, CDN.\n\n### Open and closed models\n| | Closed (VU loop) | Open (arrival rate) |\n|---|---|---|\n| You set | number of VUs; each waits for a response then sleeps | new iterations per second |\n| RPS | depends on server latency | stays fixed even if the server slows down |\n| Catches | throughput at fixed concurrency | queueing and overload at the same arrival rate |\nClosed is handy for 'how much does it handle with N users', open is for 'what happens when traffic hits the peak'. In k6 these are `constant-vus`/`ramping-vus` versus `constant-arrival-rate`/`ramping-arrival-rate`.\n\n### Run shape\n1. Warm-up for 1–3 minutes: JIT, cache, connection pools, CDN warm-up.\n2. Ramp-up to the peak — no instant jump unless you are testing a spike.\n3. Plateau for 10–30+ minutes for load or hours for soak.\n4. Ramp-down and a recovery phase.\n\nThink time of 1–5 s brings the test closer to reality and stops a single VU from generating an inflated RPS. Keep the load generator on a separate host and monitor it so it does not become the bottleneck.",
+      "topic": "Load profile and traffic model",
+      "pitfalls": [
+        "Designing the profile by eye without RPS, scenario shares, and data distribution.",
+        "Confusing closed and open models: a closed model will not reveal queueing when the server degrades.",
+        "Skipping warm-up and measuring a cold start as steady-state load."
+      ],
+      "followUps": [
+        {
+          "q": "When should you choose an open model?",
+          "a": "When incoming request intensity and overload behavior matter: APIs with steady traffic, bulk events, and checks of queues and timeouts."
+        },
+        {
+          "q": "Why does think time matter?",
+          "a": "It brings the number of requests per user closer to reality and stops a single VU from generating an unrealistically high RPS."
+        }
+      ],
+      "tags": [
+        "load-testing",
+        "performance",
+        "k6",
+        "planning"
+      ]
+    }
   },
   {
     "id": "qa-performance-percentiles-output",
@@ -252,7 +366,40 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "What will the code print, and what conclusion about average latency and p95 does it illustrate?",
+      "shortAnswer": "The code prints `950 161`: the nearest-rank p95 is 950 ms, while the mean rounds to 161 ms. The mean is almost six times lower than p95, even though every twentieth request (the last in this sample) takes nearly a second.",
+      "answer": "### Walkthrough\nAn array of 10 values, after sorting:\n`[42, 55, 60, 63, 70, 75, 80, 90, 120, 950]`.\n\n- `rank = Math.ceil(0.95 × 10) = 10`, so `p95 = sorted[9] = 950`.\n- Sum = 1605, mean = 160.5, `Math.round` → **161**.\n\nOutput: `950 161`.\n\n### Why it matters\nThe mean of 161 ms looks decent, but 10% of users (in this example, every tenth) wait 950 ms. In real traffic the tail matters even more: p95 and p99 reflect the experience of 'slow' users who pay for delays and leave.\n\n### Practical nuances\n- **Nearest-rank** is one way to estimate a percentile; in Prometheus histograms `histogram_quantile` interpolates across buckets, so values can differ.\n- You cannot average p95 across replicas or services: you must aggregate raw observations or histogram buckets.\n- Report p50, p95, p99, max, and sample size; p99 on 20 requests is statistical noise.\n- Compare percentiles under the same load profile and after warm-up.\n\n### Interview phrasing\n'The mean hides the tail: I look at p95/p99 and the distribution, and I take thresholds from the SLO.'",
+      "topic": "Percentiles and the mean",
+      "pitfalls": [
+        "Rounding 160.5 down to 160 — JavaScript Math.round rounds half up.",
+        "Treating p95 as the average of the slowest requests or dividing it by the number of replicas.",
+        "Averaging p95 across two services or replicas instead of aggregating distributions."
+      ],
+      "followUps": [
+        {
+          "q": "Why can you not add or average p95 values?",
+          "a": "A percentile is nonlinear: the p95 of a combined sample is not the average of the sub-sample p95s; you need to merge histograms or observations and recompute the quantile."
+        },
+        {
+          "q": "How does p99 differ from max?",
+          "a": "p99 cuts off the slowest 1% of observations and is more robust to outliers; max is a single extreme value sensitive to random latency spikes."
+        }
+      ],
+      "options": [
+        "950 161",
+        "950 160",
+        "120 161",
+        "120 160"
+      ],
+      "tags": [
+        "performance",
+        "percentiles",
+        "statistics",
+        "output"
+      ]
+    }
   },
   {
     "id": "qa-performance-bottleneck-analysis",
@@ -300,7 +447,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "Under load, latency has grown but there are no errors yet. How do you systematically find the bottleneck instead of guessing? Which signals do you check first, and which traps lurk?",
+      "shortAnswer": "Go from symptom to resource: compare the latency and error graph with USE metrics (CPU, memory, disk, network, pools, queues), then check the database (slow queries, locks, connections) and profile the hot service. Change one variable at a time, verify the load generator, and do not confuse cause with effect.",
+      "answer": "### The algorithm\n1. **Symptom.** Where did it grow: which route, p95/p99, RPS and concurrency, after how many minutes or after which release. Did errors grow, did throughput drop or plateau.\n2. **Load generator.** CPU and network on the k6 host, ephemeral ports, `TIME_WAIT`, `ulimit`, network to the target. Often the 'bottleneck' is the test itself.\n3. **Resources (USE):** CPU, memory, GC, disk, network, event loop lag, connection pool, active requests. Look at saturation and queues, not just utilization.\n4. **Dependencies:** database — slow queries (`pg_stat_statements`), locks, plans (`EXPLAIN (ANALYZE, BUFFERS)`), pool size; Redis; external APIs; DNS.\n5. **Profile the hot path:** CPU profile and flame graph under load; slow-request traces show the span where the time went.\n6. **Hypothesis → experiment.** Change one variable (pool, replicas, index, mock a dependency) and rerun the test.\n\n### Typical pictures\n- CPU at 100%, latency rising, throughput falling → CPU-bound, wasted work, or retries.\n- CPU low, requests waiting → I/O, connection pool, or database locks.\n- Latency grows over time → memory leak, GC, or a filling queue.\n\n### Traps\nLooking only at averages and client metrics; optimizing a hot line without weighing its share of latency (Amdahl's law); ignoring cascades — retries multiply load, and without backoff the system does not recover.",
+      "topic": "Finding the bottleneck under load",
+      "pitfalls": [
+        "Starting to optimize code without checking the load generator and system resources.",
+        "Looking only at CPU and missing waits on connection pools, locks, and queues.",
+        "Changing several parameters at once and not knowing which one helped."
+      ],
+      "followUps": [
+        {
+          "q": "Why can CPU be low while latency is high?",
+          "a": "Requests are waiting on an external resource: the database, disk, network, connection pool, or a lock; the CPU sits idle in the meantime."
+        },
+        {
+          "q": "How can you tell the bottleneck is in the database?",
+          "a": "By growth in connection wait time, slow queries in pg_stat_statements, locks, and trace spans where most of the time is spent in a database query."
+        }
+      ],
+      "tags": [
+        "performance",
+        "bottlenecks",
+        "load-testing",
+        "debugging"
+      ]
+    }
   },
   {
     "id": "qa-performance-profiling",
@@ -348,7 +522,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "What is profiling, and how does a sampling profiler differ from an instrumenting one? How do you read a flame graph and use profiling in production without excessive overhead?",
+      "shortAnswer": "A profiler shows where a program spends its time (CPU, memory, locks). A sampling profiler periodically captures call stacks and is cheap enough for production; an instrumenting profiler times every call but slows the program down. A flame graph aggregates samples: width is the share of time, depth is the call stack.",
+      "answer": "### Why profile\nMetrics tell you latency grew or CPU is pegged at 100%, but not which function causes it. A profile shows exactly where time or memory goes.\n\n### Sampling vs instrumentation\n- **Sampling:** the OS or runtime periodically captures call stacks and builds statistics. Overhead is a few percent, so it can run on live production traffic.\n- **Instrumentation:** every function entry and exit is wrapped in a timer. Exact call counts and timings, but higher overhead and requires a rebuild or agent; best suited to a test environment.\n\n### Reading a flame graph\nThe X axis is the share of samples (not time), the Y axis is stack depth. A wide rectangle is a function where most time was spent in total. Look for 'plateaus' at the top: leaf functions doing real work (serialization, compression, parsing, queries). Also check the path to the block: sometimes an unexpected wrapper or loop eats the time.\n\n### Practice\n- Capture profiles under realistic load; idle or a single request is almost useless.\n- Compare before/after and tie it to p95/p99 and traces: a trace shows the slow span, the flame graph shows the function inside it.\n- **Continuous profiling** collects profiles from all replicas continuously at low frequency with service and version labels; it helps find which release started a regression.",
+      "topic": "Profiling and flame graphs",
+      "pitfalls": [
+        "Reading a flame graph as absolute time and confusing block width with call count.",
+        "Profiling in dev mode or without load and drawing conclusions about production.",
+        "Enabling an instrumenting profiler on 100% of production requests without measuring overhead."
+      ],
+      "followUps": [
+        {
+          "q": "What is continuous profiling?",
+          "a": "Continuous collection of profiles from all replicas at a low frequency; profiles are labeled with service, version, and time, which helps find regressions and hot spots in production."
+        },
+        {
+          "q": "How does a CPU profile differ from a heap snapshot?",
+          "a": "A CPU profile shows how processor time is distributed across call stacks, while a heap snapshot shows which objects occupy memory and what keeps them alive."
+        }
+      ],
+      "tags": [
+        "profiling",
+        "performance",
+        "flamegraph",
+        "observability"
+      ]
+    }
   },
   {
     "id": "qa-performance-regression-gates",
@@ -396,7 +597,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How do you build performance regression gates in CI/CD that catch real degradations without blocking releases because of measurement noise?",
+      "shortAnswer": "Build several layers: deterministic budgets for bundles and static assets, lab Lighthouse CI checks on a stable environment against a baseline with multiple runs, load thresholds on key APIs in staging, and after deploy canary plus field RUM metrics. Hard-block only reproducible regressions; turn noisy signals into warnings.",
+      "answer": "### Gate layers\n| Layer | What it checks | Noise | Decision |\n|---|---|---|---|\n| Static budgets | JS/CSS/font size, image weight, request count | almost none | block the PR |\n| Lighthouse CI | LCP, CLS, TBT on a stable environment | medium | compare with baseline, median of N runs |\n| Load thresholds | p95/p99, errors, throughput of key APIs | high | nightly run or pre-release |\n| Production guardrails | RUM, canary, error budget | real traffic | auto-rollback or manual decision |\n\n### How to reduce noise\n- **Stable environment:** same image, CPU, memory, and browser version; Lighthouse on a dedicated environment.\n- **Multiple runs:** three to five measurements and the median instead of a single one.\n- **Compare with a baseline, not an absolute threshold:** compare each PR with main on the same runner; use a relative threshold (regression over 10% of the median) plus an absolute SLO limit.\n- **Separate blocking from informational:** a bundle size increase is an error, a 3% lab LCP increase is a PR warning.\n\n### Production gates\nCompare canary with control using RUM and SLOs (latency, errors, CWV) and roll back based on the error budget. Turn field regressions into a CI test or budget.\n\n### Organizational side\nEvery budget has an owner and a rationale; review thresholds quarterly. Permanently red gates that everyone ignores are worse than no gates at all.",
+      "topic": "Regression gates in CI/CD",
+      "pitfalls": [
+        "Setting an absolute Lighthouse score threshold on a shared noisy runner and blocking every PR.",
+        "Comparing a PR against a baseline captured on a different machine or with different data.",
+        "Silently updating a budget with -u without discussing the bundle weight increase."
+      ],
+      "followUps": [
+        {
+          "q": "Why does Lighthouse in CI not replace RUM?",
+          "a": "It is a lab measurement under stable conditions, artificial network and CPU; it does not reproduce the distribution of real devices, caches, and user scenarios. You need both."
+        },
+        {
+          "q": "What should you do with a regression that only shows up in 50% of runs?",
+          "a": "Collect more data, stabilize the environment, and switch the check to informational mode until the noise is gone; otherwise the team will start ignoring red CI."
+        }
+      ],
+      "tags": [
+        "performance",
+        "ci",
+        "regression",
+        "lighthouse"
+      ]
+    }
   },
   {
     "id": "qa-performance-tools-comparison",
@@ -444,7 +672,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "Compare k6, Apache JMeter, and Locust: how do they fundamentally differ, and how do you choose a load testing tool for a team?",
+      "shortAnswer": "k6 uses JavaScript scenarios on a Go runtime with lightweight VUs, and fits CI and developers well; JMeter is a Java tool with a GUI, a huge protocol and plugin ecosystem, and heavier resource use; Locust uses Python scenarios and distributed workers, flexible for custom protocols but less CPU-efficient per node. The choice depends on stack, protocols, load, and operations.",
+      "answer": "### Key differences\n| | k6 | JMeter | Locust |\n|---|---|---|---|\n| Scenario | JS/TS, code | GUI + XML `.jmx` | Python, code |\n| Runtime | Go, lightweight VUs | Java, threads | Python, greenlets |\n| Protocols | HTTP/WS/gRPC, xk6 extensions | HTTP, JDBC, JMS, FTP and plugins | HTTP and custom via Python |\n| Distribution | k6 operator, multiple instances | master/slave | native workers + master |\n| CI and DevEx | binary, CLI, thresholds in code | Java, heavier in CI | needs a Python environment |\n| Monitoring | metrics, Prometheus/OTLP | plugins, Backend Listener | web UI, Prometheus exporter |\n\n### How to choose\n- **k6:** a JS/TS team, an API-first product, load in CI, scenarios as code with thresholds, cheap to generate high RPS from one node. Downside: not everything works without extensions, and browser scenarios require k6 browser.\n- **JMeter:** existing expertise and legacy tests, exotic protocols (JDBC, JMS, LDAP) or a GUI. Downside: XML is hard to review, more memory per VU, and the GUI is not for CI.\n- **Locust:** a Python team, custom logic and libraries, distributed runs on your own infrastructure. Downside: lower RPS per node than a Go runtime, so you need more workers.\n\n### What matters more than the tool\nA realistic profile and data, thresholds from SLOs, server monitoring, and reproducibility in CI. No tool will save you if the test loads an empty database or has no acceptance criteria.",
+      "topic": "k6 vs JMeter vs Locust",
+      "pitfalls": [
+        "Choosing a tool by popularity without checking its protocols, stack, and operating cost.",
+        "Running JMeter through its GUI and assuming that is how you generate load in CI.",
+        "Assuming a single Locust worker will produce the same RPS as k6 on a Go runtime."
+      ],
+      "followUps": [
+        {
+          "q": "Why is k6 more resource-efficient than JMeter with threads?",
+          "a": "VUs in k6 are lightweight goroutines on the Go runtime, while JMeter usually allocates a thread per user; across thousands of VUs the difference in memory and CPU is significant."
+        },
+        {
+          "q": "Can Locust be used for gRPC?",
+          "a": "Yes, through a Python gRPC library and a custom User class; k6 also supports gRPC, but the choice depends on what is more convenient for the team."
+        }
+      ],
+      "tags": [
+        "load-testing",
+        "k6",
+        "jmeter",
+        "locust"
+      ]
+    }
   },
   {
     "id": "qa-performance-cost-tradeoffs",
@@ -492,6 +747,33 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How do you decide what to optimize when latency, throughput, and infrastructure cost are all in play? How do you know when to stop, and which trade-offs should you discuss with the business?",
+      "shortAnswer": "Think not about abstract speed but about the cost per unit of outcome: the price of latency for users and the business versus infrastructure cost and complexity. Optimize the tail where it violates SLOs, use latency budgets, Amdahl's law, and cost breakdowns; stop when the next optimization costs more than it gains.",
+      "answer": "### The economics of performance\nOptimization is a trade of resources. You can go faster at the cost of:\n- **money** — more replicas, bigger instances, a paid CDN;\n- **complexity** — caches, denormalization, async flows, sharding;\n- **risk** — aggressive timeouts, degraded quality, load shedding.\n\nCalculate the **cost per unit of work** (a request, an order, a user) and the **price of latency**: for checkout, +100 ms at p95 can cost more than for a secondary report.\n\n### Where to optimize\n1. **Measure the distribution.** Improving p50 is invisible if users suffer at p99. Look at which segment (mobile, region, route) violates the SLO.\n2. **Amdahl's law:** if 70% of time goes to the database, speeding up code by 5x yields only a few percent. Optimize the dominant stage.\n3. **Latency budget:** allocate the allowed time across steps (for example, 800 ms TTFB, 1.5 s LCP) and track who exceeds it.\n4. **Cost:** compare +20% replicas with a cache or a query optimization. Sometimes it is cheaper to reduce load: batching, removing unnecessary calls, compression.\n\n### When to stop\nOptimization makes sense while the gain (fewer SLO violations, more revenue, lower cost) exceeds the cost of change and the risk of complexity. A sign to stop: you are arguing about 30 ms under a 500 ms SLO while incidents come from cache and retry complexity.",
+      "topic": "Cost, latency, and trade-offs",
+      "pitfalls": [
+        "Optimizing microbenchmarks without connecting them to user-facing latency and SLOs.",
+        "Speeding up everything without checking Amdahl's law and each component's contribution to the tail.",
+        "Proposing caching as a free fix without discussing invalidation, stale data, and added complexity."
+      ],
+      "followUps": [
+        {
+          "q": "How do you explain the need for optimization to the business?",
+          "a": "Through SLOs, conversion, and cost: show which user segment is harmed by the delay, what it costs, and what the fix costs."
+        },
+        {
+          "q": "When can you trade latency for throughput?",
+          "a": "When the application is overloaded: batching, removing chatty calls, and aggregation reduce load on dependencies but add latency to individual requests; decide based on SLOs and the scenario type."
+        }
+      ],
+      "tags": [
+        "performance",
+        "cost",
+        "trade-offs",
+        "slo"
+      ]
+    }
   }
 ]

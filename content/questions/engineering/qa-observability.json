@@ -45,7 +45,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How do logs, metrics, and traces differ from each other, and what problem does each signal solve? Why do you usually need all three to investigate an incident?",
+      "shortAnswer": "Metrics are aggregated numbers (RPS, errors, latency), logs are individual events with context, and traces are the path of a single request across services. Metrics show that something broke, traces show where, and logs show why.",
+      "answer": "### The three signals\n| Signal | What it is | Question it answers | Cost |\n|---|---|---|---|\n| Metrics | numbers aggregated over time and labels | 'what is happening and for how long?' | cheap, but little detail |\n| Logs | individual events, usually JSON | 'what exactly happened?' | volume grows with traffic |\n| Traces | a tree of spans for one request | 'where did the time go?' | expensive, often sampled |\n\n**Example.** Checkout p95 rose from 400 ms to 2 s — that is a metric. A trace shows that 1.7 s is spent in a payment provider call, not in the database. A log entry contains the timeout and the provider error code.\n\n### How they connect\nA shared `trace_id` (and `span_id` for logs inside a span) lets you go from an alert to a trace, and from a trace to logs. OpenTelemetry defines a single API and the OTLP protocol for all three signals, so you can instrument an application once and change the observability backend later.\n\n### Typical mistake\nTrying to solve everything with one signal: alerting on logs (expensive and slow) or diagnosing from metrics (not enough detail). Metrics are for detection and alerts; traces and logs are for diagnosis.",
+      "topic": "Logs, metrics, and traces",
+      "pitfalls": [
+        "Treating logs, metrics, and traces as interchangeable and alerting on logs.",
+        "Forgetting that a metric without a route label will not show which endpoint degraded.",
+        "Expecting a trace to contain every request when sampling only keeps a subset."
+      ],
+      "followUps": [
+        {
+          "q": "Why are alerts usually built on metrics rather than logs?",
+          "a": "Metrics are pre-aggregated, so rates and time windows are cheap to evaluate; logs are too expensive to scan at full traffic volume for fast detection and are used for investigation."
+        },
+        {
+          "q": "What is a span?",
+          "a": "A unit of work in a trace: a name, start time and duration, status, attributes, and a parent reference; spans form the tree of a single request."
+        }
+      ],
+      "tags": [
+        "observability",
+        "metrics",
+        "logging",
+        "tracing"
+      ]
+    }
   },
   {
     "id": "qa-observability-cardinality-quiz",
@@ -100,7 +127,40 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "A service increments `http_requests_total{method, path, status}` using the actual request URL as the `path` label: `/orders/8f3c…`, `/users/123/avatar`. What will happen, and how do you fix it?",
+      "shortAnswer": "The number of time series will grow with every new URL: metric store memory and disk usage, slower queries, and higher cost. Put the route template (`/orders/:id`) in the `path` label and keep identifiers in logs, traces, and exemplars.",
+      "answer": "### What cardinality is\nMetric cardinality is the number of unique combinations of label values. The series `http_requests_total{method=\"GET\", path=\"/orders/:id\", status=\"200\"}` is one per route, but with real URLs `/orders/8f3c`, `/orders/a91b` there will be as many series as there are orders.\n\n### Why it is bad\n- The metric store (Prometheus, VictoriaMetrics, a cloud service) keeps an index of all active series: memory and disk usage grow.\n- `rate()` and `sum by` over millions of series become slow, and so do dashboards and alerts.\n- The metrics bill depends on the number of series, so uniqueness hits the budget.\n\n### How to fix it\n1. Normalize the path to a route template: `/orders/:id`, `/users/:id/avatar` (in OpenTelemetry terms, the `http.route` attribute).\n2. Do not put `user_id`, `order_id`, `request_id`, `trace_id`, or the query string into labels.\n3. Write identifiers to logs, span attributes, and exemplars — there they do not inflate metrics.\n\nThe check is simple: a label must have a bounded, known set of values — method, status, route template, region. The correct option is the second one: cardinality will grow, and you need a route template.",
+      "topic": "Metric cardinality",
+      "pitfalls": [
+        "Putting the raw URL or query string into labels — cardinality explodes instantly.",
+        "Thinking high cardinality is only a storage problem and missing growing query latency and bill.",
+        "Trying to fix it by adding user_id or request_id to labels."
+      ],
+      "followUps": [
+        {
+          "q": "How do exemplars differ from labels?",
+          "a": "An exemplar is a reference to a specific trace_id attached to an individual observation (for example, inside a histogram bucket); it does not create a new series per request the way a label does, but it lets you jump from a metric to a trace."
+        },
+        {
+          "q": "Which labels are safe?",
+          "a": "Those with a bounded set of values: method, status class, route template, service, region, and version."
+        }
+      ],
+      "options": [
+        "Nothing serious: Prometheus automatically merges URLs that share a prefix",
+        "Cardinality will explode: every unique path + method + status creates a new series, storage and queries degrade; use a route template and keep IDs in logs and traces",
+        "The only problem is log volume: metrics are unaffected by the number of unique paths",
+        "Add a user_id label so requests from different users can be told apart"
+      ],
+      "tags": [
+        "observability",
+        "metrics",
+        "cardinality",
+        "prometheus"
+      ]
+    }
   },
   {
     "id": "qa-observability-dashboards-oncall",
@@ -148,7 +208,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "What should an on-call dashboard look like so that you can understand what is happening within minutes? What should it show and what should it avoid?",
+      "shortAnswer": "The top of the dashboard shows user-facing symptoms: SLO and burn rate, errors, p95/p99 latency, traffic. Below that come breakdowns by route and dependency, then resources and saturation. It should answer 'where does it hurt', link to traces and logs, and not drown in vanity metrics.",
+      "answer": "### The principle\nAn on-call dashboard is a diagnostic tool, not a management report. It follows the chain 'symptom → service → dependency → resource' and should answer within a minute: are users affected, how badly, and where.\n\n### What to show at the top\n- **SLO and burn rate**: how much error budget is being spent right now.\n- **Golden signals**: rate (RPS), errors (share of 5xx and application errors), duration (p50/p95/p99), saturation.\n- **Recent deploy**: version and release time as a chart annotation, so you can immediately see the correlation.\n\n### Below that\n- Latency and errors broken down by route and dependency, not just an overall average.\n- Resources: CPU, memory, GC, database connection pool, queue and consumer lag.\n- Links to traces and logs with the same filters: variables `env`, `service`, `region`.\n\n### What to avoid\n- Dozens of panels and pretty charts that never drive a decision.\n- Average latency and aggregates without a breakdown by route.\n- A single dashboard for everything: prefer an overview plus separate service and dependency dashboards.\n- Charts without thresholds: on-call should immediately see what is normal and what is not.\n\nA good sign is when, during an incident, an engineer looks at the dashboard and immediately opens the right trace instead of hunting for the right panel.",
+      "topic": "Dashboards for on-call",
+      "pitfalls": [
+        "Building a dashboard from everything the APM exports without a scenario defining which question it answers.",
+        "Showing average latency and overall error rate without a breakdown by route and version.",
+        "Hiding links to traces and logs, forcing people to copy filters by hand."
+      ],
+      "followUps": [
+        {
+          "q": "Why does a deployment marker matter on the dashboard?",
+          "a": "It lets you instantly correlate a degradation with a release and choose a rollback or feature flag instead of guessing where the problem is in the code."
+        },
+        {
+          "q": "What should go on a separate dashboard?",
+          "a": "Details for a single service or dependency: endpoints, connection pools, queues, saturation, and links to profiles."
+        }
+      ],
+      "tags": [
+        "observability",
+        "dashboards",
+        "sre",
+        "on-call"
+      ]
+    }
   },
   {
     "id": "qa-observability-rum",
@@ -196,7 +283,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How would you set up RUM so that real-user metrics are correlated with the backend, do not drown in volume, and do not violate privacy?",
+      "shortAnswer": "RUM collects real-user metrics in the browser (LCP, INP, CLS, errors, request timings) and sends them with session, route, and device identifiers. To correlate with the backend, the browser propagates W3C trace context; volume is controlled with sampling and aggregation, and no PII is sent.",
+      "answer": "### What RUM collects\nA JS agent in the browser (custom or the OpenTelemetry Browser SDK) listens to the Performance API and `web-vitals`:\n- Core Web Vitals: LCP, INP, CLS, plus TTFB;\n- errors from `window.onerror` and `unhandledrejection`;\n- timings of your own `fetch`/XHR calls and navigation.\n\nInstead of raw per-user events, compact records with attributes go to the server: `route` (a template, not the raw URL), device type, connection type (`navigator.connection.effectiveType`), app version, region.\n\n### Correlation with the backend\nThe SDK creates a span for `fetch` and propagates `traceparent` — the same W3C Trace Context the backend uses. Then the frontend request and server spans end up in one trace, and RUM records can store `trace_id`. Do not put `user_id` or `session_id` in labels: sessions belong in traces, logs, or aggregates, otherwise cardinality and cost grow.\n\n### Sending and volume\n- Send on `visibilitychange`/`pagehide` via `navigator.sendBeacon` or `fetch(..., { keepalive: true })`.\n- Batch, sample a share of sessions, and aggregate at your ingestion endpoint.\n- Cap the client-side queue; otherwise one broken handler floods the store.\n\n### Privacy\nDo not send DOM content, field text, email, tokens, or full URLs with query strings. Mask dynamic route segments before sending and collect only the attributes you need.",
+      "topic": "RUM and backend correlation",
+      "pitfalls": [
+        "Sending the full URL with query parameters and user data — a PII leak and unnecessary cardinality.",
+        "Assuming RUM replaces synthetic checks and server-side metrics.",
+        "Putting session_id or user_id in labels instead of trace attributes and aggregates."
+      ],
+      "followUps": [
+        {
+          "q": "How is RUM different from synthetic monitoring?",
+          "a": "RUM measures real users on their own devices and networks, while synthetic checks are reproducible probes from fixed locations; the former shows the field, the latter shows availability and regressions regardless of traffic."
+        },
+        {
+          "q": "How do you avoid losing slow requests when sampling?",
+          "a": "Sample by session, but keep 100% of errors and slow requests above a threshold (a tail-based approach at the collector)."
+        }
+      ],
+      "tags": [
+        "rum",
+        "web-vitals",
+        "observability",
+        "privacy"
+      ]
+    }
   },
   {
     "id": "qa-observability-synthetic-monitoring",
@@ -244,7 +358,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "What is synthetic monitoring and how does it complement RUM? How do you write synthetic checks, where do you run them from, and how do you alert without false positives?",
+      "shortAnswer": "Synthetic monitoring is automated checks of key scenarios (HTTP, API, browser) scheduled from several regions. It gives a reproducible availability signal even with no traffic and complements RUM, but does not replace real users; alert on failures from multiple locations.",
+      "answer": "### Why it exists\nRUM shows what is happening to real users, but it goes silent when there is no traffic and cannot separate a user-side failure from a service failure. Synthetic monitoring is a 'stand-in user' that runs a scenario on a schedule from different regions and checks:\n- availability and TTFB/status of key URLs and APIs;\n- a full browser scenario (Playwright): login, search, cart, checkout;\n- TLS certificates, DNS, redirects, and third-party dependencies.\n\n### What to check\nCritical user paths, not every endpoint: 5–10 scenarios per product. A check must be idempotent and must not break production: a dedicated test account, a payment sandbox, cleanup of created records. Secrets come from a secret store, never from code.\n\n### Running and alerting\n- Several locations and providers: a single failing region or DNS issue is not yet an outage.\n- Alert only on failures from multiple locations in a row (2–3) or a sustained outage longer than N minutes; single errors go on the dashboard.\n- Intervals by importance: key scenarios every 1–5 minutes, secondary ones less often and cheaper.\n\n### Limitations\nSynthetics only see predefined paths and do not reproduce the diversity of real devices and data. So use it together with RUM: synthetics catch availability and infrastructure failures, RUM captures the real user experience.",
+      "topic": "Synthetic monitoring",
+      "pitfalls": [
+        "Alerting on a single failed run from one region — constant noise.",
+        "Writing checks that create real orders or modify production data without cleanup.",
+        "Treating synthetic checks as a replacement for RUM: they will not show the distribution across real devices and users."
+      ],
+      "followUps": [
+        {
+          "q": "How does a synthetic check differ from a healthcheck?",
+          "a": "A healthcheck usually probes a single process or endpoint, often without a user scenario; a synthetic check walks the entire user path including dependencies and runs from external locations."
+        },
+        {
+          "q": "Where is synthetic monitoring especially useful?",
+          "a": "For external availability checks, DNS/TLS/CDN, login and payment flows when there is no real traffic in a region or traffic is seasonal."
+        }
+      ],
+      "tags": [
+        "synthetic-monitoring",
+        "observability",
+        "playwright",
+        "alerting"
+      ]
+    }
   },
   {
     "id": "qa-observability-signal-correlation",
@@ -292,7 +433,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "In OpenTelemetry, how do you link metrics, traces, and logs for a single request? What are exemplars and span-derived metrics, and why does correlation break?",
+      "shortAnswer": "A shared W3C trace context gives all signals the same trace_id: logs include trace_id and span_id, and exemplars attach a trace_id to histogram observations. Span metrics derive RED metrics from traces. Correlation breaks due to mismatched sampling, lost context in queues, and manual wrappers without an active context.",
+      "answer": "### Three links\n1. **Logs → traces.** The OTel SDK and trace-aware loggers add `trace_id` and `span_id` to the record when a context is active. In the backend you can find all logs for a request by `trace_id` and for a specific step by `span_id`.\n2. **Metrics → traces (exemplars).** An exemplar links an individual observation to a `trace_id`. A histogram stores an exemplar in the bucket, so from a Grafana chart you can jump to a slow or failed trace without losing the aggregate. Exemplars are supported by OpenMetrics/OTLP and Prometheus.\n3. **Traces → metrics.** Span metrics (the Collector `spanmetrics` connector) compute rate, errors, and duration from spans: RED metrics where changing code is hard. Control cardinality: operation name, status, service.\n\n### Why correlation breaks\n- **Mismatched sampling.** A metric counts 100% of requests, but a trace is stored for 1%: the exemplar points to an unsampled `trace_id`, and the jump fails. Tail sampling should keep errors and slow requests.\n- **Lost context.** Background jobs, queues, and manual HTTP clients drop the context: put `traceparent`/`baggage` into the queue message.\n- **Logs bypassing the SDK.** A custom logger without a trace-aware formatter writes lines without `trace_id`.\n- **Incompatible attribute names and formats** (`trace_id` vs `traceId`), delivery delays, and different time zones.",
+      "topic": "Correlating logs, metrics, and traces",
+      "pitfalls": [
+        "Storing trace_id in labels instead of exemplars — cardinality explodes.",
+        "Sampling traces at 1% probability and expecting an exemplar to always find a slow request.",
+        "Dropping traceparent when enqueueing a task or handing work to a background worker."
+      ],
+      "followUps": [
+        {
+          "q": "How does an exemplar differ from a label attribute?",
+          "a": "A label creates a new time series for every value, while an exemplar is a reference to a trace_id attached to an individual observation in a histogram; it does not multiply series."
+        },
+        {
+          "q": "How can you link logs to a trace without an SDK?",
+          "a": "Propagate trace_id and span_id into MDC or the logger context manually from the active span and include them in the JSON log format."
+        }
+      ],
+      "tags": [
+        "observability",
+        "opentelemetry",
+        "exemplars",
+        "correlation"
+      ]
+    }
   },
   {
     "id": "qa-observability-test-observability",
@@ -340,7 +508,34 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "What is test observability, and which test pipeline and CI metrics should you collect to make releases faster and more reliable? How do you tell flaky tests from real problems without drowning in reports?",
+      "shortAnswer": "Test observability means treating tests and CI as a system: job duration and queue time, failure and flaky-run rates, cause classification (product bug, test, infrastructure, timeout), cost, and trends per team. Metrics tie to the commit and environment, while raw artifacts (JUnit XML, traces, screenshots) tie to failed tests.",
+      "answer": "### What to measure\n- **Speed:** time to feedback (from push to green CI), job queue, pipeline duration p50/p95, slowest steps.\n- **Reliability:** share of failed runs, flaky rate (a test fails and passes on retry), number of reruns, timeouts, and cancellations.\n- **Causes:** classify failures as product defect, test error, infrastructure, resource shortage, or data conflict. Without this, '30% red' is useless.\n\n### Where the data comes from\n- JUnit XML and Playwright/Vitest reports per test; ingestion into a store (an in-house service, Allure, Datadog CI Visibility).\n- CI telemetry (OpenTelemetry or the runner API): jobs, steps, queue, statuses.\n- Artifacts: Playwright traces, screenshots, logs, commit hash, environment; a link from a failed test should reach them in one click.\n\n### How to use it\n1. **Flaky:** a test that fails without a related code change is a quarantine candidate with an owner and a deadline. Distinguish it from a real bug: confirm that it reproduces on the same SHA.\n2. **Speed regression:** set a budget for PR check duration; when exceeded, see what grew — build, e2e, or queue.\n3. **Trends per team, not one-off reports.** The goal is faster feedback and fewer false failures.\n\n### The trap\nTest count and coverage say nothing about pipeline health. Value comes from the chain 'failed test → cause → owner → time to fix'.",
+      "topic": "Test observability and CI health",
+      "pitfalls": [
+        "Tracking an overall green-run percentage without classifying failure causes.",
+        "Burying flaky tests in a long general retry without an owner or deadline.",
+        "Collecting reports that do not let you jump to the logs, trace, and commit of a failed run."
+      ],
+      "followUps": [
+        {
+          "q": "How are DORA metrics related to test observability?",
+          "a": "Delivery speed and change failure rate depend on the speed and quality of feedback in CI; pipeline observability explains why releases are slow or risky."
+        },
+        {
+          "q": "What should you do with a test that fails once in 100 runs?",
+          "a": "Record its flaky rate, quarantine it with an owner, collect traces, and reproduce it in a loop; retries are a temporary measure, not a fix."
+        }
+      ],
+      "tags": [
+        "test-observability",
+        "ci",
+        "metrics",
+        "quality"
+      ]
+    }
   },
   {
     "id": "qa-observability-async-slo",
@@ -388,6 +583,33 @@
     "topics": [
       "testing-quality",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How do you define SLIs, SLOs, and error budgets for asynchronous processing (queues, workers, batch) where there are no user HTTP requests?",
+      "shortAnswer": "SLIs center on the outcome users care about: freshness (event age from production to processing), the share of events processed within a target time, and the share delivered correctly without loss or duplicates. SLOs are set over a window, error budgets are computed on those events, and queue length and lag are early signals, not SLIs.",
+      "answer": "### Why HTTP metrics are not enough\nA queue has no 'request' with a 200 status. The user sees the result later: an email arrives 20 minutes late, a report is ready by morning, an order is stuck in `pending`. The SLI must measure the path of an event, not the API response.\n\n### Which SLIs to choose\n| Type | Example SLI |\n|---|---|\n| Freshness | share of events processed within 60 s of enqueue |\n| Completeness | share of events processed without loss |\n| Correctness | share of events handled without duplicates or repeated effects |\n| Batch deadline | share of nightly reports ready by 08:00 |\n\nFreshness is computed from the event timestamp and completion time: a histogram of 'age at completion' turns into the ratio `good / valid`. Exclude backfills and intentional DLQ traffic from the denominator, and document it.\n\n### SLO, budget, and alerts\n- SLO: '99% of billing events are processed in under 5 minutes over 28 days'. The budget is 1% — roughly 7 hours of 'bad events' per 28 days.\n- Alert on burn rate and the share of overdue events; queue length, lag, and worker saturation are early signals for the dashboard. Alert on the age of the oldest event and the projected budget spend.\n- Batch: SLIs on window completion time and on rows missing from the report.\n\n### Pitfalls\nRetries and duplicates distort 'completeness'; producer and consumer clocks must be synchronized (NTP). The error budget is spent on risky pipeline changes just like in an API.",
+      "topic": "SLIs and SLOs for asynchronous systems",
+      "pitfalls": [
+        "Using queue length as an SLI: it can be large while processing is healthy.",
+        "Measuring only successful HTTP responses from the ingestion API without measuring actual processing delay.",
+        "Failing to exclude backfills and planned bulk sends from the SLI denominator."
+      ],
+      "followUps": [
+        {
+          "q": "What is freshness lag as an SLI?",
+          "a": "The age of the oldest unprocessed event, or the delay from enqueue to completion; it shows whether the stream fits within the promised time."
+        },
+        {
+          "q": "How do you calculate an error budget for a batch pipeline?",
+          "a": "The share of runs or rows that missed the deadline or finished with an error out of the total volume in the window; the budget is spent on risky changes and incidents."
+        }
+      ],
+      "tags": [
+        "slo",
+        "async",
+        "queues",
+        "error-budget"
+      ]
+    }
   }
 ]

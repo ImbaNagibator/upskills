@@ -44,7 +44,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Real-time transports",
+      "question": "How do WebSocket, Server-Sent Events, and long polling differ, and when should you choose each?",
+      "shortAnswer": "WebSocket is a bidirectional channel over a single TCP connection after an HTTP upgrade; SSE is a one-way server-to-client event stream over plain HTTP; long polling emulates push with a delayed HTTP response. Use WebSocket for bidirectional exchange, SSE for notifications and feeds, and long polling as a fallback.",
+      "answer": "### Comparison\n| Transport | Direction | How it works | When to choose |\n|---|---|---|---|\n| Long polling | request → delayed response | HTTP request hangs until an event, then a new request starts | legacy, rare events, simple proxies |\n| SSE | server → client | one HTTP response `text/event-stream`, auto-reconnect | notifications, feed, progress |\n| WebSocket | both directions | HTTP `Upgrade` → `101`, then frames | chat, games, collaborative editing |\n\n### What matters in practice\n- **WebSocket** gives full-duplex communication with minimal per-frame overhead, but it is a stateful connection: you need heartbeats, reconnection, and gateway scaling.\n- **SSE** runs over ordinary HTTP, works with HTTP/2 and proxies, and supports `Last-Event-ID` for catch-up. The client cannot send data over it — only through separate POST requests.\n- **Long polling** is a fallback when WebSocket or SSE are unavailable: every response starts a new request, increasing header overhead and latency.\n\nStart with the direction of the flow: bidirectional exchange calls for WebSocket; server push alone calls for SSE; infrastructure limits call for long polling. Regular CRUD requests do not need a realtime transport at all.",
+      "pitfalls": [
+        "Claiming that SSE is bidirectional or that WebSocket runs over HTTP for every message.",
+        "Proposing WebSocket for rare notifications where SSE or regular polling is enough.",
+        "Forgetting that WebSocket is stateful and omitting heartbeat and reconnection."
+      ],
+      "followUps": [
+        {
+          "q": "Why is SSE better than WebSocket for a notifications feed?",
+          "a": "It is one-way, works over plain HTTP with authentication and proxies, and the browser reconnects automatically and sends Last-Event-ID — less infrastructure and less code."
+        },
+        {
+          "q": "When is long polling still justified?",
+          "a": "In a legacy environment or behind proxies that block Upgrade and long-lived streaming responses, and for very rare events where connection state does not pay off."
+        }
+      ],
+      "tags": [
+        "websocket",
+        "sse",
+        "long-polling",
+        "realtime"
+      ]
+    }
   },
   {
     "id": "sd-realtime-ws-upgrade-quiz",
@@ -98,7 +125,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "WebSocket handshake",
+      "question": "Which HTTP status does the server return on a successful transition to WebSocket, and what does that response mean?",
+      "shortAnswer": "A successful handshake is the `101 Switching Protocols` response: the server agrees to switch the connection protocol from HTTP to WebSocket, after which both sides exchange frames.",
+      "options": [
+        "200 OK — the server returned data and closed the connection",
+        "101 Switching Protocols — the server agreed to switch to WebSocket",
+        "204 No Content — no body is needed, WebSocket frames follow",
+        "426 Upgrade Required — the client must repeat the request over wss://"
+      ],
+      "answer": "### Handshake\nIn the handshake, the client sends a regular HTTP GET with the headers `Upgrade: websocket`, `Connection: Upgrade`, `Sec-WebSocket-Key`, and version `13`. If the server agrees, it responds with **`101 Switching Protocols`** and a `Sec-WebSocket-Accept` header — the base64 of the SHA-1 hash of the client key concatenated with the constant from RFC 6455. After that there is no more HTTP exchange: both sides send WebSocket frames (text, binary, ping/pong, close) in either direction.\n\n### Why not the other codes\n- `200 OK` is a normal HTTP response; no protocol switch occurred.\n- `204 No Content` carries no body and does not change the protocol.\n- `426 Upgrade Required` means the opposite: the server requires another protocol (for example HTTPS), and the handshake is not complete.\n\n### What happens next\n`ws://` and `wss://` are the WebSocket schemes; HTTP is used only for the upgrade. Proxies and load balancers must therefore support long-lived connections and the `Upgrade` header, while the application needs heartbeat and reconnection logic.",
+      "pitfalls": [
+        "Assuming that ordinary HTTP requests continue after the handshake.",
+        "Confusing 101 with 200 or 426 when explaining the handshake.",
+        "Not knowing that 101 answers a request carrying the Upgrade header."
+      ],
+      "followUps": [
+        {
+          "q": "Why is Sec-WebSocket-Key in the request?",
+          "a": "It is a random nonce; the server hashes it with a well-known GUID using SHA-1 and returns Sec-WebSocket-Accept so the client can verify that the server really understood the WebSocket handshake."
+        },
+        {
+          "q": "What happens if a proxy does not pass Upgrade through?",
+          "a": "The handshake never completes with 101; the client receives an ordinary response or an error and should fall back to SSE or long polling."
+        }
+      ],
+      "tags": [
+        "websocket",
+        "handshake",
+        "http",
+        "rfc6455"
+      ]
+    }
   },
   {
     "id": "sd-realtime-rooms-fanout",
@@ -145,7 +205,34 @@
         "url": "https://socket.io/docs/v4/rooms/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Rooms and fan-out",
+      "question": "How do you organize rooms and subscriptions in a realtime service so a message reaches only room members and does not turn into a storm at scale?",
+      "shortAnswer": "Each WebSocket gateway keeps a local index of room → connections for its own clients only, while cross-node delivery goes through a per-room pub/sub channel: an event is published once and only nodes with subscribers listen. Keep the full registry of connections and subscriptions in Redis, but not in the primary database on every event.",
+      "answer": "### Subscription model\n- Each gateway keeps a local index `roomId → Set<connection>` for connections on that node only.\n- The source of truth for membership (who is in a room) is PostgreSQL/Redis, but it is not read on every message.\n- Cross-node delivery uses pub/sub: a node publishes the event to the room channel once, and only gateways with subscribers listen.\n\n### Message flow\nClient A → gateway 1 → the service persists the message and publishes to `room:{id}` → Redis Pub/Sub (or Kafka for reliable delivery) → gateways 1..N → local connections in the room. The `room → nodes` registry is needed to avoid broadcasting to every node and to avoid scanning all connections to find recipients.\n\n### Scaling traps\n- **A hot room** with 100k members: 100k writes per event are unavoidable, but ephemeral events can be batched and rate-limited.\n- **Losing pub/sub** must not lose data: important messages are already in the database, and clients catch up by cursor.\n- **Access rights** are checked on join, not on every fan-out; when permissions change, force an unsubscribe.\n\nRooms are a logical grouping over connections, not a separate process or table per room.",
+      "pitfalls": [
+        "Storing WebSocket connections or writing to the database for every delivered event.",
+        "Broadcasting an event to every gateway and filtering recipients by scanning.",
+        "Omitting permission checks on subscribe and unsubscribing when membership changes."
+      ],
+      "followUps": [
+        {
+          "q": "What should you do with a room of 100,000 people?",
+          "a": "Keep subscribers across many gateways and publish the event to the room channel once; coalesce and throttle ephemeral events (typing, cursors), and serve heavy payloads through a separate fan-out service or CDN."
+        },
+        {
+          "q": "Why Redis Pub/Sub instead of a database write for delivery?",
+          "a": "Pub/Sub gives low latency and does not load the OLTP database; reliability comes from persisting messages and catching up by cursor, not from the channel itself."
+        }
+      ],
+      "tags": [
+        "rooms",
+        "pubsub",
+        "fanout",
+        "websocket"
+      ]
+    }
   },
   {
     "id": "sd-realtime-message-ordering",
@@ -192,7 +279,34 @@
         "url": "https://kafka.apache.org/documentation/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Message ordering and delivery",
+      "question": "How do you guarantee message order in a conversation and avoid losing messages on retries when clients reconnect and there are multiple servers?",
+      "shortAnswer": "A `seq` number is assigned in the transaction that writes the message for a specific conversation, so the order is defined without a global lock. The sender gets an ack only after commit, a retry with the same clientMsgId is rejected by a unique index, and recipients display messages by `seq` and fill gaps with an `after=seq` request.",
+      "answer": "### How to get ordering\nA `seq` number is issued in the same transaction that inserts the message into the conversation:\n```sql\nINSERT INTO messages (conversation_id, seq, client_msg_id, body)\nVALUES ($1, next_seq($1), $2, $3)\nRETURNING seq;\n```\nYou can keep the counter in the conversation row (`UPDATE ... RETURNING`) or in a dedicated table — the lock covers only one conversation. A global counter for all chats would become a single serialization point.\n\n### Delivery and retries\n- **Ack after commit:** the client considers a message sent only after receiving the response with `seq`. Otherwise a gateway crash loses an \"acknowledged\" message.\n- **Deduplication:** `UNIQUE(conversation_id, client_msg_id)` rejects a retry and returns the same `seq` to the client.\n- **Catch-up:** recipients sort by `seq` and request `after=lastSeq` when they detect a gap; delivery is at-least-once.\n- **Event queue:** write the outbox in the same transaction; publishing to Kafka with the `conversation_id` key preserves order within a partition.\n\nOrder across different conversations is unnecessary — do not pay for it with a global lock.",
+      "pitfalls": [
+        "Guaranteeing order with a global counter or a lock across all messages.",
+        "Sending an ack before the database write and losing messages when the gateway crashes.",
+        "Keeping order only in Kafka and forgetting catch-up history after reconnect and clientMsgId deduplication."
+      ],
+      "followUps": [
+        {
+          "q": "Why is order needed only within a conversation?",
+          "a": "Users perceive order within a single chat; there is no connection between conversations, and global numbering would limit throughput and create a single point of failure."
+        },
+        {
+          "q": "What if the client did not receive the ack, but the message was persisted?",
+          "a": "The client resends with the same clientMsgId; the unique index returns the existing record with its seq, so no duplicate is created."
+        }
+      ],
+      "tags": [
+        "ordering",
+        "seq",
+        "dedupe",
+        "delivery"
+      ]
+    }
   },
   {
     "id": "sd-realtime-reconnect-resume",
@@ -239,7 +353,34 @@
         "url": "https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Reconnection and catch-up",
+      "question": "A client lost its WebSocket connection for 30 seconds. How do you organize reconnection so no events are lost, the server is not hit by a storm, and clients do not get duplicates?",
+      "shortAnswer": "The client reconnects with exponential backoff and jitter, then reports its last received cursor (`seq` or event id) and loads what it missed from history or a snapshot. The server keeps an event buffer for a bounded window, and redelivery is safe because consumers are idempotent by id.",
+      "answer": "### Client algorithm\n1. Disconnect → exponential backoff with jitter (for example 0.5–1 s, ×2 up to 30 s) and a random delay so thousands of clients do not reconnect at once.\n2. Connect → authenticate → send a `resume{lastSeq}` frame (or `Last-Event-ID` for SSE).\n3. The server replays missed events from the buffer/journal if the cursor is still within the window; otherwise it sends a state snapshot and a new cursor.\n\n### What the server keeps\n- A short event buffer per room/user (Redis Streams, in-memory ring buffer) for 1–5 minutes.\n- A durable log (database/log) for long absences; the cursor is a monotonic `seq` or event id.\n- Heartbeat ping/pong: half-open connections are closed after 2–3 missed intervals.\n\n### Storm protection\nAfter a deploy or gateway failure, all clients reconnect at once. Jitter, per-node/IP connection rate limits, `Retry-After`, and gradual draining help. Redelivery is inevitable, so events must be idempotent by id: the client discards ones it has already applied.",
+      "pitfalls": [
+        "Reconnecting at a fixed interval without jitter and causing a thundering herd.",
+        "Not sending a cursor and losing events that happened during the outage.",
+        "Assuming exactly-once delivery after reconnect and not deduplicating events."
+      ],
+      "followUps": [
+        {
+          "q": "What if the client was away longer than the buffer retention?",
+          "a": "Return a full state snapshot with a new cursor (or load history from the last confirmed point) instead of trying to replay every event one by one."
+        },
+        {
+          "q": "How do you detect a dead connection?",
+          "a": "Periodic ping/pong with a timeout: if no pong arrives within 2–3 intervals, the server closes the connection and the client starts reconnecting."
+        }
+      ],
+      "tags": [
+        "reconnect",
+        "resume",
+        "backoff",
+        "realtime"
+      ]
+    }
   },
   {
     "id": "sd-realtime-presence-heartbeat",
@@ -286,7 +427,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Presence and heartbeat",
+      "question": "Why should presence not be stored as a regular PostgreSQL row, and how do you correctly maintain online status with TTL, heartbeat, and graceful close?",
+      "shortAnswer": "Heartbeats from millions of connections mean tens of thousands of updates per second on quickly stale data, so presence belongs in Redis with a TTL. Extending the key on heartbeat, deleting it on graceful close, and writing last_seen asynchronously with debouncing deliver cheap, resilient status.",
+      "answer": "### Why not PostgreSQL\n1M connections with a heartbeat every 30 s means ~33k updates/s. Each one is a write and index update in an OLTP table; the status lives for seconds while the database takes load and bloat for ephemeral data.\n\n### How to do it\n- **A Redis key with TTL** per connection or user: `SET presence:{userId}:{connId} node EX 60`. A heartbeat extends `EXPIRE` in batches through pipelining.\n- **Multiple devices:** a user is online while at least one connection key is alive.\n- **Graceful close:** WebSocket `close` deletes the key immediately; a hard disconnect lets the key expire by TTL (30–60 s). That \"ghost\" delay is a conscious trade-off.\n- **last_seen:** write to the database asynchronously and with debouncing (for example, at most once a minute), not on every heartbeat.\n- **Fan-out:** notify only subscribers through pub/sub and debounce updates to avoid a storm during flapping; typing is an event with a 5 s TTL and is not stored.\n\n### Trade-offs\nShorter TTL means more accurate status but more heartbeat traffic; longer TTL means more users shown online after they left. Debouncing and jitter smooth out storms.",
+      "pitfalls": [
+        "Updating a user row in PostgreSQL on every heartbeat.",
+        "Tracking online status without a TTL and leaving ghosts after hard disconnects.",
+        "Broadcasting presence updates to all users instead of subscribers and not debouncing flapping."
+      ],
+      "followUps": [
+        {
+          "q": "How do you distinguish \"typing…\" from presence?",
+          "a": "Typing is an ephemeral event with a TTL of a few seconds that is not stored in the database and does not affect online status; if the event is lost, it simply expires."
+        },
+        {
+          "q": "What if a user has two devices?",
+          "a": "Store a separate key with a TTL per connection; the user is online while at least one key exists, and last_seen is updated when the last one goes away."
+        }
+      ],
+      "tags": [
+        "presence",
+        "heartbeat",
+        "redis",
+        "ttl"
+      ]
+    }
   },
   {
     "id": "sd-realtime-backpressure",
@@ -333,7 +501,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebSocket/bufferedAmount"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Backpressure and slow clients",
+      "question": "A slow client cannot keep up with WebSocket events. What happens if the server simply queues them for sending, and how do you protect against backpressure?",
+      "shortAnswer": "The per-connection queue grows until it consumes process memory and takes down the gateway along with thousands of other clients. Use bounded buffers: coalesce or drop ephemeral events, never lose important ones, and close slow connections so clients reconnect and catch up by cursor; limit input rate too.",
+      "answer": "### What happens\n`ws.send()` in Node.js does not wait for the socket write to finish: data accumulates in an internal buffer. If the client does not read, `bufferedAmount` grows; without a limit, the queue consumes process memory and crashes the whole gateway together with every other client. One slow client must not take down thousands of healthy ones.\n\n### What to do\n- **A bounded buffer per connection** (for example 100–500 events or 1–2 MB). When it overflows, apply a policy.\n- **Ephemeral events** (cursors, typing, presence) are coalesced: keep only the latest position and drop older ones.\n- **Important events** are never lost: either close the connection with \"reconnect and catch up by cursor\", or disconnect the slow consumer and rely on history.\n- **Batching and delta compression** reduce volume; `permessage-deflate` saves bandwidth but costs CPU.\n- **Monitoring:** queue sizes, `bufferedAmount`, slow-consumer disconnects, and delivery latency.\n\n### On the other side\nBackpressure also exists on ingest: a producer must not push into a stream indefinitely — use bounded queues, `pause/resume`, per-consumer limits, and lag monitoring.",
+      "pitfalls": [
+        "Accumulating events in an unbounded queue per connection.",
+        "Treating ephemeral cursors and important messages the same way.",
+        "Keeping a slow client around to \"deliver everything\" and crashing the node with OOM."
+      ],
+      "followUps": [
+        {
+          "q": "Why can old cursor events be dropped?",
+          "a": "A cursor is state, not a log: the recipient only cares about the latest position, and \"last write wins\" coalescing produces the same result with less traffic."
+        },
+        {
+          "q": "How do you tell a slow client from a distant one?",
+          "a": "Watch `bufferedAmount` and socket read speed: if the buffer keeps growing while acknowledgements do not arrive, it is a slow consumer; high RTT alone is not a reason to drop the connection."
+        }
+      ],
+      "tags": [
+        "backpressure",
+        "slow-consumer",
+        "websocket",
+        "buffer"
+      ]
+    }
   },
   {
     "id": "sd-realtime-collab-crdt-ot",
@@ -380,7 +575,34 @@
         "url": "https://automerge.org/docs/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "OT and CRDT",
+      "question": "How do OT and CRDT achieve convergence under concurrent editing, and what trade-offs determine the choice between them?",
+      "shortAnswer": "OT rewrites operations relative to those already applied, so it needs an authoritative server and correct transform functions; CRDT makes operations commutative through metadata and converges without a coordinator, but pays with state size and tombstones. OT is usually chosen for a centralized document, CRDT for offline, P2P, and multi-device use.",
+      "answer": "### OT (Operational Transformation)\nOperations (insert/delete with a position) go through an authoritative server that defines the order and transforms concurrent operations: `transform(a, b)` recalculates positions relative to already applied edits. Pros: a compact log, no metadata inside the document, natural centralization. Cons: complex and fragile transform functions, offline edits require deferred transformation, and the server is a bottleneck and a single point of failure.\n\n### CRDT\nOperations are commutative, associative, and idempotent: state converges regardless of delivery order (a semilattice). Sequence CRDTs (RGA, Yjs) tag characters with unique ids and keep tombstones for deletions. Pros: offline and P2P work, no server is required for convergence. Cons: metadata and tombstones grow, snapshots and garbage collection are needed, memory is more expensive, and \"truth\" is spread across replicas.\n\n### Choice\n| Criterion | OT | CRDT |\n|---|---|---|\n| Coordinator | required | not required |\n| Offline/P2P | difficult | natural |\n| Memory | compact | metadata + tombstones |\n| Complexity | transform functions | GC and data structure |\n\nFor a centralized document shared by 50 people, OT is simpler; for offline, P2P, and many devices, use CRDT (Yjs/Automerge). Presence and cursors are ephemeral in both cases.",
+      "pitfalls": [
+        "Claiming that CRDT requires no metadata and comes for free.",
+        "Assuming OT works for arbitrary offline editing without a server and transformation.",
+        "Ignoring tombstones, snapshots, and garbage collection in CRDTs."
+      ],
+      "followUps": [
+        {
+          "q": "Why does a CRDT converge under any delivery order?",
+          "a": "Its operations form a semilattice: merge is commutative, associative, and idempotent, so all replicas that receive the same set of operations reach the same state."
+        },
+        {
+          "q": "Do you still need a server with a CRDT?",
+          "a": "Not for convergence, but you usually keep one for history storage, authorization, fan-out, snapshots, and bounding state size."
+        }
+      ],
+      "tags": [
+        "crdt",
+        "ot",
+        "collaboration",
+        "consistency"
+      ]
+    }
   },
   {
     "id": "sd-realtime-ws-gateway-scale",
@@ -427,7 +649,34 @@
         "url": "https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Scaling WebSocket gateways",
+      "question": "How do you scale WebSocket gateways to a million connections: what about connection state, load balancing, deployments, and reconnect storms?",
+      "shortAnswer": "Gateways stay stateless with respect to business state: connections live in node memory, the user → node registry lives in Redis, and cross-node events flow through pub/sub. The load balancer distributes new connections, deployments drain clients with jittered reconnects, and per-IP and per-user limits protect against storms.",
+      "answer": "### Where state lives\n- The connection lives in gateway memory (`ws`, buffers, subscriptions). Business state lives in the database/Redis, not in memory.\n- The `userId → [nodeId]` and `room → nodes` registries are in Redis with TTL; when a node dies, its entries expire.\n- Cross-node delivery uses pub/sub per room/user; a gateway subscribes only to what its connections need.\n\n### Capacity and load balancing\nOne node holds tens of thousands of connections (limited by memory, file descriptors, and CPU for TLS/frames). The load balancer distributes new connections (least_conn); sticky sessions are not required if the registry and pub/sub are correct. Catch-up after reconnect uses a cursor.\n\n### Deploying without a storm\n1. A node stops accepting new connections, sends `close` with a \"restart\" code, and waits for draining.\n2. Clients reconnect with exponential backoff and jitter; the server rate-limits new connections per IP and per user.\n3. If there are too many clients, reconnects happen in waves; `Retry-After` and a reconnect budget help.\n\n### Observability\nTrack active connections, connect/disconnect rate, handshake errors, delivery latency, queue sizes, and pub/sub lag. Alerts on abnormal reconnect growth catch a storm before it takes down the cluster.",
+      "pitfalls": [
+        "Storing connection state in a shared database and querying it on every frame.",
+        "Restarting all nodes at once and causing a synchronous reconnect storm.",
+        "Treating sticky sessions as mandatory without designing the node registry and reconnect catch-up."
+      ],
+      "followUps": [
+        {
+          "q": "Do WebSockets need sticky sessions?",
+          "a": "At the TCP level a connection is already pinned to a node; sticky routing at the load balancer matters only for subsequent HTTP requests. For WebSocket, the node registry, pub/sub, and cursor-based resume matter more."
+        },
+        {
+          "q": "How do you safely roll out a new gateway version?",
+          "a": "Drain nodes one by one: stop accepting new connections, send a close with a restart code, wait for disconnects or a timeout, then stop the process; clients reconnect with jitter to updated nodes."
+        }
+      ],
+      "tags": [
+        "websocket",
+        "scaling",
+        "gateway",
+        "graceful-shutdown"
+      ]
+    }
   },
   {
     "id": "sd-realtime-live-quiz-design",
@@ -483,6 +732,42 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Live quiz and shared sessions",
+      "question": "Design a live quiz for 100,000 concurrent participants in rooms of 1,000 people: the host starts a question, participants answer, after 5 seconds the answer distribution is shown, and the leaderboard updates. What will you design and how?",
+      "shortAnswer": "Rooms are isolated: WebSocket gateways hold connections, host events go through Redis Pub/Sub on the room channel, and answers are written idempotently by (roomId, questionId, userId). The leaderboard is maintained incrementally in a Redis Sorted Set, and after reconnecting a client receives a room state snapshot by version.",
+      "answer": "### Requirements and estimates\n100k participants, rooms of 1,000, the host starts a question, answers within 5 s, then distribution and leaderboard. Answers: up to 100k in 5 s ≈ 20k/s at peak; connections: 100k, so several gateways. Late answers are rejected; one answer per participant per question.\n\n### Components\n- **Gateways** hold WebSocket connections, keep the `room → nodes` registry in Redis, and subscribe to the room channel.\n- **Room service** stores state: current question, deadline, `stateVersion`, and leaderboard top.\n- **Answers:** `SADD answers:{questionId} userId` plus recording the option in a Redis pipeline; duplicates are rejected by userId. Raw answers go to Kafka for analytics.\n- **Timer** lives in the room service or host; at the deadline it computes the distribution and publishes it to the room.\n- **Leaderboard:** Redis Sorted Set with `ZINCRBY` by score (speed + correctness) and `ZREVRANGE` for the top; updated after each question, not on every answer.\n\n### Reconnect and failures\nA client stores `lastVersion` and receives a room snapshot after reconnect (question, deadline, its own answer, top). If a gateway fails, clients reconnect with jitter. If Redis is unavailable, the room degrades: accept answers in memory/queue or show a wait state, but never lose confirmed answers. The host must not start two questions — make it idempotent by `questionId`.",
+      "rubric": [
+        "Sizes connections (100k) and peak answers (≈20k/s over 5 s), choosing rooms as the isolation unit",
+        "Separates stateful WebSocket gateways from the room service, using a room → nodes registry and per-room Pub/Sub",
+        "Ensures exactly one answer per (roomId, questionId, userId) through atomic write/deduplication",
+        "Computes distribution and leaderboard incrementally (Sorted Set), not by recalculating everything on each answer",
+        "Makes the server authoritative on time: question deadline, rejection of late answers, idempotent question start",
+        "Describes reconnect and state snapshot by version without losing results",
+        "Discusses Redis/gateway failure and degradation without losing confirmed answers"
+      ],
+      "pitfalls": [
+        "Computing the leaderboard with a SQL query on every answer at 20k answers/s.",
+        "Accepting repeated answers from the same user or answers after the deadline.",
+        "Not providing a room snapshot after reconnects and gateway failures."
+      ],
+      "followUps": [
+        {
+          "q": "How do you ensure exactly one answer per question?",
+          "a": "An atomic `SADD` or a unique key `(roomId, questionId, userId)`: the first write is accepted, a repeat returns \"already answered\"; check before recording the selected option."
+        },
+        {
+          "q": "What should be stored in Kafka for analytics?",
+          "a": "After the Redis write is committed, emit an answer event with `roomId, questionId, userId, option, latency, answerId`; analytics deduplicates by `answerId` and keeps raw data separate from online state."
+        }
+      ],
+      "tags": [
+        "live-quiz",
+        "websocket",
+        "redis",
+        "design"
+      ]
+    }
   }
 ]

@@ -44,7 +44,34 @@
         "url": "https://testing-library.com/docs/ecosystem-jest-dom"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "React Testing Library: basic test",
+      "question": "What does a basic React component test look like with React Testing Library, and why are render, screen, and jest-dom matchers used?",
+      "shortAnswer": "The test renders the component with render, finds elements through screen the way a user would, and asserts with jest-dom matchers such as toBeInTheDocument or toBeDisabled. RTL does not need shallow rendering and verifies the resulting DOM after interaction.",
+      "answer": "### Minimal test\n```tsx\nimport { render, screen } from \"@testing-library/react\";\nimport \"@testing-library/jest-dom/vitest\";\nimport { expect, it } from \"vitest\";\nimport { Counter } from \"./Counter\";\n\nit(\"shows the count\", () => {\n  render(<Counter />);\n  expect(screen.getByText(\"Count: 0\")).toBeInTheDocument();\n  expect(screen.getByRole(\"button\", { name: /increment/i })).toBeEnabled();\n});\n```\n\n### What each part does\n- `render(<Counter />)` mounts the component into a container in `document.body` and returns utilities; RTL unmounts the tree after the test.\n- `screen` gives access to the whole `document.body` without destructuring from `render`, keeping queries consistent.\n- `@testing-library/jest-dom` matchers: `toBeInTheDocument()`, `toHaveTextContent()`, `toBeDisabled()`, `toHaveAccessibleName()`. Without them you would check `expect(el).not.toBeNull()` and the `disabled` property manually.\n- `getByRole`/`getByText` queries find elements the way a user sees them: by role, accessible name, and text.\n\n### What matters\nRTL renders for real in jsdom or happy-dom: no shallow rendering and no assertions on internal state. The test describes a scenario: the user sees text, clicks a button, and sees the result. For asynchronous updates, use `findBy*` or `waitFor`, not a synchronous `getBy*`. Cleanup runs automatically; when globals are disabled, call `cleanup()` in `afterEach`.",
+      "pitfalls": [
+        "Asserting on a component's internal state or class names instead of visible text and roles.",
+        "Using toBeTruthy() instead of toBeInTheDocument() and forgetting to register jest-dom matchers.",
+        "Forgetting cleanup with globals disabled, so DOM from a previous test leaks into the next one."
+      ],
+      "followUps": [
+        {
+          "q": "Why use screen instead of the queries returned by render?",
+          "a": "screen always looks in document.body, does not depend on destructuring, and keeps queries consistent; it is the recommended approach in RTL v12+."
+        },
+        {
+          "q": "How does jsdom differ from a browser?",
+          "a": "jsdom emulates the DOM but does not compute layout, CSS, or native scrolling; behavior that depends on geometry and real events is more reliably tested in a browser."
+        }
+      ],
+      "tags": [
+        "rtl",
+        "react",
+        "jest-dom",
+        "frontend-testing"
+      ]
+    }
   },
   {
     "id": "qa-playwright-first-test",
@@ -91,7 +118,34 @@
         "url": "https://playwright.dev/docs/locators"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Playwright: first E2E test",
+      "question": "How do you write a first E2E test in Playwright, and what do page.goto, locators, and web-first assertions do?",
+      "shortAnswer": "The test opens a page with page.goto, finds elements by role or text with locators, and interacts with them, while web-first assertions automatically wait until the condition holds. Explicit sleeps are unnecessary: Playwright waits for actions and checks itself.",
+      "answer": "### First test\n```ts\nimport { test, expect } from \"@playwright/test\";\n\ntest(\"successful login\", async ({ page }) => {\n  await page.goto(\"/login\");\n  await page.getByLabel(\"Email\").fill(\"user@example.com\");\n  await page.getByLabel(\"Password\").fill(\"secret\");\n  await page.getByRole(\"button\", { name: \"Sign in\" }).click();\n\n  await expect(page).toHaveURL(/dashboard$/);\n  await expect(page.getByRole(\"heading\", { name: \"Dashboard\" })).toBeVisible();\n});\n```\n\n### What happens\n- `test` declares a test, and `page` is an isolated tab created for each test.\n- `page.goto(\"/login\")` opens a relative URL resolved against `baseURL` from config and waits for page load.\n- `getByLabel` and `getByRole` return a `Locator`, a lazy reference that is resolved when an action runs and re-queried automatically.\n- `fill` and `click` wait until the element appears, is visible, enabled, and stable, then perform the action.\n- `expect(locator).toBeVisible()` is a web-first assertion: it retries until a timeout rather than checking once.\n\n### Why not waitForTimeout\nA `sleep` does not guarantee the state: it is wasted time on a fast response and insufficient on a slow network. Wait for a concrete outcome: `toHaveURL`, `toBeVisible`, `toHaveText`. Run with `npx playwright test`, view the report with `npx playwright show-report`, and install browsers in CI with `npx playwright install --with-deps`.",
+      "pitfalls": [
+        "Inserting waitForTimeout instead of waiting for a specific state.",
+        "Querying by CSS classes and XPath instead of roles, labels, and text.",
+        "Forgetting await before an action or assertion, so the test finishes before the step runs."
+      ],
+      "followUps": [
+        {
+          "q": "Why is getByRole better than a CSS selector?",
+          "a": "It relies on the accessible name and role, so it checks accessibility and does not break when classes or markup change."
+        },
+        {
+          "q": "Why can Playwright tests run in parallel without shared state?",
+          "a": "Each test gets its own browser context and page, so cookies, localStorage, and tabs are isolated by default."
+        }
+      ],
+      "tags": [
+        "playwright",
+        "e2e",
+        "locators",
+        "frontend-testing"
+      ]
+    }
   },
   {
     "id": "qa-msw-basics",
@@ -138,7 +192,34 @@
         "url": "https://mswjs.io/docs/api/setup-server"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "MSW: network mocking",
+      "question": "What is MSW (Mock Service Worker), and how do you mock an HTTP request in a test with setupServer?",
+      "shortAnswer": "MSW intercepts fetch and XMLHttpRequest at the network layer and responds using defined handlers, so application code does not know about the mocks. In Node tests, set up setupServer with http.get and http.post handlers, reset handlers after each test, and close the server after the suite.",
+      "answer": "### The idea\nMSW (Mock Service Worker) replaces the network layer, not the `api.ts` module: the application makes a normal `fetch`, the request is intercepted, and a handler returns a response. The test verifies real request code, method, URL, body, and response handling.\n\n### setupServer in tests\n```ts\nimport { setupServer } from \"msw/node\";\nimport { http, HttpResponse } from \"msw\";\n\nconst server = setupServer(\n  http.get(\"/api/orders\", () =>\n    HttpResponse.json([{ id: \"o1\", status: \"paid\" }]),\n  ),\n);\n\nbeforeAll(() => server.listen({ onUnhandledRequest: \"error\" }));\nafterEach(() => server.resetHandlers());\nafterAll(() => server.close());\n\nit(\"shows orders\", async () => {\n  render(<OrdersPage />);\n  expect(await screen.findByText(\"o1\")).toBeInTheDocument();\n});\n```\n\n- `onUnhandledRequest: \"error\"` fails the test on an unexpected real request instead of silently hitting the network.\n- `resetHandlers()` restores the base handlers after `server.use(...)` in a single test.\n- `close()` stops interception after the file finishes.\n\n### Browser and development\nIn the browser, `setupWorker` runs the same handlers through a Service Worker; they are used in Storybook, local development without a backend, and e2e tests. A single source of mocks reduces drift between tests and the application.",
+      "pitfalls": [
+        "Mocking your own api module with vi.mock instead of the network layer, so the test stops checking URL, method, and request body.",
+        "Not resetting handlers between tests, which creates order dependence.",
+        "Leaving real requests to external APIs, making tests slow and flaky."
+      ],
+      "followUps": [
+        {
+          "q": "How is MSW better than mocking fetch with vi.stubGlobal?",
+          "a": "MSW intercepts requests from any client (fetch, axios, XHR), checks URL and request body, and provides one format for tests, the browser, and Storybook."
+        },
+        {
+          "q": "Why is onUnhandledRequest: error useful?",
+          "a": "It catches a forgotten request; otherwise the test silently goes to the real network or another environment, making behavior unpredictable."
+        }
+      ],
+      "tags": [
+        "msw",
+        "mocking",
+        "frontend-testing",
+        "network"
+      ]
+    }
   },
   {
     "id": "qa-userevent-forms-keyboard",
@@ -185,7 +266,34 @@
         "url": "https://testing-library.com/docs/user-event/utility"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "user-event: forms, keyboard, and files",
+      "question": "How do you test complex form interactions with userEvent: typing, clearing, select, keyboard, file upload, and focus?",
+      "shortAnswer": "Create user = userEvent.setup() and await every action: type, clear, selectOptions, tab, keyboard, upload. userEvent simulates the full browser event sequence and updates focus, so assert on accessible element state rather than fireEvent call details.",
+      "answer": "### Setup\n```tsx\nimport userEvent from \"@testing-library/user-event\";\n\nit(\"submits the form\", async () => {\n  const user = userEvent.setup();\n  const onSubmit = vi.fn();\n  render(<ProfileForm onSubmit={onSubmit} />);\n\n  const name = screen.getByLabelText(\"Name\");\n  await user.clear(name);\n  await user.type(name, \"Anna\");\n  await user.selectOptions(screen.getByLabelText(\"Role\"), \"admin\");\n  await user.tab();\n  expect(screen.getByLabelText(\"Role\")).toHaveFocus();\n  await user.keyboard(\"{Enter}\");\n\n  expect(onSubmit).toHaveBeenCalledWith({ name: \"Anna\", role: \"admin\" });\n});\n```\n\n### What to remember\n- Call `userEvent.setup()` before `render`: the instance tracks focus and the input buffer across actions.\n- `type` types character by character with the full keydown/input/keyup chain; `clear` empties the field; `selectOptions` selects by value or label.\n- `tab` moves focus in tab order; `keyboard(\"{Shift>}A{/Shift}\")` and `press` handle key combinations.\n- `upload` accepts `File`/`File[]`; for drag-and-drop use `user.pointer` or a real-browser test.\n- With fake timers, pass `userEvent.setup({ advanceTimers: vi.advanceTimersByTime })`.\n- Assert state with `toBeChecked`, `toBeDisabled`, `toHaveValue`, and `toHaveFocus`.\n\n`fireEvent.change` dispatches a single event without focus and the full keyboard chain; always `await` user actions, otherwise assertions see the old DOM.",
+      "pitfalls": [
+        "Forgetting await and asserting on the DOM before the user action finishes.",
+        "Using fireEvent.change for controlled fields and getting an incomplete event chain.",
+        "Ignoring masks and controlled values: after typing, assert accessible state with jest-dom."
+      ],
+      "followUps": [
+        {
+          "q": "How is user.type different from fireEvent.change?",
+          "a": "type simulates the keyboard: keydown, keypress, input, and keyup for each character, working with focus and masks; fireEvent.change dispatches only one change event with a ready value."
+        },
+        {
+          "q": "How do you test a file upload?",
+          "a": "Find the input with getByLabelText, call await user.upload(input, file), and check the filename or size in the UI or the handler arguments."
+        }
+      ],
+      "tags": [
+        "userevent",
+        "rtl",
+        "forms",
+        "frontend-testing"
+      ]
+    }
   },
   {
     "id": "qa-getbyrole-accessible-name-output",
@@ -241,7 +349,41 @@
         "url": "https://www.w3.org/TR/accname-1.2/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Accessible names and getByRole",
+      "question": "What happens when this test runs?",
+      "shortAnswer": "Both buttons have the button role and the accessible name \"Close\": the first gets it from aria-label, the second from its text. getByRole throws when several elements match, so you need to narrow the scope with within or make accessible names distinct.",
+      "answer": "### Accessible name\nFor a button, the accessible name is computed by ARIA rules: `aria-label` first, then `aria-labelledby`, and for `<button>` its text content. The first button gets the name \"Close\" from `aria-label` despite its visible text `×`; the second gets it from the text \"Close\". Therefore `getByRole(\"button\", { name: \"Close\" })` finds **two** elements.\n\n### Why the test fails\n`getByRole`, like all `getBy*` queries, requires exactly one match. When several elements match, it throws an error \"Found multiple elements...\". This guards against accidentally asserting on the wrong element.\n\n### How to fix it\n- Make accessible names distinct: `<button aria-label=\"Close notification\">×</button>` and `<button>Close all</button>`.\n- Narrow the scope: `within(screen.getByRole(\"toolbar\")).getByRole(\"button\", { name: \"Close\" })`.\n- If multiple elements are intentional: `getAllByRole(\"button\", { name: \"Close\" })` and `toHaveLength(2)`.\n- The `name` option matches the full accessible name (whitespace is normalized); a regular expression or function can be passed.\n\nTwo identical \"Close\" buttons are not just a test problem but an accessibility problem: a screen reader user also hears two indistinguishable elements.",
+      "pitfalls": [
+        "Thinking getByRole considers only visible text and ignores aria-label.",
+        "Fixing the failure with getByTestId instead of distinct accessible names, which hides the accessibility problem.",
+        "Confusing getBy and getAll: the latter is for when multiple elements are intentional."
+      ],
+      "followUps": [
+        {
+          "q": "Why does aria-label override the button text?",
+          "a": "Under the accessible name computation rules, aria-label takes precedence over text content, so a screen reader announces it instead."
+        },
+        {
+          "q": "When is a regular expression better for name?",
+          "a": "When the name is partly dynamic, such as \"Delete order #42\"; an exact string is fragile then, while /^Delete order/ stays meaningful."
+        }
+      ],
+      "options": [
+        "The test passes: getByRole returns the first button named \"Close\"",
+        "The test fails with an error: several elements with the button role and accessible name \"Close\" were found",
+        "The test fails: the button with aria-label has no accessible name",
+        "The test passes if the first button is disabled: RTL ignores aria-label",
+        "The test fails: getByRole only searches text content and does not read aria-label"
+      ],
+      "tags": [
+        "rtl",
+        "getbyrole",
+        "accessibility",
+        "testing"
+      ]
+    }
   },
   {
     "id": "qa-rtl-async-msw-states",
@@ -288,7 +430,34 @@
         "url": "https://testing-library.com/docs/dom-testing-library/api-async"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Async UI, MSW, and loading states",
+      "question": "How do you test data loading in a React component with MSW: loading, success, error states, and refetching without act warnings?",
+      "shortAnswer": "MSW answers the real fetch, the component renders as usual, and the test waits for elements with findBy while checking loading, success, and error. For an error, override the handler with server.use and an HttpResponse with the needed status, reset it after the test, and do not wrap everything in manual act.",
+      "answer": "### Three states\n```tsx\nconst server = setupServer(\n  http.get(\"/api/orders\", () => HttpResponse.json([{ id: \"o1\", status: \"paid\" }])),\n);\nbeforeAll(() => server.listen());\nafterEach(() => server.resetHandlers());\nafterAll(() => server.close());\n\nit(\"shows loading, then data\", async () => {\n  render(<OrdersPage />);\n  expect(screen.getByText(\"Loading…\")).toBeInTheDocument();\n  expect(await screen.findByText(\"o1\")).toBeInTheDocument();\n});\n\nit(\"shows an error\", async () => {\n  server.use(\n    http.get(\"/api/orders\", () =>\n      HttpResponse.json({ message: \"fail\" }, { status: 500 }),\n    ),\n  );\n  render(<OrdersPage />);\n  expect(await screen.findByRole(\"alert\")).toHaveTextContent(\"Failed to load\");\n});\n```\n\n### Async test rules\n- `findBy*` is `waitFor` plus `getBy*`: it waits for an element to appear. A synchronous `getBy*` right after a request almost always fails.\n- `waitFor(() => expect(...))` is for an element that already exists whose property changes.\n- Do not wrap everything in `act()`: RTL and userEvent already do that. An `act` warning is usually fixed by `await findBy*` or `await user.click`.\n- `server.use` applies only to the current test; `resetHandlers()` restores base handlers so the error does not leak.\n\n### What to verify\nNot just success: an empty list, a network error, retry via a button, and request cancellation on unmount.",
+      "pitfalls": [
+        "Wrapping the whole test in waitFor and hiding real synchronization problems.",
+        "Not resetting server.use, so an override from one test leaks into the next.",
+        "Ignoring act warnings and fixing them with manual act instead of waiting for the update."
+      ],
+      "followUps": [
+        {
+          "q": "How is findByText different from waitFor + getByText?",
+          "a": "findByText is a ready combination: it retries getByText until the element appears or the timeout expires; waitFor is for an existing element whose property changes."
+        },
+        {
+          "q": "Why can a loading-state test be flaky?",
+          "a": "If the MSW response resolves too quickly or the request starts in an effect after render; use a deferred promise for stability or assert the state right after render before the request resolves."
+        }
+      ],
+      "tags": [
+        "rtl",
+        "msw",
+        "async",
+        "frontend-testing"
+      ]
+    }
   },
   {
     "id": "qa-playwright-web-first-quiz",
@@ -342,7 +511,40 @@
         "url": "https://playwright.dev/docs/locators"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Playwright: web-first assertions and strict mode",
+      "question": "After a click, a Playwright test runs await expect(page.getByText(\"Saved\")).toBeVisible(), but the text appears after 300 ms. How do web-first assertions and strict locator mode explain the behavior?",
+      "shortAnswer": "Web-first assertions automatically retry until a timeout, so waiting for the text needs neither sleep nor manual waitFor. Strict mode requires exactly one element per locator: when several elements match, an action or assertion fails instead of picking the first one.",
+      "answer": "### Web-first assertions\n`expect(locator).toBeVisible()`, `toHaveText()`, and `toHaveCount()` are async checks: Playwright retries them until the condition is true or the expect timeout expires (5 seconds by default). So text appearing after 300 ms is handled without `waitForTimeout(500)`. A manual pause only slows the test and does not guarantee a result on a slow CI.\n\n### Strict locator mode\nA locator is lazy and re-resolved on every action. If `getByRole(\"button\", { name: \"Save\" })` matches two buttons, `click()` fails with a strict mode violation instead of clicking the first one. Solutions:\n- narrow the scope: `page.getByRole(\"row\", { name: /Order 42/ }).getByRole(\"button\", { name: \"Delete\" })`;\n- use `first()`/`nth(1)` only when order is meaningful and stable;\n- check whether the duplicates are an accessibility bug.\n\n```ts\nawait page.getByRole(\"button\", { name: \"Save\" }).click();\nawait expect(page.getByText(\"Saved\")).toBeVisible(); // auto-retry\nawait expect(page).toHaveURL(/saved$/);\n```\n\n`waitForResponse` is for when you check the network response itself rather than the UI. `sleep` and manual `waitFor` in test code are a reason to reconsider the locator or assertion.",
+      "pitfalls": [
+        "Adding waitForTimeout(500) instead of a web-first assertion and getting flakes on a slow CI.",
+        "Using first() or a CSS selector to bypass a strict mode violation without investigating why there are two elements.",
+        "Treating waitForResponse as a replacement for a UI assertion: the response may arrive while the interface does not update."
+      ],
+      "followUps": [
+        {
+          "q": "Why is expect(locator).toBeVisible() better than locator.waitFor()?",
+          "a": "expect is an assertion with a clear failure message about what did not match and appears in reports; waitFor only waits for a state without asserting it."
+        },
+        {
+          "q": "What if multiple elements are intentional?",
+          "a": "Use expect(locator).toHaveCount(n) or explicit nth()/filter() and verify each element by meaning instead of relying on the first."
+        }
+      ],
+      "options": [
+        "The check fails after 5 seconds: web-first assertions do not wait for an element to appear, so waitForTimeout(500) is required",
+        "The check waits for the text via auto-retry, and with two matching buttons a click fails due to strict mode rather than clicking the first one",
+        "The check runs instantly and passes even if the text has not appeared yet, and strict mode applies only to CSS selectors",
+        "Playwright automatically takes the first button and ignores other matches, so strict mode does not affect click"
+      ],
+      "tags": [
+        "playwright",
+        "assertions",
+        "strict-mode",
+        "frontend-testing"
+      ]
+    }
   },
   {
     "id": "qa-msw-contract-sync",
@@ -389,7 +591,34 @@
         "url": "https://martinfowler.com/bliki/ContractTest.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "MSW and keeping mocks in sync with the API",
+      "question": "How do you avoid testing a made-up backend: how do you keep MSW mocks in sync with the real API, and where does frontend test responsibility end?",
+      "shortAnswer": "Mocks must match the real contract: types and schemas from OpenAPI or a shared package, the same statuses, fields, and errors, while a separate contract test checks that endpoints and mocks have not diverged. Otherwise frontend tests stay green while integration breaks in production.",
+      "answer": "### Where the trap is\n```ts\n// mock and real API diverged: in production total arrives as a string in cents\nhttp.get(\"/api/orders\", () => HttpResponse.json({ items: [{ id: \"o1\" }] }));\n```\nA frontend test only verifies what the mock itself invented: a renamed field, a different pagination format, an error code, or a nullable field will go unnoticed. The more UI tests rely on hand-written fixtures, the more expensive a contract change becomes.\n\n### How to keep them in sync\n- **Single contract:** generate types and mock factories from the OpenAPI/GraphQL schema or take them from a shared package instead of hand-writing JSON in each test.\n- **Errors as in real life:** `401`, `403`, `409`, `422` with the same body `{ code, message, fieldErrors }`.\n- **Contract test at the boundary:** run mocks or recorded responses against a test environment, or verify the provider with Pact; when the backend changes, a contract check fails instead of dozens of UI tests.\n- **Recorded responses (HAR/fixtures):** redact PII, validate the schema, and update deliberately.\n- **One source for dev, Storybook, and tests:** shared MSW handlers reduce drift.\n\n### Responsibility boundary\nUI tests are responsible for interface behavior and contract handling, including errors and empty states. That the backend really returns such a response is proven by contract and API tests; browser mocks do not prove it.",
+      "pitfalls": [
+        "Trusting types inferred from a hand-written mock: TypeScript does not know that the real API returns a different field.",
+        "Testing only 200 and not modeling 401/409/422, leaving error handling untested.",
+        "Duplicating contract checks in every UI test instead of one contract test at the boundary."
+      ],
+      "followUps": [
+        {
+          "q": "Can Pact replace MSW in component tests?",
+          "a": "No: MSW controls scenarios inside a UI test (loading, error, retry), while Pact records and verifies the consumer-provider contract in CI."
+        },
+        {
+          "q": "How do you know a mock is stale?",
+          "a": "A schema or contract test against a test environment and Pact verification fail on divergence; generation from OpenAPI and review of fixture updates also help."
+        }
+      ],
+      "tags": [
+        "msw",
+        "contract-testing",
+        "api",
+        "frontend-testing"
+      ]
+    }
   },
   {
     "id": "qa-jsdom-vs-real-browser",
@@ -436,6 +665,33 @@
         "url": "https://playwright.dev/docs/component-testing"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "jsdom, Vitest browser mode, and Playwright CT",
+      "question": "When are component tests in jsdom enough, and when do you need a real browser (Vitest Browser Mode or Playwright Component Testing)? Which classes of bugs does that change?",
+      "shortAnswer": "jsdom is fast and covers logic, roles, forms, and states, but it does not compute layout, CSS, geometry-based visibility, scrolling, or native events. A real browser is needed for layout bugs, focus and selection, media, drag-and-drop, portals, and anything engine-dependent.",
+      "answer": "### What jsdom covers\n`@testing-library/react` in jsdom or happy-dom runs a component in tens of milliseconds: events, state, roles, queries, and conditional rendering. It is the main level for forms, lists, and API errors. Limitations:\n- no layout: `getBoundingClientRect()` returns zeros, and `offsetHeight`/`scrollHeight` are not computed;\n- CSS is not applied: `display: none` from a class does not hide an element from `toBeVisible()`;\n- no native scrolling, `IntersectionObserver`/`ResizeObserver` (polyfills required), coordinate clicks, text selection, drag-and-drop, or file system.\n\n### When a real browser is needed\n- **Playwright Component Testing:** mounts a component in Chromium/Firefox/WebKit with real CSS and layout; useful for complex layout, portals, canvas, and visual states.\n- **Vitest Browser Mode** (`vitest --browser`): the same RTL/user-event API, but in a real browser via a Playwright provider; plus screenshots and devtools.\n- **Playwright E2E:** end-to-end scenarios through the application and backend.\n\n### Trade-offs\nA browser catches layout, visibility, clipboard, scroll, and native events, but takes seconds rather than milliseconds and makes CI heavier. A sensible strategy is many component tests in jsdom, targeted browser tests for risky areas (virtualized lists, drag-and-drop, input masks, complex styles), and a few e2e tests.",
+      "pitfalls": [
+        "Assuming toBeVisible() in jsdom checks CSS layout and real geometry.",
+        "Testing drag-and-drop or virtualization in jsdom with manual DOM API mocks and trusting a green test.",
+        "Moving all unit tests into a browser and ending up with a slow, expensive CI with no benefit."
+      ],
+      "followUps": [
+        {
+          "q": "What should you choose for visual regressions of a component?",
+          "a": "Playwright Component Testing or screenshots in Vitest Browser Mode with baselines from the same browser image as CI; jsdom is not suitable for this."
+        },
+        {
+          "q": "Do you need to test everything in three browsers?",
+          "a": "No: run the main suite in one browser, and run WebKit and Firefox on a schedule or for critical paths to avoid multiplying CI time."
+        }
+      ],
+      "tags": [
+        "vitest",
+        "playwright",
+        "jsdom",
+        "frontend-testing"
+      ]
+    }
   }
 ]

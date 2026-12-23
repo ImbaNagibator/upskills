@@ -44,7 +44,34 @@
         "url": "https://sre.google/workbook/implementing-slos/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What are SLI, SLO, and SLA, and what role does the error budget play in reliability?",
+      "shortAnswer": "An SLI is a measured quality metric (successful request ratio, latency), an SLO is the target value for that SLI over a window, and an SLA is a customer contract with penalties. The error budget is the allowed amount of SLO violation (1 - SLO) that gets spent on releases and risk.",
+      "answer": "### Three levels\n| Term | What it is | Example |\n| --- | --- | --- |\n| SLI | A user-facing quality metric | Share of requests under 300 ms with a 2xx/3xx status |\n| SLO | Target for an SLI over a window (e.g. 30 days) | 99.9% successful requests |\n| SLA | Customer contract with consequences | 99.5%, plus a penalty/credit when breached |\n\nThe SLA is always weaker than the internal SLO: the SLO is an engineering target with headroom, while the SLA is an external promise whose breach costs money.\n\n### Error budget\nFor a 99.9% SLO the budget is 0.1% per window. Over 30 days that is ~43 minutes of full unavailability or 0.1% of all requests. The budget is spent on releases, migrations, game days, and ordinary failures. While budget remains, the team ships at its normal pace; once it runs out, feature releases are frozen and effort shifts to reliability and root-cause fixes.\n\n### Key interview point\nAn SLI must reflect user experience (success, latency, data freshness), not CPU utilization. An SLO without a policy for spending its budget is just a nice number on a dashboard.",
+      "pitfalls": [
+        "Confusing SLA and SLO: calling SLA a metric and SLO a legal contract.",
+        "Using a technical metric like CPU as the SLI instead of user-facing success and latency.",
+        "Setting an SLO without describing what the team does when the error budget is exhausted."
+      ],
+      "followUps": [
+        {
+          "q": "How does 99.9% over time differ from 99.9% over requests?",
+          "a": "Over time, the whole service is healthy for N minutes of the window; over requests, it is the share of successful requests among all requests. Under partial degradation (say one shard), the request-based metric is more accurate, while time-based is simpler for alerts."
+        },
+        {
+          "q": "Why is the SLA usually lower than the SLO?",
+          "a": "An internal SLO of 99.9% leaves headroom so a 99.5% contract is not breached during incidents and maintenance; otherwise any incident immediately becomes a financial issue."
+        }
+      ],
+      "topic": "SLO, SLI and SLA",
+      "tags": [
+        "slo",
+        "sli",
+        "error-budget",
+        "reliability"
+      ]
+    }
   },
   {
     "id": "sd-reliability-availability-quiz",
@@ -98,7 +125,40 @@
         "url": "https://sre.google/workbook/alerting-on-slos/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A service with a 99.9% SLO over a 30-day window (30 days) was down for 1 hour. How much of its error budget did it consume?",
+      "shortAnswer": "The 30-day budget at 99.9% is 43.2 minutes. One hour of downtime is 60 / 43.2 ~ 139% of the budget: the SLO is violated and the budget is overspent by about 1.4x.",
+      "answer": "### Calculation\nA 30-day window = 30 x 24 x 60 = 43,200 minutes.\nAllowed downtime at a 99.9% SLO: 43,200 x 0.001 = **43.2 minutes**.\nActual downtime of 60 minutes -> 60 / 43.2 ~ **1.39**, so ~139% of the budget is consumed and the SLO is violated.\n\n### What matters\n- 99.9% is not \"0.1% per day\" but a share of the chosen window: over 30 days, 0.1% error equals 43.2 minutes; over one day, 86.4 seconds.\n- Downtime can be partial: if the service returned 5xx for only 10% of requests or was unavailable in one region, a request-based SLI will show less budget consumption than calendar minutes.\n- Once the budget is exceeded, the error budget policy kicks in: freeze risky releases, investigate the incident, and work on reliability.\n- The budget is not a target to spend, but a risk limit: exceeding it triggers an incident review and a release freeze.\n\n### Why the other options are wrong\n4 hours is the budget for 99.5% over 30 days. 100 minutes and \"exactly 100%\" do not follow from 43,200 x 0.001.",
+      "pitfalls": [
+        "Computing the budget as 0.1% of 24 hours and forgetting to multiply by the 30-day window.",
+        "Assuming 1 hour of downtime is just 1/24 of a day and under 0.1%, missing the SLO violation.",
+        "Not connecting budget overspend to the release policy and incident review."
+      ],
+      "followUps": [
+        {
+          "q": "How many minutes of downtime are allowed per month at a 99.99% SLO?",
+          "a": "43,200 x 0.0001 = 4.32 minutes over 30 days - that is why 99.99% requires redundancy and automatic failover."
+        },
+        {
+          "q": "Why might 60 minutes of unavailability not violate a request-based SLO?",
+          "a": "If traffic was low during that hour and many successful requests occurred over the window, the 30-day error share may stay below 0.1%. That is why you must define exactly what the SLI measures."
+        }
+      ],
+      "topic": "Availability and the error budget",
+      "tags": [
+        "availability",
+        "slo",
+        "error-budget",
+        "calculation"
+      ],
+      "options": [
+        "~25% of the budget: allowed downtime is 4 hours, actual downtime is 1 hour",
+        "~139% of the budget: 43.2 minutes allowed, 60 minutes actual - the SLO is violated",
+        "~60% of the budget: 100 minutes allowed, 60 minutes actual",
+        "~100% of the budget: downtime exactly equals the allowance"
+      ]
+    }
   },
   {
     "id": "sd-reliability-replication-basics",
@@ -144,7 +204,33 @@
         "url": "https://www.postgresql.org/docs/current/wal-intro.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why do databases need replicas, and how does synchronous replication differ from asynchronous replication?",
+      "shortAnswer": "Replicas provide read scaling and failover. Synchronous replication acknowledges a write only after a replica stores it - no data loss, but higher write latency; asynchronous replication acknowledges immediately after the primary - faster, but the tail can be lost and replication lag appears.",
+      "answer": "### Why replicas\n- **Read scaling:** the primary accepts writes, while replicas serve SELECTs.\n- **Fault tolerance:** if the primary fails, one replica is promoted to leader.\n- **Geography:** a nearby replica reduces read latency for users in that region.\n\n### Synchronous vs asynchronous\n| | Synchronous | Asynchronous |\n| --- | --- | --- |\n| When the primary replies OK | after a replica confirms | immediately after the local write |\n| Loss of acknowledged data | none | possible: the log tail may not have arrived |\n| Write latency | higher | lower |\n\nIf there is only one synchronous replica, its failure can stall writes on the primary, so in practice systems use semi-synchronous mode or a quorum: confirmation from at least one of several replicas.\n\n### The trap\nAn asynchronous replica lags by milliseconds or seconds. Reading from it right after a write can return the old value (a read-after-write anomaly). Fix it by reading from the primary for a short period after a write, by session stickiness, or by using a synchronous replica.",
+      "pitfalls": [
+        "Assuming asynchronous replication never loses data when the primary crashes.",
+        "Sending writes to all replicas and then wondering why newly created records disappear.",
+        "Forgetting that a single synchronous replica can block writes if it fails."
+      ],
+      "followUps": [
+        {
+          "q": "What is replication lag and why does it grow?",
+          "a": "It is how far a replica trails the primary in the change log. It grows with long transactions, heavy queries on the replica, CPU/disk starvation, or network latency between zones."
+        },
+        {
+          "q": "How do you guarantee read-your-writes when reading from replicas?",
+          "a": "Remember the log position after a write and wait until the replica catches up; or pin the user's session to the primary for a few seconds; or read critical data from the primary."
+        }
+      ],
+      "topic": "Replication",
+      "tags": [
+        "replication",
+        "databases",
+        "availability"
+      ]
+    }
   },
   {
     "id": "sd-reliability-lb-healthchecks",
@@ -190,7 +276,33 @@
         "url": "https://sre.google/sre-book/load-balancing-frontend/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What does a load balancer do, and why does it need liveness and readiness checks?",
+      "shortAnswer": "A load balancer distributes traffic across instances and removes unhealthy ones from the pool. Liveness reports whether the process is alive (otherwise restart it); readiness reports whether the instance is ready to serve traffic (otherwise remove it from balancing).",
+      "answer": "### Load balancer\nIt accepts traffic on a single address and spreads it across a pool of instances. L4 (TCP) is faster and simpler; L7 (HTTP) understands paths, headers, and TLS and can route by service. Algorithms include round-robin, least-connections, and key-based hashing (sticky sessions, which break when the pool changes).\n\n### Health checks\n- **Liveness** - \"the process is alive, but stuck; restart it.\" The check must not depend on the database or external services, or their outage will trigger a restart storm.\n- **Readiness** - \"the instance is ready to take traffic.\" During startup, cache warmup, migrations, or overload, readiness returns 503 and the load balancer removes the instance from the pool without killing the process.\n\n### Passive checks\nThe balancer or the caller counts 5xx responses and timeouts and temporarily stops sending traffic to an instance. Limit the share of ejected hosts so you do not cut off the entire pool, and return them gradually.\n\n### Nuance\nThe load balancer itself is a single point of failure: run several instances behind anycast/DNS, and do not keep sessions in instance memory - otherwise scaling and degradation break.",
+      "pitfalls": [
+        "Making the liveness check depend on the database - when it fails, the orchestrator restarts every instance.",
+        "Confusing readiness and liveness: restarting a pod instead of just removing it from the load balancer.",
+        "Storing sessions in local instance memory and losing users when scaling."
+      ],
+      "followUps": [
+        {
+          "q": "How does a passive health check differ from an active one?",
+          "a": "Active: the balancer periodically sends a request to a health endpoint. Passive: real traffic is observed, and a spike in errors or timeouts temporarily ejects the instance from the pool."
+        },
+        {
+          "q": "Why do sticky sessions hinder scaling and fault tolerance?",
+          "a": "A user is pinned to one instance: if it fails or the pool shrinks, the session is lost and load is spread unevenly. Session state is better kept in Redis or in a token."
+        }
+      ],
+      "topic": "Load balancing",
+      "tags": [
+        "load-balancing",
+        "health-checks",
+        "availability"
+      ]
+    }
   },
   {
     "id": "sd-reliability-scaling-basics",
@@ -236,7 +348,33 @@
         "url": "https://kubernetes.io/docs/concepts/services-networking/service/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does vertical scaling differ from horizontal scaling, and why are stateless services easier to scale?",
+      "shortAnswer": "Vertical scaling means buying a bigger server (more expensive, with a ceiling); horizontal scaling means adding instances and distributing traffic. A stateless instance keeps no state between requests, so any instance can handle any request and scaling is just adding replicas behind a load balancer.",
+      "answer": "### Two paths\n| | Vertical (scale up) | Horizontal (scale out) |\n| --- | --- | --- |\n| What we do | more CPU, memory, and disk on one server | more service instances |\n| Pros | no code changes, no distributed-systems complexity | near-linear growth and fault tolerance |\n| Cons | expensive, capped by hardware limits, single point of failure | needs a load balancer and statelessness; data gets harder |\n\n### Why stateless is easier\nA stateless instance keeps no sessions, uploaded files, or local cache as the source of truth in memory: state moves to a database, Redis, or object storage. Then any instance can handle any request, the load balancer freely spreads traffic, and an instance failure does not lose user data. Adding capacity means increasing the replica count and autoscaling.\n\n### What stays hard\nData does not scale as easily as code: a database needs replicas, sharding, or partitioning, and a shared cache needs careful invalidation. That is why interviews discuss scaling the stateless tier (easy) and the stateful tier (replication, sharding, consensus) separately.",
+      "pitfalls": [
+        "Saying \"just add more servers\" without mentioning that sessions and files must be moved out of the instance.",
+        "Treating horizontal scaling as free: it requires a load balancer and state coordination.",
+        "Forgetting that the database is stateful and expecting linear growth from adding application replicas."
+      ],
+      "followUps": [
+        {
+          "q": "Which kinds of state are usually moved out of an instance?",
+          "a": "User sessions (Redis or signed cookies), uploaded files (S3), local cache (shared Redis/CDN), locks and counters (database/Redis), background jobs (a queue)."
+        },
+        {
+          "q": "When is vertical scaling still more reasonable than horizontal?",
+          "a": "For a monolithic database, licensed software, or a small system: it is simpler to upgrade the server than to rewrite the application for a distributed model."
+        }
+      ],
+      "topic": "Scaling",
+      "tags": [
+        "scaling",
+        "stateless",
+        "capacity"
+      ]
+    }
   },
   {
     "id": "sd-reliability-error-budget-burn",
@@ -283,7 +421,34 @@
         "url": "https://sre.google/sre-book/service-level-objectives/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A 99.9% SLO over 30 days. An incident raised the error rate to 10% for 1 hour. How much budget was burned, and how should the burn-rate alert be configured?",
+      "shortAnswer": "The budget is 0.1% per 30 days, or 43.2 minutes of full outage. 10% errors for an hour equal 6 minutes of full outage, i.e. ~14% of the budget; burn rate = 100x. Alerts use multi-window burn rate: a fast and a slow window to catch short spikes without false alarms.",
+      "answer": "### Crunching the budget\nA 99.9% SLO gives an error budget of 0.1% over 30 days, which is 43.2 \"minutes of full outage\" (or 0.1% of requests).\n10% errors for one hour are equivalent to 60 x 0.10 = **6 minutes of full outage**.\nShare of the budget: 6 / 43.2 ~ **14%**.\n\n### Burn rate\nBurn rate = actual error share / allowed error share = 10% / 0.1% = **100x**. At that pace the budget burns in 30 / 100 = 0.3 days ~ 7.2 hours. In one hour, 1 / 7.2 ~ 14% burns - matching the calculation above.\n\n### Multi-window alerts\nAlerting on every single 5xx is noisy, while a 24-hour average is too slow. The Google SRE Workbook uses multi-window burn rate:\n- 14.4x over a 1-hour window (2% of the budget) - page, confirmed by a short 5-minute window;\n- 6x over a 6-hour window - ticket;\n- 1x over a 3-day window - slow degradation.\n\n### What happens next\nWhile budget remains, releases proceed at the normal pace; with fast burn, freeze features, investigate the incident, and fix the root cause. Burn rate is computed from the SLI (errors and latency), not from alert or incident counts.",
+      "pitfalls": [
+        "Treating 10% errors for an hour as 10% of the budget - it is actually ~14%.",
+        "Alerting on a single window: short windows are noisy, long ones are too slow.",
+        "Computing burn rate from the number of incidents instead of the SLI error share."
+      ],
+      "followUps": [
+        {
+          "q": "Why does a 14.4x burn rate on a 1-hour window mean ~2% of the budget?",
+          "a": "There are 720 hours in 30 days; one hour is 1/720 of the window, so at 14.4x, 14.4 / 720 = 2% of the budget burns."
+        },
+        {
+          "q": "What should you do if the budget is exhausted mid-month?",
+          "a": "Apply the error budget policy: freeze risky releases, focus on reliability, run a postmortem, and return to the normal pace once the budget recovers or the root cause is fixed."
+        }
+      ],
+      "topic": "Error budget and burn rate",
+      "tags": [
+        "slo",
+        "error-budget",
+        "burn-rate",
+        "alerting"
+      ]
+    }
   },
   {
     "id": "sd-reliability-quorum-output",
@@ -337,7 +502,39 @@
         "url": "https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What does the code print, and why does the overlap condition guarantee consistent reads after a write?",
+      "shortAnswer": "It prints `true 2 2 2`: the write and read quorums overlap (3 + 3 > 5), and the system tolerates two failed nodes out of five for both writes and reads.",
+      "answer": "### Output\n`true 2 2 2`\n\n### Why\n- `writeQuorum + readQuorum = 3 + 3 = 6 > 5` -> `overlap = true`.\n- `nodes - writeQuorum = 5 - 3 = 2` nodes can fail while still collecting 3 write acknowledgements.\n- `nodes - readQuorum = 2` - the same holds for reads.\n- `Math.min(2, 2) = 2` - both operations survive two node failures.\n\n### Why the quorum matters\nW + R > N guarantees that the set of nodes acknowledging a write and the set responding to a read intersect in at least one node. The reader sees the latest committed version instead of a stale replica.\n\n### Nuances\nN=5, W=3, R=3 is a balanced quorum, but a write waits for 3 replies, so p99 is set by the third-fastest node. You can pick W=2, R=4: writes get faster and reads slower. With W+R <= N the intersection is not guaranteed and a stale read is possible. For comparison, N=3, W=2, R=2 yields `true` and tolerates 1 failure. In leader-based systems writes still go through the leader, while the quorum is used for elections and acknowledgement.",
+      "pitfalls": [
+        "Thinking W+R >= N is enough: at equality the intersection is not guaranteed.",
+        "Saying a 3-of-5 quorum survives 3 failures: a write needs 3 live nodes, so only 2 may fail.",
+        "Forgetting that a larger quorum increases latency: a write waits for the slowest among the required acknowledgements."
+      ],
+      "followUps": [
+        {
+          "q": "What happens with N=5, W=2, R=3?",
+          "a": "W+R=5 is not greater than N, so the intersection is not guaranteed and a read may miss the latest write. Strict consistency requires W+R > N."
+        },
+        {
+          "q": "Why is write p99 determined by the slowest node in the quorum?",
+          "a": "The client waits until W replicas reply, so write time equals the W-th reply in order. That is why systems choose a smaller W for faster writes or keep the quorum within one zone."
+        }
+      ],
+      "topic": "Quorum and replication",
+      "tags": [
+        "quorum",
+        "replication",
+        "consistency"
+      ],
+      "options": [
+        "true 2 2 2",
+        "false 2 2 2",
+        "true 1 1 1",
+        "true 2 3 2"
+      ]
+    }
   },
   {
     "id": "sd-reliability-circuit-breaker",
@@ -384,7 +581,34 @@
         "url": "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do timeout, retry with backoff, and circuit breaker work, and why is unbounded retrying dangerous?",
+      "shortAnswer": "A timeout stops waiting on a hung call, retry with exponential backoff and jitter repeats transient failures, and a circuit breaker opens after a series of errors so requests stop going downstream. Unbounded retries multiply load on an overloaded service and cause cascading failure.",
+      "answer": "### Three mechanisms\n- **Timeout** bounds the wait: a hung call does not hold threads and connections forever. A call timeout must be smaller than the total request budget.\n- **Retry** helps only on transient errors (timeout, 503, connection reset). Retry with exponential delay and jitter: `delay = base x 2^attempt + random`. Jitter spreads retries from many clients so they do not hit in sync.\n- **Circuit breaker** is a state machine: `closed` passes calls and counts errors; past a threshold it moves to `open` and immediately returns an error or fallback; after a cooldown it moves to `half-open`, allowing a limited number of probe requests; success returns it to `closed`, failure reopens it.\n\n### Why retries are dangerous\nIf a service is already overloaded, clients start retrying, load multiplies by the number of attempts, and it collapses completely. In a cascade, A waits on B, B waits on C, thread pools fill up, and the failure propagates upward.\n\n### What to add\nA shared retry budget per request, retries only for idempotent operations or with an idempotency key, a fallback, and a bounded queue. Place a circuit breaker on the client side of every remote service; state is usually local to each instance - simpler and not a shared point of failure, although breakers open with some spread.",
+      "pitfalls": [
+        "Retrying every error, including 400 and non-idempotent POSTs without an idempotency key.",
+        "Using backoff without jitter: synchronized client retries hit the service in waves.",
+        "Opening a circuit breaker without a fallback: the user still gets an error, just faster."
+      ],
+      "followUps": [
+        {
+          "q": "How is half-open better than simply closing the circuit on a timer?",
+          "a": "Half-open lets only a few probe requests through to check whether the service recovered without flooding it with all traffic; success closes the circuit, failure reopens it."
+        },
+        {
+          "q": "Where should circuit breaker state live in a cluster of 20 instances?",
+          "a": "Locally on each instance is simpler and survives storage outages, but instances open the circuit at different times. A shared counter in Redis or on the gateway adds consistency at the cost of a dependency; often a local breaker plus gateway limits is enough."
+        }
+      ],
+      "topic": "Circuit breaker and retries",
+      "tags": [
+        "circuit-breaker",
+        "retry",
+        "timeout",
+        "resilience"
+      ]
+    }
   },
   {
     "id": "sd-reliability-rate-limiting",
@@ -431,7 +655,34 @@
         "url": "https://cloud.google.com/architecture/rate-limiting-strategies-techniques"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "An API allows 100 requests per second with bursts up to 200. Which algorithm would you pick, how would you count requests, and what should be returned when the limit is exceeded?",
+      "shortAnswer": "Token bucket fits: capacity 200 and refill of 100 tokens per second, with each request consuming a token; otherwise return 429 with Retry-After. In a cluster, update the counter atomically in Redis, and combine limits by API key, user, and IP.",
+      "answer": "### Algorithm\n**Token bucket** matches the requirement exactly: capacity `burst = 200`, refill rate `r = 100 tokens/s`. A request consumes a token; if none are available, it is rejected. This allows a short burst of up to 200 requests while capping the sustained rate at 100 rps.\n\n| Algorithm | Pros | Cons |\n| --- | --- | --- |\n| Fixed window | simple | allows up to 2x the limit across a window boundary |\n| Sliding window log | precise | memory per request |\n| Leaky bucket | smooth output | smooths and delays bursts |\n\n### Distributed implementation\nStore the counter in Redis and update it with an atomic Lua script (read -> check -> write); otherwise races between instances let extra requests through. Keys: `rate:{api_key}`, `rate:{user_id}`, `rate:{ip}`; the strictest limit applies. If Redis is down, fail open for ordinary APIs or fail closed for sensitive operations (login, payment).\n\n### Response to the client\nHTTP **429 Too Many Requests** with `Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` headers and a clear error body. Behind an L7 proxy, do not blindly trust `X-Forwarded-For`: IP limits can be bypassed by forging the header unless the proxy overwrites it.",
+      "pitfalls": [
+        "Checking the limit with two Redis commands (GET and INCR) without atomicity - races let requests exceed the limit.",
+        "Returning 503 instead of 429 or omitting Retry-After.",
+        "Limiting only by IP behind a proxy where all traffic shares the load balancer's address."
+      ],
+      "followUps": [
+        {
+          "q": "Why does fixed window allow up to twice the limit at a window boundary?",
+          "a": "A client can exhaust the limit at the end of one window and immediately use the next window's allowance: 2x the limit slips through in a short interval. Sliding window or token bucket smooths this out."
+        },
+        {
+          "q": "When would you choose leaky bucket over token bucket?",
+          "a": "When downstream needs a steady processing rate and bursts must be smoothed by a queue rather than allowed all at once. Token bucket, by contrast, permits bursts up to its capacity."
+        }
+      ],
+      "topic": "Rate limiting",
+      "tags": [
+        "rate-limiting",
+        "token-bucket",
+        "redis",
+        "api"
+      ]
+    }
   },
   {
     "id": "sd-reliability-autoscaling-capacity",
@@ -478,7 +729,34 @@
         "url": "https://sre.google/sre-book/handling-overload/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you plan service capacity and configure autoscaling so that it neither lags behind nor oscillates?",
+      "shortAnswer": "First estimate peak RPS and per-request cost, measure one instance's throughput, and keep an N+1 reserve. Drive autoscaling from a leading metric (RPS, queue depth, CPU), scale up fast and down slowly, with warm-up and readiness checks.",
+      "answer": "### Capacity planning\n1. Estimate peak traffic (average x peak factor) and per-request cost in CPU, memory, and database work.\n2. Use a load test to find one instance's throughput and keep headroom: N+1, plus a reserve for a zone failure.\n3. Check dependencies: if the database handles 2k rps while 20 instances send 5k, scaling the API is pointless - you need caching, a queue, or sharding.\n4. Little's law: `L = lambda x W`. At 200 tasks/s with 2 s processing, about 400 tasks are in the system; size the worker count to match concurrency and latency.\n\n### Autoscaling\n- The metric must be leading: RPS, queue depth, or concurrency, not memory, which grows after the load. CPU works for steady traffic.\n- Scale up quickly and down slowly (stabilization window); otherwise instances are added and removed repeatedly and the load oscillates.\n- Warm-up and readiness: a new instance gets no traffic until it is warm.\n- In Kubernetes, the HPA default 10% tolerance dampens small fluctuations; queues use KEDA or external metrics.\n\n### Example\nAt 100 rps per instance and a 450 rps peak you need at least 5 instances. With 30% headroom and a zone-failure reserve, that becomes 8-10. If startup takes 2 minutes, the HPA is late: use warmed spare capacity or schedule capacity for known peaks.",
+      "pitfalls": [
+        "Scaling on CPU during a sharp traffic spike: pods start too slowly to cover the peak.",
+        "Scaling down instantly - causing thrashing and losing warm instances.",
+        "Forgetting a zone-failure reserve and a minimum replica count (PDB, min replicas)."
+      ],
+      "followUps": [
+        {
+          "q": "When does autoscaling not help, so you need a queue or load shedding?",
+          "a": "When load grows faster than instances start, or when the bottleneck is a stateful dependency (database) that cannot scale quickly. Then limit ingress and smooth load with a queue."
+        },
+        {
+          "q": "How do you estimate queue worker count with Little's law?",
+          "a": "L = lambda x W: at 200 tasks/s and 2 s average processing, about 400 tasks are in the system. If one worker handles one task at a time, you need ~400 workers, more with headroom; otherwise the queue grows."
+        }
+      ],
+      "topic": "Autoscaling and capacity planning",
+      "tags": [
+        "autoscaling",
+        "capacity",
+        "queue",
+        "kubernetes"
+      ]
+    }
   },
   {
     "id": "sd-reliability-consensus-raft",
@@ -525,7 +803,34 @@
         "url": "https://martinfowler.com/articles/patterns-of-distributed-systems/quorum.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why does a distributed system need consensus like Raft, and why doesn't a quorum prevent split brain in an asynchronous network?",
+      "shortAnswer": "Consensus elects a single leader and orders writes in a replicated log. A quorum prevents two sides from electing leaders, but an old leader may not know it lost the majority and keep serving stale data or accepting writes - so quorum reads, clock-drift-aware leases, and fencing tokens are required.",
+      "answer": "### What consensus provides\nRaft and Paxos solve two problems: elect a single leader and agree on the order of entries in a replicated log. The leader accepts a write, replicates it to a majority, and only then commits it; all nodes apply the log in the same order. etcd, Consul, and ZooKeeper are built on this.\n\n### Quorum and elections\nTo become leader, a candidate collects votes from a majority `floor(N/2) + 1`. Any two majorities intersect in at least one node, so there cannot be two leaders in the same term. When the network partitions, the minority cannot form a quorum and rejects writes while the majority keeps working - a deliberate choice for consistency (CP).\n\n### Where it breaks\nAn asynchronous network cannot distinguish a slow node from a dead one. An old leader cut off from the majority may not yet know a new leader was elected and can serve stale reads or accept writes that will be lost. Therefore:\n- reads through the leader are confirmed by a quorum (ReadIndex) or a lease;\n- a lease's duration is bounded by clock drift;\n- clients use **fencing tokens** - a monotonic term number - and resources reject writes carrying an older token.\n\n### Trade-offs\nA quorum costs latency: with N=5 two failures are tolerated, and in a geo-distributed cluster the majority must live in the fast part, or every write waits for a cross-region RTT.",
+      "pitfalls": [
+        "Claiming a quorum completely eliminates split brain: an old leader can keep serving requests until it learns about the new one.",
+        "Building a quorum from an even number of nodes: 4 nodes tolerate only 1 failure, same as 3.",
+        "Using lease-based reads without bounding clock drift."
+      ],
+      "followUps": [
+        {
+          "q": "How does Raft differ from Paxos at the level of ideas?",
+          "a": "Paxos specifies agreeing on a value and leaves many implementation details open; Raft explicitly separates leader election, log replication, and leader-change safety, which makes it easier to understand and implement."
+        },
+        {
+          "q": "Why is a 2-node etcd cluster not recommended?",
+          "a": "A quorum of 2 of 2: failure of either node stops writes. An even count adds no fault tolerance - 3 nodes survive 1 failure, and 4 nodes also survive only 1 while requiring more votes."
+        }
+      ],
+      "topic": "Consensus and split brain",
+      "tags": [
+        "consensus",
+        "raft",
+        "split-brain",
+        "quorum"
+      ]
+    }
   },
   {
     "id": "sd-reliability-graceful-degradation",
@@ -572,7 +877,34 @@
         "url": "https://sre.google/sre-book/addressing-cascading-failures/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How would you design graceful degradation for a service under overload: which mechanisms, and at which layer do you enable them?",
+      "shortAnswer": "Degradation relies on pre-designed levels: admission control and load shedding at the edge, prioritization of critical operations, backpressure, disabling optional calls, and falling back to cache. Decisions are made at the system boundary, not inside an already overloaded service, and are verified with drills.",
+      "answer": "### Principle\nOverload is inevitable during peaks or when a dependency fails. The goal is to keep the critical path (payment, login, checkout) working and sacrifice optional features instead of failing completely. Modes are documented in requirements, controlled by flags, and verified with drills.\n\n### Layers of protection\n- **Admission control and load shedding** at the gateway: under overload, reject excess requests instead of queueing them.\n- **Priorities and quotas:** OTP and payments matter more than recommendations; use separate pools and limits so background analytics cannot consume all resources.\n- **Backpressure:** bounded queues; when full, fail new requests fast instead of letting latency and memory grow.\n- **Switches and fallback:** disable optional calls (recommendations, reviews, widgets), serve stale cache or static content; feature flags turn a feature off without a deploy.\n- **Timeout and circuit breaker** on every dependency, plus bounded retries.\n\n### Choosing the levels\nRank features by business impact. For each dependency, define a fallback: no recommendations - an empty block; no discounts - full price with a note; no database - 503 for writes only. Degradation must be observable and reversible.\n\n### The cost\nAggressive shutdown loses revenue and trust; a manual flag with no owner is forgotten. Auto-triggers such as \"p99 > 2 s\" rely on thresholds, so document modes and owners in a runbook.",
+      "pitfalls": [
+        "Implementing degradation inside the overloaded service - it is already struggling with traffic.",
+        "Turning a feature off with a flag and forgetting to restore it: no owner and no alert on the mode state.",
+        "Returning 503 to everyone instead of prioritizing critical operations and users."
+      ],
+      "followUps": [
+        {
+          "q": "How does load shedding differ from rate limiting?",
+          "a": "Rate limiting caps each client by quota, while load shedding drops excess work under system overload, often by priority, to keep the service healthy."
+        },
+        {
+          "q": "How do you verify that degradation actually works?",
+          "a": "With a load test or chaos experiment: disable a dependency or double the peak and confirm the critical path stays up, modes switch, and metrics and alerts are visible."
+        }
+      ],
+      "topic": "Graceful degradation",
+      "tags": [
+        "graceful-degradation",
+        "load-shedding",
+        "resilience",
+        "backpressure"
+      ]
+    }
   },
   {
     "id": "sd-reliability-dr-multi-region",
@@ -626,7 +958,41 @@
         "url": "https://www.postgresql.org/docs/current/continuous-archiving.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Design disaster recovery for a payment service: RPO <= 1 minute, RTO <= 15 minutes on region loss. You have two regions and PostgreSQL. Describe replication, backups, failover, and plan verification.",
+      "shortAnswer": "An RPO of 1 minute requires continuous PostgreSQL replication and log shipping to the second region with lag monitoring and PITR backups, while an RTO of 15 minutes needs a warm standby and automated traffic failover. For payments, choose active-passive with fencing of the old region, a quorum/arbiter against split brain, and regular drills measuring RPO/RTO.",
+      "answer": "### Mode\nFor payments, **active-passive with a warm standby** is the better default: one side writes while the other keeps a replica and running instances. Active-active gives RPO ~ 0 but requires conflict resolution, or double charges become possible.\n\n### Data\n- PostgreSQL: streaming replication to the other region plus WAL archiving to object storage for PITR. RPO is set by replication lag and archive frequency: 10-30 s of lag fits within a minute, but growth must alert.\n- Payment events go through an outbox and a durable log with idempotency keys so a retry after failover never charges twice.\n- Backups: snapshots and WAL; regularly test restore into a separate region.\n\n### Failover in <= 15 minutes\n1. External monitoring detects the region loss, not just an app health check.\n2. An orchestrator or runbook promotes the replica; DNS/global LB with a short TTL shifts traffic.\n3. The standby already has warmed images and applied migrations.\n4. Verify writes, reads, and balances.\n5. **Fence** the old region so it cannot accept traffic after failover.\n\n### Risks and verification\nSplit brain: automatic failover only after a confirmed outage via a quorum or arbiter. Lag during a peak can exceed RPO, and losing the tail requires a manual decision. RTO includes detection time. Run quarterly drills: lose a region, measure RPO/RTO, and restore from backup.",
+      "pitfalls": [
+        "Promising RPO 0 on asynchronous replication: acknowledged transactions in the lag tail will be lost.",
+        "Forgetting to fence the old region - once the network returns it keeps writing and causes split brain.",
+        "Counting only DNS switch time in RTO and ignoring incident detection, app startup, and warm-up."
+      ],
+      "followUps": [
+        {
+          "q": "Why is active-active harder for payments than active-passive?",
+          "a": "You must resolve concurrent write conflicts in both regions, prevent double charges, and stay consistent with the external provider. That requires a quorum or key-based partitioning and makes rollback much harder."
+        },
+        {
+          "q": "How do you measure real RPO during drills?",
+          "a": "Compare the timestamp of the last transaction acknowledged to the user with the timestamp of the last recovered one in the DR region after a simulated failure; the difference is the actual RPO, not the number in the document."
+        }
+      ],
+      "topic": "DR, RPO and RTO",
+      "tags": [
+        "disaster-recovery",
+        "rpo",
+        "rto",
+        "failover"
+      ],
+      "rubric": [
+        "Names RPO/RTO and chooses a mode (active-passive or active-active) with justification for payments",
+        "Describes PostgreSQL replication to another region, WAL archiving/PITR, and lag monitoring for RPO <= 1 minute",
+        "Provides a warm standby and traffic failover (DNS/global LB) within <= 15 minutes",
+        "Guards against split brain: quorum/arbiter, fencing of the old region, payment idempotency",
+        "Describes verifying the plan with drills and backup restores while measuring RPO/RTO"
+      ]
+    }
   },
   {
     "id": "sd-reliability-zero-downtime-deploy",
@@ -673,6 +1039,33 @@
         "url": "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you roll out a new version of a service and change the database schema without downtime or data loss?",
+      "shortAnswer": "Change code and schema in compatible expand-contract steps: add the new thing first, ship code that handles both variants, migrate data, then remove the old thing. Roll out with rolling, blue-green, or canary deployments plus readiness, graceful shutdown, and a reversible rollback at every step.",
+      "answer": "### Deployment without downtime\n- **Rolling update:** instances are replaced one by one; readiness keeps traffic away until the new instance is ready, and old ones get SIGTERM with time to finish in-flight requests (graceful shutdown, draining).\n- **Blue-green:** two environments with a full traffic switch; fast rollback, but double the resources.\n- **Canary:** send 1-5% of traffic to the new version, compare errors and latency, then move 25 -> 100%. Requires version compatibility and per-version metrics.\nAPI contracts stay backward compatible so code can roll back without reverting the schema.\n\n### Schema migration (expand-contract)\nRenaming `name` -> `full_name` in PostgreSQL:\n1. **Expand:** add a nullable `full_name` column; code or a trigger writes to both.\n2. Deploy the version that reads `full_name`, falls back to `name` when empty, and writes both.\n3. **Backfill** in batches by primary key, with pauses and replication lag monitoring.\n4. Ensure all instances run the new version and the data matches.\n5. **Contract:** read only `full_name`, then drop `name` in a separate release.\n\nDangerous operations: `NOT NULL` without a default, renames, and type changes break old instances; use `NOT VALID` + `VALIDATE CONSTRAINT`.\n\n### Testing and rollback\nBefore release, load-test and check compatibility of versions N and N-1. Code rollback must be possible every step; after contract it is not, so contract ships as a separate late release.",
+      "pitfalls": [
+        "Shipping code and an incompatible migration together: during a rolling update old and new instances see different schemas.",
+        "Running a heavy migration as one UPDATE over millions of rows and locking the table for minutes.",
+        "Forgetting graceful shutdown and draining - requests are cut off on SIGTERM."
+      ],
+      "followUps": [
+        {
+          "q": "Why is rollback impossible after the contract step?",
+          "a": "The old column and data in the old format are already gone, while the old code expects them. Rolling back after contract requires a new forward migration and data recovery, so contract goes into a separate late release."
+        },
+        {
+          "q": "How does canary relate to zero-downtime deployment?",
+          "a": "Canary limits the blast radius: errors affect only a fraction of traffic, and you can roll back automatically based on metrics. It requires backward-compatible versions and per-version metrics."
+        }
+      ],
+      "topic": "Zero-downtime deploys and migrations",
+      "tags": [
+        "zero-downtime",
+        "migration",
+        "deploy",
+        "expand-contract"
+      ]
+    }
   }
 ]

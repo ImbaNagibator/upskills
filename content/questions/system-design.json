@@ -43,7 +43,33 @@
     "section": "sd-methodology",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "How do you run a system design interview in 45 minutes: in what order do you gather requirements, estimates, API, data, and resilience?",
+      "shortAnswer": "First I clarify scenarios, scale, and non-functional requirements, then do a quick QPS and volume estimate, sketch the API and data model, lay out the high-level architecture, and go deep on 1–2 bottlenecks, failure modes, and trade-offs. Every decision is stated with its alternative and cost.",
+      "answer": "### Timing for 45 minutes\n- **0–5 — requirements.** 3–5 key scenarios, who the user is, what is explicitly out of scope.\n- **5–10 — non-functional.** DAU, read/write ratio, p99 latency, retention, consistency, geography.\n- **10–15 — back-of-the-envelope.** Average and peak QPS, data and traffic volume, cache size. State assumptions aloud: \"10M DAU, peak 3× average\".\n- **15–20 — API and data.** 3–5 endpoints, keys, indexes, partitioning, unique constraints.\n- **20–30 — high level.** Components and request flow: client → LB → service → cache → DB → async queue.\n- **30–40 — deep dive.** 1–2 bottlenecks: hot key, concurrency, fan-out, consistency, queue.\n- **40–45 — failures and operations.** What breaks, how we degrade, metrics/logs/traces, trade-offs.\n\n### Principles\nStart from a working minimum — monolith + PostgreSQL + Redis — and add complexity only for a specific requirement (\"100k rps reads → cache and replicas\"). For every choice name the alternative and its price. Estimates are for order of magnitude, not byte precision.\n\n### What not to do\n- Draw Kafka, sharding, and microservices before the load and requirements are clear.\n- Design silently for 10 minutes: the interviewer wants a dialogue and testable assumptions.\n- Drop technology names without the problem they solve.\n- Skip failures, monitoring, and cost — that is half of a senior answer.",
+      "pitfalls": [
+        "Drawing microservices and Kafka right away without asking about scale and consistency.",
+        "Giving estimates without assumptions and never turning them into a decision (\"so we need a cache/sharding\").",
+        "Not discussing failures, degradation, and observability."
+      ],
+      "followUps": [
+        {
+          "q": "Where do you start if the interviewer immediately asks you to design Twitter?",
+          "a": "Clarify scope: only the feed, publishing, or also DMs and search; then DAU, read/write ratio, acceptable latency, and consistency. After that come the estimate and the minimal diagram."
+        },
+        {
+          "q": "How do you know it is time to add a queue or a cache?",
+          "a": "When the estimate shows the synchronous path misses latency or capacity: for example, writing a click to the DB on every redirect means 5k writes/s that are cheaper to send to a queue."
+        }
+      ],
+      "topic": "Design interview methodology",
+      "tags": [
+        "system-design",
+        "interview",
+        "methodology"
+      ]
+    }
   },
   {
     "id": "sd-capacity-estimation-quiz",
@@ -96,7 +122,39 @@
     "section": "sd-methodology",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Social network: 10M DAU, each opens the feed 20 times a day, a response is 20 KB. Peak load is 3× the average. What are the average QPS, peak QPS, and daily traffic?",
+      "shortAnswer": "≈2,300 QPS average, ≈7,000 QPS at peak, and ≈4 TB of traffic per day: 10M × 20 / 86,400, then ×3 for peak and ×20 KB for traffic.",
+      "answer": "### Calculation\n1. Requests per day: 10,000,000 × 20 = 200,000,000.\n2. Average QPS: 200,000,000 / 86,400 ≈ **2,315 QPS**.\n3. Peak QPS: 2,315 × 3 ≈ **6,944 QPS** (round to ~7,000).\n4. Traffic: 200,000,000 × 20 KB = 4,000,000,000 KB ≈ **4 TB/day** (decimal units).\n\n### Why it matters in an interview\nThe estimate immediately sets the architecture: ~7k read rps is still one service with a cache and a few read replicas, but no longer a single server. Adding a write per view would make the 7k writes/s peak a separate problem (buffer/queue). Always state units (bytes, decimal), seconds per day (86,400), and the peak factor, otherwise the numbers drift by an order of magnitude. Rule of thumb: one service instance handles a few hundred to low thousands of rps with a cache, so ~7k already means horizontal scaling. Image delivery traffic is counted separately: that egress goes to the CDN, not the application.",
+      "pitfalls": [
+        "Dividing by 3,600 instead of 86,400 or forgetting the peak factor.",
+        "Computing traffic and QPS in different units and getting an error of 10–1000×.",
+        "Never turning the result into an architectural conclusion."
+      ],
+      "followUps": [
+        {
+          "q": "What changes at 100M DAU?",
+          "a": "Average QPS ~23k, peak ~70k, traffic ~40 TB/day: you need sharded cache, several read replicas, a CDN, and a separate feed aggregation layer."
+        },
+        {
+          "q": "Why is a 20 KB response also a network load problem?",
+          "a": "4 TB/day is tens of Gbps at peak; without compression, caching, and a CDN for images this is expensive and slow."
+        }
+      ],
+      "topic": "Capacity estimation",
+      "tags": [
+        "capacity",
+        "qps",
+        "estimation"
+      ],
+      "options": [
+        "≈ 230 QPS, ≈ 700 QPS, ≈ 40 GB/day",
+        "≈ 2,300 QPS, ≈ 7,000 QPS, ≈ 4 TB/day",
+        "≈ 2,300 QPS, ≈ 23,000 QPS, ≈ 400 GB/day",
+        "≈ 23,000 QPS, ≈ 70,000 QPS, ≈ 40 TB/day"
+      ]
+    }
   },
   {
     "id": "sd-storage-estimation-quiz",
@@ -149,7 +207,39 @@
     "section": "sd-methodology",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Event analytics: 500M events per day, ~250 bytes per row. Indexes and overhead double the size, storage runs with 3 replicas, retention is 90 days, and compression is ignored. How much disk space is needed?",
+      "shortAnswer": "About 68 TB: 125 GB of raw data per day, ×2 for indexes, ×3 for replication, and ×90 days of retention.",
+      "answer": "### Calculation\n- Raw data: 500,000,000 × 250 B = 125 GB/day.\n- With indexes and overhead: 125 × 2 = 250 GB/day.\n- With three replicas: 250 × 3 = 750 GB/day.\n- Over 90 days: 750 × 90 = 67,500 GB ≈ **67.5 TB**, i.e. ~68 TB.\n\n### What to discuss next\nIn a real project 68 TB is an upper bound without compression or tiered storage. Columnar compression (ClickHouse, Parquet) and aggregates usually cut the volume 3–10×. Propose a hot tier for 7–14 days serving fast queries and cold object storage for the rest, and clarify whether all three replicas must live in one cluster or two replicas plus backups suffice. This is raw capacity before headroom for merges, vacuum, and temporary files — add 20–30%. State that retention is a product requirement, not a technical one, and the unit convention: 1 TB = 1000 GB here, so 67,500 GB is 67.5 TB, not ~69 TiB.",
+      "pitfalls": [
+        "Forgetting indexes or replication and getting an estimate 3–6× too small.",
+        "Treating 250 bytes as kilobytes and being off by 1000×.",
+        "Ignoring that compression and tiered storage change the answer by an order of magnitude."
+      ],
+      "followUps": [
+        {
+          "q": "How does the estimate change with 5× compression?",
+          "a": "Data on disk drops to ~13–14 TB at the same retention, but CPU for compression on write and decompression on read grows — that is the trade-off."
+        },
+        {
+          "q": "Where is it cheaper to store such volumes?",
+          "a": "Raw events in object storage in a columnar format, weekly/monthly aggregates in an OLAP database; retention is enforced by a lifecycle policy."
+        }
+      ],
+      "topic": "Storage estimation",
+      "tags": [
+        "storage",
+        "estimation",
+        "retention"
+      ],
+      "options": [
+        "≈ 11 TB",
+        "≈ 34 TB",
+        "≈ 68 TB",
+        "≈ 340 TB"
+      ]
+    }
   },
   {
     "id": "sd-capacity-output",
@@ -203,7 +293,39 @@
     "section": "sd-methodology",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "What will the code output, and what conclusion about the cache follows from it?",
+      "shortAnswer": "It prints `579 2315 0.4`: peak load is ~2.3k rps, and a hot set of 200k objects takes only ~400 MB, so the cache is cheap and not a bottleneck here.",
+      "answer": "### What happens\n- `avgRps = 5,000,000 × 10 / 86,400 ≈ 578.7` → `Math.round` gives **579**.\n- `peakRps = 578.7 × 4 ≈ 2,314.8` → **2315**.\n- `cacheBytes = 200,000 × 2,000 = 400,000,000` bytes → dividing by `1e9` gives **0.4** (GB).\n\n### Conclusion\nThe load (~2.3k rps at peak) is moderate: one service with a cache and a couple of read replicas handles it. The hot set of 200k objects at 2 KB is 400 MB, so it fits entirely in a single instance's memory or a small Redis. Real overhead (Redis structures, keys, serialization, 30–50% headroom) brings it to ~0.6–1 GB — still small.\n\n### Where the real bottleneck is\nWith a warm cache the bottleneck is misses: at a 10% miss rate that is ~230 requests/s to the DB, which is also small; at a 100% miss rate (cold start, invalidation) all load hits the DB. That is why TTL, singleflight on misses, warm-up, and hit-rate monitoring matter. Also note the limits of the estimate: `Math.round` hides fractions, and only reads are counted — writes and traffic are estimated separately.",
+      "pitfalls": [
+        "Confusing bytes with gigabytes: `cacheBytes / 1e9` gives gigabytes, not megabytes.",
+        "Computing peak QPS by multiplying by 12 or dividing by 3,600.",
+        "Concluding \"the cache will not fit\" without recalculating 2 KB × 200,000."
+      ],
+      "followUps": [
+        {
+          "q": "When will such a cache stop fitting, and what do you do?",
+          "a": "When the hot set grows to tens of millions of objects, shard it by key and keep only what is actually hot (LFU/TTL), not all entities."
+        },
+        {
+          "q": "What should be added to make the estimate complete?",
+          "a": "Traffic (QPS × response size), cache miss ratio, write count and DB size, and the peak factor from production data rather than guesswork."
+        }
+      ],
+      "topic": "Capacity estimation",
+      "tags": [
+        "capacity",
+        "cache",
+        "estimation"
+      ],
+      "options": [
+        "579 2315 0.4 — the hot set of 200k objects takes ~400 MB, so the cache is cheap",
+        "579 2315 400 — the cache will take 400 GB, so a sharded Redis is needed",
+        "50000000 200000000 0.4 — the bottleneck is the network between services",
+        "579 6934 0.4 — peak QPS is calculated as average × 12"
+      ]
+    }
   },
   {
     "id": "sd-url-shortener",
@@ -257,7 +379,41 @@
     "section": "sd-web-products",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Design a URL shortener: 100M redirects/day, 1M new links/day, read:write ≈ 100:1. It needs short codes, redirects, click statistics, and custom aliases. How will you organize storage, code generation, and caching?",
+      "shortAnswer": "A stateless redirect service reads code → URL from Redis and falls back to PostgreSQL; creation goes through a service with a unique index, while clicks go asynchronously to a queue. Codes come from a distributed counter in base62, with uniqueness guaranteed by the database.",
+      "answer": "### Requirements and estimates\nCreate short links (including custom aliases), 302 redirect, optional TTL, click stats, owner deletion. Read:write ≈ 100:1; redirect p99 < 50 ms, stats may lag. Writes: 1M/day ≈ 12 rps (peak ~50); redirects: 100M/day ≈ 1,160 rps (peak ~5,000). Links: ~500 B × 1M = 0.5 GB/day — trivial for PostgreSQL. Clicks: 100M × 200 B = 20 GB/day, kept out of OLTP.\n\n### API and data\n`POST /links {url, alias?, expiresAt?}` → `201 {code, shortUrl}`, `409` if the alias is taken. `GET /{code}` → `302 Location`; `404` unknown, `410` expired. `GET /links/{code}/stats`. `links(code PK, target_url, owner_id, created_at, expires_at, is_custom)` with a unique index on `code`. Click events `{code, ts, ip_hash, referer, ua}` go to Kafka and are aggregated later.\n\n### Flow, scaling and trade-offs\nA stateless redirect service reads `code → url` from Redis and falls back to PostgreSQL; creation returns 409 or retries on a duplicate (alias or race). Codes come from base62 over a distributed 64-bit counter (Snowflake/sequencer): 7 characters (62⁷ ≈ 3.5·10¹²). Cache hot codes or all 100M (~5–10 GB); shard by `hash(code)` at billions of links. Redis down → PostgreSQL with limited concurrency, creation keeps working; stampede → singleflight; click queue down → local buffer, lost stats must not break redirects. `301` caches in browsers but breaks counting and URL changes; `302` stays controllable. Redis is a cache; PostgreSQL is the source of truth.",
+      "pitfalls": [
+        "Writing a click into the database synchronously inside the redirect — 5k writes/s for no reason plus added latency.",
+        "Generating a random code and looping on SELECT checks without a unique index.",
+        "Forgetting 301 vs 302 and expired links (404 vs 410)."
+      ],
+      "followUps": [
+        {
+          "q": "Why not store all links in Redis only?",
+          "a": "Redis without persistence loses data, and RAM costs more than disk; PostgreSQL is the source of truth and Redis is a cache. The cache is rebuilt on misses or by warm-up."
+        },
+        {
+          "q": "How do you defend against code enumeration?",
+          "a": "Redirects have no authorization, so rate-limit by IP at the LB/rate limiter; for private links add a secret suffix to the code."
+        }
+      ],
+      "topic": "URL shortener",
+      "tags": [
+        "url-shortener",
+        "caching",
+        "read-heavy"
+      ],
+      "rubric": [
+        "Separates writes from reads and estimates QPS/volume (≈1.2k read rps, 0.5 GB/day)",
+        "Proposes stateless redirects with a Redis cache and the DB as the source of truth",
+        "Justifies code generation (counter/base62 or hash with retries) and a unique index",
+        "Moves click statistics to an asynchronous queue without blocking redirects",
+        "Discusses 301/302 and TTL/expired links",
+        "Names cache/DB failure modes and degradation without losing redirects"
+      ]
+    }
   },
   {
     "id": "sd-news-feed",
@@ -318,7 +474,44 @@
     "section": "sd-web-products",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "A news feed with pagination and ranking: 10M DAU, 5k authors, 5M new posts/day, follows. It needs a personalized feed, cursor pagination, ranking, and an \"N new posts\" button. How will you design fan-out and feed storage?",
+      "shortAnswer": "A hybrid fan-out: for regular authors feed entries are written at publish time, while celebrity posts are pulled at read time. Feeds store entries ordered by score/id and are read with a cursor, not OFFSET; post content lives separately in PostgreSQL and a cache.",
+      "answer": "### Requirements and estimates\nFollows, home feed, posts with media, ranking (freshness, affinity, engagement), cursor pagination, an \"N new posts\" banner, p99 < 300 ms. Reads: 10M × 20 = 200M/day ≈ 2,300 rps, peak ~7–9k rps. Posts: 5M/day ≈ 58/s. Push fan-out at 1k followers would write 5·10⁹ entries/day — too many — so a hybrid is required. 10M feeds × 500–1,000 entries take ~1–2 TB, sharded by `user_id`.\n\n### Design and flow\n`GET /feed?cursor=&limit=20` → `{items: [{postId, authorId, score}], nextCursor}`. `posts` are partitioned in PostgreSQL; `follows(follower_id, followee_id)`; `feed_entries(user_id, post_id, score, created_at)` with PK `(user_id, score DESC, post_id)` for the long tail; hot feeds in Redis ZSETs capped at 500–1,000 entries.\nPublishing emits a Kafka event; workers fan out to followers for regular authors (batched ZADD, trimming the tail); >100k-follower authors are pulled. On read, the service merges push candidates from Redis/DB with pull candidates from celebrities, ranks, and returns 20. Cursor is an opaque `(score, postId)`; avoid `OFFSET`, which is slow at depth and shifts on inserts. Ranking runs at read over 200–500 candidates, cached 30–60 s.\n\n### Failures and trade-offs\nKafka lag → stale feed with pull fallback; Redis loss → rebuild from `feed_entries`; ranking down → chronological. Push reads fast, writes expensively; pull is the reverse — the hybrid covers both. New posts show as a banner to avoid page shifts; content is batched (no N+1).",
+      "pitfalls": [
+        "Proposing pure fan-out on write for an author with a million followers.",
+        "Paginating with OFFSET and missing the duplicates caused by newly inserted posts.",
+        "Storing only post_id in the feed and doing N+1 content queries per item.",
+        "Ignoring that ranking conflicts with caching and stable pagination."
+      ],
+      "followUps": [
+        {
+          "q": "How do you show \"N new posts\" without reloading the feed?",
+          "a": "Store the session's last cursor/timestamp; a lightweight query counts entries newer than the cursor (in a ZSET, `ZCOUNT`), and the full feed is fetched only when the button is pressed."
+        },
+        {
+          "q": "Why not sort the feed in SQL every time?",
+          "a": "Sorting 1000+ entries on every request at 7–9k rps is expensive; it is cheaper to keep an already ordered list (ZSET/index) and rank only the top candidates or cache the result."
+        }
+      ],
+      "topic": "News feed",
+      "tags": [
+        "feed",
+        "fan-out",
+        "ranking",
+        "pagination"
+      ],
+      "rubric": [
+        "Estimates read/write load and feed size, and sees the fan-out problem for celebrities",
+        "Proposes hybrid push/pull and explains the choice",
+        "Stores the feed in ordered form (ZSET/index) and uses a cursor instead of OFFSET",
+        "Designs ranking and its effect on caching/pagination",
+        "Explains the \"N new posts\" update without shifting the page",
+        "Discusses Redis/Kafka failures and fallback to chronological order",
+        "Mentions N+1 when serving post content and caching posts"
+      ]
+    }
   },
   {
     "id": "sd-realtime-chat",
@@ -379,7 +572,44 @@
     "section": "sd-realtime-collab",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Real-time chat for 5M DAU: 1:1 and group chats up to 500 people. It needs online and offline delivery, message ordering, history, unread counts, presence, and \"typing…\". What will you design and how?",
+      "shortAnswer": "WebSocket gateways hold connections; messages are stored in a log with a monotonic per-conversation number and then fanned out to subscribers via pub/sub. Offline users fetch messages on reconnect by cursor. Ordering is guaranteed by the per-conversation number, and duplicates are dropped by client-id.",
+      "answer": "### Requirements and estimates\n1:1 and 500-member groups, paginated history, acks, unread counts, presence, typing, attachments. At-least-once delivery with client dedup, per-conversation order, p99 < 200 ms. 5M × 50 = 250M messages/day ≈ 2,900/s, peak ~10k/s; ~50 GB/day raw, 100–150 GB with indexes; 1–2M WebSockets on gateways (~50–100k/node).\n\n### API and data\nWS auth on first frame: client sends `message.send{conversationId, clientMsgId, body}`, server replies `message.ack{seq}` and pushes `message.new`; REST serves `GET /conversations/{id}/messages?before=seq&limit=50` and `/read`.\n`messages(conversation_id, seq BIGINT, sender_id, client_msg_id, body, created_at, PK(conversation_id, seq))` with `UNIQUE(conversation_id, client_msg_id)`. Per-conversation `seq` is assigned in the insert transaction, so no global lock is needed.\n\n### Flow and failures\nClient → LB (sticky by user) → WS gateway → chat service. On send it assigns `seq`, writes the message + outbox, then acks. A dispatcher publishes to Redis Pub/Sub `conversation:{id}`; gateways deliver online; offline users fetch `after=lastSeq` on reconnect. Presence is a 30 s Redis TTL key; typing is ephemeral, never persisted. History is partitioned (wide-column at billions); reconnects use backoff+jitter, catch up by `seq`, and the unique key absorbs retries. Gateway crash loses no persisted messages; Pub/Sub down degrades delivery but catch-up works. Pub/Sub is at-most-once; Kafka carries reliable inter-service events.",
+      "pitfalls": [
+        "Guaranteeing order with a global counter or a lock over all messages.",
+        "Sending the ack before the DB write and losing messages when a gateway crashes.",
+        "Forgetting history catch-up after reconnect and dedup by clientMsgId.",
+        "Storing presence and typing in the main DB on every heartbeat."
+      ],
+      "followUps": [
+        {
+          "q": "How do you guarantee message order in a group chat?",
+          "a": "The `seq` number is assigned in the same transaction as the message insert for that conversation; all participants receive messages with that number, display them by it, and fetch gaps with `after=seq`."
+        },
+        {
+          "q": "What if a user is connected from two devices?",
+          "a": "Both connections are registered in the user → node registry; events go to every node holding a connection for the user, and `read_state` advances to the maximum `lastReadSeq`."
+        }
+      ],
+      "topic": "Real-time chat",
+      "tags": [
+        "chat",
+        "websocket",
+        "realtime",
+        "pubsub"
+      ],
+      "rubric": [
+        "Separates WebSocket gateways from the storage service and estimates connections and messages",
+        "Guarantees per-conversation order via seq and explains why not globally",
+        "Implements clientMsgId deduplication and history catch-up after reconnect",
+        "Describes online delivery via pub/sub and offline via unread/cursor",
+        "Keeps presence and typing in Redis with TTL, not in the main DB",
+        "Discusses gateway/Redis failure and no loss of acknowledged messages",
+        "Names trade-offs of pub/sub vs Kafka and PostgreSQL vs wide-column"
+      ]
+    }
   },
   {
     "id": "sd-file-upload-delivery",
@@ -440,7 +670,44 @@
     "section": "sd-media-messaging",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "An image/file upload and delivery service: 2M uploads/day (2 MB average, up to 20 MB), 200M deliveries/day. It needs previews, private files, resumable uploads, and antivirus. How will you design upload, processing, and delivery?",
+      "shortAnswer": "The client uploads directly to object storage via presigned URLs, and the app stores only metadata; on completion an event triggers scanning and preview generation, while delivery goes through a CDN or short-lived signed links for private files.",
+      "answer": "### Requirements and estimates\nUploads (multipart/resume), checks, antivirus, previews, private access, lifecycle. Bytes never flow through the app; delivery p99 < 100 ms. Ingress: 2M × 2 MB = 4 TB/day. Egress: 200M × 200 KB = 40 TB/day — handled by a CDN. Metadata: 2M rows/day, tiny for PostgreSQL.\n\n### API and flow\n`POST /uploads/init {name, size, contentType}` → `{uploadId, key, urls[]}` (presigned PUT). `POST /uploads/{id}/complete` → `202 {status: \"processing\"}`; `GET /files/{id}/download` → `302` to a short-lived signed URL.\n`files(id, owner_id, object_key, size, mime, status)` moves `uploading → scanning → ready | infected | failed`; `file_variants(file_id, kind, object_key, width, height)` under immutable keys. The client uploads parts straight to S3-compatible storage. On completion workers check magic bytes, run antivirus, and generate WebP/AVIF thumbnails; infection → quarantine. Public files use CDN with long `Cache-Control`; private ones signed URLs/cookies valid 5–15 minutes. Idempotent workers `(file_id, kind)` are queue-bounded.\n\n### Failures and trade-offs\nInterrupted uploads resume via the part list; lifecycle deletes incomplete multipart uploads in 1–2 days. If antivirus is down, files stay `scanning` and are not served. Direct upload saves traffic and CPU but needs CORS and completion tracking; proxying eases scanning, at a cost. Precomputed previews cost storage; on-the-fly resizing scales worse. Public links cache well; private signed links are secure.",
+      "pitfalls": [
+        "Proxying multi-megabyte files through a Node.js service and storing them in the DB.",
+        "Trusting the file extension and serving the file before it has been scanned.",
+        "Forgetting a lifecycle rule for incomplete multipart parts.",
+        "Making public links with an infinite TTL for private documents."
+      ],
+      "followUps": [
+        {
+          "q": "How do you support resumable uploads of a large file?",
+          "a": "Multipart upload: the client splits the file into 5–10 MB parts, gets a presigned URL per part, and after an interruption lists uploaded parts and re-sends only the missing ones, then calls complete."
+        },
+        {
+          "q": "Why is it better to make object keys immutable?",
+          "a": "Then CDNs and browsers can cache them forever (cache busting via a new key) and no invalidation is needed; modifying a file means a new version under a new key."
+        }
+      ],
+      "topic": "File upload and delivery",
+      "tags": [
+        "files",
+        "s3",
+        "cdn",
+        "uploads"
+      ],
+      "rubric": [
+        "Uploads directly to object storage via presigned URLs instead of proxying bytes",
+        "Stores only metadata and variants in the DB, not the files themselves",
+        "Runs type checks/antivirus and preview generation asynchronously and idempotently",
+        "Delivers through a CDN and explains private signed links",
+        "Estimates ingress/egress and routes 40 TB/day through the CDN",
+        "Discusses lifecycle of incomplete parts and resumable uploads",
+        "Names trade-offs of precompute vs on-the-fly and public vs private links"
+      ]
+    }
   },
   {
     "id": "sd-notification-service",
@@ -501,7 +768,44 @@
     "section": "sd-media-messaging",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "A notification service for 20M users: email, push, and in-app. It needs templates, priorities (OTP before marketing), deduplication, retries, unsubscribes, and quiet hours. How will you design reliable delivery so OTP arrives in seconds while marketing does not clog the queue?",
+      "shortAnswer": "A single API accepts an event and persists the notification with an idempotency key; an outbox and Kafka then route it to queues split by channel and priority. Workers render templates, check preferences and dedup, call providers with retries/backoff, and update status via webhooks.",
+      "answer": "### Requirements and estimates\n`send(userId, event, channels, data, idempotencyKey, priority)`: email, push, in-app; versioned localized templates, preferences, quiet hours, dedup, retries. OTP p99 < 5 s; marketing is batched. 50M/day ≈ 600/s average, peaks 5–10k/s; ~25 GB/day metadata in time-partitioned PostgreSQL; raw events in Kafka (3–7 days).\n\n### API and data\n`POST /notifications {userId, event, channels, payload, idempotencyKey, priority, sendAt?}` → `202`; `GET /users/{id}/inbox`; `POST /users/{id}/preferences`. Tables: `notifications` (`idempotency_key UNIQUE`), `deliveries`, `templates`, `preferences`, outbox.\n\n### Flow, failures and trade-offs\nThe API writes `notifications` + outbox in one transaction, returns `202`; a relay publishes to Kafka by userId. Topics split by channel/priority: `push.otp`, `email.transactional`, `email.marketing`, `inapp`. A worker checks preferences/quiet hours → dedups (`SETNX` in Redis or DB index) → renders the template → calls the provider with a timeout → records status; webhooks update status idempotently by `provider_message_id`. Separate consumer groups keep OTP ahead of campaigns; per-provider/per-user rate limits. 5xx/429 → backoff with jitter, DLQ and alert, backup-provider failover for critical channels. Kafka redelivery and duplicate webhooks are idempotent; Redis down → DB dedup. Exactly-once with an external provider is impossible: at-least-once plus idempotency; priority queues protect OTP but can starve marketing.",
+      "pitfalls": [
+        "One shared queue where a marketing campaign delays OTP by minutes.",
+        "Sending without an idempotency key and delivering duplicates on client or Kafka retries.",
+        "Ignoring unsubscribes and quiet hours — both a legal risk and churn.",
+        "Assuming provider webhooks always arrive exactly once and in order."
+      ],
+      "followUps": [
+        {
+          "q": "How do you guarantee OTP goes out in seconds during a marketing peak?",
+          "a": "Dedicated topics/queues and worker pools for OTP and transactional notifications, capacity reserved for peaks, limits on marketing sends, and a priority path with fewer hops."
+        },
+        {
+          "q": "How do you handle opt-outs if a user unsubscribed from marketing but still needs OTP?",
+          "a": "Preferences are stored per topic and channel: an unsubscribe from marketing does not block transactional/OTP notifications. The worker checks before sending, and legally significant messages have separate rules."
+        }
+      ],
+      "topic": "Notification service",
+      "tags": [
+        "notifications",
+        "queues",
+        "delivery",
+        "idempotency"
+      ],
+      "rubric": [
+        "Single API with an idempotencyKey and persisting the intent (outbox) before publishing",
+        "Separates queues by channel and priority so OTP does not wait behind marketing",
+        "Checks preferences, unsubscribes, and quiet hours before sending",
+        "Provides deduplication and idempotency on Kafka/client retries",
+        "Handles provider retry/backoff/DLQ and webhooks idempotently",
+        "Discusses dedicated worker pools and provider rate limits",
+        "Names trade-offs of at-least-once vs exactly-once and priority queues"
+      ]
+    }
   },
   {
     "id": "sd-rate-limiter",
@@ -556,7 +860,42 @@
     "section": "sd-platform-multitenant",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Design a rate limiter as a service for 500 internal services: limits by API key, user, and IP; 50k rps; per-second and per-minute windows. Which algorithm will you choose, how do you keep latency low, and what happens if Redis fails?",
+      "shortAnswer": "Token bucket or sliding window in Redis with an atomic Lua script, with rules cached locally in each service. The decision takes 1–2 ms on the client library/sidecar side, and when Redis fails a local fallback kicks in with degraded accuracy.",
+      "answer": "### Requirements and estimates\n`allow/deny` by key (tenant, user, IP, endpoint) and rule with `X-RateLimit-*` headers and `Retry-After`; 50k checks/s, < 5 ms, fail-open/closed per endpoint, dynamic rules. 50k checks/s = 50k atomic Redis ops/s (Lua ~0.1–0.3 ms, so several shards); 10M keys ≈ 1 GB, fits a Redis Cluster.\n\n### Algorithm and flow\nRules live in PostgreSQL/config service and are pushed to SDKs; state is a Redis hash `{tokens, lastRefillTs}` with TTL. **Token bucket** allows a burst up to `capacity`, refilling at `rate`; **sliding window counter** enforces \"≤ N per minute\" without bursts. Fixed window bursts 2N at window edges.\n`POST /check {key, ruleId, cost=1}` → `{allowed, remaining, resetAt}`. Hybrid: an SDK caches rules and serves rough limits locally; a stateless central service runs atomic Lua `check-and-decrement` in Redis, taking time from Redis `TIME`, never the local clock. For coarse limits, lease tokens per instance — but leases are lost if the instance dies.\n\n### Scaling, failures and trade-offs\nShard by key (hash tags to co-locate counters); cut calls with a local pre-filter, batching, and leases. A hot key (one tenant at 50k rps) → per-instance quotas plus reconciliation. Redis down → local fallback with the last rules: fail-open for non-critical APIs, fail-closed for auth/payments; a 10–20 ms timeout triggers it. Local is fast but approximate; central is exact but adds a hop and a SPOF. Token bucket is burst-friendly; sliding window is strict.",
+      "pitfalls": [
+        "Checking the limit with a separate GET + SET without atomicity — races and exceeded limits.",
+        "Using fixed window and being surprised by double the limit at the window boundary.",
+        "Reading time from the client clock and breaking under clock skew.",
+        "Calling Redis on every request with no local rule cache and no fallback when it fails."
+      ],
+      "followUps": [
+        {
+          "q": "Why not keep counters in each service's memory?",
+          "a": "With several instances the limit multiplies by their count; locally you can only approximate a quota (total/N), while Redis gives shared accuracy."
+        },
+        {
+          "q": "How do you enforce an IP limit behind a load balancer?",
+          "a": "Extract the real IP from a trusted header (X-Forwarded-For) only from trusted proxies, otherwise clients can spoof it or everyone gets the balancer's IP."
+        }
+      ],
+      "topic": "Rate limiter as a service",
+      "tags": [
+        "rate-limiting",
+        "redis",
+        "distributed"
+      ],
+      "rubric": [
+        "Chooses an algorithm (token bucket / sliding window) and explains why not fixed window",
+        "Makes the check atomic (Lua in Redis) and estimates Redis load",
+        "Caches rules locally and proposes a local/central hybrid",
+        "Describes behavior when Redis fails (fallback, fail-open/closed)",
+        "Accounts for clock synchronization and hot keys",
+        "Names trade-offs of accuracy/latency/availability and lease tokens"
+      ]
+    }
   },
   {
     "id": "sd-booking-system",
@@ -617,7 +956,44 @@
     "section": "sd-web-products",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "A booking system (meeting rooms, hotels, or tickets): 1M bookings/day, flash-sale peaks, a slot must never be sold twice. It needs availability search, a 10-minute hold, confirmation after payment, and cancellation. How do you guarantee no double booking?",
+      "shortAnswer": "The booking unit is a slot row with a conditional UPDATE or an exclusion constraint in PostgreSQL; hold and confirmation are atomic inside a transaction, idempotency comes from a request key, and payment and notifications go through a saga/outbox. Availability search reads replicas and may be slightly stale.",
+      "answer": "### Requirements and estimates\nFind free slots, 10-minute hold, confirm with payment, cancel, release expired holds, no double booking. Search p99 < 300 ms; writes strictly consistent. 1M bookings/day ≈ 12/s, but flash sales hit one resource with thousands of requests/s — slot contention is the bottleneck.\n\n### API and data\n`POST /holds {resourceId, slot, idempotencyKey}` → `201 {holdId, expiresAt}` or `409`; `POST /bookings {holdId, paymentToken, idempotencyKey}` → `201 {bookingId}`.\nSlot row: `slots(resource_id, slot_start, status, hold_id, expires_at, PK(resource_id, slot_start))`; or intervals: `bookings(id, resource_id, during tstzrange, status)` with `EXCLUDE USING gist (resource_id WITH =, during WITH &&) WHERE (status IN ('held','booked'))`. Plus `bookings(..., idempotency_key UNIQUE)`, `outbox`.\n\n### Flow, failures and trade-offs\nHold is one atomic statement: `UPDATE slots SET status='held', hold_id=$, expires_at=now()+interval '10 min' WHERE resource_id=$ AND slot_start=$ AND (status='free' OR expires_at < now()) RETURNING ...`; zero rows → 409. Confirmation verifies the hold, flips it to `booked`, creating booking + outbox in one transaction. Payment is a saga with an idempotency key; never hold a transaction across a provider call. Availability reads replicas with a 1–5 s cache; stale results are caught by 409 at write time. Expired holds free lazily or via a job. Retries return the same booking; crashes let holds expire; paid-but-unconfirmed is reconciled.",
+      "pitfalls": [
+        "Checking availability with a separate SELECT and then INSERT without a lock or constraint — the classic double booking.",
+        "Holding a transaction open during a payment provider call.",
+        "Having no confirmation idempotency and creating duplicates on client retries.",
+        "Forgetting hold expiration and leaving slots occupied forever."
+      ],
+      "followUps": [
+        {
+          "q": "How do you handle a flash sale where 100k people click the same slot at once?",
+          "a": "Put a virtual queue/rate limit in front of the service; inside, almost everyone gets a fast 409 from the atomic UPDATE. A hot row handles a serial queue of short transactions — just don't let everyone hit the DB simultaneously."
+        },
+        {
+          "q": "Why not confirm a booking in one transaction with the payment?",
+          "a": "An external provider cannot join a distributed transaction; use a saga/outbox: a local transaction records the intent, the provider is called with an idempotency key, and reconciliation with compensation fixes divergence."
+        }
+      ],
+      "topic": "Booking system",
+      "tags": [
+        "booking",
+        "concurrency",
+        "transactions",
+        "idempotency"
+      ],
+      "rubric": [
+        "Sees that the bottleneck is contention on a slot, not total QPS",
+        "Guarantees atomicity with a conditional UPDATE or exclusion constraint",
+        "Implements holds with TTL and lazy/background release",
+        "Uses confirmation idempotency and a saga/outbox for payment",
+        "Never holds a transaction open during a provider call",
+        "Lets reads be slightly stale while writes are strictly consistent",
+        "Discusses flash-sale protection (queue/rate limit) and failures"
+      ]
+    }
   },
   {
     "id": "sd-catalog-search",
@@ -678,7 +1054,44 @@
     "section": "sd-web-products",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Search across a catalog of 50M products: full-text search, facets (brand, price, size), sorting, prices updated every 5 minutes. It needs relevance and p99 < 200 ms. How do you sync the catalog to the search index and build queries?",
+      "shortAnswer": "PostgreSQL is the source of truth and a denormalized search index lives in OpenSearch/Elasticsearch, synchronized via CDC/outbox. Queries go to the search cluster with replicas and caching, facets are aggregations, and pagination uses search_after rather than deep from/size.",
+      "answer": "### Requirements and estimates\nFull-text search with typo tolerance, filters, facets, sorting, pagination, updates within 5 minutes, p99 < 200 ms; catalog is the source of truth. 50M products × ~1 KB ≈ 50 GB → 3–6 shards plus replicas; ~1,000 searches/s, peaks 5,000/s; ~10M changes/day → CDC plus batched indexing.\n\n### API, data and flow\n`GET /search?q=&brand=&minPrice=&maxPrice=&sort=&cursor=` → `{total, items, facets, nextCursor}`. PostgreSQL holds `products` and `offers` (price, stock); the index holds a denormalized document `{id, title, description, brand, category, price, stock, rating, popularity, attrs}`.\nChanges flow via outbox or logical replication (Debezium) → Kafka → a batch indexer (bulk 500–1,000 docs), with `updated_at`/version so stale events don't overwrite newer data. Queries use `multi_match` with boosts (`title^3`, `brand^2`, `description`), cacheable `filter` clauses, `function_score` for popularity, aggregations for facets; sort by numeric price and paginate with `search_after` on `[sortValue, id]`.\n\n### Scaling, failures and trade-offs\nShard by `product_id` or category, 1–2 replicas, limit aggregations; an alias enables reindexing (new index → backfill → switch). Index lag → warn or fetch current price from PostgreSQL by id. Search down → cached responses, then a basic PostgreSQL query or a clear error; a lost replica degrades facets, not a 500. Denormalization trades consistency for speed; CDC beats dual writes.",
+      "pitfalls": [
+        "Writing to PostgreSQL and the index simultaneously without an outbox/CDC and diverging on errors.",
+        "Using deep `from + size` pagination and complaining about latency.",
+        "Computing facets over all fields on every request and ignoring caching.",
+        "Forgetting reindexing through an alias and mapping updates without downtime."
+      ],
+      "followUps": [
+        {
+          "q": "Why not search directly in PostgreSQL?",
+          "a": "Up to millions of products and simple queries it works (`tsvector` + GIN), but facets, typo tolerance, boosts, and horizontal sharding at 50M+ usually call for a dedicated search engine; PostgreSQL stays the source of truth."
+        },
+        {
+          "q": "How do you avoid showing stale prices?",
+          "a": "At response time substitute the current price/stock from a cache or DB by the list of ids (batch query) and keep only search/sort fields in the index — or accept up to 5 minutes of lag as a requirement."
+        }
+      ],
+      "topic": "Catalog search",
+      "tags": [
+        "search",
+        "catalog",
+        "indexing",
+        "facets"
+      ],
+      "rubric": [
+        "Names the source of truth (PostgreSQL) and the derived search index",
+        "Syncs the catalog via CDC/outbox rather than dual writes",
+        "Describes the mapping, relevance, filters, and facets in the search engine",
+        "Uses search_after/cursor instead of deep from/size",
+        "Estimates index size and QPS, adds replicas and caching",
+        "Discusses index lag and degradation when search is unavailable",
+        "Mentions reindexing via an alias and partially stale prices"
+      ]
+    }
   },
   {
     "id": "sd-cart-checkout",
@@ -739,7 +1152,44 @@
     "section": "sd-web-products",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Cart and checkout in e-commerce: 5M active carts, 1M orders/day, payment via an external provider. It needs idempotency, webhooks, inventory reservation, and consistent order statuses. How do you design checkout without double charges and overselling?",
+      "shortAnswer": "Checkout is a local transaction that reserves stock and creates an order in \"awaiting payment\" plus an outbox, then calls the provider with an idempotency key. Webhooks are signature-verified, deduplicated, and drive a finite-state machine; reconciliation fixes divergences.",
+      "answer": "### Requirements and estimates\nCarts, checkout, stock reservation, external payment, webhooks, refunds; no double charges or overselling. 1M orders/day ≈ 12/s, 100–500/s in sales; hot SKUs and provider rate limits are the bottleneck.\n\n### API and data\n`POST /checkout {cartId, idempotencyKey}` → `201 {orderId, paymentIntentId}` (same key → same order); `POST /webhooks/payments`.\n`orders(..., idempotency_key UNIQUE)`, `payment_attempts(provider_intent_id UNIQUE)`, `inventory_reservations(sku_id, order_id, qty, expires_at)`, `processed_webhook_events`, `outbox`. States: `created → awaiting_payment → paid → fulfilled` (+ failed/cancelled/refunded).\n\n### Flow, failures and trade-offs\nCheckout is one transaction: recompute prices server-side, reserve stock (`UPDATE stock SET reserved = reserved + $qty WHERE sku = $ AND stock - reserved >= $qty`, 409 if short), create the order and outbox, commit. The provider call is outside the transaction with an `Idempotency-Key`; on timeout retry the same key or query the intent. Webhooks: verify signature, store event, return 200; a worker dedups via `processed_webhook_events` and conditionally updates `awaiting_payment → paid`, confirms the reservation, writes an outbox event. Unpaid orders release reservations on expiry. Retries return the existing order; reconciliation polls stuck intents; out-of-order webhooks cannot regress status. Early reservation cuts overselling but ties up stock (TTL); saga + outbox replace 2PC.",
+      "pitfalls": [
+        "Trusting the price and total sent by the client.",
+        "Calling the payment provider inside an open database transaction.",
+        "Processing a webhook without signature verification, deduplication, and a conditional state transition.",
+        "Assuming webhooks arrive in order and exactly once."
+      ],
+      "followUps": [
+        {
+          "q": "What if the payment webhook arrives before our intent-creation request finishes?",
+          "a": "Store the webhook as an event; the handler looks up the order by `provider_intent_id`/metadata. If the order is not persisted yet, keep the event queued (or in an unmatched-events table) and apply it later via reconciliation."
+        },
+        {
+          "q": "Why do we need an outbox if we can publish to Kafka after commit?",
+          "a": "The process can crash between commit and publish, losing the event. The outbox is written in the same transaction and a relay publishes at least once; consumers are idempotent."
+        }
+      ],
+      "topic": "Cart and checkout",
+      "tags": [
+        "payments",
+        "idempotency",
+        "webhooks",
+        "consistency"
+      ],
+      "rubric": [
+        "Runs checkout as a local transaction: reservation, order, outbox",
+        "Uses request and webhook idempotency and never trusts client prices",
+        "Calls the payment provider outside the transaction with an idempotency key",
+        "Verifies webhook signatures and transitions status with a conditional UPDATE",
+        "Plans reconciliation for stuck payments",
+        "Describes stock reservation and overselling protection",
+        "Names trade-offs of reservation, saga, and eventually consistent statuses"
+      ]
+    }
   },
   {
     "id": "sd-nested-comments",
@@ -800,7 +1250,44 @@
     "section": "sd-web-products",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Nested comments up to 5–7 levels for 20M users: posting, lazy thread loading, sorting, reply counts, likes. It needs p99 < 300 ms and protection from storms on popular posts. Which tree storage model will you choose?",
+      "shortAnswer": "Store a comment with its parent, root, and depth (plus a materialized path or ltree), and read children by index (entity_id, parent_id, sort, id) with a cursor. Cache the first top-level page and counters, load deep threads lazily, and cap render depth.",
+      "answer": "### Requirements and estimates\nComments on entities, replies to depth 5–7, top/new sorting, paginated threads and replies, reply counts, likes, moderation. Reads p99 < 300 ms. 100M comments, 1M new/day ≈ 12/s; reads ~1,200 rps average, peaks 5k/s; a hot post with 10k+ comments is the risk.\n\n### API and data\n`GET /entities/{id}/comments?sort=top&cursor=&limit=20` returns top-level comments with reply previews and `replyCount`; `GET /comments/{id}/replies?cursor=`; `POST /comments {entityId, parentId?, body, clientId}`.\nAdjacency list + path: `comments(id, entity_id, parent_id, root_id, depth, path, author_id, body, score, reply_count, created_at, deleted_at)`; indexes `(entity_id, parent_id, score DESC, id)` and `(root_id, created_at)`. `reply_count` is denormalized; `ltree` handles depth ≤ 7 and subtree queries.\n\n### Flow, failures and trade-offs\nCreate: one transaction inserts the comment, inherits `root_id`/`depth`, increments ancestors' `reply_count`, emits outbox. Read: top level by `(entity_id, parent_id IS NULL)` with a cursor, replies by `(parent_id, score, id)`; cache the first page 30–60 s in Redis, with separate counter caches for hot posts. Partition by entity/time; batch likes with a unique `(comment_id, user_id)` vote; recount drifted counters in the background. Cursor `(score, id)` plus a short-lived rating snapshot avoids duplicates. Deleted parents show `[deleted]`. Storms → per-user rate limits, write queue, chronological fallback; never unbounded recursion.",
+      "pitfalls": [
+        "Running an unbounded recursive CTE and paginating per comment.",
+        "Updating ancestors' `reply_count` and doing `SELECT COUNT(*)` on every thread render.",
+        "Returning the entire tree in one response for a post with 10k comments.",
+        "Writing likes to the DB on every click under 5k/s read load."
+      ],
+      "followUps": [
+        {
+          "q": "How do you count \"N replies\" without COUNT(*) over the subtree?",
+          "a": "Keep a denormalized `reply_count` updated by atomic increments on insert/delete and periodically recomputed by a background job; for deep nodes use a closure table or ltree counting if needed."
+        },
+        {
+          "q": "How do you keep pagination stable if scores change between pages?",
+          "a": "The cursor encodes `(score, id)` of the last item, and for top pages you can snapshot ratings for a short window in cache; new likes affect later requests, not the current scroll."
+        }
+      ],
+      "topic": "Nested comments",
+      "tags": [
+        "comments",
+        "trees",
+        "pagination",
+        "denormalization"
+      ],
+      "rubric": [
+        "Justifies the tree model (adjacency + path/ltree or closure) for depth and read patterns",
+        "Reads children by index with a cursor and lazily, not the whole tree",
+        "Denormalizes reply counts and explains how drift is repaired",
+        "Caches the first page and protects hot posts",
+        "Batches likes/counters instead of writing to the DB per click",
+        "Handles deleted parents and render depth limits",
+        "Names trade-offs of top vs new and cursor stability"
+      ]
+    }
   },
   {
     "id": "sd-collaborative-editor",
@@ -861,7 +1348,44 @@
     "section": "sd-realtime-collab",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Real-time collaborative document editing (1–50 participants per document): text, cursors, version history, offline edits. Should you choose OT or CRDT, and how do you store and scale it?",
+      "shortAnswer": "For online editing with a central server, OT with one authoritative node per document fits; CRDT (Yjs/Automerge) makes offline and P2P simpler but pays in metadata. State is a snapshot plus an operation log, sharded by docId; cursors and presence are ephemeral.",
+      "answer": "### Requirements and estimates\n1–50 users edit one document without conflicts or lost edits; cursors, offline edits, version history. Latency < 100 ms; convergence regardless of op order. 5M docs, ~50k concurrent, ~10k sessions, 100 KB average.\n\n### OT vs CRDT\n**OT:** server and clients transform concurrent ops against a total order; one authoritative node per doc, light in memory, plain text. **CRDT (Yjs, Automerge):** operations commute and are idempotent, so merging needs no coordination — natural for offline/P2P, but tombstones/versions grow and need GC/snapshots.\n\n### Data and flow\nWS: `op{clientSeq, ops}`, `ack{serverSeq}`, `sync{snapshot?|ops[]}`, `presence{cursor}`. `docs(id, owner_id, version, snapshot_key)`; `doc_ops(doc_id, seq, op, author_id, ts)` append-only; snapshots in object storage, ops TTL until compaction.\nA room lives on one node: assign `seq`, apply/broadcast ops, save snapshot + log. On connect: load snapshot, receive missed ops. Offline edits queue locally and are sent with the base version. Batch writes 100–500 ms or N ops, snapshot every 500–1,000 ops, shard by `docId` (sticky).\n\n### Failures and trade-offs\nNode crash → clients reconnect and restore the last snapshot + log; ack after buffered persistence (or resend unacked ops). Sticky routing avoids split-brain; presence is ephemeral. OT is lighter but needs careful transforms; CRDT enables offline at the cost of metadata/GC. History = snapshots + log; rollback loads a snapshot into a new branch.",
+      "pitfalls": [
+        "Proposing \"just locks\" or last-write-wins for text — edits are lost.",
+        "Allowing one document's operations on several nodes without ordering/coordination in OT.",
+        "Saving every keystroke as a separate DB request.",
+        "Forgetting the offline queue and resending unacknowledged operations."
+      ],
+      "followUps": [
+        {
+          "q": "What do you choose if offline mode is mandatory?",
+          "a": "A CRDT such as Yjs: it allows local edits without a server and merges them on reconnect. If offline is not required, OT is lighter in memory and needs no CRDT metadata."
+        },
+        {
+          "q": "How do you serve version history and rollback?",
+          "a": "Store snapshots at boundaries (for example every Nth version) and the operation log between them; rollback loads the needed snapshot into a new version branch without deleting the old one."
+        }
+      ],
+      "topic": "Collaborative editing",
+      "tags": [
+        "realtime",
+        "ot",
+        "crdt",
+        "websocket"
+      ],
+      "rubric": [
+        "Deliberately chooses OT or CRDT and compares them for offline/online",
+        "Keeps one authoritative node per document and sticky routing",
+        "Separates snapshot and operation log and describes compaction",
+        "Handles the offline queue and resending unacknowledged ops",
+        "Treats presence as ephemeral, not stored in the DB",
+        "Discusses recovery after node failure and version history",
+        "Names trade-offs of save frequency and the data model choice"
+      ]
+    }
   },
   {
     "id": "sd-live-metrics-dashboard",
@@ -922,7 +1446,44 @@
     "section": "sd-realtime-collab",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Live metrics dashboard: 5,000 servers send 10 metrics every 10 seconds; graphs must cover the last hour with 2–5 second refresh and threshold alerts. How do you design ingestion, storage, aggregation, and queries?",
+      "shortAnswer": "Ingest through a buffer into a columnar TSDB with batched writes, keep raw points for 1–2 days and downsample beyond that. Dashboards read ready rollups and cache responses for 2–5 seconds; alerts run in a separate evaluation loop with windows and state.",
+      "answer": "### Requirements and estimates\nAgents push metrics; hourly graphs refresh every 2–5 s; threshold alerts with state (\"for N minutes\"). Reads p99 < 500 ms; writes survive short outages. Ingest: 5,000 × 10 / 10 s = **5,000 points/s**; ~100 B/point ≈ 43 GB/day raw.\n\n### Data, flow and failures\n`POST /ingest` takes batched points (gzip): `{metric, labels, points: [[ts, value]]}` → `204`. `samples(series_id, ts, value)` lives in a Prometheus-compatible TSDB (Thanos/Mimir), ClickHouse, or TimescaleDB: time-partitioned, sorted by `(series_id, ts)`. Rollups (`avg/min/max/count`): 1-minute for 30 days, 1-hour for a year; raw 24–48 h.\nAgents → LB → stateless collector → Kafka/TSDB WAL → TSDB; buffering absorbs spikes and restarts. The dashboard service reads rollups or raw data, limits series, and caches results 2–5 s in Redis keyed by `(query, step)`. An alert worker runs rules every 15–30 s, tracks `pending → firing → resolved`, and notifies only on transitions with grouping.\nPartition by time/series hash, add replicas, pre-aggregate rollups on ingest. Cap cardinality (no `user_id`/`request_id` labels), align `step` to the range. Buffer down → agents retry from local disk; TSDB node down → replica or Kafka replay. Late data → a watermark blocks alerts on incomplete windows; storms → `for`, grouping, dedup; heavy queries → timeouts/series limits. Trade-offs: raw 10 s points cost more, 1-min rollups hide spikes (keep min/max); periodic alerts are simpler than streaming but slower.",
+      "pitfalls": [
+        "Inserting each point with a separate INSERT into PostgreSQL and wondering why it dies at 5k/s.",
+        "Keeping raw 10-second data for a year without rollups.",
+        "Allowing arbitrary labels (user_id) and causing a cardinality explosion.",
+        "Evaluating alerts over an incomplete window and firing falsely on every restart."
+      ],
+      "followUps": [
+        {
+          "q": "Why a TSDB and not a regular relational database?",
+          "a": "A TSDB is optimized for append-only time series: compression, time partitioning, fast range queries and aggregations. A relational DB can work too (TimescaleDB is a PostgreSQL extension), but at tens of thousands of points/s and years of retention a specialized store is cheaper."
+        },
+        {
+          "q": "How do you avoid losing data when an agent cannot send metrics?",
+          "a": "The agent writes to a local WAL/buffer on disk and retries with idempotent batches (points with the same series_id+ts overwrite each other), and there is a buffer before storage on the server."
+        }
+      ],
+      "topic": "Live metrics dashboard",
+      "tags": [
+        "metrics",
+        "timeseries",
+        "alerting",
+        "observability"
+      ],
+      "rubric": [
+        "Estimates points/s and volume (≈5k points/s, ~43 GB/day)",
+        "Chooses a TSDB/columnar store, not OLTP, and justifies it",
+        "Separates ingest from storage with a buffer; agents buffer on failure",
+        "Sets up downsampling/rollups and retention",
+        "Caches dashboard queries and caps cardinality/heavy queries",
+        "Builds stateful alerts with windows and no false positives",
+        "Names trade-offs of granularity/cost and push vs pull"
+      ]
+    }
   },
   {
     "id": "sd-multi-tenant-saas",
@@ -983,7 +1544,44 @@
     "section": "sd-platform-multitenant",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Multi-tenant B2B SaaS: 10,000 organizations with 5 to 50,000 users each; data isolation, roles, custom fields, billing, and noisy-neighbor protection. Which isolation model will you choose, and how do you organize authorization, migrations, and scaling?",
+      "shortAnswer": "By default, a shared database with a mandatory tenant_id and Row-Level Security; for large and enterprise customers, a dedicated database/shard. The tenant is derived at entry from the token/subdomain, all queries and caches are scoped to it, and quotas, separate shards, and fair-share queues protect against noisy neighbors.",
+      "answer": "### Requirements and estimates\nTenant = organization: strict isolation, roles, custom fields, billing usage, export/deletion, noisy-neighbor protection. 10,000 tenants, 5M users, DB 1–5 TB, peak 100k rps.\n\n### Isolation and auth\nShared database by default with mandatory `tenant_id` and Row-Level Security; large/enterprise tenants get a dedicated database/shard — DB-per-tenant for all 10,000 is not economical. The tenant comes from the subdomain or OIDC claim `{sub, tenant_id, roles}`; business endpoints never take `tenant_id` from the body. `memberships(tenant_id, user_id, role)`; roles are checked in middleware per action; platform admins use a separate audited path. RLS is the second layer.\n\n### Data, scaling, migrations and failures\nTables carry `tenant_id`, composite keys `(tenant_id, id)`, FKs include it. RLS policy `tenant_id = current_setting('app.tenant_id')`, set per transaction (`SET LOCAL`). A tenant router maps `tenant_id → shard`; caches are prefixed by `tenant_id`; fair-share queues, per-tenant concurrency/rate limits, plan quotas. Migrations use expand/contract: nullable column, dual writes, batched backfill, switch reads, drop old path; canary tenants. Failures: missing filter → RLS, isolation tests, review; bad migration → canaries, code rollback; failed shard → only its tenants degrade. Shared vs dedicated trades cost for isolation/blast radius; \"shared + dedicated for enterprise\" is the hybrid. RLS is safer than app filtering but affects plans; use both.",
+      "pitfalls": [
+        "Taking tenant_id from the request body or a query parameter and trusting it.",
+        "Proposing database-per-tenant for 10,000 organizations without costing operations.",
+        "Forgetting RLS/isolation tests and cache keys without a tenant prefix.",
+        "Not planning for noisy neighbors or zero-downtime migrations."
+      ],
+      "followUps": [
+        {
+          "q": "How do you choose an isolation model for a specific customer?",
+          "a": "By security/compliance requirements (for example data residency), size, and willingness to pay: shared for the mass segment, a dedicated database or region for enterprise with strict requirements — decide by segment, not one-size-fits-all."
+        },
+        {
+          "q": "How do you avoid breaking connections when using RLS?",
+          "a": "In the connection pool, run `SET LOCAL app.tenant_id = ...` inside the transaction before the query (or reset it when returning to the pool) so tenant_id never sticks to a connection; plus tests asserting that a query without tenant_id returns nothing or errors."
+        }
+      ],
+      "topic": "Multi-tenant SaaS",
+      "tags": [
+        "multi-tenant",
+        "isolation",
+        "saas",
+        "rls"
+      ],
+      "rubric": [
+        "Compares shared/schema/database-per-tenant and picks a hybrid by segment",
+        "Derives the tenant from authentication and includes tenant_id in all keys",
+        "Adds RLS as a second layer and verifies isolation in caches/queues",
+        "Describes RBAC/memberships and a separate path for platform admins",
+        "Protects against noisy neighbors with quotas, shards, and fair-share queues",
+        "Proposes safe expand/contract migrations and canary tenants",
+        "Discusses blast radius and isolation cost"
+      ]
+    }
   },
   {
     "id": "sd-activity-feed-analytics",
@@ -1044,7 +1642,44 @@
     "section": "sd-data-pipelines",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Product event analytics: 200 events/s average, peaks up to 20k/s, funnel, retention, and slice queries over 30 days. How do you design collection, storage, and query execution so peaks lose no events while analytics stay fresh?",
+      "shortAnswer": "Events go in batches from the SDK to a collector, buffer in Kafka, and land in a columnar store (ClickHouse) that serves funnels and retention; raw data is duplicated to object storage for cheap long-term retention. Idempotency is by event_id, and fresh aggregates are 1–5 minutes behind.",
+      "answer": "### Requirements and estimates\nProduct events; at-least-once + dedup; count/funnel/retention over 30 days; dashboards fresh within 1–5 min. 200 events/s × 500 B ≈ 8.6 GB/day raw; peaks 20k/s (100× average) need buffering and backpressure.\n\n### API, data and flow\n`POST /v1/ingest` takes `{event_id, event, distinct_id, ts, properties}` in batches of 100–500 (gzip) → `202`. `POST /v1/query` `{type, events, filters, from, to}`; heavy queries return `{queryId}`.\nClickHouse table `events(project_id, event, distinct_id, ts, properties JSON)` `ORDER BY (project_id, event, ts)`, partitioned by day, dedup by `event_id`. Raw history goes to Parquet in object storage; rollups like `daily_active` serve dashboards; metadata in PostgreSQL.\nSDK → LB → stateless collector (auth, validation, rate limit) → Kafka (`project_id` key) → consumers batch 10–100k rows into ClickHouse every 1–2 s. Funnels use time-ordered per-user events (`windowFunnel`); retention intersects first-event cohorts with day-N activity.\n\n### Scaling and failures\nKafka buffers peaks; ClickHouse shards by `project_id`. Pre-aggregates remove most dashboard load; cap property cardinality and limit query ranges. Kafka/ClickHouse down → collector returns 503, SDK retries with backoff and a local buffer; `event_id` makes retries idempotent. Late events land in past partitions within a window; dashboards use a watermark. Trade-offs: hot 30–90 days in ClickHouse, cold in the lake; exactly-once across SDK → Kafka → OLAP is fragile.",
+      "pitfalls": [
+        "Proposing to write all events into PostgreSQL/MySQL and compute funnels on the fly.",
+        "Having no buffer for the 20k/s peak and losing events on storage 503s.",
+        "Putting high-cardinality properties (user_id, email) into sorting keys and exploding index/memory size.",
+        "Computing funnels/retention with a full scan and ignoring cost limits."
+      ],
+      "followUps": [
+        {
+          "q": "How do you compute 30-day retention without scanning all events on every query?",
+          "a": "Store daily aggregates `(project_id, date, distinct_id, event)` (or bitmaps/HLL for large volumes) and intersect cohorts by day; for exact unique users use bitmap structures or dedicated active-user tables."
+        },
+        {
+          "q": "Why Kafka + ClickHouse instead of writing directly to ClickHouse?",
+          "a": "Kafka buffers peaks, decouples collection from storage, allows replaying when a consumer fails, and supports several consumers (real-time aggregates, archive to the lake) without affecting the collector."
+        }
+      ],
+      "topic": "Activity feed and event analytics",
+      "tags": [
+        "analytics",
+        "events",
+        "clickhouse",
+        "kafka"
+      ],
+      "rubric": [
+        "Estimates throughput (200/s, peaks 20k/s) and volume, chooses a columnar store",
+        "Places Kafka/a buffer between collector and storage, SDK retries",
+        "Provides idempotency by event_id and handles late events",
+        "Describes funnel/retention queries and pre-aggregates",
+        "Splits hot OLAP data from long-term lake storage",
+        "Caps cardinality, query cost, and concurrency",
+        "Names trade-offs of freshness/cost and at-least-once vs exactly-once"
+      ]
+    }
   },
   {
     "id": "sd-file-sync",
@@ -1105,7 +1740,44 @@
     "section": "sd-data-pipelines",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "File synchronization across devices (a Dropbox core): 1M users, 500M files, versions, sharing, offline. How do you detect changes, transfer data, resolve conflicts, and support resumable uploads?",
+      "shortAnswer": "The client splits files into blocks and uploads only blocks missing by hash, while the server stores metadata and a namespace change log. Sync is incremental by cursor, versions are idempotent by client-id, and conflicts are resolved by checking the base revision or creating a conflicted copy.",
+      "answer": "### Requirements and estimates\nMulti-device sync of folders, versions, sharing, offline edits, resume, dedup, conflicts. 500M files × ~500 KB ≈ 250 TB (blocks in S3, metadata in DB); ~2% change daily = 10M files ≈ 116/s, ~5 TB/day. Metadata 500M rows ≈ 150 GB in partitioned PostgreSQL.\n\n### API and data\n`POST /sync/init {namespaceId, baseRev, blocks: [hash]}` returns missing blocks + presigned URLs. `POST /files/commit {entryId, baseRev, blockList, size, clientId}` → `{rev}` or `409` with the fresh revision. `GET /changes?namespaceId=&since=rev&limit=500` → ops + `nextCursor`.\n`blocks(hash PK, size, refcount)`; `file_entries(id, ns_id, path, parent_id, file_id, rev)`; `revisions`; `change_log(id, ns_id, seq, op, entry_id, rev, ts)` with monotonic `seq` per namespace.\n\n### Flow, failures and trade-offs\nClient chunks with content-defined chunking + SHA-256. Init → missing blocks → upload only those → commit with `baseRev`; stale `baseRev` → 409 (merge text, else conflicted copy). Server updates entries, revisions, `change_log`, notifies via Pub/Sub/WS; clients fetch `changes since cursor`, download missing blocks, apply; sharing is an ACL checked per event.\nMetadata shards by `ns_id`; blocks go straight to S3; dedup via refcount or mark-and-sweep GC. Interrupted upload resumes by hash; orphan blocks are aged out. Trade-offs: CDC survives insertions (fixed blocks shift); dedup saves storage but adds chunking/GC; optimistic `baseRev` fits offline but needs a conflict policy.",
+      "pitfalls": [
+        "Syncing whole files on every change and not deduplicating.",
+        "Proxying blocks through the metadata service and killing it with bandwidth.",
+        "Committing without checking the base revision and silently overwriting others' changes.",
+        "Ignoring the client offline queue and missed notifications."
+      ],
+      "followUps": [
+        {
+          "q": "Why content-defined chunking instead of 4 MB blocks?",
+          "a": "When bytes are inserted at the start of a file, fixed blocks all shift and stop matching by hash, forcing a full re-upload. CDC boundaries depend on content, so unchanged parts produce the same blocks and deduplicate."
+        },
+        {
+          "q": "How do you share a folder without copying?",
+          "a": "A shared namespace with ACLs on folders: `change_log` events are visible to all namespace members within their permissions, and content-addressed blocks are shared, so there is no physical copy — only permissions and links."
+        }
+      ],
+      "topic": "File synchronization",
+      "tags": [
+        "file-sync",
+        "deduplication",
+        "sync",
+        "storage"
+      ],
+      "rubric": [
+        "Estimates volume (250 TB) and change rate (~10M files/day)",
+        "Proposes block-level sync with hash dedup and direct S3 uploads",
+        "Keeps a namespace change log with a cursor for incremental sync",
+        "Resolves conflicts via baseRev and conflicted copies/merge",
+        "Describes the offline queue, resume, and op idempotency",
+        "Plans version storage, refcount, and block GC",
+        "Names trade-offs of CDC vs fixed blocks and version retention"
+      ]
+    }
   },
   {
     "id": "sd-link-preview",
@@ -1166,7 +1838,44 @@
     "section": "sd-media-messaging",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "A URL preview service for a messenger: 10M links/day, it must fetch title/description/og:image, download and crop the image, and cache. How do you design it so it is not an SSRF tool and does not hang on slow sites?",
+      "shortAnswer": "Previews are built asynchronously by workers behind a strictly controlled egress proxy that blocks private IPs, limits redirects, and enforces timeouts; results are cached by normalized URL, images are cropped and served via CDN, and identical requests are coalesced with singleflight.",
+      "answer": "### Requirements and estimates\nReturn title, description, site name, favicon, image; OG/Twitter Cards with `<title>` fallback; 3–5 s timeout; cache; SSRF protection (private IPs, metadata endpoints, DNS rebinding, redirects). 10M links/day ≈ 116/s, peaks ~1,000/s; ~70% cache hits leave ~30–300 fetches/s. HTML ≤ 1–2 MB; images resized to 400×210.\n\n### API, data and flow\n`GET /preview?url=` → metadata from cache or `202` + webhook; `GET /img/{hash}` serves the cropped image via CDN. `previews(url_hash PK, url_normalized, title, description, image_key)`; TTL 7–30 days, failures 1–6 h; key = normalized URL (strip `utm_*`).\nWorkers pull jobs through an **egress proxy**: resolve DNS, verify every IP is public (block RFC1918, loopback, link-local, 169.254.169.254, private IPv6), connect to the verified IP (pin) to prevent DNS rebinding. Only http/https, 3–5 re-validated redirects, timeouts and max size. Stream-parse only `<head>`, extract og tags, resolve relative URLs; fetch the image with the same checks, crop/resize, store in S3/CDN.\n\n### Scaling, failures and trade-offs\nWorkers auto-scale by queue depth; singleflight by `url_hash`; per-domain rate limits. A headless browser for JS sites is a separate 10–100× costlier pool. Slow site → timeout + `{title: host}`; SSRF attempts → block at proxy and alert. Trade-offs: sync couples latency to the target, async 202 is resilient; HTTP parser misses SPA meta; long TTLs fit stable pages; own proxy controls SSRF, third-party leaks URLs.",
+      "pitfalls": [
+        "Fetching a user-supplied URL directly from the app without IP and redirect checks — classic SSRF.",
+        "Downloading an entire page with no size limit and no timeout.",
+        "Not caching or deduplicating identical links and hammering third-party sites.",
+        "Forgetting relative URLs in og:image and a fallback when og tags are absent."
+      ],
+      "followUps": [
+        {
+          "q": "How do you defend against DNS rebinding?",
+          "a": "Resolve the name once, verify all returned IPs are public, and connect to the verified IP (with proper Host/SNI), never letting the OS resolve the name again; repeat the check on every redirect."
+        },
+        {
+          "q": "What about sites that expose meta tags only after JS executes?",
+          "a": "Either accept the fallback (title/domain) or use a separate pool of isolated headless browsers with hard timeouts, memory limits, and network access only through the proxy; enable it only for allowlisted domains or based on metrics."
+        }
+      ],
+      "topic": "URL preview (link preview)",
+      "tags": [
+        "link-preview",
+        "ssrf",
+        "caching",
+        "workers"
+      ],
+      "rubric": [
+        "Defends against SSRF: IP validation, DNS pinning, redirects, schemes, egress proxy",
+        "Caps timeouts and response size and parses only head/meta tags",
+        "Builds an async worker pipeline with a queue and singleflight",
+        "Caches metadata and images keyed by normalized URL",
+        "Crops/resizes images and serves them via CDN/object storage",
+        "Describes fallback on timeout/error and negative caching",
+        "Names trade-offs of sync/async and headless browsers"
+      ]
+    }
   },
   {
     "id": "sd-online-presence",
@@ -1227,7 +1936,44 @@
     "section": "sd-realtime-collab",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "Online presence and statuses in a product with 20M DAU: 1–3M concurrent WebSocket connections, \"online / last seen N minutes ago\", \"typing…\", and unread indicators. How do you compute presence without killing the database or sending an avalanche of updates?",
+      "shortAnswer": "Presence is ephemeral state in Redis with a TTL: a heartbeat every 30 seconds refreshes the key, and last_seen is written to the DB asynchronously with debouncing. Status changes go only to subscribers via pub/sub, and typing lives with a TTL of seconds and is never persisted.",
+      "answer": "### Requirements and estimates\nOnline/away/offline, `last_seen`, \"typing…\", privacy, hard disconnects, 1–3M WebSockets, 1–2 s updates. 2M connections / 30 s heartbeat ≈ **67k updates/s** — impossible in PostgreSQL, fine in Redis; 3M keys × ~100 B ≈ 300 MB.\n\n### API, data and flow\nWS: `presence.subscribe{userIds}`; server pushes `presence.update{userId, status, lastSeen}`; client sends `heartbeat`, `typing.start/stop`.\nRedis: `presence:{userId}` → `{status, lastSeen, nodeId, connCount}` TTL 60–90 s. `last_seen` goes to PostgreSQL asynchronously (debounced 1–5 min, on disconnect), never on the hot path.\nThe gateway registers connections locally and in Redis. Heartbeats extend TTL every 30 s in pipelined batches (avoiding 67k individual `SET`s). A status change → publish to a per-user channel; gateways with subscribers deliver `presence.update`. Typing goes only to conversation participants, unpersisted (5 s client TTL); unread counts are separate counters.\n\n### Scaling, failures and trade-offs\nGateways scale by connections (~50–100k/node), state lost on restart. Redis Cluster shards by userId; per-user channels avoid global broadcast. Hard disconnect → TTL expires in 60–90 s; clean close → offline immediately; gateway crash → clients reconnect with jitter. Redis down → local presence + \"unknown/last known\"; missed events → periodic refresh. Trade-offs: TTL + async `last_seen` trades accuracy for DB load; push is fresh, poll is simpler; privacy is enforced server-side.",
+      "pitfalls": [
+        "Writing heartbeats to PostgreSQL (67k writes/s) or updating last_seen on every ping.",
+        "Keeping online status only in one node's memory — it is lost on reconnect to another node.",
+        "Broadcasting status to all users globally instead of subscribers.",
+        "Forgetting TTLs and showing a crashed client as online forever."
+      ],
+      "followUps": [
+        {
+          "q": "How do you reduce 67k heartbeat updates per second?",
+          "a": "Batch them: keep live connections locally on the gateway and extend key TTLs with pipelined calls every 10–15 s (or use a 90 s TTL and refresh less often); don't count heartbeats from inactive tabs separately — one connection per user/device."
+        },
+        {
+          "q": "Why not store typing in the database?",
+          "a": "It is an ephemeral event with a 5-second TTL that must not outlive the connection; writing it to a DB adds load and garbage, while pub/sub with a client TTL solves it."
+        }
+      ],
+      "topic": "Online presence and statuses",
+      "tags": [
+        "presence",
+        "websocket",
+        "redis",
+        "realtime"
+      ],
+      "rubric": [
+        "Estimates heartbeat load (≈67k/s) and rejects writing presence to PostgreSQL",
+        "Stores presence in Redis with TTL and writes last_seen asynchronously with debounce",
+        "Sends updates only to subscribers via pub/sub, without global broadcast",
+        "Describes typing as an ephemeral event with a TTL",
+        "Handles hard disconnects via TTL and reconnect with jitter",
+        "Enforces last_seen privacy on the server",
+        "Names trade-offs of accuracy/load and push vs poll"
+      ]
+    }
   },
   {
     "id": "sd-feature-flags",
@@ -1288,6 +2034,43 @@
     "section": "sd-platform-multitenant",
     "topics": [
       "system-design"
-    ]
+    ],
+    "en": {
+      "question": "A feature flag and A/B experiment service for 200 services: flags targeting by user, region, and percentage, instant switching, audit, and an SDK. How do you ensure evaluation latency < 10 ms, determinism, and operation when the service is unavailable?",
+      "shortAnswer": "Flag evaluation runs locally in the SDK against a cached configuration snapshot, so the network is not in the hot path. The control plane stores rules and audit, distributes versioned snapshots via streams and polling, and the SDK keeps working from the last known snapshot on disk when the service is unavailable.",
+      "answer": "### Requirements and estimates\nFlags (on/off, percentage, targeting, A/B variants), second-level propagation, audit/RBAC, SDKs, local evaluation p99 < 10 ms, deterministic bucketing, control-plane outage tolerance. ~1,000 flags, 50k evaluations/s. A snapshot (hundreds of KB) fits in memory; per-evaluation network calls would add 50k rps and latency.\n\n### API, data and flow\nManagement API (`POST/PATCH /flags/{key}`, `/kill`, `/history`); SDK fetches `GET /sdk/config?since=version` or `GET /sdk/stream` (SSE), evaluating `client.evaluate(flagKey, context)` locally.\n`flags(key, project_id, enabled, variants, rules, salt, version)`, `audit_log(actor, flag_key, before, after, ts)`. Rules use attribute conditions and `hash(flagKey + salt + userId) % 10000 < percent` for rollout. Snapshots are immutable, monotonic `version`, on object storage/CDN, announced via pub/sub.\nThe control plane validates rules, writes PostgreSQL + audit, publishes the snapshot and announces its version. The SDK swaps the snapshot atomically and persists it to disk. Experiment exposures go asynchronously to analytics.\n\n### Scaling, failures and trade-offs\nSDKs fetch from CDN or receive push; polling every 30–60 s is the fallback. Control plane/CDN down → last disk snapshot, or safe defaults (off, except kill-switch). Bad rule → validation, instant `kill`, audit. Trade-offs: local is fast but can lag; remote is fresh but adds a hop; push beats polling but needs reconnects; never change salt mid-experiment.",
+      "pitfalls": [
+        "Making a network request to the flag service for every evaluation in the hot path.",
+        "Random bucketing with `Math.random()` on each call — users flip between variants.",
+        "Failing or turning everything off when the control plane is unavailable instead of using the last snapshot.",
+        "Forgetting audit, RBAC, and an emergency kill-switch."
+      ],
+      "followUps": [
+        {
+          "q": "How do you ensure a user always gets the same variant across services?",
+          "a": "Use the same deterministic hash (for example `hash(flagKey + salt + userId) % 10000`) and test vectors in CI for all SDKs; freeze the salt at experiment start and only increase the percentage."
+        },
+        {
+          "q": "How do you implement emergency shutdown of a feature during an incident?",
+          "a": "A kill-switch is a high-priority flag checked first; changing it in the admin UI/CLI publishes a snapshot immediately, SDKs receive it via push, and even if the control plane is down the last snapshot already carries the disabled value. Add a local file switch as backup."
+        }
+      ],
+      "topic": "Feature flags and experiments",
+      "tags": [
+        "feature-flags",
+        "experiments",
+        "sdk",
+        "caching"
+      ],
+      "rubric": [
+        "Evaluates flags locally in the SDK from a cached snapshot, with no network in the hot path",
+        "Provides deterministic bucketing by hash with a fixed salt",
+        "Distributes versioned snapshots via CDN/stream plus polling fallback",
+        "Works on the last snapshot/default when the control plane is unavailable",
+        "Covers audit, RBAC, rule validation, and a kill-switch",
+        "Sends experiment exposures asynchronously without blocking evaluation",
+        "Names trade-offs of local/remote and push vs polling"
+      ]
+    }
   }
 ]
