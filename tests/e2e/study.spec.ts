@@ -51,6 +51,40 @@ test.describe("Учёба: главная, база, вопрос, повтор�
     await expect(page.getByText("В процессе · серия 1")).toBeVisible();
   });
 
+  test("вопрос с вариантами: выбор не проверяется до кнопки «Проверить ответ», есть «Не знаю»", async ({ page }) => {
+    await page.goto(appUrl("/questions/js-nan-quiz/"), { waitUntil: "networkidle" });
+    const article = page.locator("article").first();
+    const options = article.locator("button[data-state]");
+    await expect(options).toHaveCount(4);
+
+    const check = article.getByRole("button", { name: /^Проверить ответ$/ });
+    await expect(check).toBeDisabled();
+    await expect(article.getByRole("button", { name: /^Не знаю$/ })).toBeEnabled();
+
+    // Выбираем заведомо неверный вариант (B), но не проверяем его.
+    await options.nth(1).click();
+    await expect(options.nth(1)).toHaveAttribute("data-state", "selected");
+    await expect(options.nth(0)).toHaveAttribute("data-state", "idle");
+    await expect(check).toBeEnabled();
+    await expect(article.getByText("Неверно. Правильный вариант — A.")).toHaveCount(0);
+    await expect(article.getByText("Верно. Теперь проверьте, совпадает ли ваше объяснение с эталоном.")).toHaveCount(0);
+
+    await check.click();
+    await expect(article.getByText("Неверно. Правильный вариант — A.")).toBeVisible();
+    await expect(options.nth(0)).toHaveAttribute("data-state", "answer");
+    await expect(options.nth(1)).toHaveAttribute("data-state", "wrong");
+
+    // Сброс и сценарий «Не знаю»: правильный ответ подсвечивается без выбора варианта.
+    await article.getByRole("button", { name: /Пройти ещё раз/ }).click();
+    await expect(check).toBeDisabled();
+    await options.nth(2).click();
+    await article.getByRole("button", { name: /^Не знаю$/ }).click();
+    await expect(article.getByText(/Вы отметили/)).toBeVisible();
+    await expect(options.nth(0)).toHaveAttribute("data-state", "answer");
+    await expect(options.nth(2)).toHaveAttribute("data-state", "idle");
+    await expect(article.getByText("Неверно. Правильный вариант — A.")).toHaveCount(0);
+  });
+
   test("сессия повторения: активное припоминание и итоги", async ({ page }) => {
     await page.goto(appUrl("/review/?mode=new&limit=2"));
     const reveal = page.getByRole("button", { name: /Показать ответ/ });
