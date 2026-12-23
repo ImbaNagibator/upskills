@@ -44,7 +44,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc7515"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "JWT structure",
+      "tags": [
+        "jwt",
+        "auth",
+        "tokens",
+        "basics"
+      ],
+      "question": "What parts does a JWT consist of, and what does each one mean?",
+      "shortAnswer": "A JWT is three base64url segments separated by dots: a header with the token type and signing algorithm, a payload with claims such as sub, exp, and iss, and a signature for integrity verification. The header and payload are only encoded and readable by anyone who has the token, so never put secrets in them.",
+      "answer": "### The three parts of a token\n\n```text\nbase64url(header).base64url(payload).signature\n```\n\n- **Header** — JSON metadata: `alg` (signing algorithm, such as `RS256` or `ES256`), `typ: \"JWT\"`, often `kid` — a key identifier. The header is signed too.\n- **Payload** — JSON with claims. Standard ones: `iss` (issuer), `sub` (subject), `aud` (audience), `exp` (expiration), `nbf`, `iat`, `jti`. Others are custom: roles, tenant.\n- **Signature** — the issuer's signature over `header.payload`, usually RSA/ECDSA/EdDSA or HMAC. The server verifies it with the key to ensure the token was not tampered with.\n\n### What to keep in mind\n\n- Base64url is **encoding, not encryption**. Anyone can decode the payload:\n\n```js\nconst [header, payload] = token.split(\".\");\nconsole.log(JSON.parse(Buffer.from(payload, \"base64url\").toString()));\n// readable, but signature is NOT verified here!\n```\n\n- Only a verified signature proves authenticity; confidentiality requires JWE (RFC 7516), not plain JWT.\n- Do not put passwords, documents, medical data, or other secrets in the payload: tokens end up in logs, browser storage, and proxies.\n- Validating `exp` and other claims is the responsibility of the token consumer; a client can only look at the date.\n\nThe structure is defined by RFC 7519 and the signature by JWS (RFC 7515).",
+      "pitfalls": [
+        "Assume JWT is encrypted and the payload is hidden from the user.",
+        "Put a password, documents, or sensitive personal data in the payload.",
+        "Decode the token on the client and trust its fields without server-side signature verification."
+      ],
+      "followUps": [
+        {
+          "q": "How is JWS different from JWE?",
+          "a": "JWS is a signed token with three parts: the content is readable but protected from tampering. JWE is an encrypted token with five parts: the content is hidden from outsiders; OAuth/OIDC usually uses JWS."
+        },
+        {
+          "q": "Why does the header have a `kid` field?",
+          "a": "It identifies the key that signed the token. It lets the server pick the right key from the JWKS during rotation without trying every key."
+        }
+      ]
+    }
   },
   {
     "id": "api-mfa-factors-basics",
@@ -91,7 +118,34 @@
         "url": "https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Multi-factor authentication",
+      "tags": [
+        "mfa",
+        "2fa",
+        "auth",
+        "security"
+      ],
+      "question": "What is MFA, and what categories of authentication factors exist?",
+      "shortAnswer": "MFA requires proving identity with at least two different factor categories: something you know (password, PIN), something you have (TOTP app, hardware key, passkey), and something you are (biometrics). Two passwords or a password plus a security question are not MFA, because both belong to the knowledge category.",
+      "answer": "### Three factor categories\n\n| Category | Examples | Weakness |\n|---|---|---|\n| Knowledge | password, PIN, security question | phishing, brute force, database leak |\n| Possession | TOTP app, hardware key, passkey | device theft, SIM swap |\n| Inherence | fingerprint, Face ID, voice | biometric compromise |\n\nContext (network, device, behavior) is sometimes listed separately, but by itself it is rarely considered a full factor.\n\n### What counts as MFA\n\nMFA means two or more factors **from different categories**. Password + SMS code is MFA (knowledge + possession), while password + security question is not: both are knowledge. 2FA is a special case of MFA with exactly two factors.\n\n```text\nPassword + TOTP code (knowledge + possession)        → MFA ✓\nPassword + security question (knowledge + knowledge) → not MFA ✗\n```\n\n### What to choose in practice\n\n- **TOTP** (RFC 6238) is compatible and cheap, but a phishing page can capture the code.\n- **Hardware key or passkey (WebAuthn/FIDO2)** is phishing-resistant: the key is bound to the origin and never reveals its secret to the site.\n- **SMS codes** are weaker due to SIM swap and interception, but better than a password alone.\n- Provide backup codes and a recovery flow; otherwise losing a phone locks the account.\n\nMFA does not replace rate limiting, breached-password checks, and monitoring of suspicious logins.",
+      "pitfalls": [
+        "Treat a password plus a security question as MFA: both are factors from the same category.",
+        "Add MFA but leave a weak account recovery path without a second factor.",
+        "Use only SMS codes and ignore SIM swap and interception."
+      ],
+      "followUps": [
+        {
+          "q": "Why are passkeys considered phishing-resistant?",
+          "a": "The key is bound to the origin in the authenticator, and the browser will not sign a challenge for a fake domain; there is no secret the user can type into a malicious page."
+        },
+        {
+          "q": "What is MFA fatigue, and how do you defend against it?",
+          "a": "A flood of push notifications until the user approves a login. Defenses include number matching, rate limiting confirmation requests, dropping a simple \"Approve\" button, and alerts about suspicious activity."
+        }
+      ]
+    }
   },
   {
     "id": "api-bearer-token-header-quiz",
@@ -145,7 +199,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Authorization"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Passing bearer tokens",
+      "tags": [
+        "bearer",
+        "http",
+        "auth",
+        "tokens"
+      ],
+      "question": "How should an access token be passed in a request to an API?",
+      "shortAnswer": "An access token is sent in the Authorization: Bearer <token> header over HTTPS only. URLs, query parameters, and custom headers are unsuitable: the token leaks into logs, browser history, and Referer, while Basic is a different authentication scheme.",
+      "options": [
+        "In the URL: GET /v1/orders?access_token=<token>",
+        "In the Authorization: Bearer <token> header over HTTPS",
+        "In the Authorization: Basic <token> header",
+        "In the X-Auth-Token: Bearer <token> header — this is the only standard way"
+      ],
+      "answer": "### The right way\n\n```http\nGET /v1/orders HTTP/1.1\nHost: api.example.com\nAuthorization: Bearer eyJhbGciOiJSUzI1NiIs...\n```\n\nThe `Bearer` scheme is defined in RFC 6750: whoever presents the token gets access. Therefore send the token only over HTTPS, never log the `Authorization` header, and never put it in fields that feed analytics.\n\n### Why the other options are bad\n\n- **`?access_token=...` in the URL** — URLs are written to server and proxy access logs, browser history, the Referer header on navigation, and analytics. The token easily leaks to third parties.\n- **`Authorization: Basic`** — this is a different scheme: it carries `username:password` in base64 (often `client_id` and secret). An access token does not belong there; the receiver would parse it under the wrong scheme.\n- **A custom `X-Auth-Token`** — not a standard; third-party clients and tools do not know it, and intermediary proxies may route or rewrite it incorrectly.\n\n### What the client expects on error\n\nIf the token is missing, expired, or invalid, the resource server returns `401 Unauthorized` with `WWW-Authenticate: Bearer error=\"invalid_token\"`. If the token is valid but lacks the required scope, return `403 Forbidden`. The client should not retry indefinitely without refreshing the token.",
+      "pitfalls": [
+        "Pass the token as a query parameter and expose it in logs, history, and Referer.",
+        "Confuse `Bearer` with `Basic` and send an access token in a Basic header.",
+        "Log the entire `Authorization` header at the proxy or in the application."
+      ],
+      "followUps": [
+        {
+          "q": "What should be returned when no token is provided?",
+          "a": "`401 Unauthorized` with `WWW-Authenticate: Bearer`; if the token is invalid or expired, add `error=\"invalid_token\"`, but no details that would help an attacker."
+        },
+        {
+          "q": "Can an access token be stored in a cookie?",
+          "a": "Yes, for a browser session, but then you need `HttpOnly`, `Secure`, `SameSite`, and CSRF protection; for service-to-service and mobile clients the `Authorization: Bearer` header is more standard."
+        }
+      ]
+    }
   },
   {
     "id": "api-passkeys-webauthn",
@@ -192,7 +279,34 @@
         "url": "https://fidoalliance.org/passkeys/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Passkeys and WebAuthn",
+      "tags": [
+        "passkeys",
+        "webauthn",
+        "fido2",
+        "auth"
+      ],
+      "question": "How does passkey (WebAuthn) sign-in work, and why is it phishing-resistant?",
+      "shortAnswer": "During registration the authenticator creates an origin-bound key pair and gives the server only the public key; the private key stays on the device or in a password manager. At sign-in the server sends a random challenge, and the authenticator signs it tied to the origin — so a fake site cannot use the key.",
+      "answer": "### How sign-in works\n\nA passkey is a WebAuthn/FIDO2 credential based on public-key cryptography. The private key is stored in the authenticator (Touch ID, Windows Hello, a password manager, a YubiKey) and never leaves it.\n\n1. **Registration.** The server issues a `challenge`, `rp.id`, and user data. `navigator.credentials.create()` creates a key pair and returns a credential ID, the public key, and signed `clientDataJSON` and `authenticatorData`; the server verifies the origin, `rpIdHash`, and challenge.\n2. **Sign-in.** The server sends a new `challenge`:\n\n```js\nawait navigator.credentials.get({ publicKey: { challenge, rpId } });\n```\n\nThe server verifies the signature with the public key, along with the origin and `rpIdHash`.\n\n### Why it is phishing-resistant\n\nThe browser passes the origin to the authenticator, and the key does not work on another domain: a fake `app.example.evil.com` cannot request a signature for `app.example.com`. There is no secret the user can type into a malicious page — unlike a password or TOTP. Protection relies on possession of the authenticator and local biometrics/PIN.\n\n### What matters on the server\n\n- `challenge` is single-use with a short TTL; strictly verify `origin`, `rpIdHash`, and the signature.\n- Register multiple passkeys and a backup sign-in method, or losing a device locks the account.\n- Account recovery must not be weaker than the primary sign-in.",
+      "pitfalls": [
+        "Do not verify origin and `rpIdHash`, accepting a signature from a phishing domain.",
+        "Assume a passkey replaces backup sign-in methods and lose the account along with the device.",
+        "Allow the same challenge to be reused or store it without a TTL."
+      ],
+      "followUps": [
+        {
+          "q": "How is a passkey different from a TOTP code?",
+          "a": "TOTP is a shared secret the user types into the site; a phishing page can intercept the code. A passkey is an origin-bound asymmetric key pair: the site receives only a signature over the challenge, and the private key never leaves the authenticator."
+        },
+        {
+          "q": "What should happen if a user loses their device?",
+          "a": "Let them sign in with another registered passkey or a backup factor after additional verification; do not disable MFA entirely, and notify the user about the new sign-in method."
+        }
+      ]
+    }
   },
   {
     "id": "api-session-lifecycle-fixation",
@@ -239,7 +353,34 @@
         "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Session lifecycle and security",
+      "tags": [
+        "sessions",
+        "cookies",
+        "session-fixation",
+        "auth"
+      ],
+      "question": "How do you securely manage a server-side session: creation, rotation, lifetimes, and logout?",
+      "shortAnswer": "The session ID must be random and unpredictable, carried in an HttpOnly; Secure; SameSite cookie, and reissued after sign-in and privilege elevation — this prevents session fixation. The server stores the session in a shared store, sets idle and absolute timeouts, and logout deletes the server-side session, not just the browser cookie.",
+      "answer": "### Creation and cookie\n\nGenerate the session ID from a CSPRNG with at least 128 bits of entropy and keep it opaque: no `userId`, roles, or timestamps inside. The cookie is `HttpOnly; Secure; SameSite=Lax` (or `Strict`), `Path=/`, and preferably uses the `__Host-` prefix.\n\n```ts\nconst sid = randomBytes(32).toString(\"base64url\");\nawait redis.set(`sess:${sha256(sid)}`, JSON.stringify({ userId, createdAt: Date.now() }), { EX: 30 * 60 });\nres.cookie(\"__Host-sid\", sid, { httpOnly: true, secure: true, sameSite: \"lax\", path: \"/\" });\n```\n\n### Session fixation and rotation\n\nAn attacker can pre-seed the victim with a known ID and use it after the victim signs in. Therefore on login, privilege elevation, and password change, **delete the old session and issue a new ID**; never accept an ID from a query string or request body.\n\n### Lifetimes and logout\n\n- **Idle timeout** (15–30 minutes of inactivity) and an **absolute maximum** (hours or days): extend the TTL only on activity; for \"remember me\" use a separate long-lived token with rotation.\n- **Logout** deletes the session record on the server and clears the cookie with the same attributes; \"sign out everywhere\" deletes all sessions for the user.\n- **Password change, MFA reset, or compromise** invalidates all active sessions.\n- Store sessions in Redis/a database keyed by the ID hash, not in instance memory.",
+      "pitfalls": [
+        "Keep the old session ID after login and leave session fixation open.",
+        "Implement logout by only deleting the client cookie, leaving the session alive on the server.",
+        "Store sessions in instance memory and lose them on deploy or scaling."
+      ],
+      "followUps": [
+        {
+          "q": "How does an idle timeout differ from an absolute timeout?",
+          "a": "An idle timeout ends the session after a period without activity and is extended by requests. An absolute timeout caps the total session lifetime regardless of activity, so a stolen session does not live forever."
+        },
+        {
+          "q": "Why reissue the ID on privilege elevation?",
+          "a": "So an ID fixed earlier does not gain new privileges. A new session with a new ID and authentication level breaks the link to the old one."
+        }
+      ]
+    }
   },
   {
     "id": "api-email-otp-magic-links",
@@ -286,7 +427,34 @@
         "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "One-time codes and magic links",
+      "tags": [
+        "otp",
+        "magic-link",
+        "auth",
+        "passwordless"
+      ],
+      "question": "How do you securely implement sign-in with a one-time email code or magic link?",
+      "shortAnswer": "The link token or code must be random, stored only as a hash, have a short TTL, and be consumed on first successful use. Bind it to an account and purpose, rate-limit attempts and sends, return the same response for existing and non-existing addresses, and keep the link out of logs, Referer, and browser history.",
+      "answer": "### Generation and storage\n\nA magic link needs a CSPRNG with at least 128 bits (`randomBytes(32).toString(\"base64url\")`); a code is 6–8 digits with a hard attempt limit. Store the hash, `userId`, `purpose`, `expiresAt`, `consumedAt`, and an attempt counter in the database; a token issued for one purpose must not work for another.\n\n```ts\nconst raw = randomBytes(32).toString(\"base64url\");\nawait db.loginToken.create({\n  data: { userId, purpose: \"login\", tokenHash: sha256(raw), expiresAt: new Date(Date.now() + 10 * 60_000) },\n});\n```\n\nConsume atomically with `UPDATE ... WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now() RETURNING user_id`, or two concurrent clicks will both succeed.\n\n### Magic link pitfalls\n\n- **URL leakage.** The token lands in logs, history, `Referer`, and screenshots. Set `Referrer-Policy: no-referrer` and exchange the token via `POST` after the user clicks a button.\n- **Email scanners.** Filters and messengers may open the link before the user and \"burn\" the token, so GET must not confirm sign-in.\n- **TTL.** 5–15 minutes; invalidate older tokens when a new one is issued.\n\n### Codes and brute force\n\nLimit verification attempts per code, account, IP, and device; invalidate the code once attempts are exhausted. The response to a code request must be identical for known and unknown emails; send codes only to a verified address.",
+      "pitfalls": [
+        "Store the link token in plaintext and let it live for hours or days.",
+        "Confirm sign-in on a GET request, so an email scanner or preview consumes the link.",
+        "Respond differently for known and unknown emails, revealing the user database."
+      ],
+      "followUps": [
+        {
+          "q": "Why should a link not be consumed on the first GET from an email scanner?",
+          "a": "Corporate filters and messengers often open links in advance to check them. If GET consumes the token immediately, the user gets an error; so sign-in is confirmed by a separate POST after a button click."
+        },
+        {
+          "q": "How do you prevent brute-forcing a 6-digit code?",
+          "a": "Count attempts per code, account, IP, and device, invalidate the code after several failures, add delays and rate limiting, and do not reveal whether the account exists."
+        }
+      ]
+    }
   },
   {
     "id": "api-client-credentials-service-auth",
@@ -333,7 +501,34 @@
         "url": "https://datatracker.ietf.org/doc/html/rfc9700"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Client Credentials for service-to-service auth",
+      "tags": [
+        "oauth2",
+        "client-credentials",
+        "service-to-service",
+        "auth"
+      ],
+      "question": "How do services authenticate to each other with OAuth 2.0 Client Credentials, and what constraints matter?",
+      "shortAnswer": "In the Client Credentials flow a client service obtains an access token from the authorization server by presenting a client_id and secret or a signed JWT assertion, then calls the API with Authorization: Bearer. Keep tokens short-lived, scope them narrowly to the target API's audience, and register a separate client for each service identity.",
+      "answer": "### The flow\n\nClient Credentials (RFC 6749, §4.4) is a machine-to-machine flow with no user. The service authenticates to the authorization server and receives an access token:\n\n```http\nPOST /oauth/token\nAuthorization: Basic <base64(client_id:client_secret)>\nContent-Type: application/x-www-form-urlencoded\n\ngrant_type=client_credentials&scope=orders:read\n```\n\nThe response contains `access_token`, `token_type: \"Bearer\"`, and `expires_in`; no refresh token is usually issued, and the service requests a new token when it expires. The service then calls the API with `Authorization: Bearer <token>`.\n\n### How to configure it safely\n\n- **A separate client per service.** The token identifies the caller; revocation and rotation do not break neighbors.\n- **Strong authentication.** Keep the secret in a secret manager, not in code; for strict environments use `private_key_jwt` or mTLS-bound tokens (RFC 8705).\n- **Short TTL and caching.** Tokens live for minutes; cache until expiry and refresh with single-flight.\n- **Scope and audience.** Minimal permissions and a mandatory `aud`: a billing token must not be accepted by the orders service. The resource server verifies the signature or introspection, `iss`, `aud`, `exp`, and scope.\n- **Limitations.** Client Credentials has no user context: acting on a user's behalf requires Authorization Code or token exchange.\n\nOn secret leakage, revoke and rotate the secret; issued tokens live no longer than their TTL.",
+      "pitfalls": [
+        "Issue one shared `client_id` and secret to all services and lose track of who calls the API.",
+        "Accept tokens without checking `aud` and scope, so one service's token opens other APIs.",
+        "Keep the client secret in the repository or build config and never rotate it."
+      ],
+      "followUps": [
+        {
+          "q": "Why is there usually no refresh token in Client Credentials?",
+          "a": "The service can request a new token at any time by presenting its credentials; a long-lived refresh token would only increase the risk of leakage."
+        },
+        {
+          "q": "How is Client Credentials different from Authorization Code?",
+          "a": "Client Credentials authenticates the application itself without a user. Authorization Code requires a user login and issues a token on their behalf, so it fits access to user data."
+        }
+      ]
+    }
   },
   {
     "id": "api-jwt-validation-attacks",
@@ -380,7 +575,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc7517"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "JWT validation and common attacks",
+      "tags": [
+        "jwt",
+        "jws",
+        "validation",
+        "security"
+      ],
+      "question": "What are the most common JWT attacks, and how should a resource server validate a token?",
+      "shortAnswer": "The server verifies the signature only with a pre-approved algorithm and a key from a trusted JWKS, then checks iss, aud, exp/nbf with a small clock skew, and the token type. Attacks exploit alg: none, algorithm confusion to HMAC with a public key, kid injection, external jku/x5u, missing audience checks, and mixing ID tokens with access tokens.",
+      "answer": "### Validation order\n\n1. `alg` — only from an allowlist (for example `RS256` or `ES256`); never `none`, and never trust the token's value as the source of truth.\n2. Select the key by `kid` from the configured JWKS of the trusted issuer; never fetch `jku`, `x5u`, or an embedded `jwk`.\n3. Verify the signature with a vetted library, then check `iss`, that `aud` includes this API, and `exp`/`nbf` with up to a minute of clock skew.\n4. An ID token (audience is the client) must not be accepted as an access token; check scope and, where needed, revocation (`jti`, `token_version`).\n\n```ts\nconst { payload } = await jwtVerify(token, async (header) => {\n  if (header.alg !== \"RS256\") throw new Error(\"bad alg\");\n  return jwks.getKey(issuer, header.kid);\n}, { issuer, audience: \"https://api.example.com\", clockTolerance: 30 });\n```\n\n### Common attacks\n\n- **`alg: none`** — the library accepts an unsigned token when all algorithms are allowed.\n- **Algorithm confusion** — using an RSA public key as an HS256 secret; prevent it with a strict algorithm and key-type allowlist.\n- **`kid` injection** — `kid` is placed into a file path or SQL query; only exact-match keys from the JWKS are valid.\n- **`jku`/`x5u`/`jwk`** — the server fetches an attacker's key; trust only static sources.\n- **No `aud` or `exp` checks** — one service's token is accepted by another, and a stolen token lives too long.",
+      "pitfalls": [
+        "Read the algorithm from the token header and allow `none` or HMAC with a public key.",
+        "Fetch a key from `jku` or by `kid` without matching it against the trusted JWKS.",
+        "Verify only the signature and skip `aud`, `iss`, `exp`, and token type."
+      ],
+      "followUps": [
+        {
+          "q": "How do you rotate signing keys safely?",
+          "a": "Publish the new key in the JWKS with a new `kid` in advance, sign new tokens with it, and keep the old key in the JWKS until all tokens it signed have expired."
+        },
+        {
+          "q": "Why validate an ID token separately from an access token?",
+          "a": "An ID token is meant for the client and has an `aud` equal to the `client_id`, not the API. If the API accepts it as an access token, role confusion and bypassed checks become possible; verify type and audience explicitly."
+        }
+      ]
+    }
   },
   {
     "id": "api-sender-constrained-tokens-dpop-mtls",
@@ -427,6 +649,33 @@
         "url": "https://www.rfc-editor.org/rfc/rfc8705"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Client-bound tokens: DPoP and mTLS",
+      "tags": [
+        "dpop",
+        "mtls",
+        "tokens",
+        "security"
+      ],
+      "question": "Why is a bearer token dangerous when stolen, and how do you bind an access token to a client with DPoP or mTLS?",
+      "shortAnswer": "A bearer token is like cash: anyone who steals it can use it until it expires. DPoP (RFC 9449) requires a client-signed proof-of-possession JWT and binds the token to a key thumbprint via cnf.jkt, while mTLS-bound tokens (RFC 8705) bind the token to a mutual-TLS client certificate.",
+      "answer": "### The bearer token problem\n\nAn access token is like cash: the server cannot tell its owner from a thief. A leak via XSS, logs, or a proxy grants access until `exp`. TLS protects only the channel; a short TTL narrows the window but does not eliminate theft.\n\n### DPoP (RFC 9449)\n\nThe client generates a key pair and sends a `DPoP` header containing a signed JWT:\n\n```ts\nconst proof = await new SignJWT({ htm: \"GET\", htu: \"https://api.example.com/orders\", jti: randomUUID() })\n  .setProtectedHeader({ typ: \"dpop+jwt\", alg: \"ES256\", jwk: publicJwk })\n  .setIssuedAt()\n  .sign(privateKey);\n```\n\nAt the token endpoint the proof binds the token to the key: the token gets `cnf: { jkt: \"<JWK thumbprint>\" }`. When calling the API, the client sends `Authorization: DPoP <token>` and a fresh proof with `htm`, `htu`, `iat`, `jti`, and the token hash `ath`; the server verifies the signature, method, URL, freshness, and `jkt`. A stolen token is useless without the private key.\n\n### mTLS-bound tokens (RFC 8705)\n\nThe client authenticates with a client certificate during TLS, and the AS binds the token to its thumbprint (`cnf.x5t#S256`). The resource server compares the certificate and thumbprint. This is strong and familiar for service-to-service, but requires PKI, certificate issuance, and rotation; it is awkward for browsers.\n\n### Limitations\n\nBoth mechanisms require support at the AS and API, short TTLs, and non-exportable client keys. DPoP does not hide the token and does not replace HTTPS.",
+      "pitfalls": [
+        "Assume HTTPS alone stops a stolen token from being used.",
+        "Accept a DPoP proof without checking `htm`, `htu`, `jti`, and the match with `cnf.jkt`.",
+        "Adopt mTLS without a plan for issuing, rotating, and revoking client certificates."
+      ],
+      "followUps": [
+        {
+          "q": "Why does a DPoP request to the API include the `ath` field?",
+          "a": "It is the hash of the access token bound to the proof. It prevents pairing a stolen proof with another token and ties proof of possession to that specific access token."
+        },
+        {
+          "q": "Is an mTLS-bound token suitable for browser SPAs?",
+          "a": "Practically no: distributing and rotating client certificates in browsers is hard. For browsers, DPoP or plain short-lived tokens bound to a session are more common."
+        }
+      ]
+    }
   }
 ]

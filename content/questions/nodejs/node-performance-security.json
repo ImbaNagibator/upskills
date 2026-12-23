@@ -52,7 +52,40 @@
         "title": "Node.js: Command-line options",
         "url": "https://nodejs.org/api/cli.html"
       }
-    ]
+    ],
+    "en": {
+      "question": "A Node.js process's RSS grew to 700 MB while `heapUsed` stays around 120 MB. Which explanation and next step are correct?",
+      "shortAnswer": "RSS includes not only the V8 heap but also external memory (`Buffer`/`ArrayBuffer`), code, stacks, and libuv structures, so growing RSS with a small `heapUsed` likely means external buffers, fragmentation, or pages not returned to the OS after GC. Next, inspect `external`, `arrayBuffers`, the RSS trend, and capture a heap/external profile; `--max-old-space-size` only caps the V8 old space.",
+      "answer": "### Memory map\n`process.memoryUsage()` reports:\n- `rss` — total physical memory of the process (code, stacks, libuv, V8);\n- `heapTotal`/`heapUsed` — allocated and used V8 JS heap;\n- `external` — C++ objects tied to JS (including `Buffer`);\n- `arrayBuffers` — the `ArrayBuffer` and `Buffer` subset of external.\n\nLarge `Buffer`s live outside the V8 heap, and `heapUsed` does not reflect them. A service can be OOM-killed by its container with a \"small\" heap: watch `rss`, `arrayBuffers`, and the cgroup limit.\n\n### GC and why RSS does not drop immediately\nV8 uses generational GC: young generation (new objects, frequent collections) and old generation (long-lived, rarer and costlier). After a collection V8 may not return pages to the OS right away: memory stays in `heapTotal` as headroom, so RSS is high while `heapUsed` is low. That is a normal plateau, not a leak; a leak is steady growth after warm-up under repeated load.\n\n`--max-old-space-size` caps V8 old space (exceeding it means OOM). It does not cap `Buffer`/external memory, stacks, or code, so in a 512 MB container do not set `--max-old-space-size=512`: leave headroom for external buffers.\n\n```js\nconst m = process.memoryUsage();\nmetrics.gauge('node_rss_bytes', m.rss);\n```\nTrack the RSS trend, bound caches and buffers, and confirm a leak with heap snapshots.",
+      "topic": "Memory, GC, and RSS",
+      "tags": [
+        "nodejs",
+        "memory",
+        "gc",
+        "observability"
+      ],
+      "pitfalls": [
+        "Looking only at `heapUsed` and missing growth in external memory (`arrayBuffers`) and RSS.",
+        "Setting `--max-old-space-size` equal to the container limit and getting the container OOM-killed.",
+        "Treating any high RSS after startup as a leak without checking for a plateau after warm-up."
+      ],
+      "followUps": [
+        {
+          "q": "Why is Buffer not visible in `heapUsed`?",
+          "a": "Buffer data lives outside the V8 heap in external memory; only a small wrapper object is in the JS heap. That is why you look at `external` and `arrayBuffers`."
+        },
+        {
+          "q": "What does it mean when a process is killed with exit code 137 in Kubernetes?",
+          "a": "Usually the OOMKiller: the container exceeded its cgroup memory limit and was killed with SIGKILL (128+9); the cause may be heap, external buffers, fragmentation, or a leak — check RSS and graphs before the crash."
+        }
+      ],
+      "options": [
+        "This is a V8 heap leak: increase `--max-old-space-size` and restart the process",
+        "Most likely external memory (`Buffer`/`ArrayBuffer`) or fragmentation and pages not returned to the OS are growing; inspect `external`, `arrayBuffers`, the RSS trend, and capture a heap/external profile",
+        "`heapUsed` is always RSS minus code, so 700 MB is a normal heap and there is nothing to check",
+        "RSS is capped by `--max-old-space-size`, so the process should already have crashed with a V8 OOM error"
+      ]
+    }
   },
   {
     "track": "nodejs",
@@ -100,6 +133,33 @@
         "title": "MDN: 429 Too Many Requests",
         "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429"
       }
-    ]
+    ],
+    "en": {
+      "question": "How do you design rate limiting and abuse protection for a Node.js API that runs across multiple replicas?",
+      "shortAnswer": "Limits must be distributed: keep counters in a shared store (usually Redis) with atomic operations, not in process memory. Pick an algorithm (token bucket/sliding window) for the use case, count across several keys (IP, user, API key, endpoint), return 429 with `Retry-After` and rate limit headers, add brute-force protection, cheap checks at the edge, and graceful degradation under load.",
+      "answer": "### Why in-memory does not work\nWith `cluster` and replicas, each process has its own counter: with 4 replicas and a limit of 10 requests/min a user gets up to 40. Counters are lost on restart, and a `Map` keyed by IP grows without bound.\n\n### Algorithm and keys\n- **Token bucket** allows a burst up to the bucket size and sets the average refill rate. **Sliding window** is more precise but costs more memory; **fixed window** is simple but allows a double burst at window boundaries.\n- Keys: IP/subnet, user or API key, tenant, endpoint; for login, the account. Trust `X-Forwarded-For` only from a trusted proxy.\n\n### Implementation\nIn Redis, atomicity comes from a Lua script (token bucket in one script). Keys must have a TTL. If Redis is unavailable, decide in advance: fail-open (risking a burst) or fail-closed; usually a coarse local limit plus fail-open with an alert.\n\n```js\nres.writeHead(429, { 'Retry-After': String(retryAfterSeconds) });\nres.end(JSON.stringify({ error: 'too_many_requests' }));\n```\n\n### Layers and observability\nApply limits at the WAF/CDN/gateway (floods and bots), in the application (fair limits), and in queues (concurrency of heavy tasks). For HTTP, cap header and body size, timeouts, and `server.maxConnections`, otherwise slow clients and large bodies become a DoS on their own. Metrics: 429s by key, rejection rate, latency.",
+      "topic": "Rate limiting and abuse protection",
+      "tags": [
+        "nodejs",
+        "security",
+        "rate-limiting",
+        "redis"
+      ],
+      "pitfalls": [
+        "Keeping counters in an in-process `Map` across replicas: the limit is multiplied by the number of processes.",
+        "Trusting `X-Forwarded-For` without configuring trusted proxies.",
+        "Leaving Redis keys without a TTL and turning protection into a memory leak."
+      ],
+      "followUps": [
+        {
+          "q": "How is token bucket different from fixed window?",
+          "a": "Token bucket refills at a constant rate and allows a burst up to the accumulated tokens, smoothing the average rate; fixed window counts requests in a hard window and allows up to two limits at the boundary between adjacent windows."
+        },
+        {
+          "q": "What should you return to the client when the limit is exceeded, and how should it behave?",
+          "a": "429 Too Many Requests with `Retry-After` (and `RateLimit-*` where possible); the client does exponential backoff with jitter and does not retry immediately."
+        }
+      ]
+    }
   }
 ]

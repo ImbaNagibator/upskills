@@ -46,7 +46,35 @@
     "topics": [
       "nodejs",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How does the event loop in Node.js differ from the event loop in the browser?",
+      "shortAnswer": "Both runtimes use V8 and handle promises and microtasks the same way, but in Node the loop is driven by libuv and runs in phases (timers, poll, check, close) with no rendering. In the browser the loop is part of the HTML specification, with task queues and frame rendering; Node adds process.nextTick, setImmediate, and a blocking poll.",
+      "answer": "### Common ground\n- Both runtimes use V8 and the same microtask model: promises and `queueMicrotask` run after the current callback, before the next macrotask.\n- JS code is single-threaded in both; concurrency comes from asynchronous I/O.\n\n### Differences\n| | Browser | Node.js |\n|---|---|---|\n| Foundation | HTML specification (WHATWG) | libuv: epoll / kqueue / IOCP |\n| Queues | several task sources + microtasks | loop phases + nextTick queue + microtasks |\n| Rendering | style/layout/paint, `requestAnimationFrame`, `requestIdleCallback` | no rendering or frames |\n| Special APIs | `MessageChannel`, `setTimeout` | `process.nextTick`, `setImmediate` |\n| Microtasks | after each task and when the stack empties | after each callback/phase, nextTick before promises |\n\nThe Node loop moves through phases: timers -> pending callbacks -> idle/prepare -> poll -> check (`setImmediate`) -> close. The browser picks the next task from its queues and may paint a frame in between: a long task hurts FPS in the browser, while in Node it blocks I/O, timers, and health checks.\n\n```js\n// Node: these APIs do not exist in the browser\nprocess.nextTick(() => console.log('nextTick'));\nsetImmediate(() => console.log('immediate'));\n```\n\n**Bottom line:** the browser has no `setImmediate` or `process.nextTick`, while Node has no `window`, DOM, or animation frames; promise semantics are identical.",
+      "topic": "Event loop",
+      "tags": [
+        "event-loop",
+        "libuv",
+        "v8",
+        "browser"
+      ],
+      "pitfalls": [
+        "Saying the event loop in Node and browsers is identical while ignoring libuv phases, nextTick, and setImmediate.",
+        "Assuming Node has an equivalent of requestAnimationFrame or that the loop renders anything.",
+        "Confusing the process.nextTick queue with the microtask queue: nextTick runs before promises.",
+        "Forgetting that a long synchronous task in the browser delays a frame, while in Node it delays timers and network I/O."
+      ],
+      "followUps": [
+        {
+          "q": "What runs after the synchronous stack becomes empty?",
+          "a": "First the process.nextTick queue is drained, then the microtask queue (promises, queueMicrotask), and only then does the loop move to the next phase."
+        },
+        {
+          "q": "Why can setTimeout(fn, 0) in Node fire later than expected?",
+          "a": "Timers are processed only in the timers phase; if the loop is busy or sleeping in poll until the next timer, the delay grows, and Node enforces a minimum threshold of 1 ms."
+        }
+      ]
+    }
   },
   {
     "id": "node-event-loop-phases",
@@ -94,7 +122,34 @@
     "topics": [
       "nodejs",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "List the phases of the Node.js event loop and explain what happens in each.",
+      "shortAnswer": "The libuv loop goes through timers, pending callbacks, idle/prepare, poll, check, and close callbacks. Timers runs due setTimeout/setInterval callbacks, poll handles main I/O and waits for events, check runs setImmediate, and close runs close callbacks; after every callback, nextTick and microtasks are drained.",
+      "answer": "```text\n+ timers ------------+  due setTimeout / setInterval callbacks\n+ pending callbacks -+  deferred system I/O callbacks\n+ idle, prepare -----+  internal libuv needs\n+ poll --------------+  new I/O events and most fs/net callbacks; the loop waits here\n+ check -------------+  setImmediate\n+ close callbacks ---+  socket.destroy() and similar 'close' events\n```\n- **timers** — `setTimeout`/`setInterval` callbacks whose threshold has elapsed. The threshold is not an exact time: the callback waits for its phase.\n- **pending callbacks** — some system callbacks deferred by the kernel (for example, certain TCP errors).\n- **idle, prepare** — internal libuv phases not used by application code.\n- **poll** — the heart of the loop: it fetches new I/O events and runs their callbacks. With no ready events or timers, it sleeps here until the nearest timer or I/O.\n- **check** — `setImmediate`. Inside an I/O callback it runs before `setTimeout(..., 0)`: check follows poll immediately, while timers runs on the next iteration.\n- **close callbacks** — resource teardown (for example, a socket's `'close'`).\n\nAfter **every** callback (since Node 11), `process.nextTick` is drained, then promise microtasks. A recursive `nextTick` can occupy the loop forever and never reach poll.\n\n```js\nconst fs = require('node:fs');\nfs.readFile(__filename, () => {\n  setImmediate(() => console.log('check: immediate'));\n  setTimeout(() => console.log('timers: timeout'), 0);\n});\n// check first, then timers\n```",
+      "topic": "Event loop",
+      "tags": [
+        "event-loop",
+        "libuv",
+        "phases"
+      ],
+      "pitfalls": [
+        "Listing the phases in the wrong order or omitting pending callbacks and close.",
+        "Claiming setTimeout(fn, 0) always runs before setImmediate — inside an I/O callback it does not.",
+        "Treating poll as a simple queue check: in fact the loop blocks there waiting for I/O.",
+        "Not mentioning that nextTick and microtasks run after every callback, not only between phases."
+      ],
+      "followUps": [
+        {
+          "q": "Why does setImmediate reliably beat setTimeout(0) inside fs.readFile?",
+          "a": "The readFile callback runs in poll; the next phase is check with setImmediate, while timers with setTimeout comes only on the next loop iteration."
+        },
+        {
+          "q": "When does poll block the loop, and when does it wake up?",
+          "a": "With no ready callbacks or timers, the loop waits for I/O events up to the nearest timer; a pending setImmediate in check prevents it from sleeping."
+        }
+      ]
+    }
   },
   {
     "id": "node-nexttick-microtasks",
@@ -147,7 +202,35 @@
     "topics": [
       "nodejs",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How does process.nextTick differ from microtasks and macrotasks, and why does it matter?",
+      "shortAnswer": "process.nextTick puts a callback in a separate Node queue drained before promises and queueMicrotask; microtasks run right after each callback before the next phase, while macrotasks (timers, I/O, setImmediate) run in loop phases. Both nextTick and microtasks can starve the loop if scheduled recursively.",
+      "answer": "### Execution levels\n1. **Synchronous code** — runs immediately.\n2. **`process.nextTick`** — a separate Node queue; runs after the current callback but **before** promises and before the loop continues.\n3. **Microtasks** — `Promise.then/catch/finally`, `queueMicrotask`, `await`; drained after the nextTick queue and before the next macrotask or phase.\n4. **Macrotasks** — timers, I/O, `setImmediate`, events: they enter the next loop phases.\n\n```js\nconsole.log('sync');\nsetTimeout(() => console.log('timeout'), 0);\nPromise.resolve().then(() => console.log('promise'));\nprocess.nextTick(() => console.log('nextTick'));\nqueueMicrotask(() => console.log('microtask'));\n// sync -> nextTick -> promise -> microtask -> timeout\n```\n\n### Why nextTick exists\n`nextTick` lets an API defer execution so a user callback runs only after the current stack finishes (many APIs and emitters do this). It is not a delay to the next loop iteration: the callback runs in the same phase, just after the current operation.\n\n### Starvation trap\n```js\nfunction spam() {\n  process.nextTick(spam); // the loop never reaches poll or timers\n}\n```\nThe same happens with recursive `queueMicrotask` or an endless `Promise.resolve().then(...)` chain. To really yield to the loop, use a macrotask: `setImmediate` (check) or `setTimeout(..., 0)`.\n\nBrowsers have only microtasks and task queues; `process.nextTick` is Node-specific.",
+      "topic": "Event loop",
+      "tags": [
+        "event-loop",
+        "nexttick",
+        "microtasks",
+        "promises"
+      ],
+      "pitfalls": [
+        "Confusing nextTick with a microtask and claiming they run interleaved.",
+        "Thinking nextTick runs in the next loop phase rather than right after the current callback.",
+        "Not mentioning the starvation risk of recursive nextTick or queueMicrotask.",
+        "Recommending setTimeout(0) to yield the stack instead of setImmediate: setTimeout depends on the timer threshold."
+      ],
+      "followUps": [
+        {
+          "q": "When is nextTick better than queueMicrotask?",
+          "a": "When you must guarantee ordering before promises (internal APIs, ecosystem compatibility); in ordinary code the standard queueMicrotask is preferable."
+        },
+        {
+          "q": "Does a nextTick scheduled inside another nextTick run before a promise?",
+          "a": "Yes, the nextTick queue is drained before microtasks, so nested nextTick callbacks run before then handlers."
+        }
+      ]
+    }
   },
   {
     "id": "node-output-order-basic",
@@ -203,7 +286,40 @@
     "topics": [
       "nodejs",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What does the code print, and in what order?",
+      "shortAnswer": "First the synchronous 1 and 6, then the nextTick queue — 4, then microtasks in insertion order — 3 and 5, and only then the timers phase fires setTimeout — 2. Total: 1, 6, 4, 3, 5, 2.",
+      "answer": "### Walkthrough\n1. `console.log('1')` and `console.log('6')` run synchronously: the other calls only schedule callbacks.\n2. Once the stack is empty, Node drains the **nextTick** queue -> `4`.\n3. Then comes the **microtask** queue (`Promise.then` and `queueMicrotask` in insertion order) -> `3`, then `5`.\n4. Only after that does the event loop reach the **timers** phase, where `setTimeout(..., 0)` fires -> `2`.\n\n`setTimeout(..., 0)` is a macrotask: it cannot overtake nextTick or microtasks, even if the timer is already due. The order of `3` and `5` is defined by the shared microtask queue: `then` and `queueMicrotask` are enqueued in call order. The synchronous logs always come first because the other calls only register callbacks; nothing asynchronous runs until the current stack unwinds.\n\nCheck: `node file.js` -> `1 6 4 3 5 2`.",
+      "topic": "Event loop",
+      "tags": [
+        "event-loop",
+        "nexttick",
+        "promises",
+        "output"
+      ],
+      "options": [
+        "1, 6, 3, 5, 4, 2",
+        "1, 6, 4, 3, 5, 2",
+        "1, 6, 4, 5, 3, 2",
+        "1, 4, 6, 3, 5, 2"
+      ],
+      "pitfalls": [
+        "Putting 3 before 4, forgetting that the nextTick queue runs before promises.",
+        "Swapping 3 and 5: queueMicrotask and then enter the same queue in call order.",
+        "Putting 2 before microtasks by assuming setTimeout(0) is immediate."
+      ],
+      "followUps": [
+        {
+          "q": "What changes if setTimeout(..., 0) is replaced with setImmediate?",
+          "a": "setImmediate belongs to the check phase; with an empty loop it also runs after nextTick and microtasks, so it stays last."
+        },
+        {
+          "q": "How do you get output after all timers?",
+          "a": "Schedule setImmediate from inside a setTimeout callback — it will go to the next loop iteration, after timers."
+        }
+      ]
+    }
   },
   {
     "id": "node-libuv-threadpool",
@@ -256,7 +372,35 @@
     "topics": [
       "nodejs",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What is the libuv thread pool, which operations run in it, and how do you control it?",
+      "shortAnswer": "libuv is the cross-platform asynchronous I/O layer; its thread pool (default 4, configured by UV_THREADPOOL_SIZE) runs blocking calls with no async OS API: part of fs, dns.lookup via getaddrinfo, zlib, and heavy crypto. Network sockets and timers are served by the event loop itself, not the pool.",
+      "topic": "Node.js architecture",
+      "tags": [
+        "libuv",
+        "thread-pool",
+        "architecture",
+        "dns"
+      ],
+      "answer": "### Architecture\nNode.js = V8 (JS execution) + libuv (event loop, async I/O, thread pool) + C++ bindings and the standard library. The thread pool exists for blocking system calls that cannot be made non-blocking.\n\n### What goes through the pool\n- async `fs.*` operations (except `fs.watch`/`fs.watchFile`, which have their own mechanisms);\n- `dns.lookup()` — `getaddrinfo` has no async API and blocks a thread; `dns.resolve*` uses c-ares in the loop, not the pool;\n- async `zlib`;\n- CPU-heavy crypto: `crypto.pbkdf2`, `crypto.scrypt`, async `crypto.randomBytes`, key generation.\n\n### What does NOT\n- TCP/UDP/HTTP sockets, pipes, and `setTimeout` are non-blocking and handled by the event loop via epoll/kqueue/IOCP;\n- `worker_threads` are separate V8 isolates, not libuv pool threads;\n- synchronous versions (`readFileSync`, `pbkdf2Sync`) block the main thread, not the pool.\n\n### Control\nSet the size with `UV_THREADPOOL_SIZE` before the first pool use (default 4); changing `process.env` after startup is unreliable, so set it at launch. The pool is shared per process: if 4 slow `pbkdf2` or `fs` calls occupy every thread, other operations (including `dns.lookup`) queue up.\n\n```bash\nUV_THREADPOOL_SIZE=8 node server.js\n```\n\nMore threads add parallelism for blocking calls at the cost of memory and contention; CPU-bound work belongs in `worker_threads`.",
+      "pitfalls": [
+        "Saying that all I/O, including network I/O, runs in the thread pool.",
+        "Assuming dns.lookup and dns.resolve work the same way.",
+        "Trying to change UV_THREADPOOL_SIZE from code after the first async operations.",
+        "Forgetting that synchronous fs/crypto APIs block the main thread, not the pool."
+      ],
+      "followUps": [
+        {
+          "q": "Why can dns.lookup become a bottleneck?",
+          "a": "It uses blocking getaddrinfo in the shared libuv pool; when threads are busy with fs or crypto, resolution waits. Alternatives are dns.resolve via c-ares or caching."
+        },
+        {
+          "q": "How do worker_threads differ from the libuv pool?",
+          "a": "The libuv pool runs threads for blocking system calls without a JS isolate; worker_threads are full threads with their own V8 isolate and event loop for JS."
+        }
+      ]
+    }
   },
   {
     "id": "node-blocking-event-loop",
@@ -309,7 +453,35 @@
     "topics": [
       "nodejs",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How do you detect that code is blocking the event loop, and what should you do with CPU-bound tasks?",
+      "shortAnswer": "Blocking shows up as rising latency: timers and I/O wait until synchronous code yields; monitorEventLoopDelay and eventLoopUtilization expose it. Move CPU-bound work off the main thread: split it into chunks yielding via setImmediate, offload to a worker_threads pool or a separate process, and replace sync APIs with async ones.",
+      "topic": "Performance",
+      "tags": [
+        "performance",
+        "event-loop",
+        "worker-threads",
+        "cpu-bound"
+      ],
+      "answer": "### What blocks the loop\n- sync APIs: `fs.readFileSync`, `crypto.pbkdf2Sync`, `zlib.gzipSync`, `child_process.execSync`;\n- heavy CPU in a handler: large `JSON.parse`/`stringify`, sorting millions of items, catastrophic-backtracking regexes, cryptography;\n- long loops and synchronous waits.\n\nWhile JS is busy, the loop never reaches poll: requests queue and timers run late.\n\n### Detect it\n```js\nconst { monitorEventLoopDelay, eventLoopUtilization } = require('node:perf_hooks');\nconst h = monitorEventLoopDelay({ resolution: 20 });\nh.enable();\nsetInterval(() => {\n  console.log('p99 lag, ms:', (h.percentile(99) / 1e6).toFixed(1));\n  h.reset();\n}, 5000).unref();\n```\n`monitorEventLoopDelay` reports loop delay; `eventLoopUtilization()` shows how long the loop is busy.\n\n### What to do\n1. **Avoid sync APIs** in request handling.\n2. **Chunk the work** and yield via `setImmediate` so the loop serves I/O between chunks.\n3. **Offload CPU to `worker_threads`**: a separate V8 isolate with `postMessage` (structured clone) or `SharedArrayBuffer`; workers are expensive, so use a pool (for example `piscina`) and bound the queue.\n4. **`cluster` or separate processes** scale across cores and isolate crashes; memory is not shared.\n5. Offload heavy native work to the libuv pool or an external service where possible.\n\n```js\nconst { Worker } = require('node:worker_threads');\nconst worker = new Worker('./hash-worker.js', { workerData: payload });\nworker.once('message', console.log);\n```",
+      "pitfalls": [
+        "Spawning worker_threads per request without a pool — worker startup is expensive.",
+        "Thinking async/await or try/catch protects against a blocking synchronous loop.",
+        "Leaving fs.readFileSync or sync crypto in the hot path.",
+        "Not mentioning event-loop delay monitoring and how to measure it."
+      ],
+      "followUps": [
+        {
+          "q": "Why is yielding via setImmediate better than setTimeout(..., 0)?",
+          "a": "setImmediate runs in the check phase right after poll with no minimum timer delay, so chunks run faster and more predictably."
+        },
+        {
+          "q": "When should you choose cluster over worker_threads?",
+          "a": "When you need to scale independent HTTP workers across cores or isolate process crashes; worker_threads fit CPU tasks inside one process that return a result."
+        }
+      ]
+    }
   },
   {
     "id": "node-output-order-io",
@@ -365,7 +537,40 @@
     "topics": [
       "nodejs",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What does the code print, and in what order?",
+      "shortAnswer": "First synchronous 1 and 7, then the readFile callback in the poll phase — 2; after it nextTick 5, then microtask 6; next the check phase — setImmediate 4, and only on the next iteration timers — setTimeout 3. Total: 1, 7, 2, 5, 6, 4, 3.",
+      "answer": "### Why the order is deterministic\n`fs.readFile` completes in the **poll** phase. Inside its callback:\n1. `console.log('2')` runs synchronously.\n2. `setTimeout` (timers), `setImmediate` (check), a nextTick, and a promise are scheduled.\n3. After the callback, `nextTick` drains -> `5`, then microtasks -> `6`.\n4. The loop moves to the **check** phase -> `setImmediate` -> `4`.\n5. Only on the next iteration, in the **timers** phase, `setTimeout(..., 0)` fires -> `3`.\n\nThat is why inside an I/O callback `setImmediate` always beats `setTimeout(0)`, while in the main module their order is non-deterministic: it depends on whether the timer expired before entering poll. Asynchronous I/O means the callback cannot run until the current synchronous script, including `console.log('7')`, has finished.\n\nCheck: `node file.js` -> `1 7 2 5 6 4 3`.",
+      "topic": "Event loop",
+      "tags": [
+        "event-loop",
+        "phases",
+        "setimmediate",
+        "output"
+      ],
+      "options": [
+        "1, 7, 2, 5, 6, 4, 3",
+        "1, 7, 2, 4, 3, 5, 6",
+        "1, 7, 2, 6, 5, 4, 3",
+        "1, 7, 2, 3, 4, 5, 6"
+      ],
+      "pitfalls": [
+        "Putting 4 before 5 and 6, forgetting that nextTick and microtasks drain right after the callback, before check.",
+        "Putting 3 before 4, confusing the timers and check phases.",
+        "Claiming the order of setTimeout and setImmediate is non-deterministic — inside an I/O callback it is stable."
+      ],
+      "followUps": [
+        {
+          "q": "Why does the order of setImmediate and setTimeout(0) vary in the main module?",
+          "a": "Before entering poll, the timer may or may not have expired (if so, timers runs first); inside an I/O callback the timer is only being scheduled, so check is guaranteed first."
+        },
+        {
+          "q": "What prints if fs.readFile is removed and the code runs at top level?",
+          "a": "Synchronous 1 and 7, then 5 and 6, while 3 and 4 run in non-deterministic order relative to each other."
+        }
+      ]
+    }
   },
   {
     "id": "node-eventemitter",
@@ -409,7 +614,35 @@
     "section": "node-async-errors",
     "topics": [
       "nodejs"
-    ]
+    ],
+    "en": {
+      "question": "How does EventEmitter work, and which quirks of the 'error' event and listeners should you watch for?",
+      "shortAnswer": "EventEmitter is a synchronous event bus from node:events: on/once add listeners, emit invokes them synchronously in registration order and returns whether any listeners ran. An 'error' event with no listener is thrown as an exception, and exceeding the listener limit (10) produces a leak warning.",
+      "answer": "### Basics\n```js\nconst { EventEmitter } = require('node:events');\nconst bus = new EventEmitter();\nbus.on('job', (id) => console.log('on', id));\nbus.once('job', (id) => console.log('once', id));\nbus.prependListener('job', () => console.log('first'));\nbus.emit('job', 1); // first, on 1, once 1\nbus.emit('job', 2); // first, on 2\n```\n- `emit` is **synchronous**: listeners run in registration order on the same stack, and returned promises are not awaited.\n- `once` removes its listener after the first call; also `off`, `removeAllListeners`, `listenerCount`, `eventNames`.\n- `prependListener` inserts at the front; `newListener`/`removeListener` are meta-events (beware recursion).\n\n### 'error' is special\nWithout an `'error'` listener, `emit('error', err)` **throws err** (and may crash the process). Any emitter that can fail needs a handler:\n```js\nbus.on('error', (err) => logger.error({ err }));\n```\nErrors thrown in a listener propagate synchronously to the `emit` caller.\n\n### Leaks and the limit\nMore than 10 listeners for one event trigger `MaxListenersExceededWarning` — a hint at a leak (for example, subscribing per request without unsubscribing). Tune it with `setMaxListeners(n, target)`.\n\n### Async listeners\n`emit` does not await async functions: a rejected promise becomes an unhandledRejection unless handled. Option `captureRejections: true` turns rejections into an `'error'` event. To await events use `events.once(emitter, 'ready')` or `events.on(emitter, 'data')`.",
+      "topic": "EventEmitter",
+      "tags": [
+        "eventemitter",
+        "events",
+        "error-handling",
+        "node-api"
+      ],
+      "pitfalls": [
+        "Leaving no 'error' handler and crashing the process on the first emit('error').",
+        "Assuming emit waits for async listeners or returns a promise.",
+        "Ignoring MaxListenersExceededWarning instead of finding the listener leak.",
+        "Removing a once listener manually inside itself or confusing registration order."
+      ],
+      "followUps": [
+        {
+          "q": "Why is events.once better than a hand-rolled promise around on/off?",
+          "a": "It removes its listeners after the event or error, rejects the promise on 'error', and supports AbortSignal — no manual cleanup needed."
+        },
+        {
+          "q": "Why is EventEmitter a poor fit for awaiting async results?",
+          "a": "emit is synchronous and does not collect returned promises; use events.once, events.on or turn events into a stream to await results."
+        }
+      ]
+    }
   },
   {
     "id": "node-buffers",
@@ -453,7 +686,35 @@
     "section": "node-buffers-streams",
     "topics": [
       "nodejs"
-    ]
+    ],
+    "en": {
+      "question": "What is a Buffer, how does it differ from a string, and which allocation and shared-memory methods should you watch for?",
+      "shortAnswer": "A Buffer is a Uint8Array subclass for raw bytes outside the V8 heap (small buffers are pooled) with a fixed length. Buffer.alloc creates a zero-filled buffer, allocUnsafe an uninitialized one (must be overwritten immediately), subarray/slice share memory with the source, and toString decodes bytes into a string.",
+      "answer": "### What it is\n`Buffer` is a global class and a `Uint8Array` subclass: a fixed-length sequence of bytes allocated outside the V8 heap (small buffers come from a shared pool). Length is in bytes, not characters: in UTF-8, accented letters take 2 bytes and emoji take 4.\n\n```js\nconst a = Buffer.from('hello');      // copy from a string, utf8 by default\na.toString('utf8');                  // 'hello'\na.toString('hex');                   // '68656c6c6f'\n```\n\n### Allocation and safety\n- `Buffer.alloc(size[, fill])` zeroes or fills the memory, so it is safe.\n- `Buffer.allocUnsafe(size)` is faster but may contain old process data; use it only when overwriting every byte immediately (for example, `fs.read`).\n- `Buffer.from(...)` from a string or array copies; `Buffer.from(arrayBuffer[, byteOffset, length])` **shares** memory with the `ArrayBuffer`.\n\n### Shared memory\n`buf.subarray(start, end)` and `buf.slice(start, end)` return a view over the same memory: mutations show up in the original. For an independent copy use `Buffer.from(buf.subarray(...))`. When wrapping `buf.buffer` in a `Uint8Array`, respect the offset: `new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)`.\n\n### Strings and streaming\nA multibyte character can be split across chunks, and `chunk.toString()` yields a replacement character. In streams, use `StringDecoder` from `node:string_decoder` or collect buffers and decode after `Buffer.concat`. Encodings: `utf8`, `utf16le`, `latin1`, `base64`, `base64url`, `hex`.",
+      "topic": "Binary data",
+      "tags": [
+        "buffer",
+        "binary",
+        "memory",
+        "encoding"
+      ],
+      "pitfalls": [
+        "Using allocUnsafe and not filling every byte — leaking process memory contents.",
+        "Thinking slice/subarray copies data: it is a view, and mutations are visible in the original.",
+        "Confusing buf.length with string length in characters.",
+        "Decoding each stream chunk separately and breaking multibyte characters."
+      ],
+      "followUps": [
+        {
+          "q": "Why does Buffer.allocUnsafe exist at all?",
+          "a": "Allocating from the pool without zeroing is faster; it is justified when the buffer is filled completely, for example when reading from a file or socket."
+        },
+        {
+          "q": "How do you safely copy part of a buffer?",
+          "a": "Buffer.from(buf.subarray(start, end)) creates a new buffer with a copy of the bytes; subarray itself is only a view."
+        }
+      ]
+    }
   },
   {
     "id": "node-streams-types",
@@ -497,7 +758,35 @@
     "section": "node-buffers-streams",
     "topics": [
       "nodejs"
-    ]
+    ],
+    "en": {
+      "question": "Which stream types exist in Node.js, and how do Readable, Writable, Duplex, and Transform differ?",
+      "shortAnswer": "Readable is a data source (data/end, read(), async iteration), Writable is a destination (write/end, drain), Duplex has independent reading and writing (a socket), and Transform is a Duplex where written data produces readable output (_transform). Streams operate in byte or objectMode and do not hold a whole file in memory.",
+      "answer": "### The four types\n| Type | Purpose | Examples |\n|---|---|---|\n| `Readable` | data source | `fs.createReadStream`, `http.IncomingMessage`, `process.stdin` |\n| `Writable` | destination | `fs.createWriteStream`, `http.ServerResponse` |\n| `Duplex` | independent read and write | `net.Socket` |\n| `Transform` | Duplex where output depends on written input | `zlib.createGzip()`, `crypto.createCipheriv()` |\n\n`Readable` delivers data in flowing mode (`on('data')`, `resume()`, `pipe()`) or paused mode via `read()`; `for await (const chunk of readable)` respects backpressure. `Writable` accepts `write(chunk, encoding, cb)` and finishes with `end()`; handle `'error'` and `'drain'`.\n\n```js\nconst fs = require('node:fs');\nconst { pipeline } = require('node:stream/promises');\nconst { createGzip } = require('node:zlib');\n\nawait pipeline(\n  fs.createReadStream('access.log'),\n  createGzip(),\n  fs.createWriteStream('access.log.gz'),\n);\n```\n\n### objectMode and highWaterMark\nBy default streams carry `Buffer`/strings and `highWaterMark` is in bytes (64 KiB). With `objectMode: true` you can pass arbitrary values except `null` (which signals end), and `highWaterMark` counts objects (16 by default).\n\n### Why streams, not readFile\nA stream processes data as it arrives: memory is bounded by the buffer, not the file size, and the first chunk can be handled before the end.\n\n`readable.pipe(writable)` respects backpressure but does not forward errors or destroy the chain — production code uses `pipeline`.",
+      "topic": "Streams",
+      "tags": [
+        "streams",
+        "readable",
+        "writable",
+        "transform"
+      ],
+      "pitfalls": [
+        "Presenting Transform as a separate type unrelated to Duplex.",
+        "Forgetting stream 'error' handling and leaving the pipeline hanging.",
+        "Treating objectMode as free: highWaterMark in objects and large chunks increase memory.",
+        "Using only pipe() without error handling and cleanup."
+      ],
+      "followUps": [
+        {
+          "q": "When should you use Duplex, and when Transform?",
+          "a": "Duplex when reading and writing are independent (a socket); Transform when incoming data must be converted on the fly into outgoing data (gzip, encryption, parsing)."
+        },
+        {
+          "q": "What does null mean in an objectMode stream?",
+          "a": "For a Readable, null signals end-of-stream (EOF), so in objectMode you cannot pass null as an ordinary value."
+        }
+      ]
+    }
   },
   {
     "id": "node-quiz-streams-write",
@@ -548,7 +837,41 @@
     "section": "node-buffers-streams",
     "topics": [
       "nodejs"
-    ]
+    ],
+    "en": {
+      "question": "Writable.write(chunk) returned false. What does that mean, and what should you do?",
+      "shortAnswer": "false signals backpressure: the internal buffer reached highWaterMark, the write was not lost, but you must not keep writing without waiting for 'drain'. The consumer should pause until 'drain' (pipe and pipeline do this automatically).",
+      "answer": "### What is happening\n`write(chunk)` returns `false` when buffered data reaches `highWaterMark` (64 KiB by default for byte streams, 16 objects in objectMode). The data is still **accepted** and will be written — this is not an error or a sign of closing.\n\n```js\nconst { once } = require('node:events');\n\nasync function writeAll(writable, chunks) {\n  for (const chunk of chunks) {\n    if (!writable.write(chunk)) {\n      await once(writable, 'drain');\n    }\n  }\n  writable.end();\n}\n```\n\n### Why it matters\nIgnoring `false` and writing on (for example, reading a file in a loop) piles unread data up in process memory until OOM. Waiting for `'drain'` (buffer drained below the threshold) hands control back to the source.\n\n- `readable.pipe(writable)` pauses the source on `false` and resumes on `'drain'`.\n- `stream.pipeline` from `node:stream/promises` does the same, plus forwards errors, destroys the whole chain on failure, and supports `AbortSignal`.\n- `for await` over a Readable also respects backpressure.\n\n### Also note\n`write()` can return `true` with an empty buffer, but that does not mean data hit disk or the socket — only that the buffer is below the threshold. Set `highWaterMark` in the constructor: `new Writable({ highWaterMark: 16 * 1024, write(chunk, enc, cb) { /* ... */ } })`.",
+      "topic": "Streams",
+      "tags": [
+        "streams",
+        "backpressure",
+        "pipeline",
+        "quiz"
+      ],
+      "options": [
+        "The internal buffer is full up to highWaterMark; wait for the 'drain' event before continuing to write, otherwise data accumulates in memory.",
+        "The data was not written and was lost — retry the write call with the same chunk.",
+        "The stream is closed and any further write calls will throw; create a new stream.",
+        "The write failed with an error that will be emitted in the 'error' event on the next tick."
+      ],
+      "pitfalls": [
+        "Treating false as an error or a sign that the stream is closed.",
+        "Writing on without waiting for 'drain' and accumulating memory.",
+        "Manually subscribing to 'drain' instead of using pipeline/pipe where possible.",
+        "Confusing highWaterMark in bytes and in objects for objectMode."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if you call write after end()?",
+          "a": "The stream throws ERR_STREAM_WRITE_AFTER_END (or passes the error to the callback), it does not return false."
+        },
+        {
+          "q": "Why is pipeline more reliable than pipe?",
+          "a": "pipeline forwards errors, destroys the whole chain on failure, guarantees cleanup, and supports AbortSignal; pipe does not forward errors."
+        }
+      ]
+    }
   },
   {
     "id": "node-error-handling",
@@ -596,7 +919,35 @@
     "section": "node-async-errors",
     "topics": [
       "nodejs"
-    ]
+    ],
+    "en": {
+      "question": "How do you handle errors in Node.js: sync, async, unhandledRejection, and uncaughtException?",
+      "shortAnswer": "Synchronous errors use try/catch, callback errors follow the (err, result) convention, and promises use await/catch. unhandledRejection and uncaughtException are crash signals: by default the process exits, and if you suppress them state may be inconsistent, so log, shut down, and let a supervisor restart the process.",
+      "answer": "### Handling levels\n- **Sync code** — `try/catch/finally`; an outer try/catch will not catch an error thrown from a `setTimeout` or event callback, so handle it inside the callback.\n- **Callback APIs** — the `(err, result)` convention; check the error and handle it or pass it on.\n- **Promises/async** — `await` in try/catch or `.catch()`; do not forget `return` before a promise or the error misses the catch. An error in an `async` `on('event')` callback becomes a rejected promise.\n- **Streams** — listen to `'error'` and `'close'`; `pipeline` destroys the chain on failure.\n\n### uncaughtException\n`process.on('uncaughtException')` fires when an exception escapes an event-loop callback. The process is then in an **undefined state**: unfinished operations, broken invariants. The official advice: log, run synchronous cleanup, and exit with code 1 so the orchestrator restarts it.\n\n### unhandledRejection\nWhen a promise is rejected with no handler, `unhandledRejection` fires. In modern Node the default mode is `throw`: the rejection becomes an uncaughtException and exits with code 1. A listener suppresses the crash — use it for logging, not to keep running.\n\n### Practice\n- Graceful shutdown: stop accepting connections, drain in-flight requests, close pools, then set `process.exitCode = 1`.\n- Separate operational errors (network, timeout, 4xx/5xx — retry) from programmer errors (TypeError, invariants — crash).\n\n```js\nprocess.on('unhandledRejection', (e) => logger.fatal({ err: e }));\n```",
+      "topic": "Errors",
+      "tags": [
+        "errors",
+        "uncaughtexception",
+        "unhandledrejection",
+        "process"
+      ],
+      "pitfalls": [
+        "Continuing to serve traffic after an uncaughtException.",
+        "Adding an empty unhandledRejection handler and calling the problem solved.",
+        "Trying to catch an async callback error with an outer try/catch.",
+        "Calling process.exit() immediately, losing log buffers and in-flight requests."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't you rely on try/catch around setTimeout?",
+          "a": "The callback runs later in the event loop, outside the try/catch stack; an error becomes an uncaughtException, so try/catch must be inside the callback itself."
+        },
+        {
+          "q": "How does uncaughtExceptionMonitor differ from uncaughtException?",
+          "a": "The monitor only notifies (useful for logs and metrics), does not suppress the crash, and cannot save the process; uncaughtException with a handler prevents exit, which is dangerous."
+        }
+      ]
+    }
   },
   {
     "id": "node-esm-cjs-diff",
@@ -643,7 +994,34 @@
     "section": "node-modules-tooling",
     "topics": [
       "nodejs"
-    ]
+    ],
+    "en": {
+      "question": "How does ESM differ from CommonJS in Node.js: syntax, loading, this, __dirname, and top-level await?",
+      "shortAnswer": "CommonJS loads synchronously via require, uses module.exports, exposes __dirname/__filename, and is non-strict; ESM has static import/export, strict mode, live bindings, asynchronous graph loading, top-level await, and import.meta (url/dirname/filename). ESM has no require or __dirname by default.",
+      "answer": "### Key differences\n| | CommonJS | ESM |\n|---|---|---|\n| Loading | `require()`, synchronous | `import`, async, graph linked before execution |\n| Exports | `module.exports` / `exports` | `export` / `export default`, **live bindings** |\n| Extensions | `.cjs` or `.js` without `\"type\": \"module\"` | `.mjs` or `.js` with `\"type\": \"module\"` |\n| Top-level `this` | `module.exports` | `undefined` |\n| Variables | `__dirname`, `__filename`, `require` | `import.meta.url/dirname/filename` |\n| Strict mode | off by default | always on |\n| Top-level await | no (async IIFE) | yes |\n\n```js\n// ESM\nimport { readFile } from 'node:fs/promises';\nconsole.log(import.meta.dirname); // module directory\nexport const config = { retries: 3 };\n```\n\n### Live bindings and static structure\nIn ESM, `import` is hoisted and linked before code runs, and modules run in graph order. Exports are live: if the source changes `let count`, importers see the new value. CommonJS `require` returns a snapshot of `module.exports` at call time (property mutations on it are visible).\n\n### Top-level await\nESM allows top-level `await`: the module becomes async and importers wait. Synchronous `require()` cannot load it (`ERR_REQUIRE_ASYNC_MODULE`).\n\n### What to choose\nESM is the default for new code and libraries (standard syntax, top-level await, tree-shaking). CJS remains in legacy code and where synchronous `require` or old tools are needed. Both coexist: `import` loads CJS, and recent Node lets `require()` load synchronous ESM.",
+      "topic": "Modules",
+      "tags": [
+        "esm",
+        "commonjs",
+        "modules"
+      ],
+      "pitfalls": [
+        "Thinking import is just syntactic sugar over require (it is not: live bindings, hoisting, async loading).",
+        "Trying to use __dirname and require in ESM without createRequire and import.meta.dirname.",
+        "Importing relative files in ESM without an extension.",
+        "Forgetting that top-level await makes a module async and breaks require(esm)."
+      ],
+      "followUps": [
+        {
+          "q": "How do you get require inside an ESM module?",
+          "a": "Via createRequire(import.meta.url) from node:module; __dirname and __filename are available as import.meta.dirname and import.meta.filename."
+        },
+        {
+          "q": "Why is import hoisted above the rest of the code?",
+          "a": "ESM links imports statically before execution: dependencies must be loaded and linked before the module body runs, so imports are processed first."
+        }
+      ]
+    }
   },
   {
     "id": "node-esm-cjs-interop",
@@ -692,7 +1070,36 @@
     "section": "node-modules-tooling",
     "topics": [
       "nodejs"
-    ]
+    ],
+    "en": {
+      "question": "How does ESM and CommonJS interop work in Node.js: importing CJS, require(esm), caching, and circular dependencies?",
+      "shortAnswer": "ESM imports CJS with default set to module.exports, while named exports are detected by static analysis (cjs-module-lexer). require(esm) works without a flag if the graph has no top-level await and returns the namespace. ESM caches by module URL, CJS by require.cache; CJS cycles give a partial exports object, ESM cycles give live bindings with TDZ risk.",
+      "answer": "### Importing CJS from ESM\n```js\n// cjs.cjs\nmodule.exports = function greet() { return 'hi'; };\nmodule.exports.version = 2;\n\n// esm.mjs\nimport greet, { version } from './cjs.cjs';\nconsole.log(greet(), version); // hi 2\n```\nNode runs the CJS module and exposes `default = module.exports`. Named exports are found statically by `cjs-module-lexer` from patterns like `exports.foo = ...`; dynamic constructs (`Object.assign(exports, ...)`, computed names) are invisible to it, so such named imports fail.\n\n### require(esm)\nIn Node 22.12+ and 24/26, `require()` loads ESM without a flag and returns the namespace (`default`, named exports). Limitation: no **top-level await** in the graph — synchronous `require` cannot wait and throws `ERR_REQUIRE_ASYNC_MODULE`; use `await import()`. ESM is recognized by `.mjs` or `\"type\": \"module\"`.\n\n### Caching and cycles\n- CJS: `require.cache[resolvedFilename]`; repeated `require` returns the same `module.exports`.\n- ESM: cached by resolved **URL**, loaded once per process; a different URL (e.g. with a query) is a different instance.\n- **CJS cycles**: `require('./b')` returns B's current, possibly incomplete `module.exports`; if B later reassigns it, A keeps the old object.\n- **ESM cycles**: bindings are live and modules execute in graph order. Accessing a `const`/`let`/`class` import before initialization throws `ReferenceError` (TDZ); hoisted functions work, `var` is `undefined`. Break cycles by extracting shared modules or lazy `await import()`.",
+      "topic": "Modules",
+      "tags": [
+        "esm",
+        "commonjs",
+        "interop",
+        "circular",
+        "caching"
+      ],
+      "pitfalls": [
+        "Expecting named imports from CJS with dynamically added exports.",
+        "Forgetting that require(esm) fails when the graph has top-level await.",
+        "Assuming the ESM and CJS caches are shared, or that the ESM cache is keyed by path rather than URL.",
+        "Assuming ESM cycles yield undefined like CJS: for let/const/class you get a ReferenceError (TDZ)."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a named import from CJS fail while default works?",
+          "a": "Default is always module.exports, while names are extracted by static source analysis; computed or dynamically added properties are invisible to the analyzer."
+        },
+        {
+          "q": "How do you load an ESM module with top-level await from CJS?",
+          "a": "With dynamic import() (it returns a promise) — require(esm) throws ERR_REQUIRE_ASYNC_MODULE in that case."
+        }
+      ]
+    }
   },
   {
     "id": "node-quiz-type-stripping",
@@ -743,7 +1150,41 @@
     "section": "node-modules-tooling",
     "topics": [
       "nodejs"
-    ]
+    ],
+    "en": {
+      "question": "Which TypeScript syntax causes an error when running a file directly with `node file.ts` in Node.js 26 without a build step?",
+      "shortAnswer": "enum requires generating JavaScript code (an object with values), while Node 26's built-in TypeScript support is type stripping only: types are erased, no new code is emitted. So enum, namespace with runtime code, and parameter properties fail with ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX.",
+      "answer": "### How built-in TypeScript works\nSince Node 22.18/23.6 type stripping is enabled by default, and from 24.12 it is stable; in Node 26 only strip-only mode is available (`--experimental-transform-types` was removed in v26.0.0). Node replaces type annotations with whitespace and runs the remaining JavaScript: no `tsc`, no `tsconfig.json`, no type checking.\n\n```ts\n// runs\ninterface User { id: number }\nconst user = { id: 1 } as const;\n\n// throws ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX\nenum Status { Active, Archived }\nclass A { constructor(private readonly x: number) {} }\nnamespace Runtime { export const x = 1; }\n```\n\n### Why enum fails\n`enum` is not just a type: JavaScript needs a `Status` object with its values. The same applies to `namespace` with runtime code, parameter properties (`constructor(private x)`), `import x = require(...)`, `export =`, and decorators.\n\n### What to do\n- Write erasable syntax; set `\"erasableSyntaxOnly\": true` in `tsconfig.json` so `tsc` flags them in CI.\n- Replace enum with a const object and a union type:\n```ts\nexport const Status = { Active: 'active', Archived: 'archived' } as const;\nexport type Status = (typeof Status)[keyof typeof Status];\n```\n- For full TypeScript (enum, decorators, paths, emit) use `tsx`, `tsc`, or a bundler.\n- For type-only imports use `import type` (or `verbatimModuleSyntax`), otherwise Node tries to import a type as a value.\n\nType checking stays the job of `tsc --noEmit` in CI — the runtime does not check types.",
+      "topic": "TypeScript in Node.js",
+      "tags": [
+        "typescript",
+        "type-stripping",
+        "node-26",
+        "quiz"
+      ],
+      "options": [
+        "interface User { id: number }",
+        "enum Status { Active, Archived }",
+        "const user = { id: 1 } as const;",
+        "type UserId = string;"
+      ],
+      "pitfalls": [
+        "Thinking Node checks types or reads tsconfig.json (paths, target).",
+        "Leaving enum or parameter properties in place and expecting type stripping to handle them.",
+        "Importing types without import type and getting a runtime error.",
+        "Believing the --experimental-transform-types flag still works in Node 26."
+      ],
+      "followUps": [
+        {
+          "q": "Why does importing a type without the type keyword break startup?",
+          "a": "Type stripping only removes explicitly marked type-only imports; a regular import is left as a value, and Node tries to resolve a nonexistent export at runtime."
+        },
+        {
+          "q": "Where should you check types, then?",
+          "a": "In a separate CI step: tsc --noEmit with erasableSyntaxOnly and verbatimModuleSyntax, while running and testing directly with node."
+        }
+      ]
+    }
   },
   {
     "id": "node-quiz-exports-conditions",
@@ -795,7 +1236,42 @@
     "section": "node-modules-tooling",
     "topics": [
       "nodejs"
-    ]
+    ],
+    "en": {
+      "question": "A package's package.json declares: \"exports\": { \"./format\": { \"default\": \"./legacy.js\", \"import\": \"./modern.mjs\" } }. Which file is loaded by import { format } from 'pkg/format' in ESM?",
+      "shortAnswer": "Conditions in exports are checked in declaration order, and the first match wins. default always matches, so it intercepts the request before import and ./legacy.js is loaded; default must come last.",
+      "answer": "### How conditions work\n`exports` is a map of package subpaths. For each import Node finds the matching key, then checks conditions **in declaration order** and takes the first that matches the environment: `import` (ESM), `require` (CJS), `node`, `node-addons`, `types` (for types), `default` (always matches), plus custom conditions from `--conditions=...`.\n\n```json\n{\n  \"name\": \"pkg\",\n  \"exports\": {\n    \"./format\": {\n      \"default\": \"./legacy.js\",\n      \"import\": \"./modern.mjs\"\n    }\n  }\n}\n```\nHere `default` comes first, so it always matches and `import` is never considered: `import 'pkg/format'` gets `./legacy.js`. The right order goes from specific to general:\n```json\n{\n  \"exports\": {\n    \"./format\": {\n      \"types\": \"./format.d.ts\",\n      \"import\": \"./modern.mjs\",\n      \"require\": \"./legacy.cjs\",\n      \"default\": \"./legacy.js\"\n    }\n  }\n}\n```\n\n### Why exports and imports matter\n- **Encapsulation**: once `exports` is defined, only listed subpaths are importable; `pkg/internal.js` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`.\n- **Patterns**: `\"./*\": \"./src/*.js\"` or more specific keys.\n- **`imports`**: internal `#` specifiers like `\"#config\": { \"node\": \"./config.node.js\", \"default\": \"./config.browser.js\" }`. Works only inside the package.\n- **`main`** remains a fallback for old tools; modern Node and bundlers read `exports`.\n\n`exports` applies to both `require` and `import`: CJS picks `require`/`default`, ESM picks `import`/`default`.",
+      "topic": "Modules",
+      "tags": [
+        "package-json",
+        "exports",
+        "esm",
+        "commonjs",
+        "quiz"
+      ],
+      "options": [
+        "./modern.mjs, because the import condition takes precedence over default",
+        "./legacy.js, because conditions are checked top to bottom and the first matching default wins",
+        "Both files are loaded in order: legacy.js first, then modern.mjs",
+        "An error occurs because the order of conditions in exports is undefined"
+      ],
+      "pitfalls": [
+        "Putting default first — it intercepts every request.",
+        "Thinking condition order does not matter or that import always has priority.",
+        "Expecting a deep import of pkg/internal.js to keep working after adding exports.",
+        "Confusing exports (external subpaths) and imports (internal # specifiers)."
+      ],
+      "followUps": [
+        {
+          "q": "Why put the types condition first?",
+          "a": "TypeScript picks the first matching condition when resolving types; if default or import comes earlier, types for the intended branch will not be found."
+        },
+        {
+          "q": "Can imports reference an external package?",
+          "a": "Yes, the value can be a package specifier, for example \"#db\": \"pg\" — handy for swapping a dependency by condition."
+        }
+      ]
+    }
   },
   {
     "id": "node-als-context",
@@ -843,7 +1319,35 @@
     "section": "node-async-errors",
     "topics": [
       "nodejs"
-    ]
+    ],
+    "en": {
+      "question": "How do you propagate request context through asynchronous code: AsyncLocalStorage, async_hooks, and common mistakes?",
+      "shortAnswer": "AsyncLocalStorage from node:async_hooks stores a store bound to an asynchronous context: run(store, fn) makes it available in all promises, timers, and I/O created inside fn. It is the standard way to carry request-id through logs and tracing; low-level createHook is discouraged, and enterWith or callbacks created outside run cause leaks and lost context.",
+      "answer": "### Why\nIn an HTTP server, `requestId`, `traceId`, or a transaction must reach the logger and many `await`s without extra parameters. `AsyncLocalStorage` (`node:async_hooks`) is Node's async thread-local storage.\n\n### How it works\nContext is captured when an async resource (promise, timer, I/O) is created and restored when its callback runs; code in `run` inherits the store, code outside sees `undefined`.\n\n```js\nconst { AsyncLocalStorage } = require('node:async_hooks');\nconst als = new AsyncLocalStorage();\n\nals.run({ requestId }, async () => {\n  await db.query('select 1'); // context survives await\n  console.log(als.getStore()?.requestId);\n});\n```\n\n### API\n- `run(store, fn, ...args)` runs fn in context and returns its result; `getStore()` returns the current store or `undefined`.\n- `snapshot()` / `bind(fn)` capture context for a function called later.\n- Avoid `enterWith(store)`: it changes context for the rest of execution and leaks into other requests.\n\n### Pitfalls\n1. **Lost context** in callbacks registered outside `run` (e.g. pool listeners created at startup): create the resource inside the context or use `snapshot()`.\n2. **Worker threads** have their own isolate and ALS; pass context explicitly in `workerData` or messages.\n3. **Memory leaks**: keep only lightweight ids; async resources retain stores holding request data.\n4. **Logging**: call `getStore()` at log time, not when creating the logger.\n5. **`async_hooks.createHook`** is low-level and discouraged; prefer ALS.",
+      "topic": "Async context",
+      "tags": [
+        "async-local-storage",
+        "async-hooks",
+        "observability",
+        "logging"
+      ],
+      "pitfalls": [
+        "Using enterWith in an HTTP handler — context leaks into subsequent requests.",
+        "Expecting ALS to propagate context into worker_threads.",
+        "Keeping heavy request objects in the store and causing a memory leak.",
+        "Trying to build context with async_hooks.createHook instead of AsyncLocalStorage."
+      ],
+      "followUps": [
+        {
+          "q": "Why can context be lost in a callback-based library?",
+          "a": "If the callback is registered outside run or the library does not create an async resource tracked by Node, ALS cannot see the chain; promisify, snapshot(), or AsyncResource help."
+        },
+        {
+          "q": "Why is snapshot() convenient for deferred calls?",
+          "a": "snapshot() captures the current context and returns a function that runs the given callback in that context, even if it is invoked later from somewhere else."
+        }
+      ]
+    }
   },
   {
     "id": "node-test-runner",
@@ -887,7 +1391,35 @@
     "section": "node-modules-tooling",
     "topics": [
       "nodejs"
-    ]
+    ],
+    "en": {
+      "question": "How do you use Node.js's built-in test runner: running tests, structuring them, mocks, and coverage?",
+      "shortAnswer": "node:test runs with node --test, auto-discovers *.test.js/*-test.js files, and by default isolates files in processes; write tests with test/describe/it, assert with node:assert/strict, and mock with t.mock or mock from node:test, including fake timers. Coverage is enabled with --experimental-test-coverage.",
+      "answer": "### Running\n```bash\nnode --test                       # auto-discover test files\nnode --test --test-name-pattern=\"parse\" \"src/**/*.test.ts\"\nnode --test --experimental-test-coverage --test-coverage-lines=80\n```\nNode discovers files by patterns (`**/*.test.{js,mjs,cjs,ts}`, `test/`). By default each file runs in a separate process (`--test-isolation=process`), so globals and modules do not leak between files. TypeScript tests run through stripping.\n\n### Writing tests\n```js\nconst { describe, it, test } = require('node:test');\nconst assert = require('node:assert/strict');\n\ntest('parseAmount rounds', (t) => {\n  t.plan(1);\n  assert.equal(parseAmount('10.005'), 10.01);\n});\n\ndescribe('UserService', () => {\n  it('caches the user', async (t) => {\n    const findById = t.mock.fn(async () => ({ id: 1 }));\n    const svc = new UserService({ findById });\n    await svc.get(1);\n    await svc.get(1);\n    assert.equal(findById.mock.callCount(), 1);\n  });\n});\n```\nAlso: `test.skip`, `test.todo`, nested `t.test()`, hooks `before/after/beforeEach/afterEach`. `t.mock` is restored after each test; `t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })` tests timers and debounce without real waits.\n\n### Reports and coverage\nReporters: `--test-reporter=spec|tap|dot|junit|lcov`. Coverage uses V8: `--experimental-test-coverage`, thresholds `--test-coverage-lines/branches/functions`, filters `--test-coverage-include/exclude`.\n\n### Limitations\nNo transpiler beyond type stripping, no DOM, no Jest snapshots.",
+      "topic": "Testing",
+      "tags": [
+        "testing",
+        "node-test",
+        "mocks",
+        "coverage"
+      ],
+      "pitfalls": [
+        "Forgetting that node --test runs each file in a separate process — global state is not shared between them.",
+        "Using mock.timers without reset or test context and affecting other tests in the file.",
+        "Expecting the test runner to type-check TypeScript.",
+        "Treating coverage as stable API: --experimental-test-coverage is still experimental."
+      ],
+      "followUps": [
+        {
+          "q": "Why is t.mock better than a global mock in a test?",
+          "a": "t.mock is tied to the test and is restored automatically after it finishes, so mocks do not leak into following tests in the file."
+        },
+        {
+          "q": "How do you run just one test from a file?",
+          "a": "With --test-name-pattern=\"name\" (or test.only together with --test-only); the pattern matches test and nested subtest names."
+        }
+      ]
+    }
   },
   {
     "id": "node-fetch-undici-abort",
@@ -939,7 +1471,35 @@
     "section": "node-async-errors",
     "topics": [
       "nodejs"
-    ]
+    ],
+    "en": {
+      "question": "How do you work with fetch/undici in Node.js and cancel async operations using AbortController?",
+      "shortAnswer": "Global fetch in Node is implemented with undici: connections are reused through a dispatcher, pool settings via Agent/undici, and fetch does not reject on 4xx/5xx (check response.ok). Cancellation uses AbortController/AbortSignal: pass signal to fetch, timers/promises, fs, pipeline, once; AbortSignal.timeout(ms) and AbortSignal.any([...]) simplify timeouts and composition.",
+      "answer": "### fetch and undici\n`fetch` and `Request`/`Response`/`Headers` are global web APIs backed by undici (`process.versions.undici`). `fetch` does not throw on HTTP 404/500 — check `response.ok`; it rejects on network errors, invalid URLs, and cancellation.\n\n- Pooling uses undici `Agent`/`Pool`; `fetch` also accepts a non-standard `dispatcher`. Match Node's bundled undici major or a dispatcher may fail with `invalid onError method`.\n- `response.body` is a Web `ReadableStream`, not a Node `Readable`: use `Readable.fromWeb(res.body)` or `for await (const chunk of res.body)`; streaming request bodies needs `duplex: 'half'`.\n\n### AbortController and AbortSignal\n`ac.abort(reason)` sets `signal.aborted`, stores `signal.reason` (default `DOMException` named `AbortError`), and fires `'abort'` once; repeat calls are no-ops. `AbortSignal.timeout(ms)` aborts after ms with `TimeoutError`; `AbortSignal.any([s1, s2])` aborts when any input does.\n\n```js\nconst ac = new AbortController();\nconst timer = setTimeout(() => ac.abort(new Error('deadline')), 1000);\ntry {\n  await fetch(url, { signal: ac.signal });\n} catch (err) {\n  if (ac.signal.aborted) console.log(ac.signal.reason);\n} finally {\n  clearTimeout(timer);\n}\n```\nCancellation works in `fetch`, `fs/promises`, `timers/promises.setTimeout`, `events.once`, and `stream.pipeline`. A plain `abort()` gives `AbortError`, a custom reason is propagated, timeout gives `TimeoutError`. Use one controller per request — a shared signal accumulates listeners.",
+      "topic": "HTTP client and cancellation",
+      "tags": [
+        "fetch",
+        "undici",
+        "abort-controller",
+        "http"
+      ],
+      "pitfalls": [
+        "Assuming fetch rejects on 4xx/5xx and not checking response.ok.",
+        "Passing a dispatcher from an incompatible undici version to built-in fetch.",
+        "Confusing AbortError and TimeoutError and not distinguishing cancellation from a network error.",
+        "Expecting response.body to be a Node Readable stream."
+      ],
+      "followUps": [
+        {
+          "q": "Why shouldn't you rely on one AbortController for all requests?",
+          "a": "Aborting one request cancels everything tied to it; also, a shared signal accumulates listeners from parallel operations. Use a controller per request or compose with AbortSignal.any."
+        },
+        {
+          "q": "How do you limit request time with fetch?",
+          "a": "Pass signal: AbortSignal.timeout(ms), or use your own AbortController with a timer if you need a custom reason and cleanup; on timeout the promise rejects with TimeoutError."
+        }
+      ]
+    }
   },
   {
     "id": "node-global-process",
@@ -988,6 +1548,34 @@
     "topics": [
       "nodejs",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "Which global objects exist in Node.js, and what is important to know about process?",
+      "shortAnswer": "Node provides globalThis (and the legacy global), process, Buffer, console, timers, URL, fetch, AbortController, performance, TextEncoder/Decoder, and more, but no window or document. process exposes env, argv, cwd, platform, exitCode/exit, nextTick, memory info, and lifecycle events; __dirname and require exist only in CJS, while ESM uses import.meta.",
+      "answer": "### Global objects\n`globalThis` is the standard global object; `global` is its legacy alias. Available without imports:\n- `process`, `Buffer`, `console`;\n- timers `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask`;\n- web APIs: `fetch`, `Request`/`Response`/`Headers`, `URL`/`URLSearchParams`, `AbortController`/`AbortSignal`, `TextEncoder`/`TextDecoder`, `structuredClone`, `crypto`, `performance`;\n- `__dirname`, `__filename`, `require`, `module`, `exports` — **CommonJS only** (ESM has `import.meta.dirname/filename/url` and `createRequire`). `window`, `document`, and `localStorage` do not exist.\n\n### process in practice\n```js\nprocess.argv;          // [node, script, ...args]\nprocess.env.NODE_ENV;  // env vars (strings)\nprocess.cwd();         // working directory\n```\n- **Exit code**: `process.exitCode = 1` lets the loop finish (flush logs, close connections); `process.exit(1)` terminates immediately and can truncate stdout or files, and `'exit'` handlers run synchronous code only.\n- **Lifecycle events**: `'exit'` (sync only), `'beforeExit'`, `'uncaughtException'`, `'unhandledRejection'`, `'warning'`, `'SIGINT'`/`'SIGTERM'` for shutdown.\n- **Streams and IPC**: `process.stdin`/`stdout`/`stderr`; `process.kill(pid, 'SIGTERM')`; `process.send()` only in `child_process.fork` children.\n- **Configuration**: some settings (e.g. `UV_THREADPOOL_SIZE`) must be set before startup.\n\n### Practice\nValidate env at startup into a typed config instead of mutating `process.env`.",
+      "topic": "Global objects and process",
+      "tags": [
+        "globals",
+        "process",
+        "esm",
+        "node-api"
+      ],
+      "pitfalls": [
+        "Assuming __dirname and require exist in ESM.",
+        "Calling process.exit() in the middle of async writes and losing data or logs.",
+        "Expecting a change to process.env after startup to affect settings already read (for example, the libuv pool size).",
+        "Forgetting that process.argv starts with the node path and the script path."
+      ],
+      "followUps": [
+        {
+          "q": "How does process.exitCode differ from process.exit()?",
+          "a": "exitCode only sets the return code and lets the event loop finish gracefully; exit() terminates immediately, so async operations or buffered output may never complete."
+        },
+        {
+          "q": "How do you get the current file and directory paths in ESM?",
+          "a": "import.meta.filename and import.meta.dirname (or new URL('.', import.meta.url) for a URL); require when needed via createRequire(import.meta.url)."
+        }
+      ]
+    }
   }
 ]

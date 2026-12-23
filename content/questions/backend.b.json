@@ -44,7 +44,34 @@
     "section": "api-auth",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "Authentication and authorization",
+      "question": "How does authentication differ from authorization, and where in the architecture should permissions be checked?",
+      "shortAnswer": "Authentication answers who you are; authorization answers what you are allowed to do with a specific resource. Identity is verified first, then permissions are checked on every server request; hiding UI buttons is not protection.",
+      "answer": "### Essence\n**Authentication (AuthN)** answers \"who are you\": it verifies a password, passkey, session, token, or MFA. **Authorization (AuthZ)** answers \"what are you allowed to do\": which actions on which objects are permitted for this subject.\n\n### How not to confuse them\n- `401 Unauthorized` actually means \"not authenticated\": the token is missing, expired, or invalid.\n- `403 Forbidden` means the identity is confirmed, but the user lacks permission for the action or resource.\n- A hidden UI button is only UX. The button may not render, yet the request can still be sent directly.\n\n### Where to check\n1. At the edge (gateway/middleware) — authentication: validate the session or token and populate `req.user = { id, tenantId }`.\n2. On every resource — object-level authorization: owner, tenant, or policy. Prefer embedding the check into the data query rather than doing a separate `if` after fetching.\n3. Use deny-by-default: no explicit permission means denial.\n\n```ts\n// after authentication\nconst project = await db.project.findFirst({\n  where: { id: req.params.id, tenantId: req.user.tenantId },\n});\nif (!project) return res.status(404).end();\n```",
+      "pitfalls": [
+        "Assuming a hidden button or a frontend role check counts as authorization.",
+        "Checking only that the token is valid, but not permissions on the specific object.",
+        "Confusing 401 and 403: returning 403 without authentication or 500 on an expired token."
+      ],
+      "followUps": [
+        {
+          "q": "What is the difference between 401 and 403?",
+          "a": "401 means the client is not authenticated or the token is invalid/expired; 403 means authentication succeeded, but the user has no permission for the action or resource."
+        },
+        {
+          "q": "Is checking the role from the JWT enough?",
+          "a": "No: the role in a token can become stale and, more importantly, does not cover access to a specific object. Use roles as a coarse filter, and verify ownership or relation to the resource on the server from data."
+        }
+      ],
+      "tags": [
+        "auth",
+        "authorization",
+        "security",
+        "basics"
+      ]
+    }
   },
   {
     "id": "api-password-hashing",
@@ -97,7 +124,40 @@
     "section": "api-auth",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "Password storage",
+      "question": "How should user passwords be stored, and which parameters should be chosen for bcrypt or Argon2id?",
+      "shortAnswer": "Never store passwords in plaintext or with reversible encryption: use only a salted adaptive hash (Argon2id, bcrypt, or scrypt). Generate a unique salt per password and tune the cost so verification takes hundreds of milliseconds on target hardware.",
+      "answer": "### Why fast hashes are unsuitable\nMD5, SHA-1, and even SHA-256 without adaptive cost are brute-forced on GPUs at billions of guesses per second. Encryption is reversible and its key must be stored — not a substitute for hashing.\n\n### What to use\n- **Argon2id** — the preferred choice for new systems (RFC 9106): memory-hard, tuned via `memoryCost`, `timeCost`, and `parallelism`.\n- **bcrypt** — a mature alternative with a cost parameter. It only uses the first 72 bytes of the password, so long passwords are either limited or pre-hashed (bcrypt-sha256).\n- **scrypt** — also memory-hard, but Argon2id is more common in practice.\n\n### Salt and cost\n- A salt is 16+ random bytes per password, stored with the hash; it defeats rainbow tables and makes identical passwords hash differently.\n- Choose cost by benchmarking on production hardware: verification should take about 100–500 ms, not 5 ms.\n- Store algorithm, parameters, and salt in the same string as the hash; if parameters are outdated on login, rehash with current ones.\n- A pepper (optional) lives separately in a KMS or secrets manager, not in the database.\n\n```ts\nimport { hash, verify } from \"@node-rs/argon2\";\n\nconst passwordHash = await hash(password, {\n  memoryCost: 65536, // 64 MiB — tune by benchmark\n  timeCost: 3,\n  parallelism: 4,\n});\nconst ok = await verify(passwordHash, password);\n```\nVerify with a proven library using constant-time comparison; also rate limit login, check breached passwords, and offer MFA.",
+      "pitfalls": [
+        "Using a fast hash such as SHA-256 or storing passwords with reversible encryption.",
+        "Using one global salt instead of a unique random salt per password.",
+        "Ignoring bcrypt's 72-byte limit and setting too low a cost.",
+        "Setting an extremely high cost without rate limiting, turning login into a DoS vector."
+      ],
+      "followUps": [
+        {
+          "q": "Why do we need a salt if it is not a secret?",
+          "a": "The salt is unique per password and not secret: it prevents the use of precomputed rainbow tables and makes identical passwords hash differently."
+        },
+        {
+          "q": "What should we do if the hashing parameters become outdated?",
+          "a": "On the next successful login, recompute the hash with current parameters and save the new one. The user does not need to change their password."
+        },
+        {
+          "q": "Can we encrypt a password instead of hashing it?",
+          "a": "No: encryption is reversible, and a leaked key would expose every password. You need an irreversible adaptive hash."
+        }
+      ],
+      "tags": [
+        "passwords",
+        "hashing",
+        "argon2",
+        "bcrypt",
+        "security"
+      ]
+    }
   },
   {
     "id": "api-session-vs-jwt",
@@ -150,7 +210,36 @@
     "section": "api-auth",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "Sessions and JWT",
+      "question": "Server-side sessions or JWT: which to choose, how to revoke access, and why refresh token rotation?",
+      "shortAnswer": "A server-side session stores state on the server and gives the client an opaque cookie identifier — easy to revoke, but needs a store. A JWT is verified by signature without a database lookup, but cannot be revoked before it expires. In practice, use a short-lived access JWT plus a server-side refresh token with rotation and reuse detection.",
+      "answer": "### Two approaches\n- **Server-side session**: the browser gets an opaque random id in a cookie, while state lives in Redis or a database. Pros: instant revocation, logout from all devices. Cons: a storage lookup per request and a shared store when scaling.\n- **JWT**: signed claims verified by signature without storage. Pros: stateless, convenient for microservices. Cons: cannot be revoked before `exp`, claims (such as roles) go stale, the payload is only base64url-encoded and readable by anyone, and the token is larger.\n\n### A practical hybrid scheme\n- **Access token** — a JWT with a 5–15 minute TTL, sent in `Authorization: Bearer`.\n- **Refresh token** — long-lived, in an HttpOnly cookie and in a database or Redis (as a hash only). Every refresh performs **rotation**: the old token is atomically consumed and a new one is issued.\n- **Reuse detection**: reusing a consumed refresh token signals theft — revoke the entire token family (the session).\n- For immediate access token revocation, add a user `token_version` or a `jti` denylist; frequent checks bring back stateful cost.\n\n```ts\nconst session = await sessions.consume(refreshToken); // atomic: the old token becomes invalid\nif (!session) return revokeTokenFamily(refreshToken);\nconst next = await issueTokens(session.userId, session.familyId);\n```\nVerify JWTs with a pinned algorithm (no `alg: none`, never trust the header), check signature, `iss`, `aud`, `exp`, `nbf`, and rotate keys via JWKS with `kid`.",
+      "pitfalls": [
+        "Storing a long-lived JWT in localStorage and promising instant access revocation.",
+        "Putting secrets or PII into a JWT, forgetting that the payload is only base64url.",
+        "Trusting the algorithm from the token header or skipping checks of `aud` and `iss`.",
+        "Running a denylist for every access token without evaluating the storage load."
+      ],
+      "followUps": [
+        {
+          "q": "How do you revoke a JWT immediately?",
+          "a": "Use a short TTL plus a `jti` denylist or a user `token_version` checked alongside the signature. This is a trade-off: it brings back a storage lookup."
+        },
+        {
+          "q": "Why have a refresh token if there is an access token?",
+          "a": "It lets you keep the access token short-lived: when it expires, the client obtains a new one using the refresh token, which is stored more securely and can be revoked on the server."
+        }
+      ],
+      "tags": [
+        "jwt",
+        "sessions",
+        "refresh-token",
+        "auth",
+        "security"
+      ]
+    }
   },
   {
     "id": "api-client-token-storage",
@@ -209,7 +298,41 @@
     "section": "api-auth",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "Client-side token storage",
+      "question": "Where is it safer to store web application tokens, and why?",
+      "shortAnswer": "localStorage and sessionStorage are readable by any JavaScript on the origin, so any XSS steals the tokens. A practical compromise is a short-lived access token in memory and a refresh token in an HttpOnly, Secure, SameSite cookie with CSRF protection; XSS must still be prevented.",
+      "answer": "### Why not localStorage\n`localStorage` and `sessionStorage` are accessible to any JavaScript on the origin. One XSS vulnerability or a compromised dependency, and tokens can be sent to the attacker's server. Encrypting in the JS bundle does not help: the key sits next to the ciphertext and is available to the same script. `sessionStorage` clears when the tab closes, but does not protect against XSS.\n\n### A reasonable compromise\n- **Refresh token** — in an `HttpOnly; Secure; SameSite=Lax` (or `Strict`) cookie with a narrow `Path=/auth/refresh`, and the `__Host-` prefix where possible.\n- **Access token** — short-lived, kept in application memory. On page reload it is refreshed via the refresh cookie; this narrows the XSS window but does not eliminate it.\n- Requests using cookies need anti-CSRF measures: SameSite, a CSRF token or double submit, and `Origin` validation.\n- For SPA login, prefer OAuth 2.0 Authorization Code + PKCE, with no client secret in the browser.\n\n### What to remember\n`HttpOnly` prevents reading the token through `document.cookie`, but the browser attaches the cookie to requests automatically, which introduces CSRF risk. The choice of storage does not cure XSS: you need CSP, output escaping, and trusted dependencies. The browser does not attach an `Authorization` header automatically, so CSRF is not a concern there, but XSS can read the token just as easily.",
+      "options": [
+        "In localStorage: data persists across reloads and is inaccessible to JavaScript, so XSS cannot steal it",
+        "Keep the access token in application memory and the refresh token in an HttpOnly, Secure, SameSite cookie; mitigate XSS with CSP and protect cookie requests against CSRF",
+        "In sessionStorage: it is isolated from JavaScript and clears automatically when the tab closes, so it is safer than a cookie",
+        "In localStorage encrypted with an AES key stored next to it in the JS bundle: without the server nobody can read the token"
+      ],
+      "pitfalls": [
+        "Assuming an HttpOnly cookie fully solves the XSS problem.",
+        "Assuming localStorage or sessionStorage are inaccessible to JavaScript.",
+        "Forgetting CSRF protection after moving the refresh token into a cookie."
+      ],
+      "followUps": [
+        {
+          "q": "Why is an access token in memory not a silver bullet?",
+          "a": "XSS can still make requests on behalf of the application or wait for the right moment. This only narrows the window and the risk of refresh token theft; it does not replace XSS protection."
+        },
+        {
+          "q": "How does the CSRF risk of cookies differ from the XSS risk of localStorage?",
+          "a": "With XSS, the attacker reads the token and acts directly; with CSRF, they cannot read the response, but they make the victim's browser send a request with the automatically attached cookie."
+        }
+      ],
+      "tags": [
+        "tokens",
+        "xss",
+        "csrf",
+        "cookies",
+        "security"
+      ]
+    }
   },
   {
     "id": "api-csrf-cors",
@@ -262,7 +385,36 @@
     "section": "api-security",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "CSRF and CORS",
+      "question": "How does CSRF work, why doesn't CORS protect against it, and what defenses are needed?",
+      "shortAnswer": "CSRF makes the victim's browser automatically attach cookies to a forged request to another site. CORS only restricts cross-origin JavaScript from reading the response, not from sending the request; defenses are SameSite cookies, a CSRF token or double submit, Origin validation, and never changing state via GET.",
+      "answer": "### How CSRF works\nThe user is logged in and the browser stores the session cookie. The site `evil.example` makes the browser send a request to `bank.example` (a form, an `<img>`, or fetch), and the browser automatically attaches the cookie. The server sees a valid session and performs the action even though the user did not initiate it.\n\n### Why CORS does not protect\nCORS restricts **what cross-origin JavaScript can read** from the response, not whether the request is sent. Simple requests (form POST, `<img>`, `text/plain`) go out without a preflight. Even if the response cannot be read, the side effect has already happened. Conversely, a CORS mistake (reflecting `Origin` with `Allow-Credentials: true`) itself opens response reading.\n\n### Defenses\n- `SameSite=Lax` or `Strict` for the session cookie. `Lax` allows top-level GET navigations, so never change state via GET.\n- **Synchronizer token**: a random token tied to the session, sent in a form field or the `X-CSRF-Token` header and verified on the server.\n- **Double submit**: the same token in a cookie and in a header or body. The naive version is vulnerable if an attacker can set cookies on a subdomain, so sign the value with HMAC.\n- Validate `Origin` or `Sec-Fetch-Site` for state-changing requests, use a CORS allowlist, and prefer JSON over simple content types.\n- For APIs using an `Authorization` token, CSRF does not apply, but XSS remains.",
+      "pitfalls": [
+        "Claiming that CORS protects against CSRF and relying only on Allow-Origin configuration.",
+        "Relying solely on SameSite=Lax while changing data through GET.",
+        "Implementing naive double submit without signing and without accounting for subdomains.",
+        "Storing the CSRF token in localStorage and assuming it is bound to the session."
+      ],
+      "followUps": [
+        {
+          "q": "What is the difference between SameSite=Lax and Strict?",
+          "a": "Strict withholds the cookie on any cross-site navigation, even a regular link. Lax sends the cookie on top-level GET navigations, but not on cross-site POSTs or fetch, so it is safe for state-changing requests."
+        },
+        {
+          "q": "Why is Origin validation not always sufficient?",
+          "a": "Some requests (such as same-origin GET or legacy clients) may not carry an Origin header. Complement it with Sec-Fetch-Site, a CSRF token, and SameSite rather than relying on a single signal."
+        }
+      ],
+      "tags": [
+        "csrf",
+        "cors",
+        "cookies",
+        "samesite",
+        "security"
+      ]
+    }
   },
   {
     "id": "api-oauth2-oidc-sso",
@@ -319,7 +471,40 @@
     "section": "api-auth",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "OAuth 2.0, OIDC and SSO",
+      "question": "Explain the roles of OAuth 2.0 and OIDC, the authorization code + PKCE flow, why implicit was dropped, and how SSO works.",
+      "shortAnswer": "OAuth 2.0 is delegated authorization with resource owner, client, authorization server, and resource server roles; OIDC layers authentication on top and adds an ID token. Login uses authorization code + PKCE with an exact redirect_uri; implicit is deprecated because tokens leaked into URLs. SSO is a shared session at the IdP that applications trust via OIDC or SAML.",
+      "answer": "### OAuth 2.0 roles\n- **Resource owner** — the user who owns the data.\n- **Client** — the app: confidential on the server, public in a browser or mobile app.\n- **Authorization server** — the IdP that authenticates the user and issues tokens.\n- **Resource server** — the API that accepts an access token and checks scopes.\n\nOAuth 2.0 is delegated **authorization** (scopes, access tokens), not login. **OpenID Connect** adds authentication: an ID token (JWT with `iss`, `sub`, `aud`, `exp`, `nonce`), discovery, and JWKS.\n\n### Authorization Code + PKCE\n1. The client redirects to `/authorize` with `client_id`, an exact `redirect_uri`, `state`, and `nonce`.\n2. The user logs in at the IdP; the AS returns a `code` to the `redirect_uri`.\n3. The client exchanges `code` + `code_verifier` for tokens over the backchannel. PKCE prevents using an intercepted code without the verifier and is recommended for all clients.\n4. The client validates the ID token signature and claims, checks `nonce` and `state`, then creates its own session.\n\n### Why not implicit\nImplicit returned tokens in the URL fragment: they landed in browser history, were readable by JavaScript and third-party scripts, and the client was not authenticated. It is deprecated, as is ROPC with passwords sent to the app.\n\n### SSO\nA single IdP holds the user's session, and apps trust it via OIDC or SAML 2.0. The user logs in once; each app gets its own session. Logout may be local or single logout (SLO); provisioning is separate.",
+      "pitfalls": [
+        "Calling OAuth an authentication protocol and using an access token as proof of identity.",
+        "Choosing implicit flow for an SPA because it is 'faster'.",
+        "Accepting any redirect_uri or not checking state and nonce.",
+        "Not validating the signature, issuer, and audience of the ID token."
+      ],
+      "followUps": [
+        {
+          "q": "What is the state parameter for?",
+          "a": "It ties the authorization server's response to the client's original request and protects against substitution (CSRF) in the OAuth flow; on return, the client compares state with the saved value."
+        },
+        {
+          "q": "How does an ID token differ from an access token?",
+          "a": "An ID token is a JWT intended for the client that asserts the user's identity and is read by the client. An access token is a bearer key for calling APIs; the client does not need to parse it."
+        },
+        {
+          "q": "Why use PKCE if there is a client secret?",
+          "a": "PKCE protects an authorization code intercepted from a public client or via a redirect leak. It is also recommended for confidential clients as an extra layer."
+        }
+      ],
+      "tags": [
+        "oauth2",
+        "oidc",
+        "pkce",
+        "sso",
+        "auth"
+      ]
+    }
   },
   {
     "id": "api-rbac-abac-rebac",
@@ -368,7 +553,36 @@
     "section": "api-security",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "Authorization models",
+      "question": "Compare RBAC, ABAC, and ReBAC. How do you check permissions correctly, and why is a role in a token not the whole authorization story?",
+      "shortAnswer": "RBAC grants permissions by role, ABAC decides from attributes and policies, and ReBAC from relationships between subject and resource. Any model must be enforced on the server for every action and object; a role from a token is only a coarse filter, and object ownership must be checked separately.",
+      "answer": "### The three models\n| Model | Decision basis | Pros | Cons |\n|---|---|---|---|\n| **RBAC** | role → permissions | simple, understandable, easy to administer | role explosion; cannot express object ownership |\n| **ABAC** | attributes of subject, resource, action, environment + policies | flexible: region, time, sensitivity, amount | harder to test and debug; needs fresh attributes |\n| **ReBAC** | relationships in a graph (`owner`, `editor`, `member_of`, `parent`) | natural for sharing, hierarchies, folders, teams | more complex queries and consistency |\n\n### How to apply\n- RBAC works well as a coarse layer: `admin`, `manager`, `viewer`, organization or tenant role scopes.\n- ABAC and policy engines (OPA/Rego, Cedar, or a custom layer) fit when a rule depends on context and attributes.\n- ReBAC (the Zanzibar approach) fits collaborative editing, nested resources, and access through a parent.\n\nIn practice it is usually a hybrid: a role defines the class of actions, while object access is checked via ownership, an ACL, or a relationship. Enforcement is server-side (a PEP near the service or data, a central policy decision point), deny-by-default. A JWT role is only a coarse filter: it goes stale and knows nothing about a specific object.\n\nCheck **function-level** access (can the user call the endpoint) and **object-level** access (can they touch this object) separately. Test a matrix of roles, objects, and actions, including negative cases.",
+      "pitfalls": [
+        "Checking the role only on the frontend or only by the presence of a token.",
+        "Putting a single role in a JWT and not updating it when permissions are revoked.",
+        "Checking access to the list but forgetting object-level access to a specific record.",
+        "Building ABAC on stale or client-controlled attributes."
+      ],
+      "followUps": [
+        {
+          "q": "Where should ABAC policies be stored and applied?",
+          "a": "Usually in a central policy decision point (such as OPA) or as code in the service; the enforcement point sits next to the API or data, and attributes come from trusted sources."
+        },
+        {
+          "q": "What is the Zanzibar approach?",
+          "a": "A ReBAC model where permissions are stored as relationships between users and objects and evaluated over a relationship graph, with inheritance through groups and parent resources."
+        }
+      ],
+      "tags": [
+        "authorization",
+        "rbac",
+        "abac",
+        "rebac",
+        "security"
+      ]
+    }
   },
   {
     "id": "api-idor-bola",
@@ -424,7 +638,41 @@
     "section": "api-security",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "IDOR and BOLA",
+      "question": "What is wrong with the handler, and which OWASP API Security risk category does it belong to?",
+      "shortAnswer": "The handler checks only authentication, not whether the invoice belongs to the current user or tenant. Any logged-in user can supply someone else's id and read their invoice — this is BOLA (IDOR), API1:2023 in the OWASP API Security Top 10. The fix is to scope the lookup by owner or tenant inside the query itself.",
+      "answer": "### What happens\n`requireAuth` only verifies identity: any logged-in user gets `req.user`. The query `findUnique({ where: { id: req.params.id } })` looks up an invoice by a global id and does not check whether it belongs to this user or tenant. Enumerating ids returns other users' invoices. This is **BOLA (Broken Object Level Authorization)**, also known as IDOR, category API1:2023 in the OWASP API Security Top 10.\n\n### How to fix it\nThe ownership constraint must be built into the query itself, rather than checked after fetching, so it cannot be forgotten:\n\n```ts\napp.get(\"/api/invoices/:id\", requireAuth, async (req, res) => {\n  const invoice = await db.invoice.findFirst({\n    where: { id: req.params.id, tenantId: req.user.tenantId },\n  });\n  if (!invoice) return res.status(404).json({ error: \"Not found\" });\n  res.json(invoice);\n});\n```\nIf sharing is also supported, extend the condition via an ACL or relationships, but by default allow only the owner or tenant. UUIDs make enumeration harder, but do not replace the check. Returning `404` for someone else's object avoids revealing its existence. Check nested resources too (`/invoices/:id/items/:itemId`), file downloads, exports, and GraphQL. Tests should include \"user A requests user B's object\" for every endpoint.",
+      "options": [
+        "SQL injection: the id value reaches the query without parameterization",
+        "BOLA/IDOR: only authentication is checked, not that the invoice belongs to the current user or tenant; enumerating ids returns other people's data",
+        "CSRF: the request lacks a token, so a third-party site can read the user's invoices",
+        "Mass assignment: the handler returns all model fields, including hidden ones"
+      ],
+      "pitfalls": [
+        "Assuming a UUID or a long identifier replaces permission checks.",
+        "Checking ownership after fetching, but forgetting another endpoint or a nested resource.",
+        "Returning 403 for someone else's id, which reveals the object exists."
+      ],
+      "followUps": [
+        {
+          "q": "How does BOLA differ from BFLA?",
+          "a": "With BOLA, the user calls a function they are allowed to use but gets someone else's object. With BFLA, the user calls a function or endpoint they are not allowed to use at all (for example, an admin one)."
+        },
+        {
+          "q": "How do you test for IDOR?",
+          "a": "Create two accounts or tenants and, for every endpoint that takes an id, verify that the first cannot read, modify, or delete the second's object; also test nested resources, files, and bulk operations."
+        }
+      ],
+      "tags": [
+        "idor",
+        "bola",
+        "owasp",
+        "authorization",
+        "api-security"
+      ]
+    }
   },
   {
     "id": "api-multi-tenancy-isolation",
@@ -473,7 +721,36 @@
     "section": "api-security",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "Multi-tenancy isolation",
+      "question": "How do you isolate tenant data in multi-tenant SaaS, and where do leaks most often happen?",
+      "shortAnswer": "The tenant is derived from the authenticated context, not from user input, and every data query is scoped to its tenant_id. Isolation models trade off shared schema with RLS, schema per tenant, and database per tenant; leaks usually come from a forgotten filter, a shared cache without namespaces, or background jobs without a tenant context.",
+      "answer": "### Isolation models\n- **Shared schema + `tenant_id`** in every table: cheapest, scales to many tenants, but demands strict filtering and allows noisy neighbors.\n- **Schema per tenant**: balances isolation and cost, but migrations across all tenants are harder.\n- **Database per tenant**: maximum isolation, costlier to operate; for large or regulated customers.\n\n### How to prevent leaks\n1. `tenantId` comes from the verified session or token, never from the body, query, or an arbitrary header.\n2. Scope every query to the tenant via a repository or decorator, or Row-Level Security. PostgreSQL RLS is a database-level safety net:\n\n```sql\nALTER TABLE invoices ENABLE ROW LEVEL SECURITY;\nCREATE POLICY tenant_isolation ON invoices\n  USING (tenant_id = current_setting('app.tenant_id')::uuid);\n\n-- at the start of the transaction:\nSET LOCAL app.tenant_id = '...';\n```\nUse an app role without `BYPASSRLS`, and always `SET LOCAL`, or the context \"leaks\" to the next request in a pool. RLS does not replace code checks.\n3. Caches (Redis, CDN), search indexes, and S3 prefixes include `tenant_id` in the key or path.\n4. Background jobs, events, and webhooks carry `tenant_id`; workers verify it and avoid running \"as the system\".\n5. Add cross-tenant access tests and log audits.\n\n### Where it most often breaks\nA forgotten filter in an endpoint or report, a JOIN without a tenant condition, a shared cache without a namespace, a background job scanning all rows, or `tenantId` from `req.body`.",
+      "pitfalls": [
+        "Taking tenant_id from the request body or a header that is trusted without verification.",
+        "Using a shared cache or CDN without tenant_id in the key.",
+        "Enabling RLS but connecting as the owner role with BYPASSRLS.",
+        "Running background jobs across all tenants without isolating the context."
+      ],
+      "followUps": [
+        {
+          "q": "How does RLS work with a connection pool?",
+          "a": "The context is set via `SET LOCAL` inside a transaction: it resets when the transaction ends, so the next connection checkout from the pool does not inherit someone else's tenant_id."
+        },
+        {
+          "q": "What are the pros and cons of tenant_id in a JWT?",
+          "a": "Pro: no need to look up the tenant in the database every time. Con: if the user is moved or changes tenant, the token goes stale, so either re-verify the tenant or keep the TTL short."
+        }
+      ],
+      "tags": [
+        "multi-tenancy",
+        "isolation",
+        "rls",
+        "postgres",
+        "security"
+      ]
+    }
   },
   {
     "id": "api-owasp-api-top10",
@@ -524,7 +801,41 @@
     "section": "api-security",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "OWASP API Security Top 10",
+      "question": "A regular user discovered the endpoint DELETE /api/admin/users/:id and successfully deleted someone else's account, even though they were not an admin. Which OWASP API Security Top 10 (2023) category describes this risk?",
+      "shortAnswer": "This is Broken Function Level Authorization (BFLA, API5:2023): a regular user can access an administrative function because the server does not check the permission to call it. BOLA is about accessing someone else's object within an allowed function, whereas here the action itself is forbidden.",
+      "answer": "### Answer\nThis is **Broken Function Level Authorization (BFLA, API5:2023)**: an administrative function is available to a regular user because the server does not check the role or permission required to call the endpoint. Hiding a button in the UI provides no protection.\n\nDo not confuse it with **BOLA (API1:2023)**: there the function is allowed, but the server fails to check that the specific object belongs to the user. Here the action itself is forbidden.\n\n### OWASP API Security Top 10 (2023 edition)\n1. Broken Object Level Authorization\n2. Broken Authentication\n3. Broken Object Property Level Authorization (mass assignment and excessive data exposure)\n4. Unrestricted Resource Consumption\n5. Broken Function Level Authorization\n6. Unrestricted Access to Sensitive Business Flows\n7. Server Side Request Forgery\n8. Security Misconfiguration\n9. Improper Inventory Management (forgotten API versions, shadow APIs)\n10. Unsafe Consumption of APIs\n\nThis list is specific to APIs and does not match the OWASP Top 10 for web applications; the edition is updated periodically. Protecting against BFLA requires server-side permission checks on every route, deny-by-default, endpoint inventory, and tests like \"role X calls an admin method\".",
+      "options": [
+        "Broken Object Level Authorization (BOLA)",
+        "Broken Function Level Authorization (BFLA)",
+        "Unrestricted Access to Sensitive Business Flows",
+        "Improper Inventory Management"
+      ],
+      "pitfalls": [
+        "Assuming the OWASP Top 10 for web applications and for APIs are the same list.",
+        "Protecting admin endpoints only by hiding the route or a UI button.",
+        "Confusing BFLA with BOLA: in the first case the function itself is forbidden, in the second it is someone else's object."
+      ],
+      "followUps": [
+        {
+          "q": "How does API3:2023 differ from API1:2023?",
+          "a": "API1 (BOLA) is access to someone else's object; API3 (BOPLA) is access to extra properties of an object: mass assignment on writes and excessive data exposure on reads."
+        },
+        {
+          "q": "What is Improper Inventory Management?",
+          "a": "A category about unmanaged and outdated API versions, staging and shadow endpoints that remain accessible but receive no security updates or monitoring."
+        }
+      ],
+      "tags": [
+        "owasp",
+        "api-security",
+        "bfla",
+        "authorization",
+        "top10"
+      ]
+    }
   },
   {
     "id": "api-sql-nosql-injection",
@@ -580,7 +891,41 @@
     "section": "api-security",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "SQL and NoSQL injection",
+      "question": "What is wrong with this code, and which option fixes the vulnerability?",
+      "shortAnswer": "The query is built by concatenating user input, so SQL injection is possible. The fix is parameterization: pass email as a separate parameter ($1) to pool.query so the driver sends SQL and data separately; validation and denylists only complement it.",
+      "answer": "### What the vulnerability is\nThe query string is built by concatenation with `req.query.email`. With `email=' OR '1'='1`, the condition becomes true for all rows, and a payload can execute other statements. The query is sent to `pool.query` as a ready-made SQL string, so ORM protection does not apply here.\n\n### How to fix it\nPass the value as a parameter — the driver sends SQL and data separately:\n\n```ts\nconst { rows } = await pool.query(\n  \"SELECT id, email FROM users WHERE email = $1 AND active = true\",\n  [req.query.email],\n);\n```\nEmail format validation is a useful extra layer, but not a replacement for parameterization. `encodeURIComponent` and word denylists do not work. Table names, column names, and `ORDER BY` cannot be parameterized — select them from an allowlist. In raw ORM queries, parameterization must be used explicitly too.\n\n### NoSQL\nMongoDB has a similar risk:\n\n```js\ndb.users.find({ email: req.body.email, password: req.body.password });\n```\nIf the client sends `{\"email\": {\"$ne\": null}, \"password\": {\"$gt\": \"\"}}` and the parser allows objects through, the filter may match another user. Protection: strict type validation (for example, Zod `z.string()`), reject keys containing `$` and dots, do not build filters from raw objects, and give the database user minimal privileges.",
+      "options": [
+        "Stripping quotes and the word DROP from req.query.email is enough: that eliminates SQL injection",
+        "Pass the value as a separate parameter: pool.query('SELECT id, email FROM users WHERE email = $1 AND active = true', [req.query.email]) so the driver does not mix data with SQL",
+        "Wrap email in encodeURIComponent before interpolating it into the query string",
+        "Validate that email matches a regular expression: that makes the query safe without other changes"
+      ],
+      "pitfalls": [
+        "Treating quote escaping or a word denylist as a reliable defense.",
+        "Assuming an ORM or ODM automatically protects raw queries.",
+        "Passing an entire object from JSON into a NoSQL filter.",
+        "Trying to parameterize a column name or ORDER BY instead of using an allowlist."
+      ],
+      "followUps": [
+        {
+          "q": "Can you parameterize ORDER BY?",
+          "a": "No, identifiers cannot become parameters. The sort direction and column name come from a fixed allowlist, while values are passed as parameters."
+        },
+        {
+          "q": "What is a second-order SQL injection?",
+          "a": "A malicious value is safely stored in the database and later interpolated into a query or report. That is why parameterization is needed everywhere, not only at input."
+        }
+      ],
+      "tags": [
+        "sql-injection",
+        "nosql",
+        "security",
+        "parameterization"
+      ]
+    }
   },
   {
     "id": "api-mass-assignment",
@@ -635,7 +980,40 @@
     "section": "api-security",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "Mass assignment",
+      "question": "What is wrong with the handler above?",
+      "shortAnswer": "The update passes req.body wholesale, so a client can send role, isAdmin, or balance and change fields it must not change. This is mass assignment (over-posting), categorized as OWASP API3:2023 Broken Object Property Level Authorization; the fix is an explicit schema and a field allowlist.",
+      "answer": "### Answer\n`data: req.body` is **mass assignment (over-posting)**: the client can pass any model field it should not change, such as `role: \"admin\"`, `isAdmin`, `balance`, `tenantId`, or `emailVerified`. `where` comes from the session, so another user's account is not changed here, but privilege escalation is real. In OWASP API Security this belongs to **Broken Object Property Level Authorization (API3:2023)** together with excessive data exposure.\n\n### How to fix it\nAccept only allowed fields through an explicit schema and mapping:\n\n```ts\nconst input = updateProfileSchema.parse(req.body); // e.g., only name and avatar\nawait db.user.update({\n  where: { id: req.user.id },\n  data: { name: input.name, avatar: input.avatar },\n});\n```\n- Do not pass `req.body` wholesale and do not do `{ ...user, ...req.body }`.\n- The validation schema should strip or reject unknown keys; explicit mapping is safer.\n- Role changes, balance updates, and email verification belong in separate endpoints with admin permission checks.\n- Serialize the response through an allowlist too, so `passwordHash` and internal fields are not returned.\n\nTesting: send extra fields in the PATCH request and verify they do not change — or better, that the request is rejected with 400.",
+      "options": [
+        "IDOR: a user can update someone else's account because id comes from the request body",
+        "Mass assignment: req.body goes straight into update, so a caller can send role: \"admin\" or balance and change fields they must not change",
+        "SQL injection: the object from the request body reaches a SQL query without parameterization",
+        "Open redirect: res.json(user) redirects the user to an attacker-controlled URL"
+      ],
+      "pitfalls": [
+        "Passing req.body into the ORM and assuming Zod or the ORM will protect everything without explicit mapping.",
+        "Assuming that because the endpoint is PATCH /me, body fields are safe.",
+        "Returning the whole model in the response, including passwordHash and internal flags."
+      ],
+      "followUps": [
+        {
+          "q": "How does excessive data exposure differ from mass assignment?",
+          "a": "Mass assignment is about writing: the server accepts extra fields from the client. Excessive data exposure is about reading: the server returns more fields than the client needs."
+        },
+        {
+          "q": "Is a Zod schema with default behavior enough?",
+          "a": "By default Zod strips unknown keys, but it is still better to list fields explicitly in data and use separate schemas for users and admins, so you do not depend on library settings."
+        }
+      ],
+      "tags": [
+        "mass-assignment",
+        "owasp",
+        "validation",
+        "api-security"
+      ]
+    }
   },
   {
     "id": "api-ssrf-safe-redirects",
@@ -683,7 +1061,35 @@
     "section": "api-security",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "SSRF and safe redirects",
+      "question": "Why are SSRF and open redirect dangerous, and how do you safely validate a user-supplied URL?",
+      "shortAnswer": "SSRF makes the server fetch an attacker-controlled URL into an internal network or cloud metadata, while an open redirect turns a trusted domain into a phishing springboard and can leak OAuth codes. Defenses are an allowlist of schemes and hosts, checking IPs after DNS resolution, disabling or rechecking redirects, and for redirects parsing the URL and comparing origins.",
+      "answer": "### SSRF\nThe server fetches an HTTP resource on the user's behalf (webhook, avatar import, link preview, PDF generation), and an attacker supplies an internal address: `http://127.0.0.1:8080/admin`, `http://169.254.169.254/` (cloud metadata), RFC1918 IPs, or IPv6 `::1`. The response may be returned to the user or leak through timing and errors (blind SSRF).\n\n**Defenses:** allowlist schemes (usually only `https`) and hosts; parse with `new URL()`; reject non-standard ports and `userinfo`; resolve DNS and check every returned IP against private, loopback, and link-local ranges; disable automatic redirects or validate each hop; add an egress proxy and restrict outbound traffic; use IMDSv2 and minimal IAM permissions. A string blocklist for `localhost` is bypassed by decimal IPs, `127.0.0.1@evil`, DNS rebinding, and redirects.\n\n### Open redirect\n`res.redirect(req.query.next)` lets an attacker send users to a phishing site from a trusted domain, and sometimes steal an OAuth code or token.\n\n```ts\nconst origin = \"https://app.example.com\";\nconst target = new URL(String(req.query.next ?? \"/\"), origin);\nif (target.origin !== origin) return res.status(400).end();\nres.redirect(target.pathname + target.search);\n```\nDo not check `startsWith(\"https://trusted.com\")` — `trusted.com.evil.com` would pass. Parse the URL and compare origins; reject `//evil.com` and backslashes; for external links, show an interstitial page.",
+      "pitfalls": [
+        "Assuming a blacklist of 'localhost' protects against SSRF.",
+        "Following redirects from an external server without rechecking the destination address.",
+        "Validating a redirect URL with startsWith instead of parsing it and comparing origins.",
+        "Returning the internal service's response body or detailed errors to the user."
+      ],
+      "followUps": [
+        {
+          "q": "Why does DNS rebinding break hostname-based validation?",
+          "a": "The hostname check and the actual connection happen at different times: DNS may first return a public IP and then an internal one on the next lookup. Therefore validate the IP that the connection actually uses."
+        },
+        {
+          "q": "How do you protect webhooks from SSRF?",
+          "a": "Restrict outbound requests with a proxy or network policies, check the IP after resolution, do not follow redirects, and use a separate network without access to metadata or internal services."
+        }
+      ],
+      "tags": [
+        "ssrf",
+        "open-redirect",
+        "url-validation",
+        "security"
+      ]
+    }
   },
   {
     "id": "api-rate-limiting-stuffing",
@@ -742,7 +1148,45 @@
     "section": "api-security",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "Rate limiting and credential stuffing",
+      "question": "A service's login is under a credential stuffing attack: many attempts with different usernames and passwords from a large number of IPs. Which protection strategy is most appropriate?",
+      "shortAnswer": "Limit attempts across several dimensions — account, IP, device, and globally — storing counters in a distributed store with atomic updates. Complement this with exponential delays, 429 responses with Retry-After, breach checks, MFA, and anomaly monitoring, without permanently locking accounts.",
+      "answer": "### Why IP-only is not enough\nCredential stuffing uses a botnet, residential proxies, and username-password lists from breaches: each username is tried rarely, but the total request volume is high and IPs change constantly. A \"5 attempts per IP\" limit will not stop a distributed attack and will annoy users behind a shared NAT.\n\n### A workable strategy\n- Limits across several dimensions: username or account, IP, device and fingerprint, ASN, and a global per-username limit. Counters live in a shared store (Redis) updated atomically:\n\n```lua\nlocal n = redis.call(\"INCR\", KEYS[1])\nif n == 1 then redis.call(\"EXPIRE\", KEYS[1], ARGV[1]) end\nreturn n\n```\n- Algorithms: fixed window is simple but allows a burst at the boundary; sliding window and token bucket or leaky bucket are smoother. For an account, use exponential backoff after failures.\n- On exceeding a limit, return `429 Too Many Requests` with `Retry-After`. Do not lock accounts permanently (that is a DoS vector); throttle temporarily and notify the user.\n- Do not reveal whether an account exists: return the same response and roughly the same timing for a wrong username and a wrong password.\n- Additionally: check passwords against breaches (HIBP via k-anonymity), require MFA or passkeys, use CAPTCHA and WAF on anomalies, monitor and alert on login error spikes, and set separate limits for OTP, password reset, and registration.",
+      "options": [
+        "Limit to 5 attempts per minute per IP — that is enough against a distributed attack",
+        "Count limits by account or username, IP, and device (and globally), use distributed counters with atomic updates, exponential delay, 429 with Retry-After, MFA, breach checks, and anomaly monitoring",
+        "Permanently lock the account after three failures — that stops the attack and is safe for users",
+        "Keep counters in instance memory and return 403 on every failed attempt"
+      ],
+      "pitfalls": [
+        "Limiting only by IP: a distributed attack and shared NAT break that defense.",
+        "Keeping counters in process memory: with multiple instances the limit does not work.",
+        "Permanently locking an account after a few failures, creating a DoS vector.",
+        "Responding differently for existing and non-existing users, revealing which accounts exist."
+      ],
+      "followUps": [
+        {
+          "q": "Why is fixed window worse than sliding window?",
+          "a": "At the boundary of two windows, almost double the limit of requests can be sent. Sliding window and token bucket smooth the load and cap the rate more precisely."
+        },
+        {
+          "q": "Why can't you simply lock an account after N failures?",
+          "a": "An attacker could deliberately lock other people's accounts. Prefer a temporary delay or pause, notify the owner, and require additional authentication factors."
+        },
+        {
+          "q": "How do you avoid revealing whether an account exists at login?",
+          "a": "Return the same message and similar timing for a wrong password and a non-existent username, and do not leak that difference in password reset or registration either."
+        }
+      ],
+      "tags": [
+        "rate-limiting",
+        "credential-stuffing",
+        "redis",
+        "security"
+      ]
+    }
   },
   {
     "id": "api-secrets-management",
@@ -791,7 +1235,36 @@
     "section": "api-security",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "Secrets and configuration",
+      "question": "How should a service's secrets and configuration be stored securely in 2026?",
+      "shortAnswer": "Separate configuration from secrets: never commit secrets to git or bake them into images — deliver them at runtime from a secrets manager or KMS with short lifetimes, rotation, and least privilege. Validate configuration at startup, and never log secrets or ship them to the frontend.",
+      "answer": "### Principles\n- **Configuration** (URLs, feature flags, limits) is separate from **secrets** (API keys, database passwords, JWT signing keys).\n- Never store secrets in git, `.env` files in the repository, Docker images, build args, logs, or the frontend bundle.\n\n### Where to store them\n- In a secrets manager: Vault, AWS Secrets Manager or SSM, GCP Secret Manager, or Kubernetes External Secrets with a CSI volume or SDK. The application fetches the secret at runtime, and access is granted based on the service's identity (IAM role, Workload Identity, ServiceAccount).\n- In CI, use short-lived tokens via OIDC federation instead of static keys in variables.\n- Dynamic database credentials (Vault) with a short TTL reduce the cost of a leak.\n- Enable automatic rotation, versioning, access auditing, and encryption in transit and at rest.\n- `process.env` is a simple 12-factor option, but variables are visible to child processes and can end up in crash dumps or logs; never log secrets and configure redaction.\n\n### Configuration\n- Validate at startup (Zod or envalid): required variables, types, fail fast.\n- Use different values per environment; defaults must be safe; no secrets in `NEXT_PUBLIC_*` or `REACT_APP_*` — those end up in the bundle.\n- JWT keys: JWKS with `kid`; keep the old key for verification while issued tokens are still valid.\n- On a leak: revoke and rotate the secret, review audit logs, and invalidate sessions; run secret scanners in CI and pre-commit.",
+      "pitfalls": [
+        "Keeping a .env file with secrets in the repository because the repository is private.",
+        "Passing a secret through a NEXT_PUBLIC_ or REACT_APP_ variable into the frontend.",
+        "Using one long-lived key for all services and environments.",
+        "Logging the entire config and environment at application startup."
+      ],
+      "followUps": [
+        {
+          "q": "Environment variables or secret files?",
+          "a": "Environment variables are simpler and standard for 12-factor, but they are visible to processes and can leak into dumps and logs. Files with 0400 permissions or fetching from a secrets manager into memory are safer for sensitive keys."
+        },
+        {
+          "q": "How do you rotate JWT signing keys without logging everyone out?",
+          "a": "Publish a new key in JWKS with a new `kid`, sign new tokens with it, and keep the old key in JWKS for verification until all issued tokens have expired."
+        }
+      ],
+      "tags": [
+        "secrets",
+        "configuration",
+        "kms",
+        "vault",
+        "security"
+      ]
+    }
   },
   {
     "id": "api-queues-outbox-idempotency",
@@ -844,7 +1317,40 @@
     "section": "api-queues-caching",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "Queues, background jobs, and outbox",
+      "question": "How do you guarantee reliable processing of background jobs and events: at-least-once, idempotency, DLQ, and transactional outbox?",
+      "shortAnswer": "Most queues provide at-least-once delivery, so duplicates are possible and handlers must be idempotent by an idempotency key or a unique database constraint. After retries, failing messages go to a DLQ, and transactional outbox keeps database writes and event publication consistent.",
+      "answer": "### Delivery guarantees\n**at-most-once** can lose messages; **at-least-once** never loses but may duplicate (typical for SQS, RabbitMQ, Kafka); **exactly-once** end-to-end is almost always \"at-least-once + idempotent consumer + deduplication\". Ack or visibility timeout confirms processing; if the worker crashes, the message is redelivered.\n\n### Idempotency\n- Messages carry an idempotency key (`event_id`, `job_id`).\n- In the same transaction as the business action, insert the key into a uniquely indexed table; a duplicate means \"already processed\" — exit.\n- External calls must be idempotent too (`Idempotency-Key`).\n- Redis dedup with a TTL is only an optimization: after a crash or eviction, work may repeat.\n\n### Retries and DLQ\nUse exponential backoff with jitter and a retry cap. \"Poison\" messages that always fail go to a **DLQ** after N attempts with an alert and manual replay. Infinite retries block the queue and hide bugs.\n\n### Transactional outbox\nThe dual-write problem: a database write and a broker publish are two systems; a crash between them loses the event. Write both the change and the event to an `outbox` table in one transaction:\n\n```sql\nBEGIN;\nUPDATE orders SET status = 'paid' WHERE id = $1;\nINSERT INTO outbox (id, topic, payload) VALUES (gen_random_uuid(), 'order.paid', $2);\nCOMMIT;\n```\nA relay or CDC process (e.g., Debezium) publishes outbox rows and marks them sent. Delivery is at-least-once, so consumers deduplicate; partitioning preserves per-key ordering.",
+      "pitfalls": [
+        "Promising end-to-end exactly-once just because the broker supports transactions.",
+        "Assuming retries are safe for a non-idempotent handler.",
+        "Committing to the database first and then publishing without an outbox: if publication fails, the event is lost.",
+        "Retrying a poison message forever without sending it to a DLQ or alerting."
+      ],
+      "followUps": [
+        {
+          "q": "Why is an outbox better than publishing directly after commit?",
+          "a": "A crash between the commit and publication loses the event. The outbox row is written in the same transaction as the data change, and a relay guarantees at-least-once delivery."
+        },
+        {
+          "q": "Why is Redis Pub/Sub not suitable as a reliable queue?",
+          "a": "It does not store messages: if a subscriber is disconnected or crashes, the message is lost. Reliable jobs need Streams with acknowledgements or a dedicated broker."
+        },
+        {
+          "q": "How do you choose an idempotency key?",
+          "a": "It is a stable identifier of the business operation or event: an order number, event_id, or a key generated once by the sender. It must not change across retries."
+        }
+      ],
+      "tags": [
+        "queues",
+        "outbox",
+        "idempotency",
+        "dlq",
+        "backend"
+      ]
+    }
   },
   {
     "id": "api-redis-cache-invalidation",
@@ -897,7 +1403,36 @@
     "section": "api-queues-caching",
     "topics": [
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "topic": "Redis, caching and invalidation",
+      "question": "How do you use Redis for caching, rate limiting, and queues, and how do you avoid serving users stale data?",
+      "shortAnswer": "Redis is a fast in-memory store: strings with TTL for caching, atomic INCR and Lua for rate limiting, and lists or Streams for queues. Invalidate the cache after a successful database commit, add jittered TTLs and key versioning, and keep the database as the source of truth.",
+      "answer": "### Redis in three roles\n- **Cache**: strings and JSON by key with a TTL; hashes for objects.\n- **Rate limiting**: atomic `INCR` and `EXPIRE` (ideally one Lua script) or sliding window on sorted sets. Without atomicity, concurrent requests exceed the limit.\n- **Queues**: lists (`LPUSH`/`BRPOP`) for simple jobs, Streams with consumer groups and `XACK` for reliable consumption. `Pub/Sub` stores nothing; critical jobs with a DLQ use a dedicated broker.\n\n### Caching and invalidation\n- **Cache-aside**: read the cache; on a miss query the database and populate it. The database is the source of truth.\n- Invalidate **after a successful database commit**: deleting before commit creates a race where a reader caches the old value.\n- Add random jitter to TTLs so keys do not expire together; TTL is a safety net, not the strategy.\n- Include version and tenant in keys (`tenant:42:invoice:7:v3`); versioning lets you invalidate a group.\n- **Cache stampede**: many requests recompute an expired key at once; fix with a lock, `stale-while-revalidate`, or probabilistic early refresh.\n- Redis can lose data (eviction, restart), so it is not a sole store for critical state without persistence and replication.\n\n```ts\nconst key = `tenant:${tenantId}:user:${id}`;\nconst cached = await redis.get(key);\nif (cached) return JSON.parse(cached);\nconst user = await db.user.findFirst({ where: { id, tenantId } });\nawait redis.set(key, JSON.stringify(user), { EX: 300 + Math.floor(Math.random() * 60) });\n```",
+      "pitfalls": [
+        "Deleting the cache before a database commit and hitting a race with a stale value.",
+        "Using the same TTL for all keys with no jitter and no invalidation on writes.",
+        "Using KEYS * in production and blocking Redis.",
+        "Treating Pub/Sub as a reliable queue or Redis as the sole source of truth."
+      ],
+      "followUps": [
+        {
+          "q": "Why invalidate the cache after the commit rather than before?",
+          "a": "If the key is deleted before the commit, a concurrent request can read the old row from the database and put it back into the cache after invalidation. After the commit, that window is gone."
+        },
+        {
+          "q": "What is a cache stampede and how do you fix it?",
+          "a": "It is the simultaneous recomputation of a hot key after its TTL expires. Fix it with a lock around a single recomputation, stale-while-revalidate, or probabilistic early refresh."
+        }
+      ],
+      "tags": [
+        "redis",
+        "caching",
+        "invalidation",
+        "rate-limiting",
+        "queues"
+      ]
+    }
   },
   {
     "id": "api-observability",
@@ -951,7 +1486,40 @@
     "topics": [
       "backend-api-security",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "topic": "Observability",
+      "question": "What should a service's observability include: structured logs, correlation IDs, RED/USE metrics, and OpenTelemetry tracing?",
+      "shortAnswer": "Observability rests on three signals: structured logs with correlation and trace IDs, RED metrics (rate, errors, duration) for requests and USE metrics (utilization, saturation, errors) for resources, plus distributed traces via OpenTelemetry. Everything shares a trace context so you can go from an alert to a specific request.",
+      "answer": "### Three signals\n- **Logs** — structured JSON: time, level, service, environment, version, message, `trace_id` and `span_id`, `request_id`, user or tenant id (no PII or secrets). A correlation id is generated at the edge (gateway or first service) and propagated via a header (`traceparent` or `X-Request-Id`) across HTTP and queues. Collect logs centrally and configure redaction and retention.\n- **Metrics** — low-cardinality numbers. For requests, use **RED**: Rate (RPS), Errors (error rate), Duration (histograms; look at p95 and p99, not the average). For resources, use **USE**: Utilization, Saturation, Errors (CPU, memory, connection pool, queue). Never put `user_id`, `email`, or `request_id` in labels — cardinality explodes.\n- **Traces** — distributed spans with OpenTelemetry context: SDK and auto-instrumentation, W3C Trace Context, export via the OTel Collector to Jaeger or Tempo; head or tail sampling. Context must propagate through HTTP clients, background jobs, and messages.\n\n### How to use it\nAlert on symptoms: error rate growth, latency, resource saturation, SLOs, and error budgets — not just CPU. The investigation path goes alert → dashboard → trace → logs of a specific request. Useful extras include exemplars linking metrics to traces, health endpoints, and a separate user action audit log.",
+      "pitfalls": [
+        "Writing unstructured logs without trace_id and correlation id.",
+        "Judging latency by the average instead of p95 and p99.",
+        "Adding user_id or request_id to metric labels and causing a cardinality explosion.",
+        "Enabling tracing but not propagating context into async jobs and queues."
+      ],
+      "followUps": [
+        {
+          "q": "How does RED differ from USE?",
+          "a": "RED describes a service in terms of requests: rate, errors, duration. USE describes resources: utilization, saturation, errors — and fits CPU, memory, pools, and queues."
+        },
+        {
+          "q": "Why can't you put request_id in a metric label?",
+          "a": "Every unique request_id creates a new time series, so the metrics store grows without bound and queries and alerts become slow and expensive. Logs and traces are the place for identifiers."
+        },
+        {
+          "q": "How do you correlate logs and traces?",
+          "a": "Write trace_id and span_id from the active OpenTelemetry context into structured logs, and link metrics to traces via exemplars."
+        }
+      ],
+      "tags": [
+        "observability",
+        "opentelemetry",
+        "metrics",
+        "logging",
+        "tracing"
+      ]
+    }
   },
   {
     "id": "api-stateless-shutdown-scaling",
@@ -1009,6 +1577,39 @@
     "topics": [
       "backend-api-security",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "topic": "Stateless scaling and resilience",
+      "question": "How do you prepare a service for horizontal scaling, rolling deploys, and multi-region: where do statelessness, readiness/liveness, and graceful shutdown fit in?",
+      "shortAnswer": "Make the instance stateless: move sessions, files, and cache into shared stores so any instance can serve any request. Readiness controls whether an instance receives traffic, liveness restarts a hung process, and on SIGTERM the service stops accepting traffic and drains in-flight requests; in multi-region the main constraints are replication lag and write conflicts.",
+      "answer": "### Statelessness and scaling\nThe instance keeps no state between requests: sessions in Redis or a database, files in S3, cache in external Redis, jobs in a queue with locks, not in memory. Any instance then serves any request, so scaling means adding replicas; sticky sessions are rarely needed. The database is often the bottleneck: pooling (PgBouncer), read replicas, and caching help.\n\n### Probes\n- **Liveness** — the process is alive and not hung; on failure the container restarts. Never check external dependencies, or their outage triggers a restart storm.\n- **Readiness** — the instance can accept traffic (warmed up, migrations applied, dependencies reachable); on failure it leaves the pool.\n- **Startup** — for slow starts so liveness does not kill the app.\n\n### Graceful shutdown\nOn `SIGTERM`: readiness → false, stop accepting connections, drain active requests and messages, close pools. The app timeout must be below `terminationGracePeriodSeconds`; new requests hit other replicas, and retries must be safe (idempotency).\n\n### Multi-region\n- **Active-passive**: one writer region plus a standby replica; simpler failover, but async replication means RPO > 0 and data loss.\n- **Active-active**: both regions accept writes, risking conflicts (last-write-wins loses updates); needs conflict resolution, routing.\n- Async replication brings lag and stale reads; for read-your-writes, read from the primary or pin the session. Multi-region also complicates caches, secrets, residency.",
+      "pitfalls": [
+        "Checking database availability in liveness, causing cascading restarts during a database outage.",
+        "Calling process.exit() on SIGTERM and cutting off in-flight requests.",
+        "Keeping sessions in memory and treating sticky sessions as a full solution.",
+        "Treating an async replica as the source of truth without accounting for lag and read-your-writes."
+      ],
+      "followUps": [
+        {
+          "q": "How does readiness differ from liveness?",
+          "a": "Liveness answers whether the process is alive; on failure the container is restarted. Readiness answers whether the instance is ready to accept traffic; on failure it is temporarily removed from load balancing without a restart."
+        },
+        {
+          "q": "What happens to in-flight requests on SIGTERM?",
+          "a": "The service stops accepting new connections but lets current requests finish within a timeout, then closes resources and exits. The orchestrator must give it enough time."
+        },
+        {
+          "q": "Why is active-active harder than active-passive?",
+          "a": "In active-active, writes go to both regions, so conflicting updates are possible and need a resolution strategy, plus routing and latency control. In active-passive there is a single writer, but RTO/RPO on failover are worse."
+        }
+      ],
+      "tags": [
+        "scaling",
+        "stateless",
+        "kubernetes",
+        "graceful-shutdown",
+        "multi-region"
+      ]
+    }
   }
 ]

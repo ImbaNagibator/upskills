@@ -37,7 +37,33 @@
         "url": "https://docs.nginx.com/nginx/admin-guide/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is an API Gateway, and which responsibilities does it take on at the edge of a system?",
+      "shortAnswer": "An API Gateway is a single entry point for clients: it routes requests to services, terminates TLS, handles authentication and rate limits, transforms requests, and collects metrics. It decouples clients from internal topology, but adds a hop, a potential single point of failure, and the temptation to move business logic into it.",
+      "answer": "### Gateway responsibilities\nAn API Gateway sits on the boundary between external and internal networks and typically handles:\n- **Routing** by path, host, header, or API version to the right service.\n- **TLS termination** and certificate management.\n- **Authentication** (JWT/API key validation, OIDC integration) and coarse route-level authorization; fine-grained permissions are still enforced by the service.\n- **Rate limiting and quotas**, sometimes WAF and bot filtering.\n- **Transformation**: headers, contract version, path rewriting, CORS.\n- **Observability**: access logs, metrics, trace context, correlation id.\n\n### What not to do\nThe gateway should not contain business logic, query databases, or aggregate data for a specific screen — BFFs and services exist for that. Otherwise it turns into a new monolith deployed by all teams at once. Aggregation in the gateway is acceptable as an exception, not a rule.\n\n### Trade-offs\nPros: a single place for security policies, easier evolution of internal architecture, clients do not know about microservices. Cons: extra latency, cost, a single point of failure (replication and multi-region are needed), and the risk of becoming a bottleneck. With two services, a reverse proxy or ingress is often enough; a dedicated API Gateway appears when policies and routes multiply.",
+      "topic": "API Gateway",
+      "pitfalls": [
+        "Moving business logic and per-screen aggregation into the gateway, ending up with a distributed monolith.",
+        "Treating the gateway as the only authorization point and not checking permissions in services.",
+        "Running the gateway as a single point of failure without replicas and health checks."
+      ],
+      "followUps": [
+        {
+          "q": "How does an API Gateway differ from a BFF?",
+          "a": "The gateway is a shared infrastructure entry point (routing, TLS, auth, limits). A BFF is a client-specific layer that aggregates data and adapts the contract; it can sit behind the gateway."
+        },
+        {
+          "q": "Why is checking permissions only in the gateway dangerous?",
+          "a": "Internal calls can bypass the gateway, and object-level permissions depend on data (owner, tenant). The service must still enforce authorization on its own resources."
+        }
+      ],
+      "tags": [
+        "api-gateway",
+        "architecture",
+        "security"
+      ]
+    }
   },
   {
     "id": "api-sync-async-integration",
@@ -77,7 +103,33 @@
         "url": "https://microservices.io/patterns/communication-style/messaging.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does synchronous HTTP integration differ from asynchronous integration via queues or events, and when should you choose each?",
+      "shortAnswer": "Synchronous integration is request-response here and now: the client waits for the result and depends on the service's availability. Asynchronous integration has the sender put a message or event into a broker without waiting, and the consumer processes it later. Choose synchronous for interactive responses, asynchronous for long operations, notifications, and decoupling.",
+      "answer": "### Synchronous (request/response)\nService A calls B over HTTP/gRPC and waits for the response. Pros: easy to understand and debug, immediate result, natural for user requests like \"show/create\". Cons: tight coupling in availability and latency (if B is down, A degrades), cascading timeouts, and the need for retries and idempotency. A long chain of synchronous calls accumulates latency and grows the probability of failure.\n\n### Asynchronous (messaging/events)\nA publishes a message or event to a broker (Kafka, RabbitMQ, SQS) and B processes it later. Pros: decoupling in time and availability, peak buffering, fan-out (one event, many consumers), natural for long-running operations. Cons: eventual consistency, duplicates and ordering concerns, harder debugging and testing, and the need for a DLQ and idempotent consumers.\n\n### How to choose\n- **Synchronous**: the user waits for the result now, the operation is fast, and the caller needs the result.\n- **Asynchronous**: the operation is long (report, rendering, payment), there are multiple consumers, you must survive an outage or spike, and some delay is acceptable.\n\nThey are often combined: the API accepts the request, validates it, returns `202 Accepted` with an id, and publishes an event; the client polls for status or receives a push/webhook. Write the event through an outbox so it is not lost on failure.",
+      "topic": "Synchronous and asynchronous integration",
+      "pitfalls": [
+        "Choosing synchronous HTTP for a long-running operation and holding a connection and worker while it runs.",
+        "Assuming asynchronous integration is free: forgetting duplicates, ordering, DLQ, and eventual consistency.",
+        "Building a long chain of synchronous calls and getting a cascading failure when one service breaks."
+      ],
+      "followUps": [
+        {
+          "q": "When does a synchronous chain of three services become a problem?",
+          "a": "When latency grows (the sum of delays) and availability drops (the product of availabilities); failures and timeouts accumulate, and the caller holds resources for the entire wait."
+        },
+        {
+          "q": "How does a client learn the result of an asynchronous operation?",
+          "a": "Through a status endpoint by id (202 and polling), a webhook, SSE/WebSocket, or a push notification — the choice depends on the client and latency requirements."
+        }
+      ],
+      "tags": [
+        "integration",
+        "async",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "api-grpc-basics",
@@ -117,7 +169,33 @@
         "url": "https://protobuf.dev/programming-guides/proto3/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is gRPC, and how does it differ from REST/JSON?",
+      "shortAnswer": "gRPC is an RPC framework on HTTP/2 with Protocol Buffers serialization and a strict contract in `.proto`. It is more compact than JSON, supports unary and streaming calls and client generation, but requires HTTP/2, is awkward in browsers directly, and is less transparent to plain HTTP caching.",
+      "answer": "### How it works\ngRPC describes a service and its messages in a `.proto` file:\n```proto\nsyntax = \"proto3\";\nservice Orders {\n  rpc GetOrder(GetOrderRequest) returns (Order);\n  rpc WatchOrders(WatchRequest) returns (stream Order);\n}\nmessage Order { string id = 1; int64 total = 2; }\n```\nServer stubs and clients for many languages are generated from the schema. Messages are encoded with **Protocol Buffers**, a binary format with field tags, not JSON. The transport is HTTP/2: multiplexed streams over one connection, headers, and streaming.\n\n### Call types\nUnary (one request, one response), server streaming, client streaming, and bidirectional streaming. Streaming is what plain REST does not provide.\n\n### Differences from REST/JSON\n- **Contract**: `.proto` plus code generation vs OpenAPI/JSON in REST.\n- **Format**: binary protobuf (smaller and faster to parse) vs text JSON (easy to read and debug).\n- **Transport**: HTTP/2 is required, so browsers cannot call gRPC directly (gRPC-Web or a proxy translation is needed).\n- **Semantics**: gRPC returns its own status codes (`NOT_FOUND`), not HTTP statuses, so caching and debugging differ.\n- Streaming and deadlines are built into the model.\n\n### When to use it\nGreat for high-volume internal service-to-service calls with strict contracts, polyglot systems, and streaming. For public APIs and simple integrations, REST/JSON is usually simpler and more accessible.",
+      "topic": "gRPC and Protobuf",
+      "pitfalls": [
+        "Saying gRPC is simply \"faster than REST\" without considering browsers, proxies, and debugging needs.",
+        "Trying to call gRPC from a browser directly without gRPC-Web or a proxy.",
+        "Keeping long-lived HTTP/2 connections on clients and forgetting L7 load balancing."
+      ],
+      "followUps": [
+        {
+          "q": "Why is gRPC harder to load balance?",
+          "a": "It keeps one long-lived HTTP/2 connection per client, so L4 balancing pins all calls to one replica; you need L7 balancing or client-side load balancing per call."
+        },
+        {
+          "q": "What is gRPC-Web?",
+          "a": "A protocol and proxy layer that lets browsers call gRPC services; full HTTP/2 framing is not available in browsers, so a proxy or transcoding is required."
+        }
+      ],
+      "tags": [
+        "grpc",
+        "protobuf",
+        "api"
+      ]
+    }
   },
   {
     "id": "api-trusted-proxy-headers-quiz",
@@ -164,7 +242,39 @@
         "url": "https://www.rfc-editor.org/rfc/rfc7239"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "The service sits behind a reverse proxy. How do you safely determine the client IP from headers?",
+      "shortAnswer": "X-Forwarded-For and X-Real-IP are ordinary headers that a client can forge. They are trustworthy only when they come from known proxies: overwrite the header at the edge and configure a trusted proxy list in the application, taking the address from the correct position in the chain.",
+      "answer": "### The problem\n`X-Forwarded-For` (XFF) is a list of addresses appended by proxies along the request path. A client can send its own header, and if a proxy does not overwrite or carefully append to it, a spoofed IP ends up at the start of the list. `X-Real-IP` is a non-standard header that is equally easy to forge if the proxy does not strip incoming values. Trusting them as-is breaks rate limiting, auditing, geo restrictions, and allow-lists.\n\n### The right approach\n1. At the external edge (LB/WAF), **remove or overwrite** incoming `Forwarded` and `X-Forwarded-For` headers instead of blindly appending to the client value.\n2. Each internal proxy appends the address the request came from.\n3. In the application, configure **trusted proxies** (the address ranges of your proxies) and take the client IP by walking right to left and skipping trusted addresses. In Express this is `app.set(\"trust proxy\", ...)`; other frameworks have equivalent settings.\n\n```http\nX-Forwarded-For: 203.0.113.7\n```\nHere the address was added by a trusted proxy, and the client-supplied header was discarded.\n\n4. `Forwarded` (RFC 7239) is the standardized equivalent, but the trust rules are the same.\n\n### Auditing\nDo not treat a header as proof without a trusted proxy. For security decisions, rely on the IP seen by a trusted node, not on one supplied by the client.",
+      "topic": "Proxies and trusted headers",
+      "options": [
+        "Take the first address from the client-supplied X-Forwarded-For",
+        "Trust X-Forwarded-For only from trusted proxies, overwrite the header at the edge, and take the client IP from your trusted chain",
+        "Take the last address from X-Forwarded-For without configuring proxies",
+        "Use X-Real-IP because it cannot be forged"
+      ],
+      "pitfalls": [
+        "Taking the first IP from X-Forwarded-For and letting clients spoof the address used for rate limiting and auditing.",
+        "Trusting X-Real-IP without configuring a proxy that overwrites it.",
+        "Counting from the left instead of walking right to left while accounting for trusted proxies."
+      ],
+      "followUps": [
+        {
+          "q": "What should an edge proxy do with X-Forwarded-For?",
+          "a": "Strip the client-supplied header and set it anew from the actual connection address, so the client cannot inject an arbitrary IP."
+        },
+        {
+          "q": "Why does the application need a trusted proxy list?",
+          "a": "To know which nodes in the chain can be trusted when parsing XFF; without it the application either ignores the header or blindly trusts a forged value."
+        }
+      ],
+      "tags": [
+        "security",
+        "proxy",
+        "http"
+      ]
+    }
   },
   {
     "id": "api-batch-endpoints",
@@ -204,7 +314,33 @@
         "url": "https://learn.microsoft.com/en-us/graph/json-batching"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why does an API need batch/bulk endpoints, and how should partial success be handled?",
+      "shortAnswer": "Batch endpoints let you send several operations in one request, reducing round trips and overhead. Limit the batch size, validate every item, return a per-item result (partial success), and avoid making the whole batch atomic unless that is actually required.",
+      "answer": "### Why\nA client may need to create 100 records or update 50 products. One hundred separate HTTP requests mean 100 round trips, headers, limits, and delays. Batch sends an array of operations in one request, saving network and time at the cost of a more complex contract and error handling. Bulk (a mass operation on a collection, e.g. `PATCH /products`) is a related technique.\n\n### Contract\n```http\nPOST /batch HTTP/1.1\nContent-Type: application/json\n\n{\"operations\":[\n  {\"method\":\"POST\",\"path\":\"/orders\",\"body\":{\"sku\":\"A1\"}},\n  {\"method\":\"DELETE\",\"path\":\"/orders/42\"}\n]}\n```\nThe response must describe every item: index or id, status, and error. Status codes: `200` or `207 Multi-Status` for partial success, `400` for an invalid envelope, `413`/`422` when a limit is exceeded. Do not return a blanket `500` because one item failed.\n\n### Rules\n- **Limits**: cap the number of operations and body size (for example, 50–100), or one request can take down the server.\n- **Idempotency**: retrying a batch must not duplicate operations — use idempotency keys per item or per batch.\n- **Atomicity**: by default process items independently; if you need a transaction, require an explicit flag and document the guarantees, keeping locks and timeouts in mind.\n- **Retries**: a partially successful batch cannot be blindly retried as a whole without idempotency.\n- **Ordering**: document whether operations are independent or processed sequentially.",
+      "topic": "Batch and bulk operations",
+      "pitfalls": [
+        "Returning one overall status for the whole batch and losing information about which items failed.",
+        "Not capping the batch size and letting one request occupy a worker for minutes.",
+        "Blindly retrying a partially successful batch and creating duplicates."
+      ],
+      "followUps": [
+        {
+          "q": "Why 207 Multi-Status?",
+          "a": "It fits a response where multiple items have different results: the body lists each item's status, and the overall HTTP code does not try to express every case."
+        },
+        {
+          "q": "When is a batch endpoint unnecessary?",
+          "a": "When there are few operations, they are rare, or each must be atomic and independently confirmed; regular endpoints are better, and for large volumes use a queue or import."
+        }
+      ],
+      "tags": [
+        "api-design",
+        "batch",
+        "http"
+      ]
+    }
   },
   {
     "id": "api-graphql-basics",
@@ -244,7 +380,33 @@
         "url": "https://graphql.org/learn/security/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is GraphQL, and how do schema, query, mutation, and resolver work together?",
+      "shortAnswer": "GraphQL is a query language and a strict API schema: the client selects the fields it needs in a query or mutation, and the server executes resolvers. The schema defines types and entry points, a single endpoint accepts requests, and the response mirrors the shape of the request.",
+      "answer": "### Schema and query\nA GraphQL API is described by a **schema** (SDL): types, fields, arguments, and entry points `Query`, `Mutation` (and `Subscription`).\n```graphql\ntype Order { id: ID! total: Int! }\ntype Query { order(id: ID!): Order }\ntype Mutation { cancelOrder(id: ID!): Order }\n```\nThe client sends a document:\n```graphql\nquery { order(id: \"42\") { id total } }\n```\nThe server validates the document against the schema and returns JSON matching the query shape: `{\"data\":{\"order\":{\"id\":\"42\",\"total\":100}}}`.\n\n### Resolvers\nEach field is backed by a **resolver** — a function that receives `parent`, `args`, and `context` (authorization, loaders) and returns a value, a promise, or an error. Resolvers query databases, call other services, or compute derived fields. Nested fields run for every object in the result — this is where N+1 queries appear unless loading is batched.\n\n### Query vs Mutation\n`Query` reads, `Mutation` changes state; by convention top-level mutation fields execute serially, while nested fields do not. `Subscription` delivers long-lived events over WebSocket/SSE.\n\n### Characteristics\nOne endpoint (usually `POST /graphql`), strong typing, and introspection make field selection convenient. In exchange, HTTP caching, query depth, and computational cost become harder, so depth and complexity limits and protection against unbounded requests are required.",
+      "topic": "GraphQL basics",
+      "pitfalls": [
+        "Thinking GraphQL is just another REST format that can be cached like a GET by URL.",
+        "Writing resolvers that issue a separate query for every item in a list, causing N+1.",
+        "Not limiting query depth and cost, letting a client take the server down."
+      ],
+      "followUps": [
+        {
+          "q": "What is N+1 in GraphQL?",
+          "a": "For one list query, the nested field resolver runs for every item and issues a separate database query; solve it with batching/DataLoader or a source-level JOIN."
+        },
+        {
+          "q": "Why is GraphQL harder to cache over HTTP?",
+          "a": "Queries usually go as POST to one URL with different bodies, so a normal URL cache does not work; use a normalized client cache, persisted queries, and server-side caching."
+        }
+      ],
+      "tags": [
+        "graphql",
+        "api",
+        "resolvers"
+      ]
+    }
   },
   {
     "id": "api-grpc-production",
@@ -284,7 +446,33 @@
         "url": "https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What problems arise when running gRPC in production, and how do you configure load balancing, deadlines, and compatibility?",
+      "shortAnswer": "gRPC holds long-lived HTTP/2 connections, so an L4 load balancer pins a client to one replica; you need L7 load balancing (Envoy) or client-side LB. Deadlines propagated down the chain are mandatory, retries only for idempotent calls, backward-compatible `.proto` changes, and a plan for browsers.",
+      "answer": "### Load balancing\nThe client opens one HTTP/2 connection and multiplexes calls over it; an L4 load balancer only sees TCP and sends all calls to one replica. Solutions:\n- **L7 load balancing** (Envoy, gRPC-aware ingress): parses HTTP/2 and distributes streams and calls.\n- **Client-side LB**: the client discovers addresses via DNS/service discovery and picks a replica per call.\n- In Kubernetes, a regular Service without a mesh is L4; a headless Service plus client-side LB or a mesh solves it.\n\n### Deadlines and retries\nAlways set a `deadline` on a call — gRPC propagates it downstream as the remaining time. Without it, a stuck service holds connections and resources. Enable retries only for idempotent methods, with backoff and a budget; non-idempotent calls need idempotency keys. `UNAVAILABLE` and `DEADLINE_EXCEEDED` are transient codes; `INVALID_ARGUMENT` is not.\n\n### Contracts and compatibility\nDo not change field numbers or types; mark removed fields `reserved`; make new fields optional (in proto3, default values). Version packages and services, and keep old and new methods. Never reuse field numbers — it breaks binary compatibility.\n\n### Browsers and observability\nBrowsers cannot call gRPC directly: use gRPC-Web/Connect or a REST translation layer (grpc-gateway). For observability, use OpenTelemetry gRPC instrumentation and per-method/per-code metrics with cardinality in mind.",
+      "topic": "gRPC in production",
+      "pitfalls": [
+        "Load balancing gRPC through a regular L4 Service and wondering why all traffic hits one replica.",
+        "Not setting deadlines and accumulating stuck calls when a downstream service degrades.",
+        "Reusing field numbers in `.proto` and breaking old clients."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a gRPC call without a deadline dangerous?",
+          "a": "It can hang indefinitely, holding a connection and resources, and when the client cancels, the server may keep working; a deadline bounds the time and propagates downstream."
+        },
+        {
+          "q": "Which gRPC codes make sense to retry?",
+          "a": "Transient ones such as UNAVAILABLE and DEADLINE_EXCEEDED (with caveats), and only for idempotent calls; retrying INVALID_ARGUMENT, NOT_FOUND, or PERMISSION_DENIED is pointless."
+        }
+      ],
+      "tags": [
+        "grpc",
+        "scaling",
+        "reliability"
+      ]
+    }
   },
   {
     "id": "api-event-contracts",
@@ -324,7 +512,33 @@
         "url": "https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you design event contracts between services: how does an event differ from a command, and how do you preserve compatibility?",
+      "shortAnswer": "An event reports a fact in the past tense (OrderPaid), while a command asks a specific recipient to perform an action (SendEmail). The event contract is its schema and semantics: version the schema under compatibility rules, publish stable fields, and make consumers tolerant of new fields and values.",
+      "answer": "### Event vs command\n- **Event** — a fact that happened: `OrderPaid`, `UserRegistered`. The publisher does not care how many consumers exist; adding a new one requires no change to the publisher. Events are named in the past tense and include id, time, version, and tenant.\n- **Command** — an intent addressed to a specific handler: `SendEmail`, `ReserveStock`. One recipient, and it can fail.\n\n### Event contract\nA schema (JSON Schema, Avro, Protobuf) plus semantics: when it is published, delivery guarantees, ordering, and an id for deduplication. The CloudEvents envelope (`id`, `source`, `type`, `time`, `data`) carries metadata; `data` holds domain fields without database internals.\n\n### Compatibility\n- Add new fields as **optional** with default values; old consumers ignore them.\n- Do not remove or rename fields without deprecation and a new event version (`schemaVersion` or `OrderPaid.v2`).\n- Do not change the meaning or units of a field; do not narrow an enum.\n- Consumers must be tolerant: ignore unknown fields and do not fail on new values.\n- A Schema Registry and compatibility checks in CI prevent breaking changes; guarantee ordering per key (`orderId`), not globally.\n\n### Delivery\nUsually at-least-once: consumers deduplicate by `event.id` and handle redelivery safely. Publish the event through an outbox in the same transaction as the state change.",
+      "topic": "Event contracts",
+      "pitfalls": [
+        "Naming events as commands and coupling the publisher to a specific consumer.",
+        "Removing or renaming an event field without a new version, breaking consumers.",
+        "Publishing internal database details or PII in events that should never leave the service."
+      ],
+      "followUps": [
+        {
+          "q": "Why do we need CloudEvents?",
+          "a": "It is a standard envelope with common metadata (id, source, type, time, specversion) that simplifies routing, deduplication, and integration across brokers and tools."
+        },
+        {
+          "q": "How do you preserve event order for one order?",
+          "a": "Publish events with the same partitioning key (orderId) to one partition and process them sequentially; global ordering across keys is not guaranteed."
+        }
+      ],
+      "tags": [
+        "events",
+        "contracts",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "api-graphql-cost-limits",
@@ -364,7 +578,33 @@
         "url": "https://cheatsheetseries.owasp.org/cheatsheets/GraphQL_Cheat_Sheet.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you protect a GraphQL API from expensive and malicious queries?",
+      "shortAnswer": "GraphQL lets clients compose their own queries, so you need depth and complexity (cost analysis) limits, timeouts, disabled introspection in production, persisted queries, and cost-based rather than request-based rate limiting. For N+1, use batching/DataLoader and caps on list sizes.",
+      "answer": "### Why a regular rate limit is not enough\nOne POST to `/graphql` can request nested lists several levels deep and turn into thousands of database queries. A limit of \"100 requests per minute\" does not protect you: 10 such requests can take the server down. You need to limit **query cost**, not just the number of HTTP requests.\n\n### Safeguards\n1. **Depth limit** — maximum nesting depth (for example, 5–10); blocks `user { posts { comments { author { ... } } } }`.\n2. **Complexity/cost limit** — assign a weight to each field (lists multiply by the `first` argument) and reject a query whose total cost exceeds a threshold.\n3. **Persisted queries / allow-list** — the client sends the hash of a pre-registered query and the server rejects arbitrary documents. In production this also speeds up execution and caching.\n4. **Timeouts and limits**: `maxDepth`, `maxCost`, resolver timeouts, and bounded `first/last` on lists.\n5. **Introspection and the playground** are disabled or restricted in production so they do not aid reconnaissance.\n6. **Cost-based rate limiting**: track a complexity budget per user or token per window rather than raw RPS.\n\n### Performance\nSolve N+1 with batching loaders (DataLoader) and thoughtful resolver design; use dedicated fields or caching for heavy aggregates. Do not forget field- and object-level authorization: a client can request a field it is not allowed to see.",
+      "topic": "GraphQL: query cost",
+      "pitfalls": [
+        "Limiting only the number of HTTP requests and letting one expensive nested query through.",
+        "Calculating complexity without accounting for pagination arguments, allowing a bypass via first: 10000.",
+        "Leaving introspection and the playground open in production."
+      ],
+      "followUps": [
+        {
+          "q": "What are persisted queries?",
+          "a": "The client sends the hash or ID of a query instead of its text, and the server executes a pre-saved document. This reduces request size, enables an allow-list, and simplifies caching."
+        },
+        {
+          "q": "How do you calculate query cost with pagination?",
+          "a": "Multiply the weight of a list field by the requested item count (or a default cap if the argument is absent), and multiply nested fields by the parent list size."
+        }
+      ],
+      "tags": [
+        "graphql",
+        "security",
+        "performance"
+      ]
+    }
   },
   {
     "id": "api-canary-shadow-release",
@@ -404,7 +644,33 @@
         "url": "https://istio.io/latest/docs/concepts/traffic-management/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you safely roll out a new API version or migrate traffic to a new provider: canary, shadow traffic, and feature flags?",
+      "shortAnswer": "Canary sends a small percentage of real traffic to the new version and compares metrics with a baseline, gradually increasing the share; shadow traffic duplicates requests to the new version without affecting the client response. Both require compatible contracts, per-version metrics, and fast rollback.",
+      "answer": "### Canary\nThe new version receives 1–5% of traffic via the gateway or a feature flag. Compare errors, latency, and business metrics against a baseline, then increase the share 5% -> 25% -> 100%. If metrics degrade, roll back by switching the weights. Sessions, idempotency, and the database schema must be compatible between versions; otherwise the canary breaks everyone else too.\n\n### Shadow (dark traffic)\nRequests are duplicated to the new version or provider, but the response to the client still comes from the old one. Compare responses, errors, and latency safely. This requires side-effect-free requests (or sandbox data): shadowing fits reads and integration verification, while payments and writes are dangerous because of duplicates. Include the extra downstream load in capacity planning.\n\n### Contracts and metrics\n- The version is visible in logs, metrics, and traces; otherwise comparison is impossible.\n- The contract is backward compatible or versioned; otherwise old clients break at a 100% switch.\n- For an external provider: canary for part of users, fallback to the old provider, shadowing to compare responses, and separate keys and quotas.\n- Rehearse rollback: traffic switch, feature flag, and a compatible database migration (expand-contract).\n\n### Pitfalls\nA small traffic share may miss rare errors: watch latency tails and business metrics. Per-user canarying reduces inconsistency but lowers sample power. Shadowing is more expensive, so restrict it by sampling.",
+      "topic": "Canary and shadow traffic",
+      "pitfalls": [
+        "Switching 50% of traffic at once and discovering the problem on half of all users.",
+        "Running shadow traffic for write operations and causing duplicate charges or emails.",
+        "Not tagging the version in metrics, making it impossible to compare canary with baseline."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a canary better than a big-bang release?",
+          "a": "It limits the blast radius to a small traffic share, allows comparison against a control group, and enables a quick rollback by switching weights."
+        },
+        {
+          "q": "Which requests must not be duplicated in shadow traffic?",
+          "a": "Requests with side effects: payments, sending emails, and data changes — unless they are isolated in a sandbox mode and protected by idempotency."
+        }
+      ],
+      "tags": [
+        "canary",
+        "deployment",
+        "api"
+      ]
+    }
   },
   {
     "id": "api-saga-distributed-transactions",
@@ -444,7 +710,33 @@
         "url": "https://microservices.io/patterns/data/saga.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you ensure data consistency across microservices without distributed transactions: how does a saga work, and should you choose orchestration or choreography?",
+      "shortAnswer": "A saga breaks a business transaction into a sequence of local transactions with compensating actions on failure. Orchestration drives the process with an explicit coordinator and is easier for complex scenarios; choreography works through events without a central dispatcher, simpler for basic flows but harder to debug.",
+      "answer": "### Why not 2PC\nTwo-phase commit holds locks, scales poorly, and reduces availability; across different databases and external systems it is often inapplicable. A **saga** is a chain of local transactions where a failed step triggers compensations (semantically inverse operations). Example: order -> reserve stock -> payment -> shipping; if payment fails, compensate the reservation and cancel the order.\n\n### Orchestration vs choreography\n| | Orchestration | Choreography |\n|---|---|---|\n| Control | a coordinator calls each step | services react to events |\n| Pros | explicit flow, debugging, timeouts | loose coupling, no single point |\n| Cons | knows about every step | flow is scattered, hard to see the whole |\nComplex branching flows usually favor orchestration (Temporal, Camunda); simple chains favor choreography.\n\n### Compensations and reliability\n- Compensations must be **idempotent**: a message may arrive twice.\n- Make operations compensable (reservation, `pending` status, cancellation) or use booking.\n- Steps go through an outbox/queue with at-least-once delivery and deduplication; persist saga state (state machine) to survive restarts.\n- Add timeouts, monitoring, and a manual recovery process for stuck sagas.\n\n### Trade-offs\nA saga provides eventual consistency: data is partially visible between steps. That is acceptable for orders and payments, but not for strict isolation. Sometimes a single transaction in one database is simpler.",
+      "topic": "Saga and distributed transactions",
+      "pitfalls": [
+        "Calling a saga a distributed ACID transaction and expecting immediate consistency.",
+        "Making compensations non-idempotent and corrupting data when a message is redelivered.",
+        "Choosing choreography for a complex branching process and losing control over it."
+      ],
+      "followUps": [
+        {
+          "q": "How does a compensation differ from a rollback?",
+          "a": "A rollback undoes uncommitted transaction changes; a compensation is a new business operation that logically cancels an already committed step (for example, releasing a reservation or refunding money)."
+        },
+        {
+          "q": "Why does a saga usually give at-least-once delivery?",
+          "a": "Steps go through queues and an outbox with retries on failure, so delivery and execution do not guarantee exactly-once; hence actions and compensations must be idempotent."
+        }
+      ],
+      "tags": [
+        "saga",
+        "microservices",
+        "consistency"
+      ]
+    }
   },
   {
     "id": "api-service-mesh-tradeoffs",
@@ -484,7 +776,33 @@
         "url": "https://glossary.cncf.io/service-mesh/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Should you adopt a service mesh, and what trade-offs does it bring compared with libraries and an API Gateway?",
+      "shortAnswer": "A service mesh moves mTLS, service discovery, load balancing, retries, traffic management, and telemetry for service-to-service traffic into sidecars/proxies (or an ambient mode). It gives uniform policies without code changes, but adds a network hop, latency, operational complexity, and requires a mature platform team.",
+      "answer": "### What a mesh provides\nA service mesh (Istio, Linkerd, Cilium) manages east-west traffic between services through proxies:\n- **mTLS and workload identity**: certificates and rotation without application code changes.\n- **Traffic management**: canary, weighted routing, retries, timeouts, circuit breaking.\n- **Observability**: uniform metrics, distributed traces, proxy-level access logs.\n- **Policies**: service-to-service authorization, rate limiting.\n\n### Implementation\nClassically, a **sidecar** (for example, Envoy) in every pod plus a control plane distributing configuration. **Ambient mesh** uses a per-node L4 proxy and optional L7 waypoint proxies, reducing per-pod overhead.\n\n### Trade-offs\n- **Latency and resources**: an extra network hop and proxy CPU/memory; noticeable for high-frequency calls.\n- **Complexity**: configuration, debugging through proxies, control plane upgrades; a bad policy can break traffic.\n- **Overlap with API Gateway**: the gateway handles north-south (client to system), the mesh handles east-west (service to service).\n- **Debugging**: proxy logs do not replace application logs, and telemetry adds cost.\n\n### When not to use it\nWith a few services and one team: mTLS at ingress, retries in client libraries, routing through a gateway. A mesh does not fix bad architecture and adds operational burden; start from a real need and a pilot.",
+      "topic": "Service mesh",
+      "pitfalls": [
+        "Adopting a mesh for fashion in a three-service system and getting more complexity than value.",
+        "Confusing an API Gateway (north-south) with a service mesh (east-west) and building policies in two places without a single owner.",
+        "Configuring retries in both the mesh and the application at the same time, multiplying retries."
+      ],
+      "followUps": [
+        {
+          "q": "How does an API Gateway differ from a service mesh?",
+          "a": "The gateway serves traffic from outside to inside (north-south): TLS, authentication, external rate limits, client routing. The mesh serves traffic between services (east-west): mTLS, identity, policies, and traffic management."
+        },
+        {
+          "q": "What is an ambient mesh?",
+          "a": "An architecture without a sidecar in every pod: a node-level L4 proxy and optional L7 waypoint proxies, which reduces overhead and simplifies operations compared with classic sidecars."
+        }
+      ],
+      "tags": [
+        "service-mesh",
+        "microservices",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "api-strangler-fig-migration",
@@ -524,6 +842,32 @@
         "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/strangler-fig"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you gradually replace a monolithic API with a new architecture using the Strangler Fig pattern without downtime?",
+      "shortAnswer": "Strangler Fig is an incremental migration through a facade or proxy: new features and selected routes move to the new system while the old one serves the rest. You need routing by path and headers, data synchronization (CDC or dual-write with an outbox), compatible contracts, and a measurable decommissioning plan.",
+      "answer": "### The idea\nInstead of a big-bang rewrite, put a **facade** (gateway, proxy, or BFF) in front of the monolith and gradually route traffic to new services. The old system serves the rest until its share reaches zero.\n\n### Stages\n1. **Facade and observability**: all traffic goes through the gateway; log the route, version, and consumer. Route by path, header, tenant, or feature flag.\n2. **First vertical slice**: choose a domain with clear boundaries and low coupling, not the easiest endpoint.\n3. **New service and contract**: the same or a versioned API shape; add an anti-corruption layer if needed.\n4. **Data synchronization**: **CDC** (Debezium) from the monolith database to the new store is more reliable than dual-write, which is not atomic and needs an outbox, retries, and reconciliation.\n5. **Switchover and rollback**: canary per consumer, feature flags, route back to the monolith. Once stable, remove old code and tables (expand-contract).\n\n### Risks and tips\n- **Two sources of truth**: decide the source of truth and synchronization direction, or data will diverge.\n- **Keep the facade thin**: routing and transformation only, no business logic.\n- **Database migration**: design the new service schema from scratch; backfill and verify.\n- **Progress metrics**: share of traffic and endpoints on the new system, and the number of consumers still on the old API. Otherwise you maintain two systems forever.",
+      "topic": "Strangler Fig and API migration",
+      "pitfalls": [
+        "Writing dual-writes without an outbox or reconciliation and ending up with data divergence between the monolith and the new service.",
+        "Keeping the old API forever and paying for two systems with no decommissioning plan.",
+        "Rewriting everything at once as a big bang instead of incremental slices."
+      ],
+      "followUps": [
+        {
+          "q": "Why is CDC usually preferable to dual-write?",
+          "a": "CDC reads the database transaction log and delivers changes asynchronously without adding a second write to the business transaction; dual-write can succeed in one system and fail before the second, causing divergence."
+        },
+        {
+          "q": "When is a Strangler Fig migration complete?",
+          "a": "When all traffic goes to the new system, the old code and storage are shut down, consumers have migrated, and metrics and reconciliation confirm no calls reach the old implementation."
+        }
+      ],
+      "tags": [
+        "migration",
+        "strangler-fig",
+        "architecture"
+      ]
+    }
   }
 ]

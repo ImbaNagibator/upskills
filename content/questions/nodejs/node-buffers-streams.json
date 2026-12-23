@@ -37,7 +37,34 @@
         "url": "https://nodejs.org/api/string_decoder.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you convert a string to a `Buffer` and back in different encodings in Node.js, and why can the buffer and string lengths differ?",
+      "shortAnswer": "`Buffer.from(str, encoding)` encodes a string into bytes (default `utf8`), and `buf.toString(encoding)` decodes it back; supported encodings include `utf8`, `utf16le`, `latin1`, `base64`, `base64url`, `hex`, and others. Byte length differs from character count: in UTF-8 Cyrillic letters take 2 bytes and many emoji take 4, and `Buffer.byteLength(str)` counts bytes precisely.",
+      "answer": "### Encoding and decoding\n```js\nconst utf8 = Buffer.from('héllo', 'utf8');\nconsole.log(utf8.length);           // 6 bytes\nconsole.log(utf8.toString('utf8')); // 'héllo'\nconsole.log(utf8.toString('hex'));  // '68c3a96c6c6f'\n\nconst b64 = Buffer.from('hello').toString('base64'); // 'aGVsbG8='\nBuffer.from(b64, 'base64').toString('utf8');         // 'hello'\n```\nThe encoding can be passed to `Buffer.from(str, encoding)` and `buf.toString(encoding)`; the default is `utf8`. For URL-safe Base64 use `base64url` (safe in query strings and JWTs).\n\n### Bytes ≠ characters\n```js\n'héllo'.length;                     // 5 UTF-16 code units\nBuffer.byteLength('héllo', 'utf8'); // 6\n'😀'.length;                         // 2\nBuffer.byteLength('😀', 'utf8');     // 4\n```\nJS strings are indexed by UTF-16 code units while a `Buffer` is indexed by bytes. So `buf.length` is not text length, and slicing a buffer at an arbitrary byte can cut a multi-byte character and produce the replacement character `�` on decode.\n\n### Practical notes\n- `Buffer.from(str)` creates a copy, not a view over the string.\n- `toString('hex')` doubles the size and is handy for logs and hashes; for binary storage use the buffer itself.\n- For strings arriving in chunks, use `StringDecoder` from `node:string_decoder`.",
+      "pitfalls": [
+        "Assuming `buf.length` equals the string's character length and slicing text by a byte index.",
+        "Mixing up `Buffer.from(str, encoding)` and `buf.toString(encoding)`, or forgetting the encoding when decoding base64/hex.",
+        "Decoding each stream chunk as a standalone string and splitting multi-byte characters at chunk boundaries."
+      ],
+      "followUps": [
+        {
+          "q": "How does `latin1` differ from `utf8`?",
+          "a": "latin1 (also known as binary) maps each byte to one character U+0000–U+00FF and cannot represent Cyrillic; utf8 encodes Unicode using a variable number of bytes (1–4)."
+        },
+        {
+          "q": "What is `StringDecoder` for?",
+          "a": "It remembers incomplete bytes of a multi-byte character between chunks and outputs valid strings without inserting a replacement character at boundaries."
+        }
+      ],
+      "topic": "Buffer encodings",
+      "tags": [
+        "buffer",
+        "encoding",
+        "utf8",
+        "base64"
+      ]
+    }
   },
   {
     "id": "node-fs-readstream-options",
@@ -77,7 +104,34 @@
         "url": "https://nodejs.org/api/readline.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you open a file for reading with `fs.createReadStream`, and which options and events matter?",
+      "shortAnswer": "`fs.createReadStream(path, options)` opens the file lazily and returns an `fs.ReadStream`: data arrives in chunks via `'data'`, the end via `'end'`, and errors (such as `ENOENT`) via `'error'`. Options include `encoding`, `start`/`end`, `highWaterMark`, and `signal`; subscribe to `'error'` and release the stream on early exit.",
+      "answer": "### Basic usage\n```js\nconst fs = require('node:fs');\n\nconst stream = fs.createReadStream('access.log', {\n  encoding: 'utf8',\n  highWaterMark: 64 * 1024,\n});\n\nstream.on('data', (chunk) => console.log('chunk:', chunk.length));\nstream.on('error', (err) => console.error('read failed:', err.code));\nstream.on('end', () => console.log('done'));\n```\nAn `'error'` handler is mandatory: the file may not exist (`ENOENT`), be inaccessible (`EACCES`), or be a directory (`EISDIR`). Without a listener, the error event becomes an exception.\n\n### Useful options\n| Option | Meaning |\n|---|---|\n| `encoding` | decode chunks into strings immediately (default is `Buffer`) |\n| `start`, `end` | read a byte range, `end` is inclusive |\n| `highWaterMark` | internal read buffer size, 64 KiB by default |\n| `signal` | `AbortSignal` to cancel reading |\n\n### Reading line by line\n```js\nconst readline = require('node:readline');\nconst rl = readline.createInterface({\n  input: fs.createReadStream('access.log'),\n  crlfDelay: Infinity,\n});\nfor await (const line of rl) {\n  // process the line\n}\n```\nThe stream reads the file in chunks rather than all at once. On an early `break` from `for await` or a `destroy()` call, the descriptor is closed. For complex chains use `stream.pipeline`: it handles errors and closes every link.",
+      "pitfalls": [
+        "Not attaching an 'error' handler and expecting a missing file to surface only in the data callback.",
+        "Confusing start/end (bytes, inclusive end) with line numbers.",
+        "Setting encoding and then treating chunk.length as the number of bytes read — it is a string length now."
+      ],
+      "followUps": [
+        {
+          "q": "When does createReadStream throw synchronously, and when does it emit an event?",
+          "a": "Invalid types or arguments can cause a synchronous TypeError, while file system errors (ENOENT, EACCES) arrive asynchronously via the 'error' event."
+        },
+        {
+          "q": "What happens to the stream if an already-aborted signal is passed?",
+          "a": "Reading is cancelled with AbortError (or the signal's reason), and the stream destroys the descriptor and emits 'error'/'close'."
+        }
+      ],
+      "topic": "Reading files with streams",
+      "tags": [
+        "fs",
+        "streams",
+        "readstream",
+        "errors"
+      ]
+    }
   },
   {
     "id": "node-buffer-output-utf8-bytes",
@@ -125,7 +179,40 @@
         "url": "https://nodejs.org/api/buffer.html#bufsubarraystart-end"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will the code print?",
+      "shortAnswer": "`s.length` is 4 (four UTF-16 code units), and each Cyrillic letter takes 2 bytes in UTF-8, so `buf.length` is 8. The first two bytes encode the first letter (`U+0451`): `D1 91`, so `subarray(0, 2).toString('hex')` returns `d191`. Total: `4 8 d191`.",
+      "options": [
+        "4 4 d191",
+        "4 8 d191",
+        "4 8 d0bb",
+        "8 8 d191"
+      ],
+      "answer": "### Breakdown\n1. The string in the code has four characters, each stored in one UTF-16 code unit, so `s.length === 4`.\n2. `Buffer.from(s, 'utf8')` encodes the string as UTF-8. All four letters are in the U+0400–U+04FF range and take 2 bytes each: `2 × 4 = 8`. So `buf.length === 8`.\n3. `buf.subarray(0, 2)` is a view of the first two bytes without copying: the bytes of the first letter — `0xD1 0x91`. `toString('hex')` prints each byte as two hex digits: `d191`.\n\n### Why not 4 4\nOne byte per character is what `latin1` would do, but Cyrillic does not fit there. UTF-8 uses two bytes for these letters, so the buffer length is 8. You can verify it like this:\n```js\nBuffer.from('\\u0451\\u043b\\u043a\\u0430', 'utf8'); // <Buffer d1 91 d0 bb d0 ba d0 b0>\n```\nThe rule: measure text length in bytes with `Buffer.byteLength(s, 'utf8')`, not `s.length`. And `subarray(0, 2)` takes two bytes, not two characters. Note that `subarray` does not copy data: modifying the first two bytes would change the original `buf` too.",
+      "pitfalls": [
+        "Assuming each letter takes one byte and getting 4 instead of 8.",
+        "Forgetting that subarray returns the first two bytes of the first character, not two characters.",
+        "Expecting UTF-16 codes (for example, 451) in the hex output instead of UTF-8 bytes."
+      ],
+      "followUps": [
+        {
+          "q": "How many bytes does the string '😀' take in UTF-8, and what is its .length?",
+          "a": "An emoji outside the BMP is encoded as 4 UTF-8 bytes, while in JS `.length` is 2 because it is a UTF-16 surrogate pair."
+        },
+        {
+          "q": "How do you get the same bytes in base64?",
+          "a": "`buf.toString('base64')` returns the base64 string of all 8 bytes; back: `Buffer.from(b64, 'base64').toString('utf8')`."
+        }
+      ],
+      "topic": "Byte length",
+      "tags": [
+        "buffer",
+        "utf8",
+        "bytes",
+        "output"
+      ]
+    }
   },
   {
     "id": "node-stream-readable-modes",
@@ -165,7 +252,34 @@
         "url": "https://nodejs.org/en/learn/modules/backpressuring-in-streams"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do the flowing and paused modes of a Readable stream differ, and how do you switch between them?",
+      "shortAnswer": "In flowing mode the stream pushes data to `'data'` handlers (after `on('data')`, `resume()`, or `pipe()`); in paused mode data waits in the internal buffer until `read()` or `'readable'`. The modern way is `for await (const chunk of stream)`: it reads as the consumer is ready and respects backpressure.",
+      "answer": "### Two modes\n- **Paused** — the initial state: data accumulates in the internal buffer until the consumer requests it via `readable.read()` or the `'readable'` event.\n- **Flowing** — the stream automatically emits data via `'data'`; enabled by `resume()`, `pipe()`, or subscribing to `'data'`. `pause()` returns to paused mode, but already buffered data remains.\n```js\nconst { Readable } = require('node:stream');\nconst source = Readable.from(['a', 'b', 'c']);\n\nsource.on('data', (chunk) => console.log('data:', chunk.toString()));\nsource.on('end', () => console.log('end'));\n```\n### Events and iteration\n- `'data'` delivers a chunk (`Buffer` or a string when `encoding` is set); `'end'` fires after the last chunk; `'error'` on failure.\n- `'readable'` signals that `read()` can be called.\n- `for await (const chunk of readable)` uses the async iterator: the next iteration starts only after the current chunk is processed, so the source pauses and memory does not grow.\n\n### Pitfalls\nDo not mix `'data'` and `for await` on the same stream: subscribing to `'data'` switches the stream to flowing mode and data will be lost. `Readable.from()` creates an `objectMode` stream by default; for bytes pass `Buffer` chunks or set `{ objectMode: false }`.",
+      "pitfalls": [
+        "Subscribing to 'data' and then reading the same stream with for await — the modes conflict.",
+        "Thinking that pause() instantly stops data already buffered or cancels the source.",
+        "Forgetting that Readable.from([...]) is in objectMode by default and being surprised by strings instead of Buffers."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `for await` over a stream considered safer than `on('data')`?",
+          "a": "It pauses the stream between chunks until the loop body finishes, so the buffer does not grow without bound; on break the iterator calls destroy on the stream."
+        },
+        {
+          "q": "When is the event-based 'data' mode useful?",
+          "a": "For simple cases where the handler is fast and creates no backpressure, or when the stream is piped into pipe()/pipeline(), which manages pauses itself."
+        }
+      ],
+      "topic": "Readable modes",
+      "tags": [
+        "streams",
+        "readable",
+        "backpressure",
+        "async-iterators"
+      ]
+    }
   },
   {
     "id": "node-stream-pipeline-errors",
@@ -205,7 +319,34 @@
         "url": "https://nodejs.org/en/learn/modules/backpressuring-in-streams"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why do production services use `stream.pipeline` instead of `readable.pipe(writable)`, and how does it handle errors and cancellation?",
+      "shortAnswer": "`pipe()` does not propagate errors or close the whole chain on failure: the error stays on its own link, and other streams may leak. `stream.pipeline` (and `stream/promises`) forwards the first error, destroys all streams in the chain, waits for them to close, supports `AbortSignal`, and returns a promise for `await`.",
+      "answer": "### What is wrong with pipe()\n```js\nreadable.pipe(transform).pipe(writable);\n```\n- An error on `readable` does not reach `writable` and does not trigger cleanup; you must attach an `'error'` handler to every stream manually.\n- When a middle stream fails, the outer streams are not destroyed automatically: file descriptors and sockets may stay open.\n- `pipe()` returns the destination, not a promise, so completion and errors have to be collected via events.\n\n### pipeline()\n```js\nconst { pipeline } = require('node:stream/promises');\nconst fs = require('node:fs');\nconst { createGzip } = require('node:zlib');\n\ntry {\n  await pipeline(\n    fs.createReadStream('events.log'),\n    createGzip(),\n    fs.createWriteStream('events.log.gz'),\n    { signal: AbortSignal.timeout(10_000) },\n  );\n} catch (err) {\n  console.error('pipeline failed:', err.code ?? err.name, err);\n}\n```\n`pipeline` listens for errors and `'close'` on every link, destroys the remaining streams with the first error, and waits for them to close. When `signal` aborts, the whole chain is destroyed.\n\n### Nuances\n- Async generators can be passed into the chain as a source or transform.\n- If `_transform` can fail, pass the error to `callback(err)` instead of throwing.\n- `pipeline` does not clean up external side effects of a transform (database cursors, temp files) — release them in `finally` or `_destroy`.",
+      "pitfalls": [
+        "Handling errors only on the last writable in a pipe() chain and leaving other links without handlers.",
+        "Forgetting that pipeline must wrap the whole chain: a manual pipe() between intermediate streams loses errors again.",
+        "Assuming pipeline cancels external side effects of a transform — it only destroys streams."
+      ],
+      "followUps": [
+        {
+          "q": "What happens to the file descriptors if the middle transform fails?",
+          "a": "pipeline destroys every stream in the chain, including createReadStream and createWriteStream, so the descriptors close and 'close' events fire."
+        },
+        {
+          "q": "How does `stream.compose` differ from pipeline?",
+          "a": "`compose` combines several streams or generators into one Duplex stream that can be passed along as a single link; pipeline connects a source and a destination and manages completion of the whole chain."
+        }
+      ],
+      "topic": "pipeline and error handling",
+      "tags": [
+        "streams",
+        "pipeline",
+        "error-handling",
+        "abort"
+      ]
+    }
   },
   {
     "id": "node-stream-custom-transform",
@@ -241,7 +382,34 @@
         "url": "https://nodejs.org/api/stream.html#implementing-a-transform-stream"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you implement a custom Transform stream, and what mistakes are most common in `_transform` and `_flush`?",
+      "shortAnswer": "Extend `Transform` (or `stream.Transform`) and implement `_transform(chunk, encoding, callback)`: process the chunk, call `this.push(result)` for each output chunk, and always call `callback()` or `callback(err)`. For leftover data at the end implement `_flush(callback)`; pass errors only through the callback, never throw.",
+      "answer": "### Example: uppercase strings\n```js\nconst { Transform } = require('node:stream');\n\nclass UpperCase extends Transform {\n  constructor(options = {}) {\n    super({ ...options, decodeStrings: false });\n  }\n  _transform(chunk, encoding, callback) {\n    if (typeof chunk !== 'string') {\n      return callback(new TypeError('string chunks expected'));\n    }\n    this.push(chunk.toUpperCase());\n    callback();\n  }\n  _flush(callback) {\n    this.push('\\n');\n    callback();\n  }\n}\n```\n`decodeStrings: false` keeps strings as strings (otherwise you get a `Buffer` and must call `chunk.toString()`). `this.push(null)` is only for manual ending; in a `Transform` the end comes automatically after `_flush` and `callback()`.\n\n### Contract and errors\n- Exactly one `callback` call per `_transform`; calling it twice or never hangs the stream.\n- `callback(err)` moves the stream into an error state and destroys the chain; a `throw` inside `_transform` will not be caught by the consumer, so pass asynchronous errors (parsing, requests) to the callback.\n- Emit data via `this.push()`, do not duplicate it in the callback's second argument.\n- `this.push()` can return `false`: the Transform pauses input until the buffer is drained.\n- If an input chunk splits a string or JSON document, keep the remainder in an instance field and flush it in `_flush`.",
+      "pitfalls": [
+        "Throwing inside _transform instead of calling callback(err).",
+        "Calling callback more than once or forgetting push/callback on one of the branches.",
+        "Storing the remainder between chunks in a local variable instead of an instance field."
+      ],
+      "followUps": [
+        {
+          "q": "When do you need `_flush`, and when is `_transform` enough?",
+          "a": "`_flush` is needed when buffering or incomplete sequences (a string remainder, the last object, a closing tag) require emitting data before the stream ends."
+        },
+        {
+          "q": "Why should you avoid setting `objectMode: true` without a good reason?",
+          "a": "In objectMode highWaterMark counts objects (16 by default) and objects can be large; this increases memory use and disables byte-oriented stream optimizations."
+        }
+      ],
+      "topic": "Custom Transform",
+      "tags": [
+        "streams",
+        "transform",
+        "custom-streams",
+        "backpressure"
+      ]
+    }
   },
   {
     "id": "node-buffer-binary-protocol",
@@ -281,7 +449,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you parse and build a binary packet with `Buffer` without getting bytes, byte order, and boundaries wrong?",
+      "shortAnswer": "Allocate a buffer of the required size with `Buffer.alloc`, read fields with `readUInt*BE`/`readInt*LE` at explicit offsets, and write them with `writeUInt*`. Match the protocol's byte order (BE/LE), check the length before reading, and never read past the buffer bounds.",
+      "answer": "### Building a packet\nWhen building, allocate `Buffer.alloc(headerSize)` (it zero-fills memory, so the reserved bytes are safe) and write fields with `writeUInt8`/`writeUInt32BE` at fixed offsets: version at 0, type at 1, `seq` at 4 (big-endian), reserved bytes 2–3 are zeros. Measure the payload length in bytes (`body.length`) and append it via `Buffer.concat([header, len, body])`.\n\n### Parsing with checks\n```js\nfunction decodeFrame(buf) {\n  if (buf.length < 12) throw new RangeError('short header');\n  const version = buf.readUInt8(0);\n  const type = buf.readUInt8(1);\n  const seq = buf.readUInt32BE(4);\n  const len = buf.readUInt32BE(8);\n  if (buf.length < 12 + len) throw new RangeError('short payload');\n  const payload = buf.subarray(12, 12 + len).toString('utf8');\n  return { version, type, seq, payload };\n}\n```\n- **Bounds**: `readUInt32BE` throws `ERR_OUT_OF_RANGE` when there are not enough bytes; validate the length upfront. Over TCP a packet can arrive in pieces: buffer the header, read `len`, then wait for the body.\n- **Endianness and sign**: `BE` is typical for network protocols, `LE` for file formats. Use `readUInt32BE` for counters and `readInt32BE` for signed values; `writeUInt32BE` throws on a negative or oversized number.\n- **Strings and ownership**: encode strings as UTF-8 and store length in bytes; `subarray` is a view without copying, so do not mutate the original buffer.",
+      "pitfalls": [
+        "Reading fields sequentially without accounting for real header offsets and reserved bytes.",
+        "Confusing BE and LE, or signed and unsigned read methods.",
+        "Parsing each TCP chunk as a complete packet, ignoring coalescing and fragmentation."
+      ],
+      "followUps": [
+        {
+          "q": "Why use Buffer read methods for binary fields instead of strings?",
+          "a": "Buffer.read* explicitly specifies size, sign, and byte order and works on raw bytes; strings distort data on decoding and give no boundary control."
+        },
+        {
+          "q": "How do you safely split a Buffer from a TCP stream into packets?",
+          "a": "Accumulate data until a full header with length is available, then check that enough bytes for the body arrived; keep the excess for the next packet using an offset or Buffer.concat of the remainder."
+        }
+      ],
+      "topic": "Binary protocol",
+      "tags": [
+        "buffer",
+        "binary",
+        "protocol",
+        "endianness"
+      ]
+    }
   },
   {
     "id": "node-buffer-quiz-chunks-utf8",
@@ -328,7 +523,40 @@
         "url": "https://nodejs.org/api/string_decoder.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "An HTTP client sends JSON in UTF-8 across several chunks of unknown size. How do you assemble the body correctly, and why?",
+      "shortAnswer": "A chunk boundary can split a multi-byte UTF-8 character, so decoding each chunk separately yields the replacement character `�`. The reliable way is to collect Buffer chunks and decode once with `Buffer.concat(chunks).toString('utf8')`; for line-by-line processing use `StringDecoder`.",
+      "options": [
+        "Build `body += chunk.toString('utf8')` as 'data' arrives: each string is already valid, and concatenating strings is safe.",
+        "Collect Buffer chunks in an array, then run `Buffer.concat(chunks).toString('utf8')`; for streaming line processing use `StringDecoder`.",
+        "Build `body += chunk` and call `body.toString()` at the end: implicit Buffer-to-string coercion does the same thing.",
+        "Treat `chunk.length` as a character count, slice by it, and decode each chunk separately with toString('utf8')."
+      ],
+      "answer": "### Why decoding chunks separately fails\nThe letter `é` in UTF-8 is the bytes `C3 A9`. If the first byte lands at the end of one chunk and the second at the start of the next, `chunk.toString('utf8')` returns `�` for each: the decoder does not know the sequence continues. TCP/HTTP chunk boundaries match neither character boundaries, nor line boundaries, nor JSON tokens.\n\n### The right way for a request body\n```js\nconst chunks = [];\nfor await (const chunk of req) chunks.push(chunk);\nconst raw = Buffer.concat(chunks).toString('utf8');\nconst data = JSON.parse(raw);\n```\nLimit the total body size: count chunk lengths and respond with `413` once the limit is exceeded instead of buffering more, otherwise you risk OOM.\n\n### The right way for large streams\nIf the body is too large to buffer in memory, use `StringDecoder`:\n```js\nconst { StringDecoder } = require('node:string_decoder');\nconst decoder = new StringDecoder('utf8');\nlet text = '';\nfor await (const chunk of req) text += decoder.write(chunk);\ntext += decoder.end();\n```\nIt buffers incomplete bytes between chunks. For lines use `readline`, and for NDJSON a streaming parser.\n\n### Why not `body += chunk`\nThe `+=` operator on a Buffer calls `toString('utf8')` for each chunk separately — the same split-character bug plus extra intermediate strings.",
+      "pitfalls": [
+        "Decoding each chunk separately and breaking Cyrillic or emoji at the boundary.",
+        "Buffering the body without a size limit and hitting OOM on large requests.",
+        "Assuming that `body += chunk` behaves like a streaming decoder."
+      ],
+      "followUps": [
+        {
+          "q": "What does `chunk.toString('utf8')` return when a character is split?",
+          "a": "The replacement character U+FFFD (`�`) for the incomplete sequence; the remaining byte is lost for the text, even though it is still present in the buffer."
+        },
+        {
+          "q": "How do you limit the size of the collected body?",
+          "a": "Count the bytes actually read; once the limit is exceeded, stop reading, respond with 413, and close the connection instead of relying only on Content-Length."
+        }
+      ],
+      "topic": "Joining chunks",
+      "tags": [
+        "buffer",
+        "utf8",
+        "http",
+        "quiz"
+      ]
+    }
   },
   {
     "id": "node-streams-web-interop",
@@ -368,7 +596,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Streams_API"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do Web Streams (`ReadableStream`/`WritableStream`) differ from Node.js streams, and how do you convert between them safely?",
+      "shortAnswer": "Web Streams are a WHATWG standard available globally in Node: they have a different backpressure model (controller/desiredSize, pull/push) and no `data`/`end` events, but offer BYOB and `pipeThrough`. Node streams remain the foundation for `fs`, `http`, and `zlib`; bridges are `Readable.fromWeb`/`toWeb`, `Writable.fromWeb`/`toWeb`, and `Duplex.fromWeb`/`toWeb`.",
+      "answer": "### Two models\n| | Node streams | Web Streams |\n|---|---|---|\n| API | events, `pipe()`, `pipeline()`, async iterator | `getReader()`/`getWriter()`, `pipeTo()`, `pipeThrough()` |\n| Backpressure | `highWaterMark`, `write()` → `false`, `'drain'` | `controller.desiredSize`, `pull()`/`write()` promises |\n| Cancellation | `destroy(err)`, `AbortSignal` | `reader.cancel()`, `writer.abort()` |\n\n### Bridges\n```js\nconst fs = require('node:fs');\nconst { Readable } = require('node:stream');\nconst { pipeline } = require('node:stream/promises');\n\nconst body = Readable.toWeb(fs.createReadStream('file.bin'));\nconst res = await fetch(url, { method: 'POST', body, duplex: 'half' });\nawait pipeline(Readable.fromWeb(res.body), fs.createWriteStream('out.bin'));\n```\n`Readable.fromWeb` takes a `ReadableStream` and returns a Node Readable, `toWeb` does the opposite. For writing there are `Writable.fromWeb`/`toWeb`, for duplex streams `Duplex.fromWeb`/`toWeb`. In `fetch` with a streaming body, `duplex: 'half'` is required.\n\n### What to watch out for\n- Do not mix `pipe()` and `pipeTo()`: errors and cancellation will not cross the boundary — convert once.\n- `Response.body` is a `ReadableStream`; for large responses do not call `await res.arrayBuffer()`, stream instead.\n- Web Streams are a JS compatibility layer: use them for fetch/CompressionStream and interop, and native streams for `fs`/`http`/`zlib`.",
+      "pitfalls": [
+        "Mixing pipe() and pipeTo() in one chain and expecting unified error handling.",
+        "Converting each chunk via new Response(chunk).arrayBuffer() instead of the fromWeb/toWeb bridges.",
+        "Calling res.arrayBuffer() for a large file and losing the point of streaming."
+      ],
+      "followUps": [
+        {
+          "q": "When should you choose Web Streams in Node?",
+          "a": "When an API already returns a ReadableStream (fetch, CompressionStream, standard parsers) or you need browser-compatible code; inside Node, native streams are more convenient for fs/http/zlib."
+        },
+        {
+          "q": "How do you cancel reading a Web ReadableStream?",
+          "a": "Call reader.cancel(reason) or pass an AbortSignal to pipeTo(); after converting to a Node stream, use destroy() or a signal in pipeline."
+        }
+      ],
+      "topic": "Node streams and Web Streams",
+      "tags": [
+        "streams",
+        "web-streams",
+        "fetch",
+        "interop"
+      ]
+    }
   },
   {
     "id": "node-streams-cancellation-resources",
@@ -408,6 +663,33 @@
         "url": "https://nodejs.org/en/learn/modules/backpressuring-in-streams"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you correctly cancel a streaming chain and guarantee that files, sockets, and listeners are released?",
+      "shortAnswer": "Cancellation should flow top-down and be owned by the operation: pass an `AbortSignal` to `pipeline()` or call `destroy(reason)` on the stream, wait for `'close'`, and clean up external resources in `_destroy`/`finally`. Do not rely on GC, remove listeners, and remember that `destroy()` does not automatically cancel already-started external calls.",
+      "answer": "### Cancellation via pipeline and signal\n```js\nconst { pipeline } = require('node:stream/promises');\nconst fs = require('node:fs');\n\nasync function copy(src, dst, signal) {\n  await pipeline(fs.createReadStream(src), fs.createWriteStream(dst), { signal });\n}\n```\nWhen `signal.abort(reason)` fires, `pipeline` destroys all streams in the chain with that reason, waits for their `'close'` events, and rejects the promise. A manual `pipe()` does not destroy the other links on error.\n\n### Custom streams and external resources\nIf a stream owns a resource (a descriptor, a database connection, a subscription), release it in `_destroy(err, callback)` or in a `finally` around `for await`. `destroy()` invokes `_destroy` and emits `'close'`, but only if the stream supports it. External calls started before cancellation must be cancelled separately — with the same signal or by checking `signal.aborted`.\n\n### Common problems\n- **Forgotten listeners**: remove your handlers from external `EventEmitter`s and signals, or the stream will not be garbage collected.\n- **Lost errors**: with `destroy(err)` the error must reach `pipeline` or an `'error'` handler, otherwise you get an unhandled error.\n- **Early exit from `for await`**: `break`/`throw` call the iterator's `return()` and destroy the stream, but async cleanup must still be awaited.\n- **HTTP/SSE**: when the client disconnects, cancel database reads and clear timers instead of just stopping writes to the response.",
+      "pitfalls": [
+        "Relying on garbage collection to close files and cursors — descriptors run out first.",
+        "Calling destroy() and not waiting for 'close' or the pipeline promise before responding or exiting.",
+        "Forgetting to remove listeners from external sources and signals after cancelling the stream."
+      ],
+      "followUps": [
+        {
+          "q": "How does `destroy(err)` differ from `end()`?",
+          "a": "`end()` finishes writing gracefully and waits for the buffer to flush, while `destroy(err)` immediately stops the stream, calls `_destroy`, and passes the error to the 'error' and 'close' events."
+        },
+        {
+          "q": "Why is it important to wait for 'close' after destroy()?",
+          "a": "The 'error' event may fire before the descriptor is actually released; 'close' signals that the resource is closed and the chain can be considered finished."
+        }
+      ],
+      "topic": "Stream cancellation and cleanup",
+      "tags": [
+        "streams",
+        "cancellation",
+        "cleanup",
+        "resources"
+      ]
+    }
   }
 ]

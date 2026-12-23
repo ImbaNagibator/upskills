@@ -44,7 +44,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "JSON conventions: dates, money, enums",
+      "tags": [
+        "json",
+        "api-design",
+        "data-formats",
+        "conventions"
+      ],
+      "question": "What data format conventions should be fixed upfront in a JSON API?",
+      "shortAnswer": "A JSON API should agree on field naming, date and time format (usually RFC 3339 in UTC), money representation (integer minor units or a string with precision and a currency code), enums, and the distinction between null and a missing field. Consistent rules save clients from guesswork and rounding errors.",
+      "answer": "### Agree on names and types\n\n- **Field names:** one style across the whole API — `snake_case` or `camelCase`, never mixed. Identifiers are strings even if the database stores them as numbers.\n- **Dates and times:** RFC 3339/ISO 8601 with a zone: `2026-12-01T10:00:00Z`. Store instants in UTC; keep local time in a separate field with its zone.\n- **Money:** never `float`. Either an integer in minor units (`amountMinor: 1999`) plus `currency: \"USD\"`, or a fixed-precision string (`\"19.99\"`). Send the currency separately per ISO 4217.\n- **Enums:** strings in a consistent style (`awaiting_payment`), not numbers or raw booleans when the state can grow. Clients must tolerate unknown values.\n- **`null` or missing field:** define the meaning. Usually `null` means \"known and empty\", while a missing key means \"not requested or not changed\"; for `PATCH` this distinction is critical.\n\n### Example\n\n```json\n{\n  \"id\": \"ord_01J8Z9\",\n  \"createdAt\": \"2026-12-01T10:00:00Z\",\n  \"amountMinor\": 1999,\n  \"currency\": \"USD\",\n  \"status\": \"awaiting_payment\"\n}\n```\n\n### Why put this in the contract\n\nDocument the conventions in OpenAPI/JSON Schema and response examples. Then SDKs, mobile clients, and partners parse dates the same way, do not lose cents, and do not break when the server adds a new `status` value.",
+      "pitfalls": [
+        "Send money as a floating-point number and lose cents to rounding.",
+        "Return dates without a zone or in a local format that clients parse differently.",
+        "Mix up `null`, an empty string, and a missing field without documented semantics."
+      ],
+      "followUps": [
+        {
+          "q": "Why is it better to send money in minor units?",
+          "a": "Integers are immune to binary floating-point errors; the client formats the amount for display, while the server stores and computes exact values."
+        },
+        {
+          "q": "How should clients handle new enum values?",
+          "a": "Clients should be tolerant readers: do not crash on an unknown value, display it as is or as a separate state. This should be stated explicitly in the contract."
+        }
+      ]
+    }
   },
   {
     "id": "api-sparse-fieldsets-expansion",
@@ -91,7 +118,34 @@
         "url": "https://jsonapi.org/format/#fetching-includes"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Sparse fieldsets and relation expansion",
+      "tags": [
+        "api-design",
+        "sparse-fieldsets",
+        "json-api",
+        "rest"
+      ],
+      "question": "How can a client select only the fields and related resources it needs without GraphQL — via fields and include/expand?",
+      "shortAnswer": "Sparse fieldsets let the client list required fields with fields, while include or expand pulls related resources into the same response and avoids extra round-trips. The server validates names against an allowlist, limits depth and the number of included relations, and accounts for the query in the cache key.",
+      "answer": "### What it gives you\n\nWithout shaping, a mobile client gets 80 order fields to use three and fetches the related customer in a separate request. The select/embed pattern leaves the choice to the client within an allowlist:\n\n```http\nGET /v1/orders?fields=id,total,status&include=customer&limit=20\n```\n\n```json\n{\n  \"data\": [{ \"id\": \"ord_1\", \"totalMinor\": 1999, \"status\": \"paid\" }],\n  \"included\": { \"customer\": { \"id\": \"cus_7\", \"name\": \"Ada\" } }\n}\n```\n\n`fields` selects a projection of fields (often per type: `fields[orders]=id,total`), and `include`/`expand` names relations to embed. The approach is common in JSON:API, Google APIs, and OData; responses stay plain JSON with HTTP caching, unlike GraphQL.\n\n### How not to break the server\n\n- **Allowlist.** Never pass field or relation names straight into SQL/ORM: reject unknown values with `400`.\n- **Limits.** Cap the number of fields and `include` depth (`items.product.images`), plus total response size; otherwise one request becomes N+1 and overloads the database.\n- **Authorization on relations.** An included object must be accessible to the user, or `include` will leak other people's data.\n- **Cache.** The query is part of the cache key, so there are more variants; private responses need `Cache-Control: private`.\n- **Consistency.** Include `id` and `type` by default, and document what `included` contains.",
+      "pitfalls": [
+        "Pass names from `fields` directly into SQL or an ORM without an allowlist.",
+        "Do not limit `include` depth: one request turns into dozens of queries and a huge response.",
+        "Forget that an included object still requires permission checks."
+      ],
+      "followUps": [
+        {
+          "q": "How is `fields` different from `include`?",
+          "a": "`fields` selects a subset of fields on the resource itself, while `include`/`expand` pulls related resources into the response that would otherwise require a separate request."
+        },
+        {
+          "q": "When should you choose GraphQL instead?",
+          "a": "When clients need arbitrary combinations of nested relations and projections, and the team is ready to invest in the schema, N+1 batching, complexity limits, and tooling; query parameters are enough for simple cases."
+        }
+      ]
+    }
   },
   {
     "id": "api-keys-design-rotation",
@@ -138,7 +192,34 @@
         "url": "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "API keys for integrations",
+      "tags": [
+        "api-keys",
+        "api-design",
+        "security",
+        "rotation"
+      ],
+      "question": "How do you design API keys for integrations: format, storage, verification, and rotation?",
+      "shortAnswer": "An API key is a high-entropy secret with a public prefix for lookup; the database stores only its hash, and the full key is shown to the client once. Verification looks up by prefix and hash, access is limited by scopes, tenant, and expiry, and rotation uses two active keys with an overlap window.",
+      "answer": "### Format and issuance\n\nMake the key an opaque random string: a public prefix and a secret from a CSPRNG, for example `sk_live_` + 32 bytes in base64url. The prefix is used for database lookup, masking in the UI, and secret scanners. Show the full key only once at creation.\n\n```ts\nconst key = `sk_live_${randomBytes(32).toString(\"base64url\")}`;\nconst prefix = key.slice(0, 12);\nconst hash = createHash(\"sha256\").update(key).digest(\"hex\");\n// store: prefix, hash, tenantId, scopes, expiresAt, lastUsedAt\n```\n\n### Storage and verification\n\nSHA-256 is sufficient for a key: it is long and random, so a slow password hash is unnecessary. Store only the hash and metadata in the database, never the plaintext key or logs. Check `revokedAt`, `expiresAt`, the endpoint-specific scope, and tenant ownership. Accept keys only over HTTPS, in the `Authorization` or `X-API-Key` header; never in the URL, where it ends up in logs, history, and Referer.\n\n### Rotation\n\n- Two active keys per client: create a new one, allow an overlap period, then disable the old one via `expiresAt`.\n- Revocation must be immediate and `lastUsedAt` visible; notify the owner when a new key is created.\n- Use minimal scopes and separate keys for test, production, and each service.\n- Never use API keys in a browser: anything shipped to an SPA is public.",
+      "pitfalls": [
+        "Store API keys in plaintext or let them appear in request logs.",
+        "Use a single long-lived key for all services and environments with no rotation.",
+        "Pass the key in a query parameter or embed it in a browser application."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't an API key need bcrypt?",
+          "a": "The key is randomly generated with high entropy, so brute force is infeasible; a slow hash only adds load. SHA-256 or HMAC is enough, and protection comes from rate limits and rotation."
+        },
+        {
+          "q": "How do you revoke a key without downtime for the integration?",
+          "a": "Issue a second key with an overlap period, migrate the client to it, and disable the old one after the overlap; provide immediate revocation for emergencies."
+        }
+      ]
+    }
   },
   {
     "id": "api-client-pooling-keepalive",
@@ -185,7 +266,34 @@
         "url": "https://nodejs.org/api/http.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "HTTP client: connections and pools",
+      "tags": [
+        "http",
+        "http-client",
+        "connection-pool",
+        "keep-alive"
+      ],
+      "question": "Why is connection reuse important for calls to external APIs, and how should an HTTP client pool be configured?",
+      "shortAnswer": "A new TCP connection and TLS handshake add latency and consume ports and memory, so create one client per service and reuse connections via keep-alive or HTTP/2. Bound the pool by connection count and queue size, isolate pools per dependency, set timeouts, and never create a client per request.",
+      "answer": "### Why reuse connections\n\nEvery call from scratch pays a DNS lookup, a TCP handshake (1 RTT), and a TLS handshake (another 1–2 RTTs) before the first response byte. Under load that means extra milliseconds and thousands of TIME_WAIT sockets. Keep-alive keeps the connection open, and HTTP/2 multiplexes streams over one connection.\n\n### How to configure the pool\n\n- **One client per service.** Do not create an agent or HTTP client inside a request handler: the pool must live for the lifetime of the process.\n- **Bound the size.** Set a maximum connections per host and a queue size; when saturated, fail fast with `503`.\n- **Isolate dependencies.** Use separate pools for different external APIs so one slow partner cannot occupy all sockets.\n- **Timeouts.** Set connect/headers/body timeouts and an overall deadline below the incoming request budget; cancel the call via `AbortSignal` if the client disconnects.\n\n```ts\nimport { Agent, setGlobalDispatcher } from \"undici\";\nsetGlobalDispatcher(new Agent({ connections: 64, keepAliveTimeout: 10_000, headersTimeout: 5_000 }));\n```\n\n### Server-side nuances\n\nProxies and load balancers close idle connections on their own timeout — keep the client's `keepAliveTimeout` shorter than theirs, or you will see occasional socket reuse errors. Monitor pool saturation and close the pool during graceful shutdown.",
+      "pitfalls": [
+        "Create a new HTTP client or agent for every request and waste time on handshakes.",
+        "Leave the pool and queue unbounded: one slow partner takes all sockets and threads.",
+        "Set the client keepAliveTimeout longer than the load balancer timeout and get sporadic connection resets."
+      ],
+      "followUps": [
+        {
+          "q": "Does HTTP/2 give you a single connection pool for everything?",
+          "a": "HTTP/2 multiplexes streams over one connection, but multiple connections and separate pools per dependency are still useful so one slow dependency does not block the others."
+        },
+        {
+          "q": "What is pool exhaustion and how do you detect it?",
+          "a": "A state where all connections are held by slow requests and new ones wait in the queue. Symptoms are rising latency, timeouts, and active/queued connection metrics; fix it with limits, timeouts, and fail-fast behavior."
+        }
+      ]
+    }
   },
   {
     "id": "api-graphql-n-plus-one-dataloader",
@@ -232,7 +340,34 @@
         "url": "https://graphql.org/learn/execution/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "GraphQL N+1 and DataLoader",
+      "tags": [
+        "graphql",
+        "dataloader",
+        "n-plus-one",
+        "api-design"
+      ],
+      "question": "Why does the N+1 problem occur in GraphQL, and how does DataLoader help solve it?",
+      "shortAnswer": "GraphQL resolvers are called separately for each object and field, so a naive one-to-many relation resolver issues a database query per row — that is N+1. DataLoader collects keys requested within one event-loop tick into a single batch request and caches results for the duration of one HTTP request.",
+      "answer": "### Where N+1 comes from\n\nThe query `{ orders { id customer { name } } }` fetches 100 orders and calls the `customer` resolver for each with `SELECT * FROM users WHERE id = ?`. That is 101 queries instead of one join: in REST you write the join upfront, while GraphQL resolves relations per field.\n\n### How DataLoader works\n\nDataLoader takes a batch function and collects all keys requested during one tick:\n\n```ts\nconst userLoader = new DataLoader(async (ids: readonly string[]) => {\n  const users = await db.user.findMany({ where: { id: { in: [...ids] } } });\n  const byId = new Map(users.map((u) => [u.id, u]));\n  return ids.map((id) => byId.get(id) ?? new Error(\"user not found\"));\n});\n```\n\n`userLoader.load(id)` registers a key; at the end of the tick DataLoader calls the batch function once. Results are mapped back to keys, and an error is returned positionally without failing the whole batch. The per-key cache avoids duplicate queries.\n\n### Limitations\n\n- **Per request only.** Create loaders for each HTTP request; a shared cache across users leaks data and serves stale values.\n- **Not magic.** For nested lists (`orders.items`) one `IN` may not help: you need queries per parent, `json_agg`, or batching.\n- **Authorization.** Check permissions for every loaded object, not just the root.",
+      "pitfalls": [
+        "Keep DataLoader in a global variable and cache data across users and requests.",
+        "Assume `IN (...)` solves nested collections of any size.",
+        "Leave N+1 in resolvers and only raise the database query limit."
+      ],
+      "followUps": [
+        {
+          "q": "Why create DataLoader per request?",
+          "a": "Its cache lives as long as the instance. A global loader would serve one user data cached for another and hold stale values after mutations."
+        },
+        {
+          "q": "Can you skip DataLoader and just use joins?",
+          "a": "Sometimes: if top-level resolvers already return assembled data, a join is faster. But relation resolvers are independent and run as the graph is traversed, so loader-level batching is needed for on-demand relations."
+        }
+      ]
+    }
   },
   {
     "id": "api-bulk-partial-success-quiz",
@@ -286,7 +421,40 @@
         "url": "https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Bulk operations and partial success",
+      "tags": [
+        "api-design",
+        "bulk",
+        "batch",
+        "partial-success"
+      ],
+      "question": "A client sent a bulk request with 50 items: 49 were created, and one conflicts on a unique key. What response should a well-designed API return?",
+      "shortAnswer": "If the contract allows partial success, the server returns a result per item: 207 Multi-Status (from WebDAV, also common in REST) or 200 with an array of results and per-item statuses and errors, along with a batch size limit. A 409 for the whole request is correct only in atomic mode, where the entire batch is rolled back.",
+      "options": [
+        "409 Conflict for the whole request: since one item conflicts, the other 49 must not be created either",
+        "207 Multi-Status or 200 with an array of results, where each item has its own status and error description; partial-success mode and the batch size limit are fixed in the contract",
+        "200 OK with an empty body: clients are not supposed to be told about partial batch errors",
+        "500 Internal Server Error: the server could not process the whole batch"
+      ],
+      "answer": "### Why not one status for everything\n\nA bulk request combines dozens of independent operations. A single `201` or `409` does not say which items were created, and replaying the batch would create duplicates. The contract chooses a mode:\n\n- **Partial success (best-effort):** items are processed independently and reported individually. The top-level status is `207 Multi-Status` (RFC 4918, originally WebDAV) or `200 OK` with a `results` array.\n- **Atomic mode:** all or nothing in one transaction; on conflict, return `409`/`422` and roll back. Suitable for related operations, but scales poorly for large batches and long locks.\n\n```json\n{\n  \"results\": [\n    { \"index\": 0, \"status\": 201, \"id\": \"ord_1\" },\n    { \"index\": 1, \"status\": 409, \"error\": { \"code\": \"duplicate_sku\" } }\n  ]\n}\n```\n\n### What else to consider\n\n- **Whole-request errors.** Malformed JSON, schema violations, or an oversized payload are `400`/`422`/`413` for the entire batch; partial success starts only after valid parsing.\n- **Limits.** Cap item count and bytes, or one request can hog the pool and database (OWASP API4). Large volumes should use `202 Accepted` and an async job with a status endpoint.\n- **Idempotency.** Per-item keys and/or an `Idempotency-Key` for the batch so retries do not create duplicates; result order matches request order.",
+      "pitfalls": [
+        "Return a single `201` or `409` for the whole batch, hiding the fate of individual items.",
+        "Accept batches with no limit on item count or bytes.",
+        "Retry a partially successful batch without idempotency and create duplicates."
+      ],
+      "followUps": [
+        {
+          "q": "When should you choose an atomic batch?",
+          "a": "When items are related and partial application breaks an invariant, such as a transfer between accounts or a grouped operation with dependencies; then a transaction and `409`/`422` for the whole request are appropriate."
+        },
+        {
+          "q": "Why use async mode for large batches?",
+          "a": "A synchronous request for thousands of items holds the connection and blocks resources; `202 Accepted` with a job ID and status endpoint lets the batch run in the background and report partial results as they become available."
+        }
+      ]
+    }
   },
   {
     "id": "api-circuit-breaker-bulkhead-fallback",
@@ -333,6 +501,33 @@
         "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Circuit breaker, bulkhead, and fallback",
+      "tags": [
+        "resilience",
+        "circuit-breaker",
+        "bulkhead",
+        "fallback"
+      ],
+      "question": "How do circuit breaker, bulkhead, and fallback protect a service from cascading failures when calling external APIs?",
+      "shortAnswer": "A circuit breaker detects rising errors or slow responses from a dependency and opens: requests fail fast until a half-open trial call succeeds. A bulkhead isolates pools and threads per dependency so one slow integration cannot exhaust service resources, while a fallback defines safe behavior on failure — cached data, degradation, or a clear error.",
+      "answer": "### Cascading failure\n\nIf an external API takes 30 seconds to respond, requests occupy all connections and threads: other endpoints stop responding, retries amplify load, and one dependency drags down the whole service.\n\n### Circuit breaker\n\nThree states:\n\n- **closed** — calls pass through, metrics count errors and slow calls in a sliding window;\n- **open** — once a threshold is crossed (for example, 50% errors with a minimum number of calls), requests fail fast during a cooldown;\n- **half-open** — after the pause, a limited number of trial calls are allowed: success returns to `closed`, failure goes back to `open`.\n\n```ts\ntype BreakerState = \"closed\" | \"open\" | \"half-open\";\n// open: fail fast for N seconds → half-open: M trial calls → closed or open\n```\n\nTune the threshold and cooldown to the dependency, and use a separate breaker per dependency. Never build it on top of unbounded retries.\n\n### Bulkhead and fallback\n\n**Bulkhead** partitions resources into compartments: separate pools, semaphores, and queues per external API. A slow provider consumes only its own compartment, and per-tenant limits protect capacity from a single client.\n\n**Fallback** defines what to return when the circuit is open or a timeout occurs: a cached response, reduced functionality, deferred write to a queue, or an explicit `503` with `Retry-After`. It must not silently distort critical data (balances, payments) and must be visible in metrics.",
+      "pitfalls": [
+        "Wrap calls in unbounded retries without a breaker and amplify dependency overload.",
+        "Use one shared breaker for all external APIs and take down all outbound traffic because of one partner.",
+        "Return a fallback silently, so users get stale or wrong data without warning."
+      ],
+      "followUps": [
+        {
+          "q": "How is a circuit breaker different from a retry?",
+          "a": "A retry repeats an attempt after a transient failure; a breaker stops calling the dependency during a sustained outage and fails fast or falls back, giving the dependency time to recover."
+        },
+        {
+          "q": "How do you choose the trip threshold?",
+          "a": "From real SLOs and traffic volume: a minimum call volume, the error and slow-call ratio in a sliding window, and a cooldown. Validate the threshold with load tests and chaos experiments."
+        }
+      ]
+    }
   }
 ]
