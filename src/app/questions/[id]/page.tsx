@@ -16,7 +16,6 @@ import {
   TrackBadge,
   TrackDot,
   TypeBadge,
-  pluralRu,
 } from "@/components/bits";
 import { Markdown } from "@/components/markdown";
 import { CheckableQuiz } from "@/components/checkable-quiz";
@@ -28,6 +27,14 @@ import { getTrack } from "@/lib/tracks";
 type QuestionPageProps = {
   params: Promise<{ id: string }>;
 };
+
+function pluralQuestions(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return "вопрос";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "вопроса";
+  return "вопросов";
+}
 
 export const dynamicParams = false;
 
@@ -283,7 +290,7 @@ export default async function QuestionPage({ params }: QuestionPageProps) {
           <div className="mb-3 flex items-end justify-between">
             <h2 className="display text-xl font-bold">Похожие вопросы</h2>
             <Link href={`/catalog/?track=${question.track}`} className="text-xs font-semibold text-muted hover:text-fg">
-              Все {pluralRu(trackQuestions.length, ["вопрос", "вопроса", "вопросов"])} трека →
+              Все {trackQuestions.length} {pluralQuestions(trackQuestions.length)} трека →
             </Link>
           </div>
           <div className="grid gap-2.5 sm:grid-cols-3">

@@ -22,6 +22,8 @@ import {
 import { stripBase } from "@/lib/base-path";
 import { AccountBadge } from "./account-badge";
 import { ThemeToggle } from "./theme-toggle";
+import { LanguageToggle } from "./language-toggle";
+import { useI18n } from "./i18n-provider";
 
 type NavItem = {
   href: string;
@@ -84,8 +86,9 @@ export function useOnlineStatus(): boolean {
 }
 
 export function Logo({ compact = false }: { compact?: boolean }) {
+  const { t } = useI18n();
   return (
-    <Link href="/" className="group inline-flex items-baseline gap-1.5" aria-label="upskills — на главную">
+    <Link href="/" className="group inline-flex items-baseline gap-1.5" aria-label={t("upskills — на главную")}>
       <span
         className={clsx(
           "font-display font-bold leading-none tracking-[-0.03em] text-fg transition-colors group-hover:text-accent",
@@ -100,6 +103,7 @@ export function Logo({ compact = false }: { compact?: boolean }) {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   const pathname = usePathname();
   const path = normalizePath(pathname);
   const online = useOnlineStatus();
@@ -117,14 +121,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           </p>
         </div>
 
-        <nav className="thin-scroll flex-1 overflow-y-auto px-3.5 pb-4" aria-label="Основная навигация">
-          <p className="kicker px-2.5 pb-2">Подготовка</p>
+        <nav className="thin-scroll flex-1 overflow-y-auto px-3.5 pb-4" aria-label={t("Основная навигация")}>
+          <p className="kicker px-2.5 pb-2">{t("Подготовка")}</p>
           <ul className="space-y-0.5">
             {PRIMARY_NAV.map((item) => (
               <SidebarLink key={item.href} item={item} active={isItemActive(path, item)} />
             ))}
           </ul>
-          <p className="kicker px-2.5 pb-2 pt-6">Ещё</p>
+          <p className="kicker px-2.5 pb-2 pt-6">{t("Ещё")}</p>
           <ul className="space-y-0.5">
             {SECONDARY_NAV.map((item) => (
               <SidebarLink key={item.href} item={item} active={isItemActive(path, item)} />
@@ -150,8 +154,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                   online ? "bg-good" : "bg-warn",
                 )}
               />
-              {online ? "Local-first · на устройстве" : "Нет сети — работаем офлайн"}
+              {online ? t("Local-first · на устройстве") : t("Нет сети — работаем офлайн")}
             </span>
+            <LanguageToggle compact />
             <ThemeToggle compact />
           </div>
         </div>
@@ -164,10 +169,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-1">
             {!online && (
               <span className="mr-1 inline-flex items-center gap-1 rounded-full bg-warn-soft px-2.5 py-1 text-[11px] font-semibold text-warn">
-                <WifiOff size={12} /> офлайн
+                <WifiOff size={12} /> {t("офлайн")}
               </span>
             )}
             <AccountBadge variant="mobile" />
+            <LanguageToggle compact />
             <ThemeToggle compact />
           </div>
         </div>
@@ -182,7 +188,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Mobile bottom navigation */}
       <nav
         className="fixed inset-x-0 bottom-0 z-50 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
-        aria-label="Мобильная навигация"
+        aria-label={t("Мобильная навигация")}
       >
         <ul className="mx-auto grid h-[62px] max-w-xl grid-cols-5">
           {MOBILE_NAV.map((item) => {
@@ -202,7 +208,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <span className="absolute top-0 h-[2.5px] w-7 rounded-b-full bg-accent" aria-hidden />
                   )}
                   <Icon size={21} strokeWidth={active ? 2.2 : 1.8} />
-                  {item.label}
+                  {t(item.label)}
                 </Link>
               </li>
             );
@@ -214,6 +220,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 function SidebarLink({ item, active }: { item: NavItem; active: boolean }) {
+  const { t } = useI18n();
   const Icon = item.icon;
   return (
     <li>
@@ -232,7 +239,7 @@ function SidebarLink({ item, active }: { item: NavItem; active: boolean }) {
           strokeWidth={active ? 2.2 : 1.8}
           className={clsx("shrink-0 transition-colors", active ? "text-accent" : "text-faint group-hover:text-muted")}
         />
-        <span className="truncate">{item.label}</span>
+        <span className="truncate">{t(item.label)}</span>
         {active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-accent" aria-hidden />}
       </Link>
     </li>

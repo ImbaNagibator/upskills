@@ -14,6 +14,18 @@ export const followUpSchema = z.object({
   a: z.string().min(15),
 });
 
+export const questionTranslationSchema = z.object({
+  question: z.string().min(8),
+  shortAnswer: z.string().min(30),
+  answer: z.string().min(180),
+  topic: z.string().min(2).optional(),
+  pitfalls: z.array(z.string().min(10)).min(1),
+  followUps: z.array(followUpSchema).min(1),
+  tags: z.array(z.string().min(1)).min(2).optional(),
+});
+
+export type QuestionTranslation = z.infer<typeof questionTranslationSchema>;
+
 export const questionSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "id must be kebab-case"),
@@ -38,6 +50,8 @@ export const questionSchema = z
     tags: z.array(z.string().min(1)).min(2),
     sources: z.array(sourceSchema).min(1),
     verifiedAt: z.string().regex(/^\d{4}-\d{2}$/),
+    /** Английский перевод для переключателя RU/EN. */
+    en: questionTranslationSchema.optional(),
   })
   .superRefine((value, ctx) => {
     const track = TRACKS.find((item) => item.id === value.track);
@@ -112,6 +126,17 @@ export const taskKindSchema = z.enum([
 
 export type TaskKind = z.infer<typeof taskKindSchema>;
 
+export const taskTranslationSchema = z.object({
+  title: z.string().min(5),
+  summary: z.string().min(20),
+  statement: z.string().min(40),
+  explanation: z.string().min(40),
+  hints: z.array(z.string().min(5)).min(1),
+  checklist: z.array(z.string().min(3)).min(2).optional(),
+});
+
+export type TaskTranslation = z.infer<typeof taskTranslationSchema>;
+
 export const taskSchema = z
   .object({
     slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
@@ -134,6 +159,7 @@ export const taskSchema = z
     estimatedMinutes: z.number().int().min(3).max(120),
     tags: z.array(z.string().min(1)).min(1),
     verifiedAt: z.string().regex(/^\d{4}-\d{2}$/),
+    en: taskTranslationSchema.optional(),
   })
   .superRefine((value, ctx) => {
     if (value.kind === "js" || value.kind === "browser" || value.kind === "react") {
@@ -189,6 +215,10 @@ export const vocabEntrySchema = z.object({
 
 export type VocabEntry = z.infer<typeof vocabEntrySchema>;
 
+export const phraseTranslationSchema = z.object({
+  context: z.string().min(10),
+});
+
 export const phraseEntrySchema = z.object({
   id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   phrase: z.string().min(5),
@@ -205,9 +235,18 @@ export const phraseEntrySchema = z.object({
   example: z.string().min(15),
   exampleTranslation: z.string().min(10),
   level: z.enum(["A2", "B1", "B2", "C1"]),
+  en: phraseTranslationSchema.optional(),
 });
 
 export type PhraseEntry = z.infer<typeof phraseEntrySchema>;
+
+export const diagnosticTranslationSchema = z.object({
+  question: z.string().min(8),
+  options: z.array(z.string().min(1)).min(2).max(6),
+  explanation: z.string().min(60),
+});
+
+export type DiagnosticTranslation = z.infer<typeof diagnosticTranslationSchema>;
 
 export const diagnosticQuestionSchema = z
   .object({
@@ -221,6 +260,7 @@ export const diagnosticQuestionSchema = z
     correctOption: z.number().int().min(0),
     explanation: z.string().min(60),
     verifiedAt: z.string().regex(/^\d{4}-\d{2}$/),
+    en: diagnosticTranslationSchema.optional(),
   })
   .superRefine((value, ctx) => {
     if (value.correctOption >= value.options.length) {
@@ -237,6 +277,15 @@ export type DiagnosticQuestion = Omit<
   "track"
 > & { track: TrackId };
 
+export const patternTranslationSchema = z.object({
+  essence: z.string().min(30),
+  problem: z.string().min(30),
+  whenToUse: z.array(z.string().min(10)).min(2),
+  whenNotToUse: z.array(z.string().min(10)).min(1),
+});
+
+export type PatternTranslation = z.infer<typeof patternTranslationSchema>;
+
 export const patternSchema = z.object({
   id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   name: z.string().min(3),
@@ -252,6 +301,7 @@ export const patternSchema = z.object({
   tags: z.array(z.string().min(1)).min(1),
   sources: z.array(sourceSchema).min(1),
   verifiedAt: z.string().regex(/^\d{4}-\d{2}$/),
+  en: patternTranslationSchema.optional(),
 });
 
 export type Pattern = z.infer<typeof patternSchema>;

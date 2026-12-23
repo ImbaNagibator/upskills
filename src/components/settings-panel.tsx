@@ -26,6 +26,7 @@ import { PageHeader, formatDateTimeRu, pluralRu } from "@/components/bits";
 import { AccountAvatar } from "@/components/account-badge";
 import { GradeFilter } from "@/components/grade-filter";
 import { ThemeSegmented } from "@/components/theme-toggle";
+import { LanguageSegmented } from "@/components/language-toggle";
 import { useSync, type SyncStatus } from "@/components/sync-provider";
 import { ALL_GRADES, normalizeGrades, type Grade } from "@/lib/grades";
 import {
@@ -269,6 +270,9 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
                 <h2 className="display text-xl font-bold">Оформление</h2>
               </div>
             </div>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-faint">Язык интерфейса</p>
+            <LanguageSegmented />
+            <p className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wide text-faint">Тема оформления</p>
             <ThemeSegmented />
             <p className="mt-4 text-sm leading-relaxed text-muted">
               «Система» следует настройке телефона или ноутбука и автоматически переключает светлую и тёмную темы.

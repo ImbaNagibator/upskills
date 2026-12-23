@@ -1,7 +1,10 @@
+"use client";
+
 import type { ReactNode } from "react";
 import clsx from "clsx";
 import { getTrack, type TrackId } from "@/lib/tracks";
 import type { QuestionLevel, QuestionType } from "@/lib/types";
+import { useT } from "@/components/i18n-provider";
 
 export const TYPE_LABELS: Record<QuestionType, string> = {
   theory: "Теория",
@@ -46,6 +49,33 @@ export function formatLongDateRu(timestamp: number): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
+export function formatDate(timestamp: number | undefined, locale: "ru" | "en"): string {
+  if (!timestamp) return "—";
+  return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "ru-RU", {
+    day: "numeric",
+    month: "long",
+  }).format(new Date(timestamp));
+}
+
+export function formatDateTime(timestamp: number | undefined, locale: "ru" | "en"): string {
+  if (!timestamp) return "—";
+  return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "ru-RU", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(timestamp));
+}
+
+export function formatLongDate(timestamp: number, locale: "ru" | "en"): string {
+  const value = new Intl.DateTimeFormat(locale === "en" ? "en-US" : "ru-RU", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }).format(new Date(timestamp));
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
 export function TrackDot({ track, className }: { track: TrackId; className?: string }) {
   const info = getTrack(track);
   return (
@@ -67,16 +97,18 @@ export function TrackLabel({
   short?: boolean;
 }) {
   const info = getTrack(track);
+  const t = useT();
   return (
     <span className={clsx("inline-flex items-center gap-1.5 text-xs font-semibold", className)}>
       <TrackDot track={track} />
-      {short ? (info?.short ?? track) : (info?.navTitle ?? track)}
+      {short ? (info?.short ?? track) : t(info?.navTitle ?? track)}
     </span>
   );
 }
 
 export function TrackBadge({ track }: { track: TrackId }) {
   const info = getTrack(track);
+  const t = useT();
   if (!info) return null;
   return (
     <span
@@ -88,7 +120,7 @@ export function TrackBadge({ track }: { track: TrackId }) {
       }}
     >
       <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: info.color }} />
-      {info.navTitle}
+      {t(info.navTitle)}
     </span>
   );
 }
@@ -109,6 +141,7 @@ export function LevelBadge({ level }: { level: QuestionLevel }) {
 }
 
 export function TypeBadge({ type, className }: { type: QuestionType; className?: string }) {
+  const t = useT();
   return (
     <span
       className={clsx(
@@ -116,7 +149,7 @@ export function TypeBadge({ type, className }: { type: QuestionType; className?:
         className,
       )}
     >
-      {TYPE_LABELS[type]}
+      {t(TYPE_LABELS[type])}
     </span>
   );
 }

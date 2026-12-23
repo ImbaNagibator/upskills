@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
 import { PwaManager } from "@/components/pwa-manager";
 import { SyncProvider } from "@/components/sync-provider";
+import { I18nProvider } from "@/components/i18n-provider";
 import { THEME_SCRIPT } from "@/components/theme-toggle";
 import { withBase } from "@/lib/base-path";
 import "./globals.css";
@@ -63,8 +64,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body className="min-h-screen antialiased">
         <SyncProvider>
-          <AppShell>{children}</AppShell>
-          <PwaManager />
+          <I18nProvider>
+            <AppShell>{children}</AppShell>
+            <PwaManager />
+          </I18nProvider>
         </SyncProvider>
       </body>
     </html>

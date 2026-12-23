@@ -2,10 +2,12 @@
 
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useTheme, type Theme } from "@/lib/theme";
+import { useT } from "@/components/i18n-provider";
 
 export const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem('upskills-theme')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);var e=document.documentElement;e.classList.toggle('dark',d);e.dataset.theme=d?'dark':'light';e.style.colorScheme=d?'dark':'light';}catch(e){}})();`;
 
 export function ThemeToggle({ compact = false }: { compact?: boolean }) {
+  const t = useT();
   const { theme, setTheme, ready } = useTheme();
   const order: Theme[] = ["system", "light", "dark"];
   const next = order[(order.indexOf(theme) + 1) % order.length];
@@ -17,17 +19,18 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
       type="button"
       onClick={() => setTheme(next)}
       className="btn btn-ghost h-9 w-9 !p-0"
-      aria-label={`${label}. Переключить`}
-      title={`${label} · нажмите, чтобы переключить`}
+      aria-label={`${t(label)}. ${t("Переключить")}`}
+      title={`${t(label)} · ${t("нажмите, чтобы переключить")}`}
       data-ready={ready ? "true" : "false"}
     >
       <Icon size={18} strokeWidth={1.8} />
-      {!compact && <span className="sr-only">Сменить тему</span>}
+      {!compact && <span className="sr-only">{t("Сменить тему")}</span>}
     </button>
   );
 }
 
 export function ThemeSegmented() {
+  const t = useT();
   const { theme, setTheme } = useTheme();
   const options: Array<{ value: Theme; label: string; icon: typeof Sun }> = [
     { value: "system", label: "Система", icon: Monitor },
@@ -35,7 +38,7 @@ export function ThemeSegmented() {
     { value: "dark", label: "Тёмная", icon: Moon },
   ];
   return (
-    <div className="inline-flex rounded-xl border border-line bg-surface-2 p-1" role="group" aria-label="Тема оформления">
+    <div className="inline-flex rounded-xl border border-line bg-surface-2 p-1" role="group" aria-label={t("Тема оформления")}>
       {options.map((option) => {
         const Icon = option.icon;
         const active = theme === option.value;
@@ -50,7 +53,7 @@ export function ThemeSegmented() {
             }`}
           >
             <Icon size={14} />
-            {option.label}
+            {t(option.label)}
           </button>
         );
       })}
