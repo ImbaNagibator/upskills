@@ -37,7 +37,27 @@
       "backpressure",
       "pipeline"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Stream-process a large NDJSON log",
+      "summary": "Implement a streaming transformation of a multi-gigabyte NDJSON file: line-by-line parsing, backpressure, error handling, and clean completion.",
+      "statement": "A service writes an NDJSON log (`{\"ts\":\"...\",\"level\":\"error\",\"message\":\"...\",\"cost\":123}`) totaling tens of gigabytes per day. You need to export filtered and normalized records to a new NDJSON file without loading the file into memory.\n\nImplement `transformNdjson(inputPath, outputPath, mapRecord)` in the ESM module `transform-ndjson.mjs`:\n\n- reads the input file as a stream, splits it into lines, correctly joining lines and multi-byte UTF-8 characters across chunk boundaries;\n- for each non-empty line calls `mapRecord(record, lineNo)`; if the result is `null`/`undefined`, the record is skipped; an exception from `mapRecord` aborts the whole operation;\n- malformed JSON does not crash the process: the line is skipped and counted in `skipped`;\n- the output is NDJSON (`JSON.stringify(result) + \"\\n\"`), written with backpressure awareness;\n- returns `Promise<{ lines, skipped }>`, where `lines` is the number of non-empty lines and `skipped` is how many of them were malformed; on any read/write error, streams are closed and the promise rejects;\n- the output file must be flushed and closed before the promise resolves.\n\nConstraints: do not use `readFileSync`/`readFile` on the whole file, accumulate all lines in an array, or write to the output without waiting for `drain`. Run with: `node transform-ndjson.mjs input.ndjson output.ndjson`.\n\nCriteria: the code passes `node --check`, processes the file in constant memory, does not lose the last line when it has no trailing `\\n`, and does not crash on malformed JSON or disk errors.",
+      "explanation": "The idea is a single `Transform` parser inside `pipeline(source, parser, dest)`. `pipeline` manages backpressure itself: when the `WriteStream` buffer is full, it stops calling `_transform` and stops reading the source, so memory stays O(chunk size + longest line). On an error in any stage, `pipeline` destroys all streams and rejects the promise — no manual closing of files is needed.\n\nWhy not `readFileSync` + `split(\"\\n\")`: the file and the array of lines would sit in memory in full. Why `encoding: \"utf8\"` on `ReadStream`: Node decodes multi-byte characters via `StringDecoder` and does not split them at chunk boundaries, whereas manual `chunk.toString()` on each buffer breaks multi-byte text. Keep the tail after the last `\\n` in `rest` and emit it in `flush`, otherwise the last line without a trailing newline is lost. Malformed JSON is a policy decision: here we count it in `skipped`, but an error from `mapRecord` is passed to `callback(error)` and fails the entire export.\n\nAn alternative is `readline.createInterface({ input, crlfDelay: Infinity })` + `for await`: shorter and also backpressure-friendly via read pausing, but `pipeline` is easier to reason about for errors and cancellation. In an interview, mention `AbortSignal` in `pipeline` for cancellation, bounded concurrency for CPU-heavy parsing, worker threads, and `createGunzip` in the same chain for compressed logs.",
+      "hints": [
+        "Read the file with `createReadStream(path, { encoding: \"utf8\" })` so Node reassembles multi-byte characters across chunk boundaries.",
+        "Keep the chunk tail after the last `\\n` in a `rest` variable and process it in `_flush`/`flush`.",
+        "Do not write to the output manually: `pipeline(source, transform, dest)` manages backpressure and destroys streams on errors.",
+        "Pass an error from `mapRecord` to `callback(error)` instead of throwing inside a stream callback."
+      ],
+      "checklist": [
+        "Reading uses `createReadStream`; the file is never read in full or accumulated in an array of lines",
+        "Lines and multi-byte UTF-8 are correctly reassembled across chunk boundaries (`encoding: \"utf8\"` or `StringDecoder`)",
+        "The file tail without a trailing `\\n` is processed in `flush`",
+        "An error from `mapRecord` aborts `pipeline` and rejects the promise, while malformed JSON only increments `skipped`",
+        "Backpressure is handled by `pipeline` (or waiting for `drain`), and memory stays constant",
+        "`{ lines, skipped }` is returned and the output file is closed before the promise resolves"
+      ]
+    }
   },
   {
     "slug": "node-graceful-shutdown",
@@ -77,7 +97,27 @@
       "sigterm",
       "kubernetes"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement graceful shutdown for an HTTP server",
+      "summary": "Implement clean HTTP server shutdown on SIGTERM/SIGINT: readiness, draining in-flight requests with a timeout, closing the DB pool, and handling a repeated signal.",
+      "statement": "A Node.js API behind a Kubernetes Service/load balancer: during deployment the pod receives SIGTERM but keeps accepting connections and drops in-flight requests. Write a `shutdown.ts` module exporting `installGracefulShutdown(deps)`:\n\n```ts\ntype Deps = {\n  server: import(\"node:http\").Server;\n  setReady: (ready: boolean) => void; // readiness probe flag\n  closePool: () => Promise<void>;     // close the DB pool\n  shutdownTimeoutMs?: number;         // default 10_000\n  logger?: Pick<Console, \"info\" | \"error\">;\n};\ninstallGracefulShutdown(deps: Deps): { uninstall(): void };\n```\n\nRequirements:\n1. On SIGTERM and SIGINT: immediately `setReady(false)` (readiness → 503, liveness stays 200), then `server.close()` — no new connections are accepted. `closeIdleConnections()` closes keep-alive sockets, including sockets that become idle after a response `finish` during drain (otherwise `server.close()` waits for them until `keepAliveTimeout`).\n2. In-flight requests finish; if they are not done within `shutdownTimeoutMs`, force-close connections (`closeAllConnections()`) and exit with code 1.\n3. After a successful drain, close the DB pool and exit with code 0. The timer must not keep the event loop alive.\n4. A repeated signal during shutdown triggers an immediate `process.exit(1)`; shutdown never starts twice.\n5. `uninstall()` removes the signal handlers and the `request` listener.\n\nOnly `node:http` and the standard library are allowed. Criteria: `tsc --noEmit` passes, a keep-alive client does not delay exit, and on timeout the process exits with code 1.",
+      "explanation": "The main idea: SIGTERM is a request, not an instant kill. Kubernetes removes the pod from Endpoints, but the load balancer learns about it with a delay, so traffic keeps arriving for the first few seconds. Calling `setReady(false)` immediately switches the readiness probe to 503, while liveness is left untouched — otherwise kubelet would restart the pod mid-drain. `server.close()` stops accepting new connections and invokes its callback after in-flight requests complete. `closeIdleConnections()` closes idle keep-alive sockets. The trap: a socket that was active when `close()` was called becomes idle after its response and, without another `closeIdleConnections()` (on every response's `finish`), keeps the callback waiting until `keepAliveTimeout` — under live traffic this causes a false timeout. `closeAllConnections()` is the heavy artillery on timeout: it drops active requests too, after which `process.exit(1)` guarantees termination.\n\nOrder matters: first the HTTP drain, then `closePool()`. If the pool is closed earlier, in-flight requests fail with \"pool is closed\" errors. The timer is `unref()`'d and cleared only after the pool is closed. A repeated signal exits immediately with code 1: there is nothing left to wait for. The `shuttingDown` flag prevents a double start.\n\nFor the interview, add: `terminationGracePeriodSeconds` must exceed `shutdownTimeoutMs`; WebSocket/SSE connections need separate tracking and closing; health endpoints must not hit the DB after the pool is closed.",
+      "hints": [
+        "The readiness flag must become `false` before draining starts, and the liveness endpoint must not depend on it.",
+        "`server.close(cb)` stops accepting new connections; the callback runs when all active requests have completed.",
+        "`server.closeIdleConnections()` closes idle keep-alive sockets, `server.closeAllConnections()` closes all connections on timeout. A socket that finishes a request during drain becomes idle again — call `closeIdleConnections()` on each response `finish` too (via `setImmediate`).",
+        "Use a `shuttingDown` flag, a timer with `unref()`, and `clearTimeout` after `closePool()`; check for a repeated signal before starting the drain."
+      ],
+      "checklist": [
+        "SIGTERM and SIGINT trigger shutdown once; a repeated signal calls `process.exit(1)` immediately",
+        "`setReady(false)` is called before draining starts, while the liveness probe is unaffected",
+        "`server.close()` + `closeIdleConnections()`, including a repeat call after response `finish` during drain: no new connections are accepted and idle keep-alive sockets are closed",
+        "On timeout, `closeAllConnections()` is called and the process exits with code 1; the timer is `unref()`'d",
+        "The DB pool is closed only after the HTTP drain completes, and the success path exits with code 0",
+        "`uninstall()` removes the signal handlers and the `request` listener; `tsc --noEmit` passes"
+      ]
+    }
   },
   {
     "slug": "node-async-local-storage",
@@ -117,7 +157,27 @@
       "request-id",
       "observability"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Propagate requestId with AsyncLocalStorage",
+      "summary": "Organize request context with AsyncLocalStorage: requestId in the logger and background operations, middleware for an Express/Fastify-like server, and a review of pitfalls.",
+      "statement": "A Node.js service writes structured JSON logs, but they lack `requestId`: it has to be passed as an argument through every function, and background operations lose their link to the request. Use `AsyncLocalStorage` so request context is available implicitly.\n\nCreate `context.ts` (TypeScript, ESM, no frameworks):\n\n- `requestContext: AsyncLocalStorage<{ requestId: string; userId?: string }>`;\n- `getRequestId(): string` — returns the current request id or `\"-\"` outside a context;\n- `logger.info(message, extra?)` / `logger.error(...)` — print JSON with `level`, `requestId`, `message`, and `extra` fields via `console.log`/`console.error`;\n- `contextMiddleware(req, res, next)` for an Express-like server (`req.headers`, `res.setHeader`, `res.on(\"finish\")`, `next()`):\n  - takes `x-request-id` from the incoming header (a string 1–128 characters long), otherwise generates `randomUUID()`;\n  - returns the id to the client in the `x-request-id` response header;\n  - runs `next()` inside `requestContext.run(...)` so all synchronous and asynchronous handler code (including `await`, `setTimeout`, `setImmediate`) sees the context;\n  - on response `finish`, logs `request completed` with the status.\n\nVerify with an example: the handler does an `await` and then `setImmediate` — both logs carry the same `requestId`; two parallel requests do not mix. In `explanation`, cover where context is lost and where memory leaks can happen.",
+      "explanation": "`AsyncLocalStorage` stores a value bound to the chain of asynchronous resources (promises, timers, I/O), not to a global variable. `run(store, fn)` executes `fn` and all its asynchronous continuations with that store, so `logger.info` deep in the call stack, inside `setTimeout` and `setImmediate`, sees the same `requestId`. Two parallel requests get different stores and do not mix. Keep the store small: just the id and a couple of fields, no `req`/`res` or large objects.\n\nWhere context is lost or leaked:\n- `enterWith()` changes the context of the current execution and can \"leak\" into neighboring work — use only `run()` in middleware;\n- a callback created outside `run` (an EventEmitter listener registered at module level, or a connection pool invoking a callback from its own context) runs without the store;\n- `worker_threads`, child processes, and external queues do not inherit ALS: pass `requestId` in the payload and call `requestContext.run({ requestId }, ...)` again in the worker;\n- a long-running background task started from a request context retains the store and everything it references until it finishes — that is a leak; copy the id and start the task in a new `run` after the response;\n- after `res.finish`, the context is still alive in pending timers, but logs should already be marked as background.\n\nFor the interview: ALS is the standard way to do request-scoped logs, tracing (OpenTelemetry), tenant ids, and transaction context; for Fastify, hook it in `onRequest` and call `done()` inside `run`.",
+      "hints": [
+        "`requestContext.run({ requestId }, () => next())` — the context lives as long as asynchronous continuations inside the callback execute.",
+        "`getStore()` may return `undefined` — handle that in `getRequestId()` and the logger.",
+        "Do not use `enterWith()` in middleware: it changes the current execution context and can leak into other requests.",
+        "For background tasks after the response, keep only `requestId` and start the new task via `requestContext.run`."
+      ],
+      "checklist": [
+        "`x-request-id` is taken from the header (1–128 characters) or generated with `randomUUID()` and returned in the response",
+        "`next()` is called inside `requestContext.run(store, ...)`, so the context is visible after `await` and inside timers",
+        "`getRequestId()` returns `\"-\"` outside a context, and the logger prints valid JSON with `level`, `requestId`, and `message`",
+        "Two parallel requests do not mix up `requestId`",
+        "On `finish`, request completion is logged with the status",
+        "The explanation covers context loss (`enterWith`, external callbacks, worker threads) and leaks caused by large objects in the store"
+      ]
+    }
   },
   {
     "slug": "node-redis-distributed-lock",
@@ -157,7 +217,27 @@
       "redlock",
       "concurrency"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Distributed lock with Redis",
+      "summary": "Implement a Redis distributed lock: SET NX PX with a token, safe release via Lua, a TTL-extending watchdog, and an analysis of Redlock limitations.",
+      "statement": "Two API instances run the same financial reconciliation on a schedule. You need a distributed lock on Redis: exactly one instance executes the job, and a stalled worker does not block the system forever.\n\nImplement `withLock(redis, key, ttlMs, fn, opts?)` in `lock.ts` (TypeScript). The `redis` client:\n\n```ts\ninterface RedisLockClient {\n  set(key: string, value: string, opts: { NX: true; PX: number }): Promise<string | null>;\n  eval(script: string, opts: { keys: string[]; arguments: string[] }): Promise<unknown>;\n}\n```\n\nRequirements:\n1. Acquire: `SET key token NX PX ttlMs`, with a unique `randomUUID()` token; success only when the reply is `\"OK\"`. If `opts.waitMs` is set, retry with a pause and jitter until the deadline; otherwise throw `lock busy` immediately.\n2. Release only your own lock: an atomic Lua script checks `GET key == token` and performs `DEL`. Release happens in `finally`.\n3. Watchdog: while `fn()` is running, extend the TTL (Lua: compare the token and call `PEXPIRE`) every ~`ttlMs / 3`. If extension returns 0 (the lock was lost), `withLock` rejects its promise with an error instead of continuing silently.\n4. `setInterval` must not keep the process alive (`unref()`); the timer is cleared in `finally`; `eval` errors in the watchdog must not become unhandled rejections.\n5. `withLock` returns the result of `fn()`; `fn` may be async.\n\nIn `explanation`, cover when a lock does not provide a strict guarantee (Redlock, clock drift, GC pauses, failover) and what is needed for correctness (fencing token, idempotency).",
+      "explanation": "Why exactly this design. `SET key token NX PX ttl` is one atomic command: either we own the lock or we do not; separate `SETNX` + `EXPIRE` leave a window where the key exists without a TTL. The token is needed to avoid deleting someone else's lock: if our process stalls in GC longer than the TTL, Redis releases the key, another worker acquires it, and a blind `DEL` on return would break that worker's critical section. That is why release is a Lua script `GET == token → DEL`, executed atomically on the server. The watchdog extends the TTL while `fn` is running and compares the token; if `PEXPIRE` returns 0, the lock is lost — continuing is unsafe, so the promise rejects (via `Promise.race`). That is better than silently finishing and applying the effect twice.\n\nLimitations. TTL and watchdog do not protect against a pause longer than the TTL (GC, virtualization, network). With asynchronous Redis replication, failover can lose the key: the new master does not know about the lock, and two clients both believe they own it. Redlock with N masters and a quorum lowers the probability but relies on synchronized clocks and bounded pauses; Kleppmann's critique is valid. The interview takeaway: a Redis distributed lock is about efficiency (not doing work twice), not correctness. Correctness requires a fencing token (a monotonic number checked by the DB on write), unique constraints, idempotency, or a lock inside the database itself (`SELECT ... FOR UPDATE`, advisory lock).",
+      "hints": [
+        "Acquire with a single command `SET key token NX PX ttlMs`; a `null` reply means the lock is taken.",
+        "Do token comparison and deletion/extension in Lua so no other client can slip in between `GET` and `DEL`.",
+        "Start the watchdog at an interval shorter than the TTL (for example, `ttlMs / 3`) and do not forget `unref()`.",
+        "To abort `fn()` when the lock is lost, race it against a promise that the watchdog rejects."
+      ],
+      "checklist": [
+        "Acquisition is one `SET key token NX PX ttlMs` call with a unique token (`randomUUID`)",
+        "Retries continue until `waitMs` with a pause and jitter; once the deadline passes, throw `lock busy`",
+        "Release and extension are Lua scripts that compare the token; another owner's key is neither deleted nor extended",
+        "The watchdog extends the TTL at roughly `ttlMs / 3` and, on a 0 reply, turns `withLock` into a rejection",
+        "`clearInterval` and lock release run in `finally`; the timer is `unref()`'d and watchdog errors are handled",
+        "The explanation honestly covers Redlock/clock/GC-pause limitations, fencing tokens, and idempotency"
+      ]
+    }
   },
   {
     "slug": "node-idempotent-job-worker",
@@ -199,7 +279,27 @@
       "postgresql",
       "dlq"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Idempotent background job handler",
+      "summary": "Write an idempotent background job handler with processed_jobs, retries with backoff, and a DLQ for a queue with at-least-once delivery.",
+      "statement": "A queue (SQS/RabbitMQ) delivers jobs more than once (at-least-once). The payment handler must survive duplicates, retries, and a crash between commit and ack.\n\nTables:\n\n- `processed_jobs(job_id text PK, type text, idempotency_key text UNIQUE, processed_at timestamptz)`\n- `payments(id text PK, idempotency_key text UNIQUE, amount_cents bigint, created_at timestamptz)`\n- `dead_letters(job_id text PK, payload jsonb, error text, attempts int, created_at timestamptz)`\n\nImplement `processJob(pool, job, ack)` in `worker.ts` (`PoolLike`/`ClientLike`); `job = { id, type: \"capture_payment\", payload: { amount } }` (cents), and `ack()` acknowledges the message.\n\nRequirements:\n1. In one transaction: `INSERT INTO processed_jobs ... ON CONFLICT (job_id) DO NOTHING RETURNING job_id`; `rowCount === 0` means a duplicate: roll back and return `\"duplicate\"` with no side effect.\n2. The side effect (`payments` with `ON CONFLICT (idempotency_key) DO NOTHING`) happens in the same transaction.\n3. On error, `ROLLBACK` and `client.release()` in `finally`. Call `ack()` only after `COMMIT` or after writing to the DLQ; an `ack()` failure must not move the job to the DLQ.\n4. Up to 5 attempts, only for transient errors (SQLSTATE `40001`, `40P01`, connection loss), with exponential backoff and full jitter capped at 60 s.\n5. When attempts are exhausted or the error is not retryable — write to `dead_letters` (`ON CONFLICT DO NOTHING`), call `ack()`, and return `\"dead_lettered\"`.\n6. Return value: `\"processed\" | \"duplicate\" | \"dead_lettered\"`.\n\nIn `explanation`, explain why an email is not sent inside a transaction and how the transactional outbox works.",
+      "explanation": "At-least-once delivery does not give \"exactly once\", but the combination of \"retry + idempotency\" gives effectively-once for DB side effects. The key idea is that the `processed_jobs` row and the side effect are in the same transaction. Failure scenarios: (1) crash before COMMIT — the transaction rolls back, the message is redelivered and processed; (2) crash after COMMIT but before ack — the message is redelivered, `INSERT ... ON CONFLICT DO NOTHING RETURNING` returns no row, so we get `duplicate` and ack without charging again. That is why ack is strictly after COMMIT: acking before commit means losing the job on a crash. The unique `idempotency_key` is a second barrier; it must be a business key (payment/order id), not a random UUID per attempt, or duplicates will get through.\n\nExternal effects (email, API call) are not part of a transaction. For them, use a transactional outbox: in the same transaction write a row to `outbox`, and a separate relay sends it with the provider's idempotency key and marks it as sent. Then \"record the intent\" and \"change the state\" are atomic, while delivery remains at-least-once.\n\nRetries: only transient errors (serialization_failure, deadlock, connection loss). Full jitter (`Math.random() * min(cap, base * 2^n)`) spreads out retry storms. Non-retryable errors and exhausted attempts go to the DLQ with an alert and replay capability; otherwise a \"poison\" message loops forever. In an interview, add retention/partitioning for `processed_jobs`, visibility timeout or heartbeat for long jobs, and duplicate/retry/dlq metrics.",
+      "hints": [
+        "Start with a single transaction: `INSERT INTO processed_jobs ... ON CONFLICT (job_id) DO NOTHING RETURNING job_id`.",
+        "If `rowCount === 0`, the job has already been processed: roll back and return `duplicate`.",
+        "ACK only after `COMMIT`; a crash between commit and ACK is safe because the redelivery will hit `duplicate`.",
+        "For backoff, use full jitter: `Math.random() * min(60_000, 500 * 2 ** (attempt - 1))`."
+      ],
+      "checklist": [
+        "The insert into `processed_jobs` with `ON CONFLICT (job_id) DO NOTHING RETURNING` and the side effect are in one transaction",
+        "On a duplicate, the transaction rolls back, `\"duplicate\"` is returned, and the side effect is not repeated",
+        "`ack()` is called only after `COMMIT` or after writing to `dead_letters`, never after a rollback",
+        "On error, `ROLLBACK` runs and `client.release()` is called in `finally`; an `ack()` failure does not send the job to the DLQ",
+        "Only transient errors (40001/40P01/connection loss) are retried, with exponential backoff and jitter, at most 5 attempts",
+        "After attempts are exhausted or on a non-retryable error, a row is written to `dead_letters` and `\"dead_lettered\"` is returned"
+      ]
+    }
   },
   {
     "slug": "node-rate-limit-middleware",
@@ -240,7 +340,27 @@
       "token-bucket",
       "middleware"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Redis rate limiter middleware",
+      "summary": "Implement a Redis token bucket rate limiter middleware with an atomic Lua script, RateLimit headers, 429 responses, and separate limits for API keys and IPs.",
+      "statement": "You need to limit traffic to a public API: 100 requests per minute per API key, and per IP for anonymous clients. The service runs in several instances behind a load balancer, so counters must be shared and atomic.\n\nImplement `rateLimit(redis, options)` in `rate-limit.ts` — middleware for an Express-like server:\n\n```ts\ntype Req = { header(name: string): string | undefined; ip?: string; socket: { remoteAddress?: string } };\ntype Res = { setHeader(name: string, value: string): void; status(code: number): { json(body: unknown): void } };\ntype Next = () => void;\nrateLimit(redis, { capacity, refillPerSec, keyPrefix? }): (req, res, next) => Promise<void>\n```\n\nAlgorithm — a token bucket in Redis implemented by a single Lua script:\n- state (`tokens`, `ts`) and refill are computed inside Redis, avoiding race conditions between instances; take time from Redis (`TIME`), not from application clocks;\n- key: `prefix:key:<x-api-key>` for an API key, otherwise `prefix:ip:<ip>` (`req.ip` behind a proxy); a request costs 1 token;\n- on rejection, no token is deducted; the key gets a TTL.\n\nResponse:\n- `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` (seconds) headers on every response;\n- when exceeded — `429`, `Retry-After` (whole seconds, ≥ 1), JSON `{ \"error\": \"rate_limited\", \"retryAfter\": n }`, and do not call `next()`;\n- otherwise — call `next()`.\n\nIn `explanation`, describe: token bucket vs fixed/sliding window, why Lua, behavior when Redis is unavailable (fail-open/fail-closed), per-tier limits by API key, and limitations of distributed rate limiters.",
+      "explanation": "Token bucket: a bucket has `capacity` (allowed burst) and a refill rate `refillPerSec`. Each request takes a token; if none are left, respond 429 and `Retry-After` until at least one accumulates. Unlike a fixed window, there is no double burst at window boundaries; unlike a sliding window log, the state is just two numbers per key (O(1) memory). The trade-off is approximate semantics: the limit defines an average rate plus an allowed burst.\n\nWhy Lua: doing `HGET → recalculate → HSET` from the application is a race between instances (lost update), where several nodes spend the same token. A script executes atomically in Redis, and `TIME` is read inside Redis so clock skew between application hosts does not break refill. Remember that Redis returns Lua numbers as integers (the fractional part is truncated), so round `remaining` and `retryAfter` explicitly.\n\nThe `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` headers follow the IETF draft standard; `Retry-After` is whole seconds, at least 1. Keying by API key is more robust than by IP (NAT, shared proxies), but never log the full key.\n\nDistributed limitations: a single Redis is a single point of failure. For anti-fraud, fail closed (503); for backend protection, fail open with an alert and a local in-memory limiter as a coarse guard. Tiers: look up the key → `capacity`/`refill` for its plan, and separate buckets for expensive endpoints (cost > 1). In an interview, compare with GCRA and sliding window counter, mention hot keys in Redis Cluster, and the approximate nature of limits due to network latency.",
+      "hints": [
+        "The Lua script should return three integers: `allowed`, `remaining`, and `retryAfter` (in seconds).",
+        "`redis.call(\"TIME\")` returns `[seconds, microseconds]`; compute milliseconds as `sec * 1000 + floor(usec / 1000)`.",
+        "For 429, set `Retry-After` to a whole number of seconds, at least 1.",
+        "The bucket TTL can be `ceil(capacity / refillPerSec * 1000) * 2 + 1000` ms."
+      ],
+      "checklist": [
+        "The algorithm is a token bucket; refill and deduction are performed by a single Lua script",
+        "Time is taken from Redis (`TIME`), not from the application's `Date.now()`",
+        "The bucket key distinguishes API keys from IPs, and the key receives a TTL (`PEXPIRE`)",
+        "On rejection, no token is deducted; the response is 429 with `Retry-After` (whole seconds ≥ 1) and JSON containing `error`/`retryAfter`",
+        "`RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` headers are set on every response",
+        "The explanation covers differences from fixed/sliding windows, Lua atomicity, Redis outage policy, and tiered limits"
+      ]
+    }
   },
   {
     "slug": "db-query-optimization",
@@ -281,7 +401,27 @@
       "explain-analyze",
       "query-optimization"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Speed up a slow analytical SQL query",
+      "summary": "Find the causes of a slow analytical query, propose indexes, rewrite it with sargable predicates, and review EXPLAIN ANALYZE and trade-offs.",
+      "statement": "The \"top categories by revenue over 90 days\" report takes 40 seconds. Schema (PostgreSQL 18):\n\n- `orders(id, customer_id, status, created_at timestamptz, total_cents)` — `status` is lowercase\n- `order_items(id, order_id, product_id, quantity, unit_price_cents)` — PK `(order_id, id)`, ~50 rows per order\n- `products(id, category_id, name)`, `categories(id, name)`\n- `customers(id, country)`\n\nSlow query:\n\n```sql\nSELECT c.name,\n       COUNT(DISTINCT o.id) AS orders_count,\n       SUM(oi.quantity * oi.unit_price_cents) / 100.0 AS revenue\nFROM orders o\nJOIN order_items oi ON oi.order_id = o.id\nJOIN products p ON p.id = oi.product_id\nJOIN categories c ON c.id = p.category_id\nJOIN customers cu ON cu.id = o.customer_id\nWHERE lower(o.status) = 'delivered'\n  AND (o.created_at AT TIME ZONE 'UTC')::date BETWEEN DATE '2026-09-24' AND DATE '2026-12-22'\n  AND cu.country IN ('DE', 'FR', 'NL', 'ES')\nGROUP BY c.id, c.name\nORDER BY revenue DESC\nLIMIT 20;\n```\n\nTask:\n1. Identify three causes of the slow plan.\n2. Propose indexes (`CREATE INDEX CONCURRENTLY`) and explain why the planner will be able to use them.\n3. Rewrite the query with sargable predicates using the half-open interval `[2026-09-24 00:00 UTC; 2026-12-23 00:00 UTC)`, preserving semantics.\n4. Describe what to look at in `EXPLAIN (ANALYZE, BUFFERS)`: row estimates, actual time, loops, buffers, join/aggregate type.\n5. Name the trade-offs of indexes on write-heavy tables and alternatives (matview, partitioning).\n\nAnswer as text: SQL + analysis.",
+      "explanation": "The original plan is bad for three reasons. `lower(o.status)` and `(o.created_at AT TIME ZONE 'UTC')::date` are functions on columns: the planner cannot use a B-tree index and scans `orders`. There is no index on `customers.country`. `order_items` has no index on `order_id` (foreign keys are not indexed automatically), and `COUNT(DISTINCT o.id)` over a wide join hashes a large intermediate set.\n\nThe rewrite makes predicates sargable: `status = 'delivered'` (values are lowercase; if case is not guaranteed, keep `lower()` and create a partial index `WHERE lower(status) = 'delivered'`) and a half-open interval with `>=`/`<` on `created_at` can use `orders_delivered_created_idx`. A partial index is smaller than a full one, and `INCLUDE (id, customer_id)` enables an Index Only Scan. Indexes on `customers(country)` and `order_items(order_id)` eliminate Seq Scans. `ORDER BY revenue DESC, c.name` becomes a top-N Sort after HashAggregate by category.\n\nIn `EXPLAIN (ANALYZE, BUFFERS)`, compare `rows` with `actual rows`: a 10× discrepancy points to stale statistics (`ANALYZE`). `Buffers: shared hit/read` shows pages served from cache/disk. Look for Seq Scan on large tables, Sort spilling with `disk merge`, and high `Peak Memory Usage` in HashAggregate.\n\nTrade-offs: indexes slow down `INSERT`/`UPDATE`/`DELETE` and consume disk space; an `INCLUDE` index on hot `order_items` grows WAL and bloat; a partial index only works with a matching literal predicate. Alternatives: a materialized view (`REFRESH ... CONCURRENTLY`) or partitioning `orders` by `created_at`.",
+      "hints": [
+        "Functions on columns (`lower(status)`, casting `created_at` to date) prevent index use: `status` is normalized to lowercase (otherwise index `lower(status)`), and compare dates against explicit boundary constants.",
+        "A partial index `... WHERE status = 'delivered'` with `INCLUDE (id, customer_id)` covers the order selection.",
+        "`BETWEEN` on dates is inclusive on both ends; rewrite it as `>=` and `<` with explicit UTC.",
+        "Inspect the plan with `EXPLAIN (ANALYZE, BUFFERS)` before and after, not on an empty table."
+      ],
+      "checklist": [
+        "At least three causes are named: functions on columns (lower/cast), missing indexes on country and order_id, DISTINCT over a wide join",
+        "A partial/covering index on orders and indexes on customers(country) and order_items(order_id) are proposed with CREATE INDEX CONCURRENTLY",
+        "The query is rewritten with sargable predicates using a half-open interval `>= ... AND < ...` and preserved semantics",
+        "Reading `EXPLAIN (ANALYZE, BUFFERS)` is explained: estimated vs actual rows, loops, buffers, join/aggregate type",
+        "Trade-offs of indexes on write-heavy tables and alternatives (matview, partitioning) are covered",
+        "The SQL is syntactically valid for PostgreSQL 18 and returns the same columns `name`, `orders_count`, `revenue`"
+      ]
+    }
   },
   {
     "slug": "arch-resilient-api-client",
@@ -323,6 +463,26 @@
       "circuit-breaker",
       "http-client"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Design a resilient client for an external API",
+      "summary": "Implement a resilient HTTP client: timeouts, retries with jitter, circuit breaker, concurrency limit, cache and fallback, plus an observability plan.",
+      "statement": "A service calls a partner's payment API: it responds with 503/429, hangs for tens of seconds, and during degradation takes down the entire checkout. Implement `ResilientClient` in `client.ts` (TypeScript, ESM, built-in `fetch`, Node 26).\n\n```ts\nnew ResilientClient(baseUrl, {\n  fetch?, maxConcurrency? = 8, maxAttempts? = 3, baseDelayMs? = 200,\n  failureThreshold? = 5, cooldownMs? = 10_000, timeoutMs? = 2000\n});\nclient.request<T>(path, {\n  method?: \"GET\" | \"POST\", idempotent?: boolean, body?: string,\n  timeoutMs?: number, cacheTtlMs?: number, fallback?: () => T | Promise<T>\n}): Promise<T>;\n```\n\nRequirements:\n1. A timeout on every attempt via `AbortSignal.timeout(timeoutMs)`.\n2. Retry only idempotent requests (`idempotent`, defaulting to `true` for GET) and only on network errors/timeouts, 429, 502, 503, 504. Other 4xx responses are not retried and do not count as service failures. Exponential backoff with full jitter, respecting `Retry-After` (seconds).\n3. Circuit breaker: after `failureThreshold` consecutive failures, requests fail fast (or go to `fallback`) for `cooldownMs`; then exactly one half-open probe is allowed: success closes the breaker, failure opens it again.\n4. Concurrency: at most `maxConcurrency` simultaneous `fetch` calls; waiting requests do not lose their slot, and a slot is not held during a backoff pause.\n5. Cache GET responses for `cacheTtlMs` and call `fallback()` on final failure or when the breaker is open.\n6. In `explanation`, list the metrics, logs, and traces needed for observability.\n\nCriterion: `tsc --noEmit` passes without errors.",
+      "explanation": "Resilience is a set of independent measures. A per-attempt timeout is necessary because a hung socket without `AbortSignal.timeout` holds a concurrency slot and the request flow indefinitely. Retries are only acceptable where repeating is safe: GET and explicitly idempotent operations (a POST with an `Idempotency-Key` that the server deduplicates). Retrying a non-idempotent `POST /payments` after a timeout is the classic way to charge twice: the client does not know whether the request reached the server. So such calls get a single attempt, and the guarantee comes from server-side idempotency.\n\nFull jitter (`random * min(cap, base * 2^(n-1))`) spreads out retry storms from many clients; respect `Retry-After` but cap it from above. Retrying 400/401/404 is pointless: these are client errors and do not open the breaker. The breaker turns an external service outage into fast failures: after the threshold, requests do not wait for timeouts but immediately get an error or `fallback`. Half-open lets a single probe through to avoid a thundering herd during recovery; a fast failure while the breaker is open must not extend the cooldown. `fallback` can be a cached response, a default value, or a queue.\n\nA semaphore protects the partner and our sockets; the slot is released during a backoff pause. Caching GETs for a TTL reduces load but requires a size limit and invalidation. Observability: attempt and outcome counters by method/status, latency histograms, breaker state, 429/5xx rate, cache hit/miss, fallback rate, traces with `traceparent`, and structured logs of failure reasons without secrets.",
+      "hints": [
+        "For the timeout, just pass `signal: AbortSignal.timeout(ms)` to `fetch`.",
+        "Semaphore: if `active < max`, take a slot; otherwise wait in a queue. In `release()`, hand the slot directly to a waiting request without decrementing `active`.",
+        "Breaker: three states; in half-open, a `probing` flag lets exactly one request through, and a fast failure while the breaker is open must not change `failures`/`openUntil`.",
+        "Full jitter: `sleep(Math.random() * min(cap, base * 2 ** (attempt - 1)))`, then apply `max` taking `Retry-After` into account."
+      ],
+      "checklist": [
+        "A per-attempt timeout via `AbortSignal.timeout`; the timeout does not hold a concurrency slot",
+        "Only idempotent requests and only network errors/timeouts/429/502/503/504 are retried; other 4xx responses are not retried and do not open the breaker",
+        "Backoff is exponential with full jitter and respects `Retry-After`; a non-idempotent POST gets a single attempt",
+        "Circuit breaker: closed → open after the threshold → half-open with one probe → closed/open; a fast failure while open does not extend the cooldown",
+        "The semaphore never exceeds `maxConcurrency`, waiting requests receive a slot, and the slot is released during backoff",
+        "A TTL cache for GETs, `fallback` on failure, and a list of metrics/logs/traces in the explanation"
+      ]
+    }
   }
 ]

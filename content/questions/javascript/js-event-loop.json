@@ -45,6 +45,33 @@
         "url": "https://web.dev/articles/optimize-long-tasks"
       }
     ],
+    "en": {
+      "question": "Will `await` inside a long loop keep the UI responsive? Why does a loop with `await Promise.resolve()` still freeze the page?",
+      "shortAnswer": "No. `await` only suspends the function and enqueues its continuation as a microtask, and the event loop drains the entire microtask queue before the next macrotask and render. So a loop that keeps awaiting an already-settled promise never yields to the browser.",
+      "answer": "### `await` does not yield to the browser\n\n`await` suspends the async function and subscribes its continuation to the promise. When the promise is settled, the continuation becomes a **microtask**. After each macrotask, the engine drains the entire microtask queue — including microtasks queued while draining.\n\n```js\nbutton.addEventListener('click', async () => {\n  for (const item of hugeList) {\n    process(item);\n    await 0; // the continuation is a microtask, not a new task\n  }\n});\n```\n\nThe loop above runs `process` for every item without letting the event loop move to the next task: timers, the next click, and rendering all wait until it finishes.\n\n### What actually yields\n\nYou need to return control to the event loop so the browser can run other tasks and paint a frame:\n\n- `await new Promise((r) => setTimeout(r, 0))` — the continuation becomes a new macrotask;\n- `MessageChannel` — cheaper than a timer and without its minimum delay;\n- `scheduler.yield()` — where supported, queues the continuation in a prioritized queue.\n\nEven better, reduce the work itself: move computation to a Web Worker or split it into chunks within a time budget.\n\n### Conclusion\n\n`await` switches only between functions within one thread, not between tasks or frames. Responsiveness requires macrotasks, `scheduler.yield()`, or a worker — not `await 0` in a loop.",
+      "topic": "Event loop and rendering",
+      "pitfalls": [
+        "Assuming any `await` yields to the browser and lets a frame render.",
+        "Forgetting that the continuation after `await` is a microtask, and the whole microtask queue is drained.",
+        "Offering `await new Promise(r => setTimeout(r))` as a free fix without considering delay and iteration count."
+      ],
+      "followUps": [
+        {
+          "q": "Then why doesn't `await fetch()` block the page?",
+          "a": "While the request is in flight, the function is suspended and the stack is free: the event loop runs other tasks and renders frames. The problem appears when continuations fire back-to-back without waiting for real I/O."
+        },
+        {
+          "q": "How does `scheduler.yield()` differ from `setTimeout(r, 0)`?",
+          "a": "It returns a promise and queues the continuation in a prioritized task queue (by default `user-visible`) rather than the timer queue. It is not supported in all browsers, so feature detection and a fallback are needed."
+        }
+      ],
+      "tags": [
+        "event-loop",
+        "async-await",
+        "microtasks",
+        "rendering"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -93,6 +120,33 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Scheduler/yield"
       }
     ],
+    "en": {
+      "question": "What ways are there to yield the main thread between parts of a long task, and how do you choose between `setTimeout`, `MessageChannel`, and `scheduler.yield()`?",
+      "shortAnswer": "To let the browser process input and render a frame, split work into separate macrotasks: `setTimeout(fn, 0)` is simple but has a minimum delay and throttling, `MessageChannel` is cheaper and faster, and `scheduler.yield()` yields with priority and resumes from the same place. The choice depends on browser support and whether you need priorities and cancellation.",
+      "answer": "### Why yield at all\n\nOne long task blocks input, timers, and rendering. Microtasks (`await 0`, `queueMicrotask`) do not help: they are drained before the next task. You need a new macrotask.\n\n### Options\n\n- **`setTimeout(fn, 0)`** — simple and universally available. But the delay is clamped and grows with nesting and in background tabs, and the continuation goes into the shared timer queue.\n- **`MessageChannel`** — `port.postMessage(null)` enqueues a task without the timer's minimum delay; used in React Scheduler and polyfills.\n- **`scheduler.postTask(fn, { priority })`** — explicit priorities `user-blocking`, `user-visible`, `background`, with optional `delay` and `AbortSignal`.\n- **`scheduler.yield()`** — queues the current async function's continuation in a prioritized queue (by default `user-visible`) and resolves the promise when it is time to resume:\n\n```js\nfor (const chunk of chunks) {\n  render(chunk);\n  if (globalThis.scheduler?.yield) await scheduler.yield();\n  else await new Promise((r) => setTimeout(r, 0));\n}\n```\n\n### Trade-offs\n\nThe Scheduler API is not supported in every browser, so feature detection and a fallback are required. `MessageChannel` and `setTimeout` offer no priorities, and `scheduler.yield()` cannot be cancelled directly — cancellation works through the enclosing `postTask`'s `AbortSignal`. Heavy computation is better offloaded to a Web Worker.",
+      "topic": "Task scheduling",
+      "pitfalls": [
+        "Assuming `await Promise.resolve()` or `queueMicrotask` yields to the browser.",
+        "Using `scheduler.yield()` without feature detection and a fallback for browsers that lack it.",
+        "Splitting a task into thousands of tiny chunks: per-task overhead can eat up the benefit."
+      ],
+      "followUps": [
+        {
+          "q": "Why isn't `scheduler.yield()` Baseline even though it has been in Chromium for years?",
+          "a": "Implementation and standardization in other browsers lag behind; MDN notes limited availability, so production code needs an API presence check and a fallback."
+        },
+        {
+          "q": "What happens to a `scheduler.yield()` continuation if the task is cancelled via `AbortSignal`?",
+          "a": "The promise rejects with the cancellation reason (`signal.reason`), `await scheduler.yield()` throws it, and the code after the yield does not run."
+        }
+      ],
+      "tags": [
+        "event-loop",
+        "scheduler",
+        "yielding",
+        "long-tasks"
+      ]
+    },
     "verifiedAt": "2026-12"
   }
 ]

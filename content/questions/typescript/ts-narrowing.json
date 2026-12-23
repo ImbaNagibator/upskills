@@ -38,7 +38,32 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "What is type narrowing",
+      "question": "What is type narrowing in TypeScript and why is it needed?",
+      "shortAnswer": "Narrowing is control-flow analysis in which the compiler refines the type of a value inside a code branch. Without it, you cannot safely use methods of a specific variant on a union-typed value.",
+      "answer": "### Idea\n\nA variable may have a union type, but a specific check in an `if` or `switch` proves that within that branch only one variant remains:\n\n```ts\nfunction format(value: string | number): string {\n  if (typeof value === \"string\") {\n    return value.toUpperCase(); // value: string\n  }\n  return value.toFixed(2);      // value: number\n}\n```\n\nThe compiler does not run the code; it builds a control-flow graph and computes the most precise admissible type for each section. That is narrowing.\n\n### Why it matters\n\nOn `string | number` only operations common to both variants are available. Without a check, calling `value.toUpperCase()` is a compile-time error. Narrowing lets you write one piece of code for different variants without reaching for `as` or disabling type checking.\n\n### Where it works\n\nChecks with `typeof`, `instanceof`, `in`, comparison with a literal, `Array.isArray`, null/undefined checks, discriminated unions. Important: narrowing applies only within the branch and does not survive where the compiler cannot prove it for all execution paths — for example, after reassigning the variable.",
+      "pitfalls": [
+        "Assuming that narrowing changes the value at runtime: it is only type inference at compile time.",
+        "Trying to bypass the error with `as` instead of a check: a cast turns off checking and does not make working with a union safe."
+      ],
+      "followUps": [
+        {
+          "q": "How does narrowing differ from an `as` type assertion?",
+          "a": "Narrowing proves a variant with a runtime check and preserves type checking; `as` merely forces a type without any check."
+        },
+        {
+          "q": "Why is narrowing visible inside the `if` but the union comes back after it?",
+          "a": "After the branch the compiler combines the types of all paths that can reach that point."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "type-guards",
+        "basics"
+      ]
+    }
   },
   {
     "id": "ts-narrowing-typeof-primitives",
@@ -92,7 +117,39 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/typeof"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "typeof and primitives",
+      "question": "What will this code output?",
+      "shortAnswer": "The code outputs `n:3.0 s:OK f`: each `typeof` check narrows `value` to the needed primitive and selects its formatting branch.",
+      "answer": "### Walkthrough by call\n\nFor primitives `typeof` returns the strings `\"string\"`, `\"number\"`, `\"boolean\"`, `\"undefined\"`, `\"bigint\"`, `\"symbol\"`. For objects, arrays and `null` it returns `\"object\"`, for functions — `\"function\"`.\n\n1. `describeValue(3)`: `typeof value === \"number\"`, the branch calls `toFixed(1)` → `\"n:3.0\"`.\n2. `describeValue(\"ok\")`: the second check matches, `toUpperCase()` → `\"s:OK\"`.\n3. `describeValue(false)`: both checks are false, `value` has been narrowed to `boolean`, and the ternary returns `\"f\"`.\n\n`console.log` prints arguments separated by spaces: `n:3.0 s:OK f`.\n\n### Why it type-checks\n\nAfter the first two `if` statements the compiler knows only `boolean` remains, so `value ? ... : ...` and returning `string` are valid. Inside each branch the type is narrowed, and `.toFixed()` / `.toUpperCase()` are available only on the matching variant.\n\n### Common pitfall\n\n`typeof` does not distinguish arrays or `null` — use `Array.isArray` and an explicit `!== null` check for those. For class instances `typeof obj === \"object\"` is also unsuitable; use `instanceof` there.",
+      "options": [
+        "`n:3 s:OK f`",
+        "`n:3.0 s:OK f`",
+        "`n:3.0 s:ok f`",
+        "`n:3.0 s:OK t`"
+      ],
+      "pitfalls": [
+        "Expecting `typeof` to return names like `\"Number\"`: the operator returns lowercase strings (`\"number\"`).",
+        "Forgetting that `typeof [] === \"object\"` and `typeof null === \"object\"` and building a type check on that."
+      ],
+      "followUps": [
+        {
+          "q": "Why is the type `boolean` after the two `if` statements?",
+          "a": "The compiler eliminated `number` and `string` from the union, and only the last variant remained."
+        },
+        {
+          "q": "What does `typeof (() => {})` return?",
+          "a": "`\"function\"` — functions are reported by the operator separately from other objects."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "typeof",
+        "primitives",
+        "output"
+      ]
+    }
   },
   {
     "id": "ts-narrowing-truthy-if",
@@ -146,7 +203,39 @@
         "url": "https://developer.mozilla.org/en-US/docs/Glossary/Truthy"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Truthiness and if (x)",
+      "question": "What will the code output and what is the type of `input` inside the `if`?",
+      "shortAnswer": "The code outputs `hi empty`: `\"  hi \"` is truthy and `\"\"` is falsy. Inside the `if`, `input` is narrowed to `string`.",
+      "answer": "### What happens\n\n```ts\nif (input) { ... }\n```\n\nA truthiness check filters out values JavaScript considers falsy: `undefined`, `null`, `0`, `NaN`, `\"\"`, `false`. For the type `string | undefined`, the compiler removes `undefined` and leaves `string` inside the block.\n\n- `\"  hi \"` is a non-empty string, the condition is true, `trim()` yields `\"hi\"`.\n- `\"\"` is falsy, so `return \"empty\"` runs.\n\n### The subtlety\n\nFor the general type `string`, narrowing to `string` does not mean \"non-empty string\": the empty string is also a `string`. The compiler only excludes `undefined`/`null`. If the type were `\"\" | \"a\" | undefined`, the truthy branch would keep `\"a\"` and the falsy branch would be `\"\" | undefined`.\n\n### Why not `Boolean(input)`\n\nCalling `Boolean(input)` returns a `boolean`, but TypeScript does not connect its result to the original variable: `if (Boolean(input))` does not narrow `input`. Narrowing works with control-flow checks directly: `if (input)`, `input ? ... : ...`, `input && ...`.",
+      "options": [
+        "`hi empty`; inside the `if` the type of `input` is `string`",
+        "`hi empty`; inside the `if` the type of `input` is `string | undefined`",
+        "`hi undefined`; inside the `if` the type of `input` is `string`",
+        "`  hi   empty`; inside the `if` the type of `input` is `string`"
+      ],
+      "pitfalls": [
+        "Thinking that `if (x)` on a `string` guarantees a non-empty string: the type is still `string`, which includes the empty string.",
+        "Using truthiness on `number | null` and losing `0`, or on `string | undefined` and confusing an empty string with absence."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't `if (Boolean(input))` narrow `input`?",
+          "a": "`Boolean()` returns a separate `boolean`, and the compiler does not link it back to the value of `input`."
+        },
+        {
+          "q": "Which values does the `if (x)` check filter out?",
+          "a": "All falsy JS values: `false`, `0`, `-0`, `0n`, `\"\"`, `null`, `undefined`, `NaN`."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "truthiness",
+        "strictNullChecks",
+        "quiz"
+      ]
+    }
   },
   {
     "id": "ts-narrowing-null-check",
@@ -193,7 +282,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/typeof"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Checking null and undefined",
+      "question": "Why check for `null` and `undefined` under `strictNullChecks`, and why doesn't `typeof x === \"object\"` protect against `null`?",
+      "shortAnswer": "`strictNullChecks` makes `null` and `undefined` distinct types, so accessing them without a check is a compile error. `typeof null` returns `\"object\"`, so after `typeof x === \"object\"` `null` is still in the type.",
+      "answer": "### Why the check\n\nWith `strictNullChecks` (part of `strict`), `null` and `undefined` are distinct types rather than values of every type:\n\n```ts\nfunction len(value: string | null): number {\n  if (value === null) return 0;\n  return value.length; // value: string\n}\n```\n\nWithout the check, `value.length` is an error: `null` may not have the property. The check removes the variant and narrows the type to `string`.\n\n### `typeof null` — the trap\n\n```ts\nfunction keys(value: object | null) {\n  if (typeof value === \"object\") {\n    // value is still object | null: null is also \"object\"\n    return value !== null ? Object.keys(value) : [];\n  }\n  return [];\n}\n```\n\nIt is a historical JavaScript quirk: `typeof null === \"object\"`. Therefore `typeof x === \"object\"` does not exclude `null`. Safer options are `x !== null && typeof x === \"object\"` or `x != null`.\n\n### `== null` and `??`\n\n`x != null` (loose comparison) is true for `null` and `undefined` at once and narrows both away; conversely, `x == null` leaves only `null | undefined` in the branch. Optional chaining `obj?.prop` and `??` handle nullish values neatly, but do not replace a check where an exact type is required. Remember: `false`, `0` and `\"\"` are not equal to `null`, but `if (x)` discards them.",
+      "pitfalls": [
+        "Writing `if (typeof x === \"object\")` and immediately accessing fields: `null` passes that check.",
+        "Using `if (x)` for `number | null` and losing `0`: truthiness treats `0` as falsy.",
+        "Checking only `undefined` when the type also includes `null`."
+      ],
+      "followUps": [
+        {
+          "q": "What is the difference between `x == null` and `x === null`?",
+          "a": "Loose `x == null` is true for both `null` and `undefined`, so it narrows both away; strict `x === null` only matches `null`."
+        },
+        {
+          "q": "What does `strictNullChecks` enforce?",
+          "a": "It forbids implicitly assigning `null` and `undefined` to other types and makes them separate union variants."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "null",
+        "undefined",
+        "strictNullChecks"
+      ]
+    }
   },
   {
     "id": "ts-narrowing-union-method-error",
@@ -238,7 +354,32 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/typeof"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Union types and available methods",
+      "question": "Why can't you call `toUpperCase()` on a value of type `string | number`, even though you can on `string`?",
+      "shortAnswer": "A union type only exposes properties and methods present on every variant. `toUpperCase` exists only on `string`, so the compiler rejects the call until you check or narrow the value.",
+      "answer": "### A union is an \"or\"\n\n`string | number` means the value can be either a string or a number. The compiler must allow both variants, so it permits only what is safe for both:\n\n```ts\nfunction upper(value: string | number): string {\n  // value.toUpperCase();\n  // Property 'toUpperCase' does not exist on type 'string | number'.\n  if (typeof value === \"string\") {\n    return value.toUpperCase(); // value: string\n  }\n  return value.toFixed(2);      // value: number\n}\n```\n\n### Why\n\nIf `toUpperCase()` were allowed, a number could be passed to the function and the code would crash at runtime with a `TypeError`. Narrowing with `typeof` proves to the compiler that only a string is present in the branch, and the method becomes available.\n\n### How to fix\n\n- Check the variant: `typeof`, `instanceof`, comparison with a literal, `in`, `Array.isArray`.\n- Extract a shared operation: `String(value)` works on `string | number`.\n- Do not use `as string`: it suppresses the compile error but adds no runtime check.\n\nThe same rule applies to unions of objects: only common fields are accessible, while variant-specific ones appear after narrowing.",
+      "pitfalls": [
+        "Treating a union like an intersection: properties must exist on all variants, not just one.",
+        "Fixing the error with `as string` — the compiler believes it, but no runtime check appears."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `value.toString()` allowed on `string | number`?",
+          "a": "`toString` exists on both strings and numbers, so it is part of the union's common members."
+        },
+        {
+          "q": "What else can narrow `string | number` without `typeof`?",
+          "a": "For example, a comparison with a literal `value === \"x\"` or a custom type predicate."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "union-types",
+        "type-safety"
+      ]
+    }
   },
   {
     "id": "ts-narrowing-literal-equality",
@@ -283,7 +424,32 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/switch"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Literal comparison and switch",
+      "question": "How does comparison with a literal narrow a union, and why is a `switch` on a discriminant more convenient than an `if` chain?",
+      "shortAnswer": "If a variable has a union of literals, `===` with one of them narrows it to that literal in the matching branch. `switch` does the same across multiple branches and helps the compiler verify exhaustive handling.",
+      "answer": "### Comparison with a literal\n\n```ts\ntype Status = \"idle\" | \"loading\" | \"done\" | \"error\";\n\nfunction label(status: Status): string {\n  if (status === \"done\") return \"done\";       // status: \"done\"\n  if (status === \"error\") return \"error\";    // status: \"error\"\n  return status === \"idle\" ? \"idle\" : \"loading\";\n}\n```\n\nA comparison only narrows when the type is a union of literals (`\"done\"`), not `string`. For `status: string`, checking `=== \"done\"` does not change the type in the branch: other strings are still possible.\n\n### `switch` on a discriminant\n\n```ts\ntype Shape =\n  | { kind: \"circle\"; radius: number }\n  | { kind: \"square\"; side: number };\n\nfunction area(shape: Shape): number {\n  switch (shape.kind) {\n    case \"circle\": return Math.PI * shape.radius ** 2;\n    case \"square\": return shape.side ** 2;\n  }\n}\n```\n\nIn each `case`, the type is narrowed to the variant with that `kind` value. If you add a `default` with `assertNever`, only `never` remains after all cases, and a new unhandled variant causes a compile error.\n\n### Summary\n\n`===` and `switch` use the same control-flow mechanism. `switch` reads better with three or more variants and pairs naturally with exhaustiveness checking via `never`.",
+      "pitfalls": [
+        "Expecting `===` to narrow a variable of type `string`: comparison with a literal only narrows a literal union.",
+        "Declaring the field as `kind: string` instead of literals — `switch` stops narrowing the variants."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't `status === \"done\"` narrow `string`?",
+          "a": "`string` has too many possible values; checking one literal does not exclude the other strings from the type."
+        },
+        {
+          "q": "What happens when a new variant is added to `Status` without a branch?",
+          "a": "With exhaustiveness checking via `never`, the compiler points at the unhandled variant."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "literal-types",
+        "switch"
+      ]
+    }
   },
   {
     "id": "ts-narrowing-discriminated-union",
@@ -329,7 +495,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-0.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Discriminated union",
+      "question": "How is a discriminated union structured, and why does an optional discriminant field break narrowing?",
+      "shortAnswer": "A discriminated union is a union of object types sharing a literal field. Checking that field narrows the union to a single variant. If the discriminant is optional, a variant can exist without it, and a negative check stops excluding the other variants.",
+      "answer": "### Structure\n\nA discriminated union is several object types sharing a field whose value is a unique literal:\n\n```ts\ntype Shape =\n  | { kind: \"circle\"; radius: number }\n  | { kind: \"square\"; side: number }\n  | { kind: \"rect\"; width: number; height: number };\n\nfunction area(shape: Shape): number {\n  switch (shape.kind) {\n    case \"circle\": return Math.PI * shape.radius ** 2;\n    case \"square\": return shape.side ** 2;\n    case \"rect\": return shape.width * shape.height;\n  }\n}\n```\n\nChecking `shape.kind` is ordinary literal narrowing. After it, the compiler knows the exact variant and allows its fields.\n\n### Why the discriminant must be required\n\n```ts\ntype Bad = { kind?: \"a\"; a: string } | { kind?: \"b\"; b: number };\n\nfunction read(value: Bad) {\n  if (value.kind === \"a\") return value.a;\n  return value.b;\n  // Property 'b' does not exist on type '{ kind?: \"a\" | undefined; a: string }'.\n}\n```\n\nIn `Bad`, both variants may lack `kind`, so after the `if` not only `b` remains but also the `a` variant with `kind: undefined`. Narrowing is incomplete.\n\n### How to design it\n\nMake the discriminant required (`kind: \"circle\"`), use one literal per variant, do not reuse values across variants, and do not widen it to `string`.",
+      "pitfalls": [
+        "Declaring the discriminant as `kind: string` — the variants stop being distinguishable.",
+        "Making the discriminant optional: an object may lack it, and `if`/`switch` no longer gives complete narrowing.",
+        "Using the same discriminant value in two different variants."
+      ],
+      "followUps": [
+        {
+          "q": "Can `boolean` be used as a discriminant?",
+          "a": "Yes, `ok: true` / `ok: false` are literal types; checking `if (result.ok)` narrows the union."
+        },
+        {
+          "q": "Why is a discriminated union better than `in` for telling variants apart?",
+          "a": "It provides an explicit tag and checkable exhaustiveness via `never`, and relies less on the set of fields."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "discriminated-union",
+        "type-design"
+      ]
+    }
   },
   {
     "id": "ts-narrowing-in-instanceof",
@@ -388,7 +580,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "in and instanceof",
+      "question": "What will this code output?",
+      "shortAnswer": "The code outputs `status:404 error:no data:ok`: `instanceof` narrows to `ApiError` via the prototype chain, then `in` distinguishes the object with an `error` field from the one with `data`.",
+      "answer": "### What happens\n\n1. `new ApiError(404)` is an `Error` instance: `instanceof ApiError` is true, `res.status` is accessible → `status:404`.\n2. `{ error: \"no\" }` is not an `ApiError`; `\"error\" in res` is true and the variant is narrowed to `{ error: string }` → `error:no`.\n3. `{ data: \"ok\" }` — the remaining checks are false, leaving `{ data: string }` → `data:ok`.\n\n`console.log` separates arguments with a space: `status:404 error:no data:ok`.\n\n### How the checks work\n\n- `instanceof C` inspects the prototype chain of the value and fits classes (`Error`, `Date`, `ApiError`). It does not work for primitives or objects from another realm.\n- `in` checks that the object has a property, including inherited and prototype properties; in TypeScript, `\"error\" in res` narrows the union to variants that have the field.\n\n### The optional-field trap\n\nIf the field is declared as `error?: string`, after `\"error\" in res` the compiler narrows to the variant, but the value type remains `string | undefined`: `in` guarantees the key exists, not its type or that it isn't `undefined`. Also, `in` sees prototype properties, so a discriminant is safer for plain data.",
+      "options": [
+        "`status:404 error:no data:ok`",
+        "`status:404 error:no data:undefined`",
+        "`ApiError:404 error:no data:ok`",
+        "`status:404 error:undefined data:ok`"
+      ],
+      "pitfalls": [
+        "Assuming `instanceof` works for primitives: `\"x\" instanceof String` is `false`.",
+        "Thinking `\"error\" in res` guarantees a defined value: it only checks that the key exists.",
+        "Forgetting that `in` checks the prototype too: an inherited property also yields `true`."
+      ],
+      "followUps": [
+        {
+          "q": "When is `instanceof` unreliable?",
+          "a": "For primitives and objects from another realm (iframe): use `typeof`, `Array.isArray`, or structural checks there."
+        },
+        {
+          "q": "Why can the field be `undefined` after `\"error\" in res`?",
+          "a": "If the variant's field is optional, `in` only confirms the key; the type remains `string | undefined`."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "in-operator",
+        "instanceof",
+        "output"
+      ]
+    }
   },
   {
     "id": "ts-narrowing-type-predicates",
@@ -434,7 +659,33 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/typeof"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Custom type predicates",
+      "question": "How do you write a custom type predicate (`x is T`) and why is it needed when `typeof` and `in` exist?",
+      "shortAnswer": "A type predicate is a function with return type `value is T`; when it returns `true`, TypeScript narrows the argument to `T`. It is needed for compound checks like an array of strings or a function, which built-in operators cannot express.",
+      "answer": "### Syntax\n\n```ts\nfunction isStringArray(value: unknown): value is string[] {\n  return Array.isArray(value) && value.every((item) => typeof item === \"string\");\n}\n\nfunction isDefined<T>(value: T | null | undefined): value is T {\n  return value !== null && value !== undefined;\n}\n\nfunction isFunction(value: unknown): value is (...args: any[]) => unknown {\n  return typeof value === \"function\";\n}\n```\n\nThe return type `value is string[]` is a `boolean` at runtime and a promise to the compiler. In the `if (isStringArray(data))` branch, `data` gets the type `string[]`:\n\n```ts\nconst data: unknown = [\"a\", \"b\"];\nif (isStringArray(data)) {\n  data.join(\"+\"); // ok, data: string[]\n}\n```\n\n### Why custom predicates\n\n`typeof value === \"string\"` expresses a single primitive, `\"error\" in res` — the presence of a field. A compound condition (array of strings, object with required fields, function) will not narrow the original union directly in an `if`. A dedicated function gives the check a name and lets you reuse it.\n\n### Limitations\n\nThe compiler does not verify the predicate body: `function isNumber(x: unknown): x is number { return true; }` compiles. A bug in the check becomes a lie in the types, so keep predicates simple and test them.",
+      "pitfalls": [
+        "Returning `boolean` instead of `x is T` — callers get no narrowing.",
+        "Assuming the compiler verifies the predicate implementation: it takes the annotation at its word.",
+        "Building a predicate on `typeof value === \"object\"` without a `null` check."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a predicate better than an inline condition with several checks?",
+          "a": "The inline condition `Array.isArray(x) && typeof x[0] === \"string\"` does not give the type `string[]`; a predicate names the check and narrows to `string[]`."
+        },
+        {
+          "q": "Can a predicate be declared for a generic type?",
+          "a": "Yes: `function isDefined<T>(value: T | null | undefined): value is T` preserves `T` and strips only nullish values."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "type-predicates",
+        "type-guards"
+      ]
+    }
   },
   {
     "id": "ts-narrowing-array-isarray",
@@ -489,7 +740,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/isArray"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Array.isArray",
+      "question": "What will the code output and what is the type of `value` inside the `if` branch?",
+      "shortAnswer": "The code outputs `a+b AB`: `Array.isArray` narrows `value` to `string[]` inside the `if`, and after the branch the type becomes `string`.",
+      "answer": "### What `Array.isArray` does\n\nIt checks that the value is a real array, and in TypeScript it has the signature `arg is any[]`. In the union `string | string[]`, the `if` branch narrows `value` to `string[]`, and the branch after the `if` to `string`:\n\n```ts\nfunction join(value: string | string[]): string {\n  if (Array.isArray(value)) {\n    const parts: string[] = value; // ok\n    return value.join(\"+\");\n  }\n  const text: string = value;      // ok\n  return value.toUpperCase();\n}\n```\n\n- `join([\"a\", \"b\"])` → `\"a+b\"`.\n- `join(\"ab\")` → `\"AB\"`.\n\n### Why not `typeof`\n\n`typeof [] === \"object\"`, so in the union `string | string[]` the check `typeof value === \"object\"` would also narrow to the array, but for `unknown` or `object | string[]` it is useless. `Array.isArray` also works for arrays from another realm (iframe), unlike `instanceof Array`, and rejects `null`.\n\n### The `readonly` nuance\n\nThe signature `arg is any[]` targets a mutable array. For `readonly string[]` in a union, narrowing may not work: in the `else` branch the type remains `string | readonly string[]`. A custom predicate `value is readonly string[]` helps there.",
+      "options": [
+        "`a+b AB`; inside the `if` the type of `value` is `string[]`",
+        "`a+b AB`; inside the `if` the type of `value` is `string | string[]`",
+        "`ab AB`; inside the `if` the type of `value` is `string[]`",
+        "`a+b ab`; inside the `if` the type of `value` is `string[]`"
+      ],
+      "pitfalls": [
+        "Checking for an array with `typeof value === \"object\"`: `null` and any objects pass that check.",
+        "Using `value instanceof Array` for data from another realm: `Array.isArray` is more reliable there.",
+        "Expecting `Array.isArray` to narrow `readonly string[]` in a union: the `arg is any[]` signature targets a mutable array."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `Array.isArray` better than `instanceof Array`?",
+          "a": "`Array.isArray` correctly recognizes arrays created in another realm (iframe, vm), where the `Array` prototype is different."
+        },
+        {
+          "q": "What should you do with `readonly string[]` in a union?",
+          "a": "Write a custom predicate `value is readonly string[]`: the `Array.isArray` signature returns `arg is any[]` and does not give the expected narrowing for a readonly variant in a union."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "array-isarray",
+        "type-guards",
+        "quiz"
+      ]
+    }
   },
   {
     "id": "ts-narrowing-assertion-functions",
@@ -535,7 +819,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Assertion functions",
+      "question": "How do assertion functions (`asserts x is T`) work, and what limitations prevent using them as freely as type predicates?",
+      "shortAnswer": "An assertion function declares `asserts x is T` and throws if the check fails, so after the call the argument is narrowed until the end of the block. It needs an explicit return annotation, and the call must use the function name directly with that annotation — otherwise narrowing is lost.",
+      "answer": "### Syntax and effect\n\n```ts\nfunction assertIsString(value: unknown): asserts value is string {\n  if (typeof value !== \"string\") {\n    throw new TypeError(\"string expected\");\n  }\n}\n\nfunction upper(value: unknown): string {\n  assertIsString(value);\n  return value.toUpperCase(); // value: string until the end of the block\n}\n```\n\nUnlike the predicate `x is T`, the function does not return a `boolean` and is not used in an `if`. The contract: throw if the check fails, return normally if it passes. The compiler trusts the annotation and does not verify that a `throw` exists inside.\n\n### Variants\n\n- `asserts value is string` — checks the type.\n- `asserts value` — asserts that the value is truthy (not `null`, `undefined`, `false`, `0`, `\"\"`) and narrows the union accordingly.\n\n### Limitations\n\n- An explicit annotation is required: `const assertIsString = (v: unknown): asserts v is string => { ... }`. If the type is inferred as `(v: unknown) => void`, narrowing will not work.\n- An alias without an annotation breaks the call: `const check = assertIsString; check(x)` produces TS2775 — assertions require every name in the call target to have an explicit type annotation.\n- An assertion cannot be used in an `if` expression, in `&&`, or as an array filter (`filter(isDefined)`). Filtering needs a predicate.",
+      "pitfalls": [
+        "Declaring `function assertString(x: unknown) { ... }` without `: asserts x is string` — callers get no narrowing.",
+        "Forgetting to `throw` on mismatch: the compiler believes it, while the runtime continues with the wrong value.",
+        "Trying to use an assertion in `array.filter(assertIsString)` — the filter expects a predicate returning `boolean`."
+      ],
+      "followUps": [
+        {
+          "q": "How is `asserts x is T` different from `asserts x`?",
+          "a": "The former checks conformance to type `T`; the latter only filters out falsy values and suits `assert(value)`."
+        },
+        {
+          "q": "Why doesn't an assertion function return `boolean`?",
+          "a": "Its purpose is to abort execution on failure; after a normal return the condition is already guaranteed."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "assertion-functions",
+        "type-guards"
+      ]
+    }
   },
   {
     "id": "ts-narrowing-closures-callbacks",
@@ -582,7 +892,34 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/narrowing.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Narrowing in closures and callbacks",
+      "question": "Why can narrowing of a variable be lost inside a closure or callback, and how do you preserve it reliably?",
+      "shortAnswer": "Narrowing depends on the variable not changing by the time the callback runs. If a `let` or a parameter is reassigned after the closure is created, TypeScript resets the narrowing back to the wider type. Reliable options: a `const` snapshot after the check or re-checking inside the callback.",
+      "answer": "### Why it is lost\n\nTypeScript analyzes control flow only within a function. For a closure it checks whether the variable can be mutated by the time the callback is invoked:\n\n```ts\ndeclare function schedule(fn: () => void): void;\n\nfunction send(value: string | undefined, clear: boolean) {\n  if (value === undefined) return;\n  let text = value; // let\n  schedule(() => text.toUpperCase());\n  // error: 'text' is possibly 'undefined'\n  if (clear) text = undefined;\n}\n```\n\n`text` is reassigned after the callback is created, so the compiler does not guarantee narrowing inside `schedule`. The same issue occurs with `var` in a loop or a mutated outer variable.\n\n### What helps\n\n```ts\nfunction send(value: string | undefined, clear: boolean) {\n  if (value === undefined) return;\n  const snapshot = value; // const after narrowing\n  schedule(() => snapshot.toUpperCase()); // ok\n  if (clear) value = undefined;\n}\n```\n\nFor `const`, narrowing is preserved in the closure. Since TypeScript 5.4, narrowing is also preserved for `let` and parameters that are not reassigned after the closure is created. If a callback receives its own union argument, check inside it: `items.forEach((item) => { if (item) item.trim(); })`.\n\n### Takeaway\n\nDo not rely on outer narrowing for mutable variables. Take a `const` snapshot or re-check the condition.",
+      "pitfalls": [
+        "Assuming the `if (value)` check still applies inside any callback even if the variable is reassigned.",
+        "Taking the snapshot with `let`: it can be changed again; preserving narrowing requires `const`.",
+        "Forgetting that a callback parameter `(item) => ...` has its own union type unrelated to the outer check."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't `setTimeout` break narrowing of a `const` variable?",
+          "a": "A `const` cannot be reassigned, so the narrowing stays valid whenever the closure is called."
+        },
+        {
+          "q": "What changed in TypeScript 5.4 for closures?",
+          "a": "Narrowing of `let` and parameters is preserved in a closure if the variable is not assigned after the closure is created."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "closures",
+        "callbacks",
+        "control-flow"
+      ]
+    }
   },
   {
     "id": "ts-narrowing-exhaustive-never",
@@ -629,6 +966,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-0.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Exhaustiveness and never",
+      "question": "How do you guarantee exhaustive handling of a discriminated union with `never`, and what breaks when a variant is added?",
+      "shortAnswer": "In the `default` or final `else`, the remaining union must narrow to `never`; it is passed to `assertNever(value: never)`, which throws. If a variant is added and left unhandled, the remainder stops being `never` and the compiler reports an error.",
+      "answer": "### Technique\n\n```ts\ntype Shape =\n  | { kind: \"circle\"; radius: number }\n  | { kind: \"square\"; side: number };\n\nfunction assertNever(value: never): never {\n  throw new Error(`Unhandled: ${JSON.stringify(value)}`);\n}\n\nfunction area(shape: Shape): number {\n  switch (shape.kind) {\n    case \"circle\": return Math.PI * shape.radius ** 2;\n    case \"square\": return shape.side ** 2;\n    default: return assertNever(shape);\n  }\n}\n```\n\n### Why it works\n\n`never` is the type with no values, the bottom type of the system. In `default`, `circle` and `square` have been excluded from the union, so `shape` narrowed to `never` and matches the parameter. If you add `{ kind: \"rect\"; w: number; h: number }` without adding a `case`, the type in `default` becomes that variant — it cannot be passed to `never`, and compilation fails.\n\n### In practice\n\n- `assertNever` also provides a runtime safety net: if JS code or an `as` cast smuggled in an unknown variant, it throws instead of returning `undefined`.\n- The same applies in an `else` after a chain of `if` statements that return a value.\n- Even without `default`, the compiler checks exhaustiveness via the return type, but `assertNever` makes the intent explicit.\n- Do not replace the check with `default: return 0`: a new variant would be silently mishandled.",
+      "pitfalls": [
+        "Replacing `assertNever` with `default: return 0` or `console.warn` — a new variant will not cause a compile error.",
+        "Typing the `assertNever` parameter as `unknown`: the check stops catching unhandled variants.",
+        "Leaving the discriminant as `string` — the remainder in `default` will not narrow to `never`."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't an ordinary value be passed to `never`?",
+          "a": "`never` is an empty type; no union variant belongs to it, so assignment is forbidden."
+        },
+        {
+          "q": "Where else is `never` used in narrowing?",
+          "a": "For unreachable code after exhaustive checks and in conditional types to filter out non-matching branches."
+        }
+      ],
+      "tags": [
+        "narrowing",
+        "never",
+        "exhaustiveness",
+        "discriminated-union"
+      ]
+    }
   }
 ]

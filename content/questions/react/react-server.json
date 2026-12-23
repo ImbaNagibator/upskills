@@ -44,7 +44,34 @@
     "section": "react-server",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What are Server Components, and how do they differ from Client Components?",
+      "shortAnswer": "Server Components run only on the server: they can be async, read the database, and don't end up in the client JS bundle. Client Components are marked with 'use client', are needed for state, effects, and event handlers, and render in the browser (and during SSR also on the server to produce HTML).",
+      "answer": "### Two kinds of components\n\n**A Server Component** is a regular `async` function that runs on the server and returns a description of the UI. It has access to the database, the file system, and secrets, but not to `useState`, effects, event handlers, or browser APIs. A Server Component's code isn't sent to the user in the JS bundle.\n\n```tsx\n// app/page.tsx — a Server Component by default\nexport default async function Page() {\n  const posts = await db.post.findMany();\n  return <ul>{posts.map((p) => <li key={p.id}>{p.title}</li>)}</ul>;\n}\n```\n\n**A Client Component** is needed wherever there is interactivity. It's declared with the `'use client'` directive at the top of the file; it can use hooks, events, and browser APIs. During SSR, such a component also renders on the server to produce HTML, and then hydrates in the browser.\n\n### How they connect\n\nA Server Component can import a Client Component and pass it serializable props. The reverse isn't allowed: a client module must not pull in server code. That's why interactive parts are made small leaves, and data is fetched in server components.",
+      "pitfalls": [
+        "Thinks Client Components don't run on the server during SSR.",
+        "Tries to use useState or onClick in a Server Component.",
+        "Passes a handler function to a Client Component without 'use server', or passes a whole database object."
+      ],
+      "followUps": [
+        {
+          "q": "Can you use a Server Component inside a Client Component?",
+          "a": "No, a component imported from a client module becomes a client component; server content is passed through children from a server parent."
+        },
+        {
+          "q": "Why don't Server Components increase the client bundle?",
+          "a": "Their code stays on the server, and only a serialized description of the finished UI is sent to the client."
+        }
+      ],
+      "topic": "Server Components and Client Components",
+      "tags": [
+        "rsc",
+        "server-components",
+        "client-components",
+        "basics"
+      ]
+    }
   },
   {
     "id": "react-server-use-client",
@@ -99,7 +126,40 @@
       "Что каждый компонент в проекте становится клиентским",
       "Что файл можно использовать только внутри папки app/components"
     ],
-    "correctOption": 1
+    "correctOption": 1,
+    "en": {
+      "question": "What does the 'use client' directive mean, and where should it be declared?",
+      "shortAnswer": "'use client' declares the boundary of a client module: this file and its imports are included in the client bundle, where hooks, events, and browser APIs are available. The directive doesn't disable SSR: a client component can still render on the server for the initial HTML.",
+      "answer": "### What the directive does\n\n`'use client'` goes on the first line of the file and marks the **entry point** into the client graph. Everything this module imports also becomes client code (except server actions and content passed via `children`).\n\n```tsx\n'use client';\n\nimport { useState } from 'react';\nimport { formatPrice } from './format'; // also ships in the client bundle\n\nexport function PriceButton({ price }: { price: number }) {\n  const [open, setOpen] = useState(false);\n  return <button onClick={() => setOpen(!open)}>{formatPrice(price)}</button>;\n}\n```\n\n### What the directive doesn't do\n\n- **It doesn't forbid SSR.** A Client Component renders on the server for HTML and hydrates in the browser; both server and browser APIs are available in it.\n- **It doesn't make code browser-safe automatically.** If the module imports server code with secrets or a database, it will either pull it into the client bundle or fail at build time.\n- **It isn't needed in every file.** Mark only where interactivity starts; server parents remain server-side.",
+      "pitfalls": [
+        "Thinks 'use client' makes a component always run only in the browser.",
+        "Imports a server module with a database or secrets into a client file.",
+        "Puts the directive at the app root and turns the whole project into client code."
+      ],
+      "followUps": [
+        {
+          "q": "Where exactly should the directive be placed?",
+          "a": "At the very top of the file, before imports; it applies to the module and its import graph."
+        },
+        {
+          "q": "Can you import a client component from a server component?",
+          "a": "Yes, that's the usual direction: a server parent renders a client leaf and passes it serializable props."
+        }
+      ],
+      "topic": "The 'use client' directive",
+      "tags": [
+        "use-client",
+        "rsc",
+        "boundary",
+        "nextjs"
+      ],
+      "options": [
+        "That the file and its imports run only in the browser and never on the server",
+        "That the module and everything it imports ends up in the client graph; it's the boundary where the client bundle begins",
+        "That every component in the project becomes a client component",
+        "That the file can only be used inside the app/components folder"
+      ]
+    }
   },
   {
     "id": "react-server-usestate-in-server",
@@ -146,7 +206,34 @@
     "section": "react-server",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "Can you use useState and useEffect in a Server Component? What should you do if you need interactivity?",
+      "shortAnswer": "No: Server Components run on the server and have no state, effects, event handlers, or browser APIs — trying to use useState or useEffect will cause an error. The interactive part is moved into a client component with 'use client' and rendered inside the server one.",
+      "answer": "### Why it isn't allowed\n\nA Server Component renders once on the server and returns a description of the UI. It has no lifecycle in the browser, so `useState`, `useReducer`, `useEffect`, `useRef` for the DOM, context providers, and `onClick` don't work there.\n\n```tsx\n// ❌ Server Component\nexport default function Counter() {\n  const [count, setCount] = useState(0); // error\n  return <button onClick={() => setCount(count + 1)}>{count}</button>;\n}\n```\n\n### How to add interactivity\n\nMove it into a separate file with the `'use client'` directive:\n\n```tsx\n// Counter.tsx\n'use client';\nimport { useState } from 'react';\n\nexport function Counter() {\n  const [count, setCount] = useState(0);\n  return <button onClick={() => setCount(count + 1)}>{count}</button>;\n}\n```\n\n```tsx\n// page.tsx — Server Component\nimport { Counter } from './Counter';\n\nexport default function Page() {\n  return <main><h1>Product</h1><Counter /></main>;\n}\n```\n\nThe server page can stay async and fetch data, while the client counter receives only the props it needs. Don't turn the whole page into client components because of one button.",
+      "pitfalls": [
+        "Tries to keep state or attach onClick directly in a Server Component.",
+        "Marks the whole route as 'use client' because of one interactive button.",
+        "Passes extra data to a client component when it only needs an identifier."
+      ],
+      "followUps": [
+        {
+          "q": "Can you pass a handler function from a Server Component to a Client Component?",
+          "a": "A regular function can't be passed: props across the boundary must be serializable; you can pass a server action marked with 'use server'."
+        },
+        {
+          "q": "Where should the click be handled if the data is on the server?",
+          "a": "In the client leaf: it receives the data or an id and calls a server action or an API."
+        }
+      ],
+      "topic": "Hooks in Server Components",
+      "tags": [
+        "server-components",
+        "usestate",
+        "use-client",
+        "boundary"
+      ]
+    }
   },
   {
     "id": "react-server-actions-basics",
@@ -197,7 +284,34 @@
     "section": "react-server",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What are Server Actions and why are they needed? How do you declare and call one?",
+      "shortAnswer": "A Server Action is a server function marked with the 'use server' directive that you can pass to a form's action or call from client code; React sends the call to the server itself. It's a convenient way to perform mutations without a manual API endpoint, but the action still needs authorization checks and validation.",
+      "answer": "### What it is\n\nA Server Action is a function that runs on the server, while on the client it's represented by a reference that React can use to call it over the network. The `'use server'` directive is placed at the top of a file or a function.\n\n```tsx\n// app/actions.ts\n'use server';\n\nimport { revalidatePath } from 'next/cache';\nimport { db } from '@/lib/db';\n\nexport async function createTodo(formData: FormData) {\n  const title = String(formData.get('title') ?? '').trim();\n  if (!title) throw new Error('Title is required');\n\n  await db.todo.create({ data: { title } });\n  revalidatePath('/todos');\n}\n```\n\n```tsx\n// app/todos/page.tsx — Server Component\nimport { createTodo } from '../actions';\n\nexport default function TodosPage() {\n  return (\n    <form action={createTodo}>\n      <input name=\"title\" />\n      <button type=\"submit\">Add</button>\n    </form>\n  );\n}\n```\n\nThe form works even before client JS loads: the browser sends a POST, and React calls the function on the server. After the mutation, server data is refreshed via `revalidatePath` or `revalidateTag` (in Next.js). For errors and pending state on the client, there are `useActionState` and `useFormStatus`.\n\n### What to remember\n\nAn action is a public entry point: check authorization, validate input, and don't return extra data.",
+      "pitfalls": [
+        "Thinks a Server Action is hidden from the client and can't be called from outside.",
+        "Skips permission checks and input validation because 'the form is on the server anyway'.",
+        "Forgets to refresh cached server data after a mutation."
+      ],
+      "followUps": [
+        {
+          "q": "How does a Server Action differ from a Route Handler?",
+          "a": "A Route Handler is a separate HTTP endpoint with manual request parsing; a Server Action is a function tied to a component and form whose call React serializes."
+        },
+        {
+          "q": "Can you call a Server Action from an onClick handler?",
+          "a": "Yes, in a client component you import it and call it as an async function; React sends the request to the server."
+        }
+      ],
+      "topic": "Server Actions: basics",
+      "tags": [
+        "server-actions",
+        "mutations",
+        "forms",
+        "rsc"
+      ]
+    }
   },
   {
     "id": "react-server-db-access",
@@ -248,7 +362,34 @@
     "section": "react-server",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "Can you access the database directly from a Server Component? What are the limitations and security rules?",
+      "shortAnswer": "Yes: a Server Component can be async and call an ORM or database driver directly on the server — that code never reaches the browser. It's important not to import such a module into client components, to check user permissions, and not to pass sensitive fields or connection objects to the client.",
+      "answer": "### Yes, you can\n\nA Server Component runs on the server, so it can await a query result and render the data:\n\n```tsx\nimport { db } from '@/lib/db';\nimport { getCurrentUser } from '@/lib/auth';\n\nexport default async function OrdersPage() {\n  const user = await getCurrentUser();\n  if (!user) throw new Error('Not authorized');\n\n  const orders = await db.order.findMany({\n    where: { userId: user.id }, // permission check at the query level\n    select: { id: true, total: true, status: true }, // only the fields you need\n  });\n\n  return <OrdersList orders={orders} />;\n}\n```\n\n### Rules\n\n- **Secrets stay on the server.** The connection string, database password, and admin keys must not reach the client bundle. Don't import server modules into files with `'use client'`; use the `server-only` package to explicitly protect a module.\n- **Check permissions.** A page component is not a security boundary: the query must be filtered by the current user and tenant.\n- **Minimum data.** Select only the fields you need and don't hand the whole user object to a Client Component.\n- **Don't make unnecessary queries.** Account for the framework's caching and deduplication, and on serverless watch the database connection pool.",
+      "pitfalls": [
+        "Imports a module with a database into a file with 'use client' and pulls server code into the bundle.",
+        "Runs a query without filtering by user or tenant.",
+        "Returns the entire user record, including the password hash, to a client component."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a query in a Server Component safer than in a Client Component?",
+          "a": "The code and the database connection stay on the server; the client receives only prepared data, not access to the database."
+        },
+        {
+          "q": "What should you do about duplicate queries across different Server Components?",
+          "a": "Use the framework's cache/deduplication or a wrapper like React's cache() so the query runs once per render."
+        }
+      ],
+      "topic": "Database access from a Server Component",
+      "tags": [
+        "server-components",
+        "database",
+        "security",
+        "rsc"
+      ]
+    }
   },
   {
     "id": "react-server-output-console",
@@ -304,7 +445,41 @@
       "Оба лога только в браузере: Server Component тоже выполняется в браузере",
       "В терминале только client button, в браузере только server page"
     ],
-    "correctOption": 0
+    "correctOption": 0,
+    "en": {
+      "question": "What appears in the server terminal and in the browser console on the first page load and after a click? StrictMode is disabled, SSR is enabled.",
+      "shortAnswer": "During SSR the server runs both the Server Component (server page) and the Client Component (client button) to generate HTML. In the browser, client button runs again on hydration and then again when state updates after the click; server page never reaches the browser.",
+      "answer": "### What happens on the server\n\nNext.js renders the page on the server: first `Page` is called — `server page` appears in the terminal. Then `LikeButton` is also executed to produce the HTML, despite `'use client'`: server rendering of Client Components is needed so the user gets markup right away. So the terminal also gets `client button`.\n\n```tsx\n// Page (server) returns:\n<main>\n  <h1>{likes} likes</h1>\n  <LikeButton /> {/* renders on the server during SSR and in the browser during hydration */}\n</main>\n```\n\n### What happens in the browser\n\nThe browser receives the HTML and loads the client JS. During hydration, React calls `LikeButton` to attach handlers and reconcile the tree — `client button` appears in the browser console. A click changes the `liked` state, the component re-renders, and the log repeats. `Page` doesn't run in the browser: its code isn't part of the client bundle.\n\nTotal (without StrictMode):\n\n- terminal: `server page`, `client button`;\n- browser: `client button` on hydration and once more after the click.\n\n### Why this matters\n\n`'use client'` doesn't mean \"browser only\": the component goes through SSR. And server code with the database and secrets stays on the server — if it somehow ends up needed in the browser, that's a sign of a mistake in the boundary.",
+      "pitfalls": [
+        "Thinks a Client Component runs only in the browser and doesn't take part in SSR.",
+        "Expects console.log from a Server Component to appear in the browser console.",
+        "Forgets that a state update triggers a re-render and another log."
+      ],
+      "followUps": [
+        {
+          "q": "Why did a log from a file with 'use client' appear in the terminal?",
+          "a": "During SSR, Next.js renders client components to HTML on the server, so their function runs both there and later in the browser during hydration."
+        },
+        {
+          "q": "Would the answer change in dev mode with StrictMode?",
+          "a": "Yes: StrictMode in dev mode intentionally calls render and effects twice, so there would be more logs."
+        }
+      ],
+      "topic": "Where RSC and Client code runs",
+      "tags": [
+        "rsc",
+        "ssr",
+        "hydration",
+        "output",
+        "nextjs"
+      ],
+      "options": [
+        "Terminal: server page, then client button. Browser: client button on hydration and once more after the click",
+        "Terminal: only server page. Browser: only client button after the click",
+        "Both logs only in the browser: a Server Component also runs in the browser",
+        "Terminal: only client button; browser: only server page"
+      ]
+    }
   },
   {
     "id": "react-server-client-boundary-imports",
@@ -356,7 +531,35 @@
     "section": "react-server",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "Why can't you import a Server Component from a Client Component, and how do you avoid pulling half the app into the client bundle?",
+      "shortAnswer": "The 'use client' directive makes the module and everything it imports client-side: a server component imported from a client one either breaks the build or turns into client code. Keep client components as leaves, and pass server content into them through children from a server parent.",
+      "answer": "### Direction of imports\n\nThe `'use client'` boundary is one-way: a Server Component can import a Client Component, but a Client Component cannot import a Server Component as a server one — its imports become part of the client graph.\n\n```tsx\n// page.tsx — Server Component\nimport { Filters } from './Filters'; // Filters.tsx starts with 'use client'\n\nexport default function Page() {\n  return (\n    <section>\n      <Filters />\n      <ServerChart /> {/* stays on the server */}\n    </section>\n  );\n}\n```\n\nIf `Filters.tsx` imports `ServerChart`, it ends up in the client bundle at build time; an `async` component with a database won't run there and will throw an error. Everything in the import graph of a file with `'use client'` ships to the browser.\n\n### In practice\n\n- Keep `'use client'` as low as possible: buttons, forms, and filters are leaves, while pages and layout stay on the server.\n- Pass server content to a client component through `children` or a slot prop from a server parent: it renders on the server and doesn't end up in the client JS.\n\n```tsx\nfunction Collapsible({ children }: { children: React.ReactNode }) {\n  const [open, setOpen] = useState(false);\n  return (\n    <div>\n      <button onClick={() => setOpen((v) => !v)}>Details</button>\n      {open && children}\n    </div>\n  );\n}\n```\n\nThis is the main composition pattern: interactivity on the client, content and data on the server.",
+      "pitfalls": [
+        "Imports a server component with async and a database into a client component.",
+        "Puts 'use client' at the layout level and pulls entire sections into the bundle.",
+        "Passes a server component to a client one via a normal import instead of children from a server parent."
+      ],
+      "followUps": [
+        {
+          "q": "Can you pass a Server Component to a Client Component as a prop?",
+          "a": "Yes, if a server parent does it: the element or children are passed as a finished UI description and don't pull server code into the bundle."
+        },
+        {
+          "q": "How does that differ from importing a Server Component inside a client file?",
+          "a": "On import, the module becomes part of the client graph and loses its server capabilities; passing it through children keeps rendering on the server."
+        }
+      ],
+      "topic": "The use client boundary and imports",
+      "tags": [
+        "use-client",
+        "boundary",
+        "rsc",
+        "composition",
+        "bundling"
+      ]
+    }
   },
   {
     "id": "react-server-optimistic",
@@ -407,7 +610,34 @@
     "section": "react-server",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How do you optimistically add a comment with useOptimistic, and what happens to the temporary item if the Server Action fails?",
+      "shortAnswer": "useOptimistic shows a temporary state while the action is in flight: in a client component you call addOptimistic before awaiting the server function, and the list updates immediately. When the action finishes or fails, the optimistic state is discarded and the UI falls back to real data; for showing errors it's combined with useActionState.",
+      "answer": "### How it works\n\n`useOptimistic(actualState, updateFn)` takes the real data and returns an optimistic copy plus an `addOptimistic` function that can be called inside an action or transition.\n\n```tsx\n'use client';\nimport { useOptimistic } from 'react';\nimport { addComment } from './actions';\n\ntype Comment = { id: string; text: string };\n\nexport function Comments({ comments }: { comments: Comment[] }) {\n  const [optimistic, addOptimistic] = useOptimistic(\n    comments,\n    (state, temp: Comment) => [...state, temp],\n  );\n\n  async function formAction(formData: FormData) {\n    const text = String(formData.get('text') ?? '').trim();\n    if (!text) return;\n    addOptimistic({ id: `temp-${crypto.randomUUID()}`, text });\n    await addComment(text);\n  }\n\n  return (\n    <>\n      <ul>{optimistic.map((c) => <li key={c.id}>{c.text}</li>)}</ul>\n      <form action={formAction}>\n        <input name=\"text\" />\n        <button>Send</button>\n      </form>\n    </>\n  );\n}\n```\n\n### Important details\n\nThe temporary item exists only during the action: after `addComment` and a data refresh, `comments` arrives as a new prop and the temporary item disappears. If the action fails, the optimistic state rolls back — the real data stays unchanged. Handle the error through `useActionState` and show a message; give temporary items a unique key. React 19 resets uncontrolled form fields automatically after a successful action.",
+      "pitfalls": [
+        "Calls addOptimistic outside an action or transition.",
+        "Duplicates optimistic items into permanent state and tries to roll them back manually.",
+        "Doesn't show the action error: the temporary item disappears and the user has no idea it wasn't saved."
+      ],
+      "followUps": [
+        {
+          "q": "Do you need to manually remove the temporary comment on error?",
+          "a": "No, React discards the optimistic state when the action finishes; what matters is showing the error to the user and preserving the entered text."
+        },
+        {
+          "q": "Why must useOptimistic be in a Client Component?",
+          "a": "It works with state and updates during a user action; a Server Component has no state and runs once on the server."
+        }
+      ],
+      "topic": "useOptimistic and a form",
+      "tags": [
+        "useoptimistic",
+        "server-actions",
+        "forms",
+        "rsc"
+      ]
+    }
   },
   {
     "id": "react-server-streaming-suspense",
@@ -455,7 +685,35 @@
     "section": "react-server",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How do Server Components and Suspense enable streaming rendering, and what does the user see while the slow part is still not ready?",
+      "shortAnswer": "With streaming, the server immediately sends the page shell and the ready parts, while slow server components are wrapped in Suspense with a fallback. The browser shows the skeleton, then React streams in the finished HTML and replaces the fallback without waiting for the entire response.",
+      "answer": "### How the stream works\n\nDuring SSR, the server doesn't have to assemble the whole page first: it sends the shell and the ready parts, and for slow components a fallback, then streams in the finished HTML with instructions on where to insert it.\n\n```tsx\nimport { Suspense } from 'react';\n\nexport default function ProductPage() {\n  const reviews = getReviews(); // the promise starts right away, without await\n\n  return (\n    <main>\n      <h1>Product</h1>\n      <Suspense fallback={<p>Loading reviews…</p>}>\n        <Reviews promise={reviews} />\n      </Suspense>\n    </main>\n  );\n}\n\nasync function Reviews({ promise }: { promise: Promise<Review[]> }) {\n  const reviews = await promise;\n  return <ul>{reviews.map((r) => <li key={r.id}>{r.text}</li>)}</ul>;\n}\n```\n\n### What the user sees\n\nFirst the header with the fallback arrives and renders, so the page becomes interactive sooner. When `Reviews` finishes, React replaces the fallback with the list. Each `<Suspense>` boundary streams independently: a slow block doesn't block the others.\n\n### In practice\n\n- Start independent queries early and in parallel (`const a = getA(); const b = getB();`) to avoid a waterfall.\n- Don't wrap the whole app in `<Suspense>`: local boundaries give a faster first screen.\n- In Next.js, `loading.tsx` automatically creates a boundary for a route segment.\n- Errors from a streamed block are caught by an Error Boundary, not Suspense.",
+      "pitfalls": [
+        "Puts await at the top of the page before Suspense and blocks the entire first byte.",
+        "Creates sequential queries that wait for each other unnecessarily.",
+        "Expects Suspense to catch a rejected request's error."
+      ],
+      "followUps": [
+        {
+          "q": "Why is it important to start promises before Suspense?",
+          "a": "If await is above the boundary, the server can't send the shell and fallback until the request completes."
+        },
+        {
+          "q": "How does loading.tsx differ from a manual Suspense?",
+          "a": "It's a Next.js file convention: it automatically wraps the route segment in Suspense with your fallback component."
+        }
+      ],
+      "topic": "RSC, Suspense, and streaming",
+      "tags": [
+        "rsc",
+        "suspense",
+        "streaming",
+        "ssr",
+        "nextjs"
+      ]
+    }
   },
   {
     "id": "react-server-actions-security",
@@ -507,6 +765,34 @@
     "section": "react-server",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "A Server Action is called from the client. What security checks are mandatory inside the action, and what does Next.js's built-in mechanism protect against?",
+      "shortAnswer": "A Server Action is a public HTTP endpoint: inside it you must check authentication and authorization for the specific resource, validate all input, and avoid returning extra fields. Next.js provides basic CSRF protection by comparing Origin and Host for POST requests, but that doesn't replace permission checks and validation.",
+      "answer": "### An action is a public endpoint\n\nThe fact that a function is marked `'use server'` and called from the UI doesn't make it private: the client can send any arguments, and an attacker can replay the request. The rules are the same as for an API route.\n\n```ts\n'use server';\nimport { z } from 'zod';\nimport { revalidatePath } from 'next/cache';\nimport { auth } from '@/lib/auth';\nimport { db } from '@/lib/db';\n\nexport async function deleteTask(input: unknown) {\n  const session = await auth();\n  if (!session) throw new Error('UNAUTHORIZED');\n\n  const { taskId } = z.object({ taskId: z.string().uuid() }).parse(input);\n  const result = await db.task.deleteMany({\n    where: { id: taskId, workspaceId: session.workspaceId },\n  });\n  if (result.count === 0) throw new Error('FORBIDDEN');\n  revalidatePath('/tasks');\n}\n```\n\n### What to check\n\n- **Authentication and authorization:** who the user is and whether they're allowed to touch this particular object (IDOR); hidden fields and client-side checks are untrusted.\n- **Validation:** types, lengths, and allowed values — on the server (Zod, Valibot, or by hand).\n- **Minimum data:** don't return the entire record, tokens, error stacks, or internal IDs; rate-limit mutations.\n\n### About CSRF\n\nFor Server Actions, Next.js allows only POST and compares `Origin` with `Host` (behind a proxy, configure `serverActions.allowedOrigins`). This reduces the risk of CSRF but doesn't remove the need for authorization.",
+      "pitfalls": [
+        "Relies only on the origin CSRF check and doesn't verify that the object belongs to the user.",
+        "Validates data only on the client and trusts hidden form fields.",
+        "Returns the full record with tokens or internal fields from the action."
+      ],
+      "followUps": [
+        {
+          "q": "Is checking the user's role enough?",
+          "a": "No, operations on a specific object need an owner or tenant check: otherwise IDOR/BOLA is possible."
+        },
+        {
+          "q": "Can a Server Action be used as a public API for a mobile app?",
+          "a": "Technically yes, but you'll have to design the contract and security like a regular API; often an explicit Route Handler with versioning and rate limiting is more appropriate."
+        }
+      ],
+      "topic": "Server Actions security",
+      "tags": [
+        "server-actions",
+        "security",
+        "csrf",
+        "authorization",
+        "validation"
+      ]
+    }
   }
 ]

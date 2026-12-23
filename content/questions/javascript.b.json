@@ -45,7 +45,34 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How does the JavaScript event loop work, and what happens to a call when it hits an asynchronous operation?",
+      "shortAnswer": "JavaScript is single-threaded: synchronous code runs on the call stack, while asynchronous operations are delegated to the host environment — the browser or Node.js. When an operation completes, its callback is queued, and the event loop runs it only once the call stack is empty.",
+      "answer": "### Who does what\n\nThe JavaScript engine has a single thread, one **call stack**, and one **event loop**. The engine itself only runs synchronous JS; asynchrony is provided by the host environment: the browser (Web APIs, timers, network) or Node.js (libuv, built-in modules).\n\n### The path of an asynchronous call\n\n```js\nconsole.log('start');\nsetTimeout(() => console.log('timer'), 0);\nfetch('/api').then(() => console.log('fetch'));\nconsole.log('end');\n```\n\n1. `setTimeout` registers a timer in the environment and returns control immediately.\n2. `fetch` starts the request, and `.then` only subscribes to the promise.\n3. Synchronous code (`start`, `end`) runs to completion, and the stack empties.\n4. When the timer fires or the response arrives, the callback is placed in the task queue.\n5. The event loop picks up the next task only when the stack is empty.\n\n### Queues\n\n- **Macrotasks (tasks):** timers, input events, network callbacks, `MessageChannel`.\n- **Microtasks:** promise reactions, `queueMicrotask`, `MutationObserver`.\n\nAfter each macrotask, the engine drains the microtask queue completely, and only then can it render or run the next task. In Node.js, libuv phases and a separate `process.nextTick` queue are added on top of that.\n\n### Why it matters\n\nA long synchronous task blocks the event loop: timers, promises, and rendering all wait until the stack frees up.",
+      "pitfalls": [
+        "Saying that the JavaScript engine itself runs asynchronous operations rather than the host environment.",
+        "Assuming the callback runs immediately when the operation completes, even if the stack is busy.",
+        "Confusing the task queue with the microtask queue and their processing order."
+      ],
+      "followUps": [
+        {
+          "q": "Why does an infinite loop in JS freeze the page?",
+          "a": "It occupies the single call stack, so the event loop cannot pick up any task and never reaches rendering or event handling."
+        },
+        {
+          "q": "Where do Web Workers run?",
+          "a": "In a separate thread with its own event loop and stack; they communicate with the main thread via postMessage, so heavy computation does not block the UI."
+        }
+      ],
+      "topic": "Event loop",
+      "tags": [
+        "event-loop",
+        "call-stack",
+        "async",
+        "web-apis"
+      ]
+    }
   },
   {
     "id": "js-microtasks-vs-macrotasks",
@@ -93,7 +120,34 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How do microtasks differ from macrotasks, and why do promises run before setTimeout?",
+      "shortAnswer": "Microtasks (promise reactions, queueMicrotask) run right after the current macrotask and before the next render, and the microtask queue is drained completely, including tasks added while draining. Macrotasks — timers, events, I/O — run one per event loop turn.",
+      "answer": "### Two queues\n\n| | Macrotasks (tasks) | Microtasks |\n|---|---|---|\n| Examples | `setTimeout`, `setInterval`, events, network callbacks, `setImmediate` in Node | `then/catch/finally` reactions, `await`, `queueMicrotask`, `MutationObserver` |\n| When they run | one per event loop turn | after each macrotask, before rendering and the next task |\n| How many at a time | one task | the queue is drained completely |\n\n```js\nsetTimeout(() => console.log('macro'), 0);\nPromise.resolve().then(() => console.log('micro 1'));\nqueueMicrotask(() => console.log('micro 2'));\nconsole.log('sync');\n// sync, micro 1, micro 2, macro\n```\n\n### The key rule\n\nWhen a task finishes (and after each callback in Node.js), a **microtask checkpoint** occurs: the engine runs microtasks until the queue is empty. If a microtask enqueues another microtask, it runs in the same checkpoint, before timers and rendering.\n\n### Practical consequences\n\n- The continuation after `await` is a microtask, so it runs before `setTimeout`.\n- A recursive `queueMicrotask` or an infinite `.then` chain occupies the thread forever: timers and rendering never happen.\n- `requestAnimationFrame` is called before rendering, after microtasks are processed and between tasks.",
+      "pitfalls": [
+        "Thinking a microtask can interrupt the currently running synchronous function.",
+        "Assuming `setTimeout(fn, 0)` and a promise run in the same \"round\" and in registration order.",
+        "Forgetting that microtasks created inside microtasks run before the next macrotask."
+      ],
+      "followUps": [
+        {
+          "q": "Can a microtask interrupt the current synchronous code?",
+          "a": "No. It runs only after the stack is empty, that is, after the current task completes."
+        },
+        {
+          "q": "When does the browser call requestAnimationFrame?",
+          "a": "Before rendering a frame, after the microtask queue is drained and the current task completes; in hidden tabs rAF is not called."
+        }
+      ],
+      "topic": "Event loop",
+      "tags": [
+        "event-loop",
+        "microtasks",
+        "macrotasks",
+        "promises"
+      ]
+    }
   },
   {
     "id": "js-queue-microtask",
@@ -140,7 +194,33 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What is queueMicrotask for, and when should you choose it over Promise.resolve().then() or setTimeout(fn, 0)?",
+      "shortAnswer": "queueMicrotask enqueues a callback in the same microtask queue as promise reactions but without creating a promise. Unlike setTimeout(fn, 0), it runs before the next render and the next task; errors thrown in the callback become ordinary uncaught exceptions rather than a promise rejection.",
+      "answer": "### What the API does\n\n`queueMicrotask(fn)` adds `fn` to the microtask queue. The callback runs after the current synchronous code completes, in registration order, before rendering and the next macrotask.\n\n```js\nconsole.log('A');\nqueueMicrotask(() => console.log('B'));\nPromise.resolve().then(() => console.log('C'));\nsetTimeout(() => console.log('D'), 0);\nconsole.log('E');\n// A, E, B, C, D\n```\n\n### Comparison\n\n- **`queueMicrotask` vs `Promise.resolve().then()`:** they run at the same point, but `queueMicrotask` does not create a promise and does not turn an error into a rejection. A thrown exception surfaces as an uncaught error (`error` event in the browser, `uncaughtException` in Node.js), not as an `unhandledRejection`.\n- **`queueMicrotask` vs `setTimeout(fn, 0)`:** a timer is a macrotask. It runs later, after a possible render and other tasks, with delay and rounding, and returns an ID for `clearTimeout`.\n\n### When to use it\n\nWhen you need a guaranteed order of \"after the current stack, but before the next task\": defer a notification after a state change, release a busy flag, run a consistent cleanup. To \"let the browser paint a frame\", you need `setTimeout` or `requestAnimationFrame` instead.",
+      "pitfalls": [
+        "Expecting an error thrown inside queueMicrotask to be caught by the nearest catch or to reject a promise.",
+        "Using queueMicrotask to \"yield to the thread\" for rendering — it does not let the browser paint a frame.",
+        "Assuming queueMicrotask runs synchronously or before microtasks that were already queued."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if queueMicrotask calls itself recursively?",
+          "a": "The microtask queue never empties: the event loop gets stuck in the microtask checkpoint, and timers and rendering never run."
+        },
+        {
+          "q": "Why doesn't an error in queueMicrotask trigger unhandledrejection?",
+          "a": "Because the callback is not tied to a promise: the exception surfaces as an ordinary uncaught exception in the current execution context."
+        }
+      ],
+      "topic": "Queueing microtasks",
+      "tags": [
+        "queueMicrotask",
+        "microtasks",
+        "timers"
+      ]
+    }
   },
   {
     "id": "js-nexttick-vs-microtask",
@@ -188,7 +268,34 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "In Node.js, how does process.nextTick differ from Promise.then and queueMicrotask? Which runs first?",
+      "shortAnswer": "Node.js has a separate nextTick queue that is drained before the promise microtask queue after every event loop operation. So a process.nextTick callback runs before Promise.then and queueMicrotask, and a recursive nextTick can starve timers and I/O forever.",
+      "answer": "### Two queues in Node.js\n\nThe browser only has a microtask queue. Node.js adds the **nextTick queue**: it is processed after the current operation (a callback, an event loop phase) and **before** promise microtasks.\n\n```js\nsetTimeout(() => console.log('timeout'), 0);\nPromise.resolve().then(() => console.log('promise'));\nprocess.nextTick(() => console.log('nextTick'));\nqueueMicrotask(() => console.log('microtask'));\nconsole.log('sync');\n// sync, nextTick, promise, microtask, timeout\n```\n\n`Promise.then` and `queueMicrotask` go into the same microtask queue and run in registration order. `process.nextTick` always jumps ahead of them. If you schedule another `nextTick` inside a `nextTick`, it also runs before promises — the nextTick queue is drained completely.\n\n### Why it works this way\n\n`process.nextTick` predates native promises and lets you defer work to the end of the current operation without waiting for event loop phases. For example, so user code can attach handlers to an object that was just created.\n\n### What to choose\n\n- In portable code (browser and Node.js) — `queueMicrotask` or promises.\n- `process.nextTick` — when you need priority over promises in Node.js or are working with legacy code.\n- An infinite recursive `nextTick` (and an infinite chain of microtasks) prevents the event loop from reaching timers and I/O — that is starvation.",
+      "pitfalls": [
+        "Treating process.nextTick as an ordinary microtask on par with Promise.then.",
+        "Not knowing that the nextTick queue is drained before promise microtasks.",
+        "Building a recursive nextTick to wait for an event — that can freeze the process."
+      ],
+      "followUps": [
+        {
+          "q": "Can process.nextTick be used in the browser?",
+          "a": "No, it is a Node.js API; the closest browser equivalent is queueMicrotask, but it has no priority over promises there."
+        },
+        {
+          "q": "What runs first: a nextTick scheduled inside setTimeout, or a promise scheduled before the timer?",
+          "a": "The promise scheduled before the timer fires runs earlier in its own checkpoint; when the timer callback starts, its nextTick only overtakes microtasks created inside that same callback."
+        }
+      ],
+      "topic": "Node.js event loop",
+      "tags": [
+        "nodejs",
+        "nextTick",
+        "microtasks",
+        "event-loop"
+      ]
+    }
   },
   {
     "id": "js-promise-states",
@@ -235,7 +342,33 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What states can a promise be in, and can it be \"re-resolved\"?",
+      "shortAnswer": "A promise has three states: pending, fulfilled, and rejected. The transition out of pending happens only once; after settlement the state and value or reason never change, and subsequent calls to resolve and reject are ignored.",
+      "answer": "### Three states\n\n- **pending** — the outcome is not known yet.\n- **fulfilled** — the promise is fulfilled with a value.\n- **rejected** — the promise is rejected with a reason.\n\nThe first two and the last are collectively called **settled**. A promise moves from `pending` to `fulfilled` or `rejected` exactly once.\n\n```js\nlet resolve;\nconst p = new Promise((r) => { resolve = r; });\nresolve(1);\nresolve(2); // ignored\np.then(console.log); // 1\n\nnew Promise((resolve, reject) => {\n  resolve('ok');\n  reject(new Error('too late')); // ignored\n}).then(console.log); // ok\n```\n\n### Important nuances\n\n- `resolve(otherPromise)` does not \"fulfill\" the promise with a promise value; it **adopts its state**: the promise stays pending until the passed promise settles and then receives its value or reason.\n- `.then` is always asynchronous: the callback goes into a microtask even if the promise is already settled.\n- `Promise.resolve(p)` returns `p` itself if `p` is a native promise with the same constructor; `new Promise` always creates a new one.\n- A promise cannot be cancelled from the outside: it has no `cancel` method, and cancellation is implemented via an external signal.\n\n### A common mistake\n\nConfusing `resolve(thenable)` with `fulfill(thenable)`: you cannot resolve a promise to a thenable as a value, because it will be assimilated.",
+      "pitfalls": [
+        "Thinking that reject after resolve will move the promise to rejected.",
+        "Expecting then to be called synchronously for an already settled promise.",
+        "Confusing resolve with another promise and fulfilling with a promise value."
+      ],
+      "followUps": [
+        {
+          "q": "What does Promise.resolve(existingPromise) return?",
+          "a": "If existingPromise is a native promise with the same constructor, it returns that same promise; otherwise it creates a new promise that adopts its state."
+        },
+        {
+          "q": "Can you inspect a promise's state synchronously?",
+          "a": "No, there is no standard API for that; the state can only be observed through then/catch/finally or debugging tools such as util.inspect in Node.js."
+        }
+      ],
+      "topic": "Promises",
+      "tags": [
+        "promises",
+        "promise-states",
+        "microtasks"
+      ]
+    }
   },
   {
     "id": "js-promise-chaining",
@@ -282,7 +415,33 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How does promise chaining work, and what does return inside then do?",
+      "shortAnswer": "then always returns a new promise. Its fate is determined by the callback's result: a plain value fulfills the promise, a returned promise is adopted, and a thrown exception rejects the promise. If you forget return, the next then receives undefined.",
+      "answer": "### then returns a new promise\n\n```js\nPromise.resolve(1)\n  .then((v) => v + 1) // returned 2\n  .then((v) => Promise.resolve(v * 10)) // returned a promise: adoption\n  .then((v) => { throw new Error('fail'); })\n  .then(() => console.log('skipped'))\n  .catch((e) => { console.log(e.message); return 100; })\n  .then((v) => console.log(v)); // fail, 100\n```\n\n- `then(onFulfilled, onRejected)` takes up to two callbacks; `catch(fn)` is equivalent to `then(undefined, fn)`.\n- Returning a plain value fulfills the next promise with that value.\n- Returning a promise or thenable makes the next promise wait for it to settle and adopt its result.\n- `throw` inside a callback rejects the next promise; the error \"skips\" all `then` calls without a rejection callback until the nearest `catch`.\n- If `catch` returns a plain value, the chain recovers and subsequent `then` calls run with that value.\n- `finally(fn)` does not receive the value and passes it through unchanged; if `fn` returns a promise, the chain waits for it.\n\n### Why return matters\n\n```js\nfetch(url)\n  .then((res) => { res.json(); }) // forgot return\n  .then((data) => console.log(data)); // undefined\n```\n\nWithout `return`, the next step receives `undefined`, and an error from the dropped promise can become an unhandled rejection. Returning a promise from `then` adds extra microtasks for adoption but preserves the order within the chain.",
+      "pitfalls": [
+        "Not returning a value or a promise from the then callback — the next step receives undefined.",
+        "Expecting catch to handle errors from a parallel branch of the chain, not only its own.",
+        "Using finally to handle errors or transform the value."
+      ],
+      "followUps": [
+        {
+          "q": "Why is return await sometimes needed in an async function?",
+          "a": "Inside try/catch, return await lets that same catch handle a rejection of the returned promise; without await the promise is returned outward and the error goes to the caller."
+        },
+        {
+          "q": "What does then return if its callback returns a rejected promise?",
+          "a": "The new promise becomes rejected with the same reason, and the error travels down the chain to the nearest catch."
+        }
+      ],
+      "topic": "Promises",
+      "tags": [
+        "promises",
+        "promise-chaining",
+        "error-handling"
+      ]
+    }
   },
   {
     "id": "js-thenable-assimilation",
@@ -329,7 +488,33 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What is a thenable, and how do promises work with it?",
+      "shortAnswer": "A thenable is any object or function with a then method. A promise assimilates it: it calls then(resolve, reject) asynchronously, in a microtask, honors only the first call to resolve or reject, and ignores later ones. This provides compatibility with libraries and custom \"promise-like\" objects.",
+      "answer": "### Definition\n\nA thenable is anything with a callable `then` property. It is not necessarily a real `Promise`: `then` may belong to a jQuery Deferred, an ORM query, or a callback wrapper. A real promise is distinguished by its guarantees: its state changes only once, and `then` callbacks are always asynchronous.\n\n```js\nconst thenable = {\n  then(resolve, reject) {\n    console.log('then called');\n    resolve(42);\n    resolve(99); // ignored\n    throw new Error('ignored'); // too late\n  },\n};\n\nconsole.log('before');\nPromise.resolve(thenable).then((v) => console.log(v));\nconsole.log('after');\n// before, after, then called, 42\n```\n\n### How assimilation works\n\n1. `Promise.resolve(x)` or `resolve(x)` sees that `x` is an object with a callable `then`.\n2. The promise becomes `pending` and schedules a call to `then` in a separate microtask (PromiseResolveThenableJob).\n3. `then` is called with `resolve` and `reject` functions; only the first call counts.\n4. If `then` throws before calling resolve or reject, the promise is rejected; an exception thrown after a decision has been made is ignored.\n5. `then` may call resolve with another thenable — assimilation continues recursively.\n\n`Promise.all`, `await`, and `.then` return thenables the same way: `await thenable` waits for it. If `then` is a getter, it is read once; if reading it throws, the promise is rejected.\n\n### The catch\n\nA broken thenable may never call resolve/reject — the promise hangs forever — or call resolve twice. A native promise is protected from this; the thenable itself is not.",
+      "pitfalls": [
+        "Assuming a thenable guarantees a single resolve/reject call and asynchrony.",
+        "Expecting the thenable's then to be called synchronously inside Promise.resolve.",
+        "Thinking await can only wait for real Promises."
+      ],
+      "followUps": [
+        {
+          "q": "Why is the call to then in PromiseResolveThenableJob deferred to a microtask?",
+          "a": "To preserve the promises' uniform asynchronous contract and avoid running user code synchronously before the promise is created and returned."
+        },
+        {
+          "q": "What happens to await if the thenable throws inside then?",
+          "a": "The promise wrapping the thenable becomes rejected with that exception, and await throws it at the await site."
+        }
+      ],
+      "topic": "Promises",
+      "tags": [
+        "promises",
+        "thenable",
+        "promise-resolution"
+      ]
+    }
   },
   {
     "id": "js-unhandled-rejection",
@@ -377,7 +562,34 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What is an unhandled rejection, and when is a promise considered unhandled?",
+      "shortAnswer": "A rejected promise with no handler is considered unhandled if, by the end of the microtask, nobody has attached a rejection callback to it. In the browser this is the unhandledrejection event; in Node.js it is the process unhandledRejection event, and by default Node.js terminates the process.",
+      "answer": "### When a promise is \"unhandled\"\n\nThe engine marks a promise as unhandled if it is rejected and no handler is attached (`catch`, the second argument to `then`, `await` inside `try`). The check happens after the microtask queue is drained, not at the moment of `reject`.\n\n```js\nconst p = Promise.reject(new Error('boom'));\n// a handler in the same tick makes it in time: no notification\np.catch(() => {});\n\nPromise.reject(new Error('late'))\n  .then(() => {});\nsetTimeout(() => {\n  // in the browser unhandledrejection has already fired; catch here is too late\n}, 0);\n```\n\n### Browser\n\nThe `unhandledrejection` event on `window` provides `event.reason` and `event.promise`. Calling `event.preventDefault()` suppresses the default logging but does not \"fix\" the error. If a handler is attached later, `rejectionhandled` fires.\n\n```js\nwindow.addEventListener('unhandledrejection', (event) => {\n  reportToMonitoring(event.reason);\n  event.preventDefault();\n});\n```\n\n### Node.js\n\nThe `unhandledRejection` event on `process`. Since Node.js 15, the default mode is `throw`: an unhandled rejection terminates the process with a non-zero exit code. A `process.on('unhandledRejection')` handler should be used only for logging and controlled shutdown.\n\n### How to avoid it\n\n- `await` or `return` every promise; for fire-and-forget, use `void task().catch(logError)`.\n- Catch errors inside `async` callbacks passed to `forEach`/`map`: `forEach` does not wait for promises.\n- Enable the linter rules `no-floating-promises` and `no-misused-promises`.",
+      "pitfalls": [
+        "Attaching catch in a later setTimeout or task and considering that sufficient.",
+        "Logging an error in catch without rethrowing when the caller needs to know about the failure.",
+        "Using an async callback in forEach and losing its promises."
+      ],
+      "followUps": [
+        {
+          "q": "Can try/catch catch unhandledrejection?",
+          "a": "No, try/catch only catches synchronous exceptions and await errors within its block; the global event is a separate mechanism."
+        },
+        {
+          "q": "Why can a promise rejected inside an async function without await become unhandled?",
+          "a": "Because nobody awaits or handles the promise it returns; the error stays trapped inside that promise."
+        }
+      ],
+      "topic": "Promises",
+      "tags": [
+        "promises",
+        "unhandled-rejection",
+        "nodejs",
+        "error-handling"
+      ]
+    }
   },
   {
     "id": "js-promise-combinators",
@@ -428,7 +640,33 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How do Promise.all, allSettled, race, and any differ, and when should you use each?",
+      "shortAnswer": "Promise.all waits for all promises and rejects on the first error; allSettled waits for all and returns each status; race settles with the first settled promise (success or error); any resolves with the first success, and rejects with an AggregateError if all fail.",
+      "answer": "### Summary\n\n| Method | Success | Failure | When to use |\n|---|---|---|---|\n| `Promise.all` | array of values | the first error | all steps are required |\n| `Promise.allSettled` | array of `{status, value \\| reason}` | never rejects | you need results for all, errors are acceptable |\n| `Promise.race` | the first settled promise | the first error | timeout, racing |\n| `Promise.any` | the first success | `AggregateError` with all reasons | one successful source is enough |\n\n### Details\n\n- **Result order of `all` and `allSettled`** matches the input array order, not the order in which promises settle.\n- **`race`** settles with the first settled promise: if a request fails first, `race` rejects.\n- **`any`** ignores errors while there is still a chance of success; if all reject, the reasons are in `error.errors`.\n- **Cancellation:** no combinator cancels the other promises. Requests keep running; their results are simply ignored — use `AbortController` to cancel.\n- **Empty array:** `all` and `allSettled` resolve immediately with `[]`; `race` and `any` stay pending forever.\n- The input is any iterable; values are wrapped via `Promise.resolve`.\n\n```js\nconst results = await Promise.allSettled(urls.map((u) => fetch(u)));\nconst ok = results.filter((r) => r.status === 'fulfilled').map((r) => r.value);\n```",
+      "pitfalls": [
+        "Thinking Promise.all cancels the remaining requests on the first error.",
+        "Expecting Promise.any to reject on the first error like race.",
+        "Mixing up result order: all keeps input order, not completion order."
+      ],
+      "followUps": [
+        {
+          "q": "How do you implement a request timeout with Promise.race?",
+          "a": "Race fetch against a promise that rejects via setTimeout; but fetch itself keeps running, so AbortSignal.timeout is preferable nowadays."
+        },
+        {
+          "q": "What is AggregateError?",
+          "a": "A built-in error class that Promise.any uses when all promises reject; the array of reasons is available in the errors property."
+        }
+      ],
+      "topic": "Promises",
+      "tags": [
+        "promises",
+        "promise-combinators",
+        "error-handling"
+      ]
+    }
   },
   {
     "id": "js-promise-with-resolvers",
@@ -475,7 +713,33 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What does Promise.withResolvers solve, and when is it more convenient than the new Promise constructor?",
+      "shortAnswer": "Promise.withResolvers() returns an object { promise, resolve, reject }, letting you move the resolution functions outside without an executor wrapper. It is an ES2024 standard, available in current browsers and Node.js 22+.",
+      "answer": "### Before and after\n\n```js\n// Classic approach: variables have to be declared outside\nlet resolve, reject;\nconst promise = new Promise((res, rej) => {\n  resolve = res;\n  reject = rej;\n});\n\n// With Promise.withResolvers\nconst { promise, resolve, reject } = Promise.withResolvers();\n```\n\nThe semantics are the same as `new Promise`: `resolve` accepts a value, a promise, or a thenable; `reject` rejects; repeated calls are ignored. Only the shape differs: no executor and no variables declared with `let`.\n\n### When it is convenient\n\n- **Deferred queue:** a promise is created up front and settled later by an event or timer.\n- **Request–response correlation:** `resolve` is stored in a `Map` keyed by ID and called when the response arrives.\n- **Wrappers around events and callbacks:** `once`, \"wait for the first of several events\", pauses.\n- **Custom primitives:** semaphores, queues, waiting for a resource to be released.\n\n```js\nfunction once(emitter, event) {\n  const { promise, resolve, reject } = Promise.withResolvers();\n  emitter.addEventListener(event, resolve, { once: true });\n  // if needed, reject can be called from outside on timeout or abort\n  return promise;\n}\n```\n\n### Limitations\n\n- Cancellation is still not built in: a promise cannot be \"cancelled\", only rejected via `reject` or raced against a signal.\n- If `promise` never settles and nobody subscribes to it, you get a leak or an eternally pending await.\n- Older environments need a polyfill, which is only a few lines.",
+      "pitfalls": [
+        "Thinking resolve returns a value or that a promise can be resolved again.",
+        "Leaving a promise without a handler and getting an unhandled rejection on failure.",
+        "Confusing withResolvers with a cancellable promise."
+      ],
+      "followUps": [
+        {
+          "q": "How does Promise.withResolvers differ from Promise.resolve?",
+          "a": "Promise.resolve creates an already fulfilled promise (or adopts another state), while withResolvers returns a new pending promise along with resolve and reject functions."
+        },
+        {
+          "q": "How do you cancel such a promise?",
+          "a": "The promise itself cannot be cancelled: either reject it via reject or race it against a cancellation signal and ignore the late result."
+        }
+      ],
+      "topic": "Promises",
+      "tags": [
+        "promises",
+        "es2024",
+        "withResolvers"
+      ]
+    }
   },
   {
     "id": "js-async-await-desugaring",
@@ -523,7 +787,34 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What does async/await roughly transform into, and how many microtasks does await add?",
+      "shortAnswer": "An async function always returns a promise, and await is syntax for waiting on it: the function suspends and its continuation is queued as a microtask after the awaited promise settles. Each await adds at least one microtask, even for an already resolved value.",
+      "answer": "### Syntactic sugar over promises\n\n```js\nasync function getData(url) {\n  const res = await fetch(url);\n  return res.json();\n}\n\n// roughly equivalent without async/await:\nfunction getData(url) {\n  return fetch(url).then((res) => res.json());\n}\n```\n\nThe engine does not literally have to turn the code into a `then` chain: in the specification an async function uses promises and reactions, while implementations such as V8 compile it to a generator with a runner. The meaning is the same: `await` subscribes to a promise and suspends the function.\n\n### How many ticks\n\n- `await` on an **already fulfilled** native promise still suspends the function: the continuation runs in a microtask, not synchronously. For example, `await 42` is at least one tick.\n- `await` on a **pending promise** resumes after it settles, also in a microtask.\n- Returning a value from an async function fulfills its promise; `return` without a promise adds no extra wait, while `return somePromise` makes the outer promise adopt the inner one's state.\n- Returning a promise from a `then` callback adds separate microtasks for adoption, so a hand-written chain and async/await may differ by 1–2 ticks.\n\n```js\nasync function f() { return 1; }\nf().then(() => console.log('then'));\nPromise.resolve().then(() => console.log('tick'));\n// tick, then — the async function returns an already fulfilled promise,\n// but handlers still go through microtasks in subscription order\n```\n\n### Why it matters in interviews\n\nThe output order in `async/await` puzzles is determined by the fact that `await` always yields the current stack and resumes in a microtask registered at the moment of `await`.",
+      "pitfalls": [
+        "Saying that await blocks the thread or runs synchronously for an already settled value.",
+        "Assuming async/await and then always produce exactly the same number of microtasks in any scenario.",
+        "Forgetting that an async function always returns a promise, even without an explicit return."
+      ],
+      "followUps": [
+        {
+          "q": "Why does code after await run after the synchronous code that follows the call?",
+          "a": "Because await suspends the function and queues its continuation as a microtask, while the caller's synchronous code keeps running immediately."
+        },
+        {
+          "q": "What happens to an exception thrown before the first await?",
+          "a": "It does not escape synchronously: the async function returns a rejected promise with that exception."
+        }
+      ],
+      "topic": "Async/await",
+      "tags": [
+        "async-await",
+        "promises",
+        "microtasks",
+        "desugaring"
+      ]
+    }
   },
   {
     "id": "js-async-error-handling",
@@ -570,7 +861,33 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How should errors be handled in async/await, and why does an error sometimes become an unhandled rejection?",
+      "shortAnswer": "Any exception inside an async function turns its returned promise into a rejected one, so errors are caught with try/catch around await or with catch on the call. If the call is neither awaited nor wrapped in catch, you get an unhandled rejection.",
+      "answer": "### try/catch works only around await\n\n```js\nasync function load() {\n  try {\n    const res = await fetch('/api/data');\n    if (!res.ok) throw new Error('HTTP ' + res.status);\n    return await res.json();\n  } catch (err) {\n    console.error('load failed', err);\n    throw err; // rethrow so the caller knows\n  } finally {\n    console.log('done');\n  }\n}\n\nload().catch(() => {}); // otherwise a failure causes an unhandled rejection\n```\n\n- A **synchronous throw** before the first `await` also does not escape synchronously: the async function returns a rejected promise.\n- **Without await inside try**, the error is not caught: `try { return load(); } catch {}` will not work because `load()` returns a promise instead of throwing. Use `return await load()` if you want to catch here.\n- **An error in a `new Promise` executor** automatically rejects the promise; an error in an ordinary callback (`setTimeout`, `addEventListener`) has nothing to do with the promise.\n- **Parallel operations:** `Promise.all` inside `try` rejects on the first error; `allSettled` lets you handle partial failures.\n- **finally** runs on both success and failure; a `return` or `throw` inside `finally` overrides the result of `try`.\n\n### Why an unhandled rejection happens\n\nCommon causes: a forgotten `await` on a call, an `async` callback passed to `forEach` or `map` without waiting for it, a promise created with no handler attached. `void asyncFn()` without `.catch` does not fix the problem — the error is simply lost. The rule: every promise must be either awaited or handled.",
+      "pitfalls": [
+        "Writing try { return task(); } catch — without await, a promise rejection is not caught.",
+        "Using an async callback in forEach and not handling its promises.",
+        "Logging the error and continuing when the caller needs to know about the failure."
+      ],
+      "followUps": [
+        {
+          "q": "Is return await always redundant?",
+          "a": "No: outside try/catch it can be omitted, but inside try/catch it is needed so that the same catch handles a rejection of the returned promise."
+        },
+        {
+          "q": "How do you handle errors from several parallel requests without stopping at the first one?",
+          "a": "Use Promise.allSettled and inspect each result's status, or attach a separate catch to each promise."
+        }
+      ],
+      "topic": "Async/await",
+      "tags": [
+        "async-await",
+        "error-handling",
+        "promises"
+      ]
+    }
   },
   {
     "id": "js-await-loop-vs-parallel",
@@ -618,7 +935,34 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What is the difference between awaiting sequentially in a loop and using Promise.all, and how do you choose?",
+      "shortAnswer": "await inside a loop runs operations strictly one at a time: each next one starts after the previous completes, and total time grows as N × T. Independent operations should be run in parallel with Promise.all or a concurrency-limited pool.",
+      "answer": "### Sequential vs parallel\n\n```js\n// Sequential: N requests one after another, time ≈ N * T\nconst results = [];\nfor (const id of ids) {\n  results.push(await fetchItem(id));\n}\n\n// Parallel: all requests start at once, time ≈ T\nconst results = await Promise.all(ids.map((id) => fetchItem(id)));\n```\n\n### When to go sequential\n\n- The next step depends on the previous result: pagination via `nextPageToken`, token refresh, writes inside a database transaction.\n- The server explicitly rate-limits requests and concurrency must be strictly controlled — then use a pool of 3–5 workers rather than \"everything at once\".\n- You need step-by-step backpressure: process an item, wait for the write, move to the next.\n\n### When to go parallel\n\nIndependent requests, loading multiple resources, reading multiple keys. Keep in mind that `Promise.all` does not cancel the other promises on error. If some operations may fail, use `allSettled`; if further work is pointless after the first error, pass a shared `AbortController`.\n\n### A common mistake\n\n`ids.forEach(async (id) => { await fetchItem(id); })` does not wait for completion: `forEach` ignores returned promises, results are unpredictable, and errors become unhandled rejections. For parallel execution use `map` + `Promise.all`; for sequential use `for...of` with `await`.",
+      "pitfalls": [
+        "Starting an async function in forEach and thinking the loop will wait for the results.",
+        "Firing Promise.all at thousands of requests with no concurrency limit and no cancellation.",
+        "Parallelizing dependent steps where the next request needs a token or ID from the previous one."
+      ],
+      "followUps": [
+        {
+          "q": "How do you limit concurrency when there are thousands of requests?",
+          "a": "Start a fixed number of workers that pull from a shared index or task queue, and await Promise.all over the workers."
+        },
+        {
+          "q": "Will Promise.all cancel the remaining requests if one fails?",
+          "a": "No, the promises keep running; to abort them you need an AbortController and to call it in the error handler."
+        }
+      ],
+      "topic": "Async/await",
+      "tags": [
+        "async-await",
+        "parallelism",
+        "promises",
+        "performance"
+      ]
+    }
   },
   {
     "id": "js-for-await-async-iteration",
@@ -666,7 +1010,34 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How does for await...of work, and what is an async iterable?",
+      "shortAnswer": "for await...of iterates sequentially over objects with a Symbol.asyncIterator method: on each iteration it calls next() and awaits the returned promise, and it also unwraps promise values. Async generators, ReadableStream, and many drivers and SDKs implement it.",
+      "answer": "### The protocol\n\nAn async iterable has a `[Symbol.asyncIterator]()` method that returns an iterator whose `next()` returns a promise of the form `{ value, done }`. `for await...of` awaits that promise on each step and, if `value` is also a promise, awaits it too.\n\n```js\nasync function* paginate(url) {\n  let next = url;\n  while (next) {\n    const res = await fetch(next);\n    const page = await res.json();\n    for (const item of page.items) yield item;\n    next = page.next;\n  }\n}\n\nfor await (const item of paginate('/api/items')) {\n  if (item.stop) break; // calls the iterator's return(); finally blocks run\n  consume(item);\n}\n```\n\n### What to remember\n\n- **Sequential:** the next iteration starts only after the current one is handled. This is natural backpressure for streams and pagination; for parallel processing you need separate workers or `Promise.all`.\n- **Synchronous iterables** can also be passed: `for await (const x of [p1, p2])` awaits the promises one by one, not in parallel.\n- **Early exit:** `break`, `return`, or an exception calls `iterator.return()`, which closes the generator, runs its `finally`, and releases resources (for example, a stream reader).\n- **Errors:** a rejection from `next()` or from a value aborts the loop and propagates at the `for await` site; you can catch it with `try/catch` around the loop.\n- **How it differs from `Promise.all`:** it does not need to keep all results in memory and can handle infinite sources.",
+      "pitfalls": [
+        "Expecting for await to process items in parallel.",
+        "Forgetting that break calls the iterator's return() and closes the stream or generator.",
+        "Using for await on a huge array of independent requests, losing parallelism for no reason."
+      ],
+      "followUps": [
+        {
+          "q": "What happens on break inside for await over an async generator?",
+          "a": "The iterator's return() method is called: the generator finishes by running its finally block, and any resources it holds are released."
+        },
+        {
+          "q": "Can for await iterate over an array of promises?",
+          "a": "Yes, but they will be awaited one by one, not simultaneously; use Promise.all to wait in parallel."
+        }
+      ],
+      "topic": "Async iteration",
+      "tags": [
+        "async-iteration",
+        "for-await",
+        "async-generators",
+        "streams"
+      ]
+    }
   },
   {
     "id": "js-timers-ordering",
@@ -715,7 +1086,35 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "Can you rely on setTimeout precision, and in what order do timers with the same delay fire?",
+      "shortAnswer": "setTimeout only guarantees the callback will not run before the specified delay, not the exact time: the callback becomes a macrotask and waits for a free stack. After five nested timers, browsers raise delays under 4 ms to 4 ms, and Node.js rounds delays under 1 ms up to 1 ms.",
+      "answer": "### The delay is a minimum\n\n`setTimeout(fn, delay)` does not promise a call exactly after `delay` ms. It schedules a task that runs when the event loop is free and its time has come. Heavy synchronous code, long microtasks, or rendering shift the actual moment of the call.\n\n```js\nconst start = performance.now();\nsetTimeout(() => {\n  console.log(performance.now() - start); // almost always more than 100\n}, 100);\n```\n\n### Rounding and limits\n\n- **Nesting:** per the HTML spec, if a timer is created inside a timer more than 5 levels deep and its delay is less than 4 ms, the delay is raised to 4 ms. Browsers may also apply their own minimums.\n- **Node.js:** a delay less than 1 ms or greater than 2^31 − 1 ms is clamped to 1 ms; fractional values are truncated.\n- **Background tabs:** timers are slowed down further (see the throttling question).\n- **Order:** timers with the same delay scheduled in the same tick usually fire in registration order (FIFO). But if one timer is scheduled later in another tick, it is queued later.\n- **In Node.js**, `setTimeout(fn, 0)` and `setImmediate(fn)` in the main module can run in either order; inside an I/O callback, `setImmediate` usually runs first because it belongs to the check phase.\n\n### setInterval and drift\n\n`setInterval` does not wait for an asynchronous callback: if processing takes longer than the interval or the thread is busy, calls can pile up and fire in a burst. For a steady cadence, a recursive `setTimeout` with recomputed timing is more reliable, or `setInterval` with overlap protection. `clearTimeout` and `clearInterval` cancel a scheduled call (Node.js returns a `Timeout` object, the browser returns a number).",
+      "pitfalls": [
+        "Using setTimeout(0) as a guarantee of running after rendering or \"in the next frame\".",
+        "Treating setInterval as an exact schedule, especially with an async callback.",
+        "Expecting a 0 or 1 ms delay to fire without delay and in the background.",
+        "Comparing timer IDs between the browser and Node.js as numbers."
+      ],
+      "followUps": [
+        {
+          "q": "What runs first in Node.js: setTimeout(fn, 0) or setImmediate(fn)?",
+          "a": "In the main module the order is not guaranteed and depends on timing; inside an I/O callback setImmediate usually runs first because the check phase follows the poll phase."
+        },
+        {
+          "q": "Why can setInterval \"catch up\" on missed ticks?",
+          "a": "It schedules the next call on a fixed schedule without waiting for the previous callback to finish; if the handler is slow or the thread is busy, several ticks can fire back to back."
+        }
+      ],
+      "topic": "Timers",
+      "tags": [
+        "timers",
+        "setTimeout",
+        "setInterval",
+        "event-loop"
+      ]
+    }
   },
   {
     "id": "js-background-tab-throttling",
@@ -763,7 +1162,34 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How do browsers slow down timers in background tabs, and how should code account for that?",
+      "shortAnswer": "In hidden tabs browsers throttle timers to roughly one firing per second, and in Chrome after several minutes hidden intensive throttling kicks in with checks about once a minute. So you cannot rely on setTimeout as an accurate clock; compute elapsed time from Date.now or performance.now.",
+      "answer": "### What happens in the background\n\nWhen a tab is hidden (`document.visibilityState === 'hidden'`), the browser saves battery and CPU by throttling timers. In Chrome, timers in background tabs are limited to about one firing per second, and after several minutes hidden **intensive throttling** kicks in: checks happen about once a minute. There are exceptions (for example, audio playback or an active WebRTC session), but you should not rely on them as a guarantee. `requestAnimationFrame` is not called at all in a hidden tab, and animations stop.\n\n### How to write code\n\n- **Do not count ticks.** Compute time from `Date.now()` or `performance.now()`: they follow the real clock.\n- **React when the user returns:** on `visibilitychange`, recompute state and fetch fresh data instead of waiting for the next tick.\n- **Stop useless background work:** pause polling and animations while the tab is hidden, and resume them when it becomes visible.\n- **Realtime events** (`WebSocket`, `EventSource`) are still delivered in the background, but their processing may be delayed; for precise server-side timing use server schedulers.\n- **Web Workers** are not a silver bullet: background throttling also affects worker timers, and heavy background work should still be paused.\n\n```js\nlet last = Date.now();\nsetInterval(() => {\n  const now = Date.now();\n  const elapsed = now - last; // real elapsed time, not \"1 second\"\n  last = now;\n  if (document.visibilityState === 'visible') render(elapsed);\n}, 1000);\n\ndocument.addEventListener('visibilitychange', () => {\n  if (document.visibilityState === 'visible') resync();\n});\n```",
+      "pitfalls": [
+        "Treating the number of setInterval ticks as an accurate time measurement.",
+        "Expecting animations or chart updates to keep running in a hidden tab.",
+        "Keeping intensive polling running in the background unnecessarily — it wastes battery and network."
+      ],
+      "followUps": [
+        {
+          "q": "Why might setInterval fire less often than expected in the background?",
+          "a": "The browser throttles timer frequency for hidden pages, and after a long time hidden it may check them only about once a minute."
+        },
+        {
+          "q": "What should you use to refresh the UI when the user returns to the tab?",
+          "a": "The visibilitychange event: when the tab becomes visible again, recompute elapsed time, refresh data, and restart animations."
+        }
+      ],
+      "topic": "Timers",
+      "tags": [
+        "timers",
+        "browser",
+        "throttling",
+        "performance"
+      ]
+    }
   },
   {
     "id": "js-abort-controller",
@@ -812,7 +1238,35 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How do you cancel fetch with AbortController, and what else can AbortSignal do?",
+      "shortAnswer": "Create an AbortController, pass controller.signal to fetch or addEventListener, and then call controller.abort(). The operation rejects with AbortError or the specified reason, and listeners registered with that signal are removed automatically.",
+      "answer": "### Basic template\n\n```js\nconst controller = new AbortController();\nconst { signal } = controller;\nconst timer = setTimeout(() => controller.abort(new Error('timeout')), 5000);\n\ntry {\n  const res = await fetch('/api/search?q=js', { signal });\n  return await res.json();\n} catch (err) {\n  if (signal.aborted) {\n    console.warn('cancelled:', signal.reason);\n    return null;\n  }\n  throw err;\n} finally {\n  clearTimeout(timer);\n}\n```\n\n### What to know\n\n- `abort(reason)` moves the signal to the `aborted` state and stores the reason in `signal.reason`. With no argument it is a `DOMException` named `AbortError`.\n- `abort()` is idempotent: calling it again changes nothing. You cannot reuse an aborted controller for a new request — create a new one.\n- If the signal is already aborted, `fetch` rejects immediately without making the request. In your own code, check `signal.aborted` or call `signal.throwIfAborted()`.\n- `addEventListener('click', handler, { signal })` removes the listener automatically on abort — handy for cleanup.\n- One controller can cancel several operations if they all receive the same signal.\n- Cancelling `fetch` stops the client wait and body reading, but does not guarantee the server will not process the request. Mutating operations need idempotency and, if necessary, separate server-side cancellation.\n\n### What AbortController cannot do\n\nIt does not cancel arbitrary promises and is not a universal `cancel`. In your own async functions you must implement signal support yourself: check `signal.aborted`, subscribe to `abort`, and stop work.",
+      "pitfalls": [
+        "Thinking abort cancels request processing on the server.",
+        "Reusing an aborted controller for the next request.",
+        "Forgetting clearTimeout for a manual timeout and getting an extra abort.",
+        "Treating cancellation as an error and showing the user an error message."
+      ],
+      "followUps": [
+        {
+          "q": "How do you tell a user cancellation from a timeout?",
+          "a": "By signal.reason: manual abort() gives AbortError, AbortSignal.timeout gives TimeoutError, and a custom reason can be passed to abort(reason) and compared by reference or a field."
+        },
+        {
+          "q": "Does only fetch support AbortSignal?",
+          "a": "No: addEventListener, many browser APIs, and Node.js functions such as timers/promises and stream accept it; in your own code you handle the signal manually."
+        }
+      ],
+      "topic": "Cancellation",
+      "tags": [
+        "abort-controller",
+        "abort-signal",
+        "fetch",
+        "cancellation"
+      ]
+    }
   },
   {
     "id": "js-abort-signal-timeout-any",
@@ -865,7 +1319,35 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What is the modern way to set a request timeout and combine several cancellation signals?",
+      "shortAnswer": "AbortSignal.timeout(ms) returns a signal that aborts after ms with a TimeoutError reason, with no manual clearTimeout. AbortSignal.any([a, b]) creates a composite signal that aborts when any input aborts; pass it to fetch or your own async function.",
+      "answer": "### Timeout without a manual timer\n\n```js\nconst timeout = AbortSignal.timeout(3000); // reason: DOMException TimeoutError\nconst userCancel = controller.signal;\nconst signal = AbortSignal.any([timeout, userCancel]);\n\ntry {\n  const res = await fetch(url, { signal });\n  return await res.json();\n} catch (err) {\n  if (signal.aborted) {\n    if (signal.reason?.name === 'TimeoutError') return fallback();\n    if (signal.reason?.name === 'AbortError') return; // cancelled by the user\n  }\n  throw err;\n}\n```\n\n### Details\n\n- **`AbortSignal.timeout(ms)`** needs no `clearTimeout`: the timer is tied to the signal (in Node.js it does not keep the process alive). When it fires, `signal.reason` is a `DOMException` named `TimeoutError`, not `AbortError`.\n- **`AbortSignal.any(signals)`** returns a signal that aborts as soon as any input signal aborts, with the same reason. If one of the signals is already aborted, the result is immediately aborted with its reason.\n- **Distinguish the reason:** checking `err.name === 'AbortError'` will miss a timeout; checking `signal.reason` or `err.name` is more reliable.\n- **`signal.throwIfAborted()`** is convenient between steps in your own async functions to support cancellation and timeouts without duplicating checks.\n- **`AbortSignal.abort(reason)`** returns an already aborted signal — useful for stubs and early exits.\n- **Compatibility:** `AbortSignal.timeout` and `AbortSignal.any` are supported in modern browsers and Node.js (available in Node.js 26); older environments need a polyfill or a manual controller with `setTimeout`.\n\n### Limitation\n\nAborting the signal stops the wait on the client but does not cancel server-side work. A client timeout should be backed by a server deadline and accounted for in retries.",
+      "pitfalls": [
+        "Checking only the AbortError name and confusing a timeout with user cancellation.",
+        "Creating a timeout manually with setTimeout and forgetting clearTimeout in finally.",
+        "Expecting the server to stop processing the request on timeout.",
+        "Passing the same signal twice or an empty array to AbortSignal.any without understanding the behavior."
+      ],
+      "followUps": [
+        {
+          "q": "How do you distinguish a timeout from a user cancellation?",
+          "a": "By signal.reason.name: TimeoutError for AbortSignal.timeout, AbortError for abort() with no reason, or your own reason passed to abort(reason)."
+        },
+        {
+          "q": "What does AbortSignal.any return if one of the signals is already aborted?",
+          "a": "An already aborted signal with the same reason as the already aborted input signal."
+        }
+      ],
+      "topic": "Cancellation",
+      "tags": [
+        "abort-signal",
+        "timeout",
+        "cancellation",
+        "fetch"
+      ]
+    }
   },
   {
     "id": "js-request-race-conditions",
@@ -914,7 +1396,35 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How do you handle race conditions in requests, for example in search autocomplete?",
+      "shortAnswer": "Responses can arrive in any order, so a late response to an old request must not overwrite a newer one. The solution is to cancel the previous request with AbortController and also number requests, applying only the response to the latest one.",
+      "answer": "### The problem\n\nThe user types \"ja\", then \"java\". The request for \"ja\" may finish after the request for \"java\", and the UI shows stale results. Response order does not match request order.\n\n### Solution: cancellation + freshness check\n\n```js\nlet controller;\nlet lastId = 0;\n\nasync function search(query) {\n  controller?.abort();\n  controller = new AbortController();\n  const id = ++lastId;\n\n  try {\n    const res = await fetch('/api/search?q=' + encodeURIComponent(query), {\n      signal: controller.signal,\n    });\n    const data = await res.json();\n    if (id !== lastId) return; // safeguard if cancellation did not work\n    renderResults(data);\n  } catch (err) {\n    if (err.name !== 'AbortError') showError(err);\n  }\n}\n```\n\n- **AbortController** cancels the previous request and frees the connection. But cancellation is client-side: the server may keep processing, so idempotency and versioning matter for mutating requests.\n- **A request ID or counter** is needed as a safeguard: if the API does not support `signal` or the request does not go through `fetch`, the stale response is still discarded.\n- **Debounce** reduces the number of requests but does not eliminate the race by itself — combine it with cancellation.\n- **Optimistic updates** and `last-write-wins` should be used deliberately: for forms and carts, versioning or re-reading after a mutation is better.\n- **In React**, cancellation belongs in the effect cleanup: when a dependency changes or the component unmounts, the previous request is aborted.\n\n### Where else this occurs\n\nParallel `Promise.race` timeouts, double clicks, multiple tabs, updating the same resource from different places. The general principle is the same: determine which result is current and never let a stale one overwrite state.",
+      "pitfalls": [
+        "Relying on response order and simply assigning the last response that arrives.",
+        "Showing the user an AbortError when a request is cancelled.",
+        "Thinking abort stops request processing on the server.",
+        "Relying on debounce alone without protection against the race."
+      ],
+      "followUps": [
+        {
+          "q": "How does debounce differ from throttle?",
+          "a": "Debounce delays the call until a pause after the last event; throttle lets the call through no more often than a given interval."
+        },
+        {
+          "q": "How do you cancel a request in useEffect?",
+          "a": "Create an AbortController inside the effect, pass its signal to the request, and return a cleanup function that calls controller.abort()."
+        }
+      ],
+      "topic": "Async patterns",
+      "tags": [
+        "race-conditions",
+        "fetch",
+        "abort-controller",
+        "debounce"
+      ]
+    }
   },
   {
     "id": "js-retry-backoff-jitter",
@@ -964,7 +1474,36 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How do you properly implement request retries with exponential backoff?",
+      "shortAnswer": "Retry only transient errors — network failures, 429, 5xx — with exponentially growing delay and random jitter, a cap on attempts, and cancellation. Non-idempotent operations need an idempotency key, and for 429 and 503 it helps to respect Retry-After.",
+      "answer": "### Basic template\n\n```js\nasync function withRetry(fn, { retries = 4, base = 300, max = 5000, signal } = {}) {\n  for (let attempt = 0; ; attempt++) {\n    try {\n      return await fn(signal);\n    } catch (err) {\n      if (attempt >= retries || signal?.aborted || !isTransient(err)) throw err;\n      const exp = Math.min(max, base * 2 ** attempt);\n      const delay = Math.random() * exp; // full jitter\n      await sleep(delay, signal);\n    }\n  }\n}\n```\n\n### Rules\n\n- **Error classification:** retry network failures, timeouts, 408, 429, 500, 502, 503, 504. Do not retry 400, 401, 403, 404, 409, 422, or validation errors.\n- **Exponential delay:** `base * 2 ** attempt`, capped by `max`, so the last pause does not become huge.\n- **Jitter is mandatory:** without randomness, all clients that failed at the same time retry in sync and create a new load spike (thundering herd). Randomizing between zero and the computed delay is the simplest variant.\n- **Limits:** a maximum number of attempts and an overall deadline; `AbortSignal` must abort both the request and the `sleep`.\n- **`Retry-After`:** for 429 and 503 the server may explicitly specify a pause; respect it.\n- **Idempotency:** retrying `POST` without an idempotency key is dangerous — the request may have executed while the response was lost. A client-side key and server-side deduplication protect against duplicates.\n- **Observability:** log the attempt number and reason; for persistent failures, add a circuit breaker.\n- **Transactions and queues:** do not blindly retry the whole operation if some side effects have already been applied.",
+      "pitfalls": [
+        "Retrying every error, including 400 and 404.",
+        "Using the same fixed delay for all clients with no jitter.",
+        "Retrying infinitely with no limit, deadline, or cancellation.",
+        "Retrying POST without an idempotency key."
+      ],
+      "followUps": [
+        {
+          "q": "Why is jitter needed?",
+          "a": "It spreads retries across time so clients do not hit an already overloaded service all at once."
+        },
+        {
+          "q": "How do you cancel the wait between attempts?",
+          "a": "The sleep function must listen to the AbortSignal and reject with the cancellation reason while clearing the timer; the same signal is passed to the request."
+        }
+      ],
+      "topic": "Async patterns",
+      "tags": [
+        "retry",
+        "backoff",
+        "jitter",
+        "reliability",
+        "fetch"
+      ]
+    }
   },
   {
     "id": "js-concurrency-limit",
@@ -1012,7 +1551,34 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "How do you limit the concurrency of async tasks in JavaScript without third-party libraries?",
+      "shortAnswer": "Start a fixed number of workers that pull tasks from a shared index or queue until it is exhausted. Unlike chunking into groups with Promise.all, this dynamic pool does not idle when some tasks take longer than others.",
+      "answer": "### Worker pool\n\n```js\nasync function mapLimit(items, limit, worker) {\n  const results = new Array(items.length);\n  let next = 0;\n\n  async function run() {\n    while (true) {\n      const i = next++;\n      if (i >= items.length) return;\n      results[i] = await worker(items[i], i);\n    }\n  }\n\n  const workers = Array.from(\n    { length: Math.min(limit, items.length) },\n    () => run(),\n  );\n  await Promise.all(workers);\n  return results;\n}\n```\n\n### How it works\n\n- There are exactly `limit` workers; each loops and takes the next index until tasks run out. While one worker waits on the network, the others keep going.\n- Results are stored by original index, so order is preserved regardless of completion order.\n- On error, `Promise.all` rejects, but workers already running keep going. To stop everything, pass a shared `AbortController` and call `abort` in the error handler.\n- For partial failures, wrap `worker` in `try/catch` and store `{ status, value | reason }`, like `Promise.allSettled`.\n\n### Where to apply it\n\nLimiting concurrency is needed for HTTP requests, database calls (connection pool), file operations, parsing, and any task where an unbounded `Promise.all` would exhaust memory, sockets, or server limits. On the frontend it prevents hundreds of parallel `fetch` calls; in Node.js it protects the database pool and the event loop from overload.\n\n### Alternatives\n\n- Chunk the array by `limit` and await `Promise.all` per chunk — simpler but slower because of the \"tail\" of the slowest tasks.\n- Ready-made libraries: `p-limit`, `fastq`; for distributed queues, dedicated brokers.\n- For CPU-bound work, concurrency in a single thread does not help: you need `worker_threads` or Web Workers.\n- Make the limit configurable and combine it with per-task retries and timeouts.",
+      "pitfalls": [
+        "Firing Promise.all at tens of thousands of URLs without a limit.",
+        "Expecting Promise.all to stop already running workers on the first error.",
+        "Confusing concurrency with parallel execution of CPU code in a single thread."
+      ],
+      "followUps": [
+        {
+          "q": "How do you stop the remaining workers on the first error?",
+          "a": "Create an AbortController, pass its signal to the worker, and call abort in catch; workers should check the signal and exit."
+        },
+        {
+          "q": "How does concurrency differ from parallelism in JS?",
+          "a": "Concurrency is having several operations in flight at once in one thread (I/O), while parallelism is actually running code simultaneously on different cores, for example in worker_threads."
+        }
+      ],
+      "topic": "Async patterns",
+      "tags": [
+        "concurrency",
+        "async",
+        "patterns",
+        "promises"
+      ]
+    }
   },
   {
     "id": "js-structured-clone-vs-json",
@@ -1060,7 +1626,35 @@
     "section": "js-objects-prototypes",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "How does structuredClone differ from JSON.parse(JSON.stringify(obj)), and what should you use for deep cloning?",
+      "shortAnswer": "structuredClone is the built-in structured cloning algorithm: it preserves Date, Map, Set, RegExp, ArrayBuffer, and circular references, but throws DataCloneError on functions and DOM nodes. The JSON trick is simpler but loses types: Date becomes a string, Map and Set become empty objects, NaN and Infinity become null, and undefined and functions are dropped.",
+      "answer": "### What breaks with the JSON trick\n\n`JSON.stringify` only works with JSON-compatible values:\n\n- `Date` becomes a string; `RegExp` and `Map`/`Set` become empty objects `{}`.\n- `NaN`, `Infinity`, and `-Infinity` become `null`.\n- `undefined`, functions, and symbols disappear from objects and become `null` in arrays.\n- `BigInt` throws a `TypeError`.\n- Circular references throw a `TypeError`.\n- Prototypes and property descriptors are lost, and `toJSON` is called.\n\n### What structuredClone supports\n\n```js\nconst original = {\n  date: new Date(),\n  map: new Map([['a', 1]]),\n  set: new Set([1, 2]),\n  nested: { arr: [1, undefined, NaN] },\n};\noriginal.self = original;\n\nconst clone = structuredClone(original);\nclone.self === clone; // true\nclone.map.get('a'); // 1\nclone.nested.arr[2]; // NaN\nclone.date instanceof Date; // true\n```\n\n- Supports `Date`, `RegExp`, `Map`, `Set`, `ArrayBuffer`, typed arrays, `Error`, `Blob`, `File`, and other platform objects.\n- **Circular references** are cloned correctly.\n- **Does not clone:** functions, symbols, DOM nodes, `WeakMap`/`WeakSet`, `Promise` — it throws `DataCloneError`.\n- **Does not preserve prototypes:** a class instance becomes a plain object without methods or a prototype chain.\n- Supports **transfer** for `ArrayBuffer`: `structuredClone(buf, { transfer: [buf] })` moves the buffer without copying, and the original becomes detached.\n- Available in modern browsers, Node.js 17+, and Web Workers; the same algorithm is used by `postMessage` and IndexedDB.\n\n### What to choose\n\nFor data made of JSON primitives, `structuredClone` works too and is clearer. If the object contains dates, collections, binary data, or cycles — only `structuredClone`. For class instances with methods, write your own clone method or use a library.",
+      "pitfalls": [
+        "Expecting structuredClone to preserve a class and its methods.",
+        "Cloning objects with Date, Map, Set, or undefined through JSON.",
+        "Trying to clone functions or DOM nodes with structuredClone.",
+        "Forgetting that after transfer the original ArrayBuffer becomes inaccessible."
+      ],
+      "followUps": [
+        {
+          "q": "How do you transfer an ArrayBuffer without copying?",
+          "a": "Pass it in the transfer option: structuredClone(buffer, { transfer: [buffer] }); the original buffer becomes detached and the clone gets the data."
+        },
+        {
+          "q": "Why is structuredClone unsuitable for class instances?",
+          "a": "It copies only the data structure and does not restore the prototype, so the clone has no methods and fails instanceof."
+        }
+      ],
+      "topic": "Cloning",
+      "tags": [
+        "structuredClone",
+        "json",
+        "cloning",
+        "web-api"
+      ]
+    }
   },
   {
     "id": "js-output-microtask-order",
@@ -1116,7 +1710,40 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What will this code output?",
+      "shortAnswer": "First the synchronous 1 and 6, then the microtasks in enqueue order: 3, 5, and 4 (the second then is queued only after the first runs), and only then timer 2. Answer: 1, 6, 3, 5, 4, 2.",
+      "answer": "### Walkthrough\n\n1. `console.log('1')` and `console.log('6')` run synchronously. `setTimeout` enqueues a macrotask; `Promise.resolve().then` and `queueMicrotask` enqueue microtasks.\n2. The stack is empty → the event loop drains the microtask queue: first the first `then` runs and prints `3`. It returns `undefined`, which fulfills the next promise in the chain, and its callback (`4`) is appended to the **end** of the microtask queue.\n3. Next, the already queued microtask `5` runs.\n4. Then `4`.\n5. The microtask queue is empty, so it is time for the timer macrotask: `2`.\n\nResult: `1, 6, 3, 5, 4, 2`.\n\n### Key point\n\nA `.then().then()` chain does not run synchronously as a whole: each subsequent reaction is scheduled only after the previous one completes, so `queueMicrotask` slips in between `3` and `4`.",
+      "pitfalls": [
+        "Putting 5 before 3, forgetting that microtask order is enqueue order.",
+        "Expecting both then callbacks to run back to back before queueMicrotask.",
+        "Assuming setTimeout(0) runs before microtasks."
+      ],
+      "followUps": [
+        {
+          "q": "What would change if queueMicrotask and Promise.resolve().then were swapped?",
+          "a": "The microtask order would become 5, 3, 4: queueMicrotask would run first, and 4 would still come after 3."
+        },
+        {
+          "q": "Why does 4 run after 5?",
+          "a": "The second then subscribes to a promise that becomes fulfilled only after the first then runs, so its microtask is queued later."
+        }
+      ],
+      "topic": "Event loop",
+      "tags": [
+        "output",
+        "microtasks",
+        "promises",
+        "event-loop"
+      ],
+      "options": [
+        "1, 6, 3, 5, 4, 2",
+        "1, 6, 5, 3, 4, 2",
+        "1, 6, 3, 4, 5, 2",
+        "1, 3, 5, 4, 2, 6"
+      ]
+    }
   },
   {
     "id": "js-output-async-await-order",
@@ -1172,7 +1799,40 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What will this code output?",
+      "shortAnswer": "The synchronous C, A, and E are printed first, followed by microtasks. The continuation of foo after await was queued before the then for D, so B comes first, then D. Answer: C, A, E, B, D.",
+      "answer": "### Walkthrough\n\n1. `console.log('C')` — synchronously.\n2. Calling `foo()` starts running its body: `A` is printed.\n3. `await Promise.resolve()` suspends the function. The continuation (printing `B`) is queued as a microtask, even though the promise is already fulfilled.\n4. `Promise.resolve().then(...)` is registered — the microtask with `D` is queued **after** the continuation of `foo`.\n5. `console.log('E')` — synchronously.\n6. The stack is empty, and microtasks run: `B`, then `D`.\n\nResult: `C, A, E, B, D`.\n\n### Key point\n\n`await` always yields the current stack and resumes in a microtask. Beginners often expect `C, A, E, D, B` or even synchronous continuation after `await`, but the order is determined by when `await` registered its continuation — that happened before the subscription for `D`.",
+      "pitfalls": [
+        "Thinking await Promise.resolve() continues synchronously.",
+        "Putting D before B, forgetting that foo() was called before the then was registered.",
+        "Expecting the async function body to start running after the synchronous code."
+      ],
+      "followUps": [
+        {
+          "q": "What will the code output if await inside foo is removed?",
+          "a": "Then B is printed synchronously right after A: C, A, B, E, and then D."
+        },
+        {
+          "q": "What happens if await is replaced with await new Promise((r) => setTimeout(r, 0))?",
+          "a": "The continuation of foo becomes a macrotask and runs after D and other microtasks: C, A, E, D, B."
+        }
+      ],
+      "topic": "Async/await",
+      "tags": [
+        "output",
+        "async-await",
+        "microtasks",
+        "event-loop"
+      ],
+      "options": [
+        "C, A, E, B, D",
+        "C, A, E, D, B",
+        "A, C, E, B, D",
+        "C, E, A, B, D"
+      ]
+    }
   },
   {
     "id": "js-output-nexttick-order",
@@ -1229,7 +1889,41 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What will this code output when run in Node.js?",
+      "shortAnswer": "First sync, then the nextTick queue — nextTick, then the microtask queue in enqueue order: promise and microtask, and only then the timeout timer. Answer: sync, nextTick, promise, microtask, timeout.",
+      "answer": "### Walkthrough\n\n1. `console.log('sync')` runs synchronously first.\n2. `setTimeout` enqueues a macrotask in the timers phase, `Promise.resolve().then` and `queueMicrotask` go into the microtask queue, and `process.nextTick` goes into the separate nextTick queue.\n3. In Node.js, after the current operation finishes, the nextTick queue is drained completely first: `nextTick` is printed.\n4. Then the microtask queue in registration order: `promise` first (its subscription was earlier), then `microtask`.\n5. Only after that does the event loop reach the timer: `timeout`.\n\nResult: `sync, nextTick, promise, microtask, timeout`.\n\n### Key point\n\n`nextTick` in Node.js has priority over promises and `queueMicrotask`. If another `process.nextTick` were scheduled inside `nextTick`, it would run before `promise`. In the browser `process.nextTick` does not exist, and the order would be `sync, promise, microtask, timeout`.",
+      "pitfalls": [
+        "Putting promise before nextTick, forgetting the priority of the nextTick queue in Node.js.",
+        "Swapping promise and microtask: both are ordinary microtasks and run in registration order.",
+        "Expecting timeout before microtasks, confusing macrotasks and microtasks."
+      ],
+      "followUps": [
+        {
+          "q": "What will the code output if a second process.nextTick is added inside the first?",
+          "a": "It runs before promise: sync, nextTick, nextTick 2, promise, microtask, timeout — the nextTick queue is drained completely."
+        },
+        {
+          "q": "Would the order change in the browser if process.nextTick were replaced with queueMicrotask?",
+          "a": "Yes: then all three callbacks (promise, the nextTick equivalent, microtask) run in registration order, and the timer stays last."
+        }
+      ],
+      "topic": "Node.js event loop",
+      "tags": [
+        "output",
+        "nodejs",
+        "nextTick",
+        "microtasks",
+        "timers"
+      ],
+      "options": [
+        "sync, nextTick, promise, microtask, timeout",
+        "sync, promise, microtask, nextTick, timeout",
+        "sync, nextTick, microtask, promise, timeout",
+        "nextTick, sync, promise, microtask, timeout"
+      ]
+    }
   },
   {
     "id": "js-output-promise-chain",
@@ -1285,7 +1979,40 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What will this code output?",
+      "shortAnswer": "The first then prints 1 and returns 2; the second prints 2 and returns a promise for 3; the third prints 3 and throws an error. The next then is skipped, catch prints caught boom and returns ok, finally prints finally, and the last then prints after ok.",
+      "answer": "### Step-by-step walkthrough\n\n1. `then` #1 receives `1`, prints `1`, and returns `2` — the next promise is fulfilled with `2`.\n2. `then` #2 receives `2`, prints `2`, and returns `Promise.resolve(3)`. The promise adopts it, so the next callback receives `3` (returning a promise adds extra microtasks, but does not change the output order).\n3. `then` #3 receives `3`, prints `3`, and throws `boom` — the promise becomes rejected.\n4. `then` #4 has no rejection callback, so it is skipped: `not reached` is not printed.\n5. `catch` receives the error, prints `caught boom`, and returns the string `ok` — the chain recovers.\n6. `finally` receives nothing and does not change the value; it prints `finally`, and `ok` continues down the chain.\n7. The last `then` prints `after ok`.\n\nResult: `1`, `2`, `3`, `caught boom`, `finally`, `after ok`.\n\n### Key points\n\n- A promise returned from `then` does not \"break\" the chain: it is adopted, and the next `then` receives its value.\n- `throw` goes to the nearest `catch`, skipping intermediate `then` calls without a rejection callback.\n- `finally` is transparent to the value unless it throws itself or returns a rejected promise.",
+      "pitfalls": [
+        "Expecting the then with not reached to run and receive undefined.",
+        "Thinking finally runs after the last then.",
+        "Thinking catch loses the value and the last then receives undefined rather than ok."
+      ],
+      "followUps": [
+        {
+          "q": "What will the last then print if return ok is removed from catch?",
+          "a": "after undefined: catch without a return value fulfills the next promise with undefined."
+        },
+        {
+          "q": "What happens if finally returns Promise.reject(new Error(\"fin\"))?",
+          "a": "The chain rejects with the fin error and the last then does not run; finally overrides the original value."
+        }
+      ],
+      "topic": "Promises",
+      "tags": [
+        "output",
+        "promises",
+        "promise-chaining",
+        "error-handling"
+      ],
+      "options": [
+        "1, 2, 3, caught boom, finally, after ok",
+        "1, 2, 3, not reached undefined, caught boom, finally, after ok",
+        "1, 2, caught boom, 3, finally, after ok",
+        "1, 2, 3, caught boom, after ok, finally"
+      ]
+    }
   },
   {
     "id": "js-output-nested-microtasks",
@@ -1341,7 +2068,40 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What will this code output?",
+      "shortAnswer": "Microtasks created inside microtasks run in the same checkpoint before timers. After then 1, microtask inside then, then inner, and then 2 are queued, and only then does timeout run along with its microtask. Answer: then 1, microtask inside then, then inner, then 2, timeout, timeout microtask.",
+      "answer": "### Walkthrough\n\n1. Synchronously, a timer (macrotask) and an outer promise chain (microtasks) are registered. The stack is empty.\n2. The first `then` runs: it prints `then 1`. Inside it, the following are added to the queue:\n   - `queueMicrotask` → `microtask inside then`;\n   - `Promise.resolve().then` → `then inner`.\n3. The callback finishes and returns `undefined`, so the chain's promise fulfills and `then 2` is scheduled — it goes **after** the two microtasks just added.\n4. The microtask queue keeps draining in the same checkpoint: `microtask inside then`, `then inner`, `then 2`.\n5. Only when the microtask queue is completely empty does the event loop take the timer macrotask: it prints `timeout` and queues its own microtask, which runs right after the timer callback: `timeout microtask`.\n\nResult: `then 1, microtask inside then, then inner, then 2, timeout, timeout microtask`.\n\n### Key point\n\nA timer cannot \"cut in\" between microtasks: the checkpoint drains the queue to the end, including microtasks spawned by other microtasks.",
+      "pitfalls": [
+        "Thinking then 2 runs immediately after then 1 and beats the nested microtasks.",
+        "Expecting timeout to run between nested microtasks.",
+        "Forgetting that a microtask created inside a timer runs right after its callback, before the next macrotask."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if queueMicrotask is called recursively inside then 1 without an exit condition?",
+          "a": "The microtask queue never empties, the timer never runs, and the page or process hangs."
+        },
+        {
+          "q": "Why doesn't timeout microtask run before then 2?",
+          "a": "Because the timer callback has not started yet: the event loop will not reach it until the microtask queue containing then 2 is empty."
+        }
+      ],
+      "topic": "Event loop",
+      "tags": [
+        "output",
+        "microtasks",
+        "timers",
+        "event-loop"
+      ],
+      "options": [
+        "then 1, microtask inside then, then inner, then 2, timeout, timeout microtask",
+        "then 1, then 2, microtask inside then, then inner, timeout, timeout microtask",
+        "then 1, microtask inside then, then 2, then inner, timeout, timeout microtask",
+        "then 1, microtask inside then, then inner, timeout, then 2, timeout microtask"
+      ]
+    }
   },
   {
     "id": "js-output-try-finally-await",
@@ -1397,7 +2157,40 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What will this code output?",
+      "shortAnswer": "First sync is printed synchronously, then f() resumes in a microtask: catch runs and prints catch, then before the value is returned finally runs and prints finally, and only after that does f()'s promise fulfill with from catch. Answer: sync, catch, finally, from catch.",
+      "answer": "### Walkthrough\n\n1. `console.log('sync')` runs synchronously: calling `f()` only runs the function body up to the first `await`.\n2. `await Promise.reject(...)` suspends `f` and schedules its continuation as a microtask. Synchronous code finishes, printing `sync`.\n3. In the microtask, `await` throws the `fail` error; `catch` handles it: `catch` is printed, and the return value `'from catch'` is produced.\n4. Before the function actually returns the value, `finally` runs: `finally` is printed.\n5. The promise returned by `f()` fulfills with `'from catch'`, the `.then` runs: `from catch` is printed.\n\nResult: `sync, catch, finally, from catch`.\n\n### Key point\n\nA `return` inside `try` or `catch` does not cancel `finally`: it runs before the function completes. However, `finally` does not override the return value unless it itself does a `return` or `throw`. And `await` guarantees that the function continues asynchronously, so `sync` is printed first.",
+      "pitfalls": [
+        "Putting from catch before finally, forgetting that finally runs before the function returns.",
+        "Expecting catch before sync, although await suspends the function until the synchronous code finishes.",
+        "Thinking finally cancels the return from catch."
+      ],
+      "followUps": [
+        {
+          "q": "What will the code output if return \"from finally\" is added to finally?",
+          "a": "A return from finally overrides the value from catch: the output will be sync, catch, finally, from finally."
+        },
+        {
+          "q": "Would the order change if await before Promise.reject were removed?",
+          "a": "Yes: then the error is caught synchronously, and the output will be catch, finally, sync, from catch — the promise fulfills during the synchronous call."
+        }
+      ],
+      "topic": "Async/await",
+      "tags": [
+        "output",
+        "async-await",
+        "try-finally",
+        "microtasks"
+      ],
+      "options": [
+        "sync, catch, finally, from catch",
+        "sync, catch, from catch, finally",
+        "sync, from catch, catch, finally",
+        "catch, finally, sync, from catch"
+      ]
+    }
   },
   {
     "id": "js-quiz-promise-any",
@@ -1452,7 +2245,40 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What happens when Promise.any runs and all passed promises are rejected?",
+      "shortAnswer": "Promise.any waits for the first fulfillment; if there are no successful ones, it rejects with an AggregateError whose errors property holds all the reasons.",
+      "answer": "### Behavior of Promise.any\n\n`Promise.any` fulfills with the value of the first promise that fulfills. Rejections of individual promises are ignored as long as there is a chance of success. If **all** reject, it returns a rejected promise with an `AggregateError` whose `error.errors` contains the reasons in input array order.\n\n```js\ntry {\n  const value = await Promise.any([\n    Promise.reject(new Error('a')),\n    Promise.reject(new Error('b')),\n  ]);\n} catch (err) {\n  console.log(err instanceof AggregateError); // true\n  console.log(err.errors.map((e) => e.message)); // ['a', 'b']\n}\n```\n\n### How it differs from its neighbors\n\n- `Promise.race` would reject with the first error `a`, because it reacts to the first settled event.\n- `Promise.all` would also reject with the first error without waiting for the rest.\n- `Promise.allSettled` would fulfill with an array of statuses and never reject.\n- `Promise.any` with at least one successful promise would fulfill with its value, even if the rest failed.\n\nThat is why `any` is useful when you have several mirrors or data sources and the fastest successful response is enough.",
+      "pitfalls": [
+        "Confusing Promise.any with Promise.race and expecting a rejection with the first error.",
+        "Not knowing about AggregateError and its errors property.",
+        "Thinking any returns undefined when all promises are rejected."
+      ],
+      "followUps": [
+        {
+          "q": "Which combinator should you use to wait for all requests and handle partial failures?",
+          "a": "Promise.allSettled: it waits for all promises and returns an array of fulfilled/rejected statuses."
+        },
+        {
+          "q": "What does Promise.any return for an empty array?",
+          "a": "It immediately rejects with an AggregateError whose errors array is empty."
+        }
+      ],
+      "topic": "Promises",
+      "tags": [
+        "quiz",
+        "promises",
+        "promise-combinators",
+        "aggregate-error"
+      ],
+      "options": [
+        "Promise rejects with the first error in order",
+        "Promise rejects with an AggregateError whose errors property holds all the reasons",
+        "Promise fulfills with undefined",
+        "Promise stays in the pending state forever"
+      ]
+    }
   },
   {
     "id": "js-quiz-abort-timeout-reason",
@@ -1508,6 +2334,40 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "The server responds in 5 seconds, and the request runs as fetch(url, { signal: AbortSignal.timeout(100) }). Which error will fetch reject with?",
+      "shortAnswer": "AbortSignal.timeout(100) aborts the signal after 100 ms with a DOMException named TimeoutError as the reason, so fetch rejects with that error, not AbortError.",
+      "answer": "### What happens\n\n`AbortSignal.timeout(100)` returns a signal that moves to the `aborted` state after 100 ms and puts a `DOMException` named `TimeoutError` into `signal.reason`. Since `fetch` has not received a response yet (the server responds in 5 seconds), the promise rejects with that reason.\n\n```js\ntry {\n  await fetch(url, { signal: AbortSignal.timeout(100) });\n} catch (err) {\n  console.log(err.name); // 'TimeoutError'\n  console.log(err instanceof DOMException); // true\n}\n```\n\n### How to distinguish it from other cases\n\n- **Manual cancellation** via `controller.abort()` with no reason gives a `DOMException` named `AbortError`.\n- **A custom reason** via `controller.abort(new Error('user left'))` is preserved as is, and it is what appears in `signal.reason` and in the `fetch` error.\n- **Network failures** (DNS, no connection, CORS) give a `TypeError`, not a cancellation `DOMException`.\n- Checking `err.name === 'AbortError'` is wrong for a timeout: the timeout arrives as `TimeoutError`. Checking `signal.reason` or the error name is more reliable.\n\n`fetch` does not cancel processing on the server: the server may finish the request even after 5 seconds; the client just stops waiting for the result.",
+      "pitfalls": [
+        "Checking only AbortError and treating a timeout as ordinary cancellation.",
+        "Expecting fetch to return null or undefined instead of rejecting.",
+        "Thinking a client timeout stops the request being processed on the server."
+      ],
+      "followUps": [
+        {
+          "q": "How do you make user cancellation and timeout distinguishable in a single request?",
+          "a": "Combine the signals via AbortSignal.any([controller.signal, AbortSignal.timeout(ms)]) and inspect signal.reason.name: AbortError or TimeoutError."
+        },
+        {
+          "q": "Do you need to clear the timer created by AbortSignal.timeout?",
+          "a": "No, it is tied to the signal; in Node.js such a timer does not keep the process alive."
+        }
+      ],
+      "topic": "Cancellation",
+      "tags": [
+        "quiz",
+        "abort-signal",
+        "timeout",
+        "fetch",
+        "errors"
+      ],
+      "options": [
+        "With a DOMException named AbortError",
+        "With a DOMException named TimeoutError",
+        "With a regular Error with the message 'timeout'",
+        "fetch resolves with the value null"
+      ]
+    }
   }
 ]

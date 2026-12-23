@@ -49,7 +49,34 @@
         "url": "https://react.dev/reference/rsc/server-components"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Server Components and Client Components",
+      "question": "What are Server Components and Client Components in the App Router, and where does each one run?",
+      "shortAnswer": "Server Components are the default in app/: their code runs only on the server, and the browser receives finished markup, so they can read databases and secrets. Client Components are marked with 'use client' at the top of the file: their code ships to the browser and they get access to state, effects, event handlers, and browser APIs.",
+      "answer": "### Two kinds of components\n\nIn `app/`, every component is a **Server Component** by default. It runs only on the server: at build time or on each request, depending on the route. Its code never ships to the browser - only HTML and the RSC Payload do. That is why Server Components can read databases, files, and secrets.\n\nA **Client Component** is marked with the `'use client'` directive at the top of the file. Its code goes into the client bundle, and the component gets access to `useState`, `useEffect`, event handlers, and `window`. It still renders on the server too, to produce the initial HTML.\n\n| | Server Component | Client Component |\n|---|---|---|\n| Where it runs | server only | server (HTML) and browser |\n| Code in the bundle | no | yes |\n| `useState`, `onClick` | no | yes |\n\n```tsx\n// app/page.tsx — Server Component by default\nexport default async function Page() {\n  const post = await db.post.findFirst()\n  return <><h1>{post.title}</h1><LikeButton /></>\n}\n```\n\n```tsx\n// app/like-button.tsx\n'use client'\nimport { useState } from 'react'\n\nexport function LikeButton() {\n  const [liked, setLiked] = useState(false)\n  return <button onClick={() => setLiked(!liked)}>{liked ? '♥' : '♡'}</button>\n}\n```\n\nTo sum up: Server Components handle data and markup, while Client Components handle interactivity.",
+      "pitfalls": [
+        "Thinking that 'use client' means \"renders only in the browser\" and forgetting server prerendering and hydration.",
+        "Adding 'use client' to every file just in case and bloating the client bundle.",
+        "Trying to connect to a database inside a Client Component."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a Client Component still rendered on the server?",
+          "a": "To send initial HTML for a fast first screen and SEO; the same component then runs in the browser during hydration."
+        },
+        {
+          "q": "Where do you look for the error \"useState only works in Client Components\"?",
+          "a": "In a component without 'use client' that is imported into the server tree: the interactive part needs to be moved into a separate file with the directive."
+        }
+      ],
+      "tags": [
+        "server-components",
+        "client-components",
+        "rsc",
+        "use-client"
+      ]
+    }
   },
   {
     "id": "next-rendering-why-use-client",
@@ -107,7 +134,39 @@
         "url": "https://react.dev/reference/rsc/use-client"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Why the 'use client' directive is needed",
+      "question": "Why do you write the 'use client' directive at the top of a file?",
+      "shortAnswer": "'use client' declares the client module boundary at the top of the file: the component and everything it imports go into the client bundle and get access to hooks, event handlers, and browser APIs. It does not mean \"browser only\": the component is still rendered on the server to produce the initial HTML.",
+      "answer": "Correct answer: **to mark the client module boundary**.\n\n`'use client'` goes at the top of the file before imports and applies to the whole module. From there on, the component and everything it imports belong to the client graph: they ship in the browser bundle and can use `useState`, `useEffect`, event handlers, `window`, and context.\n\n```tsx\n'use client'\n\nimport { useState } from 'react'\n\nexport function Counter() {\n  const [count, setCount] = useState(0)\n  return <button onClick={() => setCount(count + 1)}>{count}</button>\n}\n```\n\nThe directive does not disable server rendering: for the initial HTML, a Client Component renders on the server and is then hydrated in the browser. There is no need to repeat it in every imported file. A directive written inside a component body does not work.\n\nKeep the boundary as low in the tree as possible: for example, a server layout imports a small client `<Search />` rather than marking the whole layout.",
+      "pitfalls": [
+        "Writing 'use client' inside a component body or after imports.",
+        "Thinking that the directive disables server rendering and SSR.",
+        "Adding the directive to child files imported from a client module even though it already applies to the whole module graph."
+      ],
+      "followUps": [
+        {
+          "q": "Do you need to write 'use client' in every file that imports a Client Component?",
+          "a": "No: if a module is imported from a file with 'use client', it is already in the client graph. The directive is needed at the entry point from the server tree."
+        },
+        {
+          "q": "What happens if you put the directive at the end of the file?",
+          "a": "It will not work: 'use client' must be at the very top of the module before imports, otherwise the component stays a Server Component."
+        }
+      ],
+      "tags": [
+        "use-client",
+        "client-components",
+        "boundary"
+      ],
+      "options": [
+        "So the component runs only in the browser and is not rendered on the server",
+        "To mark the client module boundary: the component and its imports go into the client bundle and get access to hooks, events, and browser APIs",
+        "So Next.js fetches the component's data on the server on every request",
+        "To enable caching of the component between requests"
+      ]
+    }
   },
   {
     "id": "next-rendering-import-client-into-server",
@@ -159,7 +218,34 @@
         "url": "https://react.dev/reference/rsc/use-client"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Importing a Client Component into a Server Component",
+      "question": "What happens when a Server Component imports a component with 'use client'?",
+      "shortAnswer": "This is the standard way to add interactivity: the import is allowed, the component remains a Client Component, and it receives only serializable props. On the server it renders to HTML for the first screen, then hydrates and becomes interactive in the browser.",
+      "answer": "### The import is allowed, and it is normal\n\nA Server Component can import a Client Component. At `<LikeButton likes={post.likes} />`, the server component puts a reference to the client chunk and the serialized props into the RSC Payload, and puts the result of the client component's server render into the HTML. In the browser, React loads the chunk and hydrates it.\n\n```tsx\n// app/posts/[id]/page.tsx — Server Component\nimport { LikeButton } from './like-button'\n\nexport default async function Page({ params }: { params: Promise<{ id: string }> }) {\n  const { id } = await params\n  const post = await getPost(id)\n  return (\n    <article>\n      <h1>{post.title}</h1>\n      <LikeButton likes={post.likes} />\n    </article>\n  )\n}\n```\n\n```tsx\n// app/posts/[id]/like-button.tsx\n'use client'\nimport { useState } from 'react'\n\nexport function LikeButton({ likes }: { likes: number }) {\n  const [count, setCount] = useState(likes)\n  return <button onClick={() => setCount(count + 1)}>♥ {count}</button>\n}\n```\n\n### What matters\n\n- Props must be serializable: numbers, strings, objects, arrays, `Date`, `Map`/`Set`, promises, React elements. You cannot pass a handler function or a class instance (except a Server Action).\n- A Client Component also runs on the server, so its log appears in both the terminal and the browser on a direct visit.",
+      "pitfalls": [
+        "Thinking that a Client Component cannot be imported into a Server Component and trying to avoid interactivity altogether.",
+        "Passing a handler function or a class to a Client Component and hitting a serialization error.",
+        "Expecting a Client Component not to appear in the server HTML."
+      ],
+      "followUps": [
+        {
+          "q": "Can you import a Server Component into a file with 'use client' the other way around?",
+          "a": "The import turns it into a client component. To keep it server-rendered, pass it as children or as another React element from a server parent."
+        },
+        {
+          "q": "Why must props be serializable?",
+          "a": "They cross the server-to-client boundary as data in the RSC Payload, so functions (except Server Actions) and class instances are not supported."
+        }
+      ],
+      "tags": [
+        "server-components",
+        "client-components",
+        "rsc-payload",
+        "props"
+      ]
+    }
   },
   {
     "id": "next-rendering-usestate-in-server-component",
@@ -218,7 +304,40 @@
         "url": "https://react.dev/reference/rsc/server-components"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "useState in a Server Component",
+      "question": "Can you use useState in a Server Component?",
+      "shortAnswer": "No. A Server Component runs only on the server and is not hydrated, so state and effect hooks are unavailable to it. Move the interactive part into a separate Client Component with 'use client' and pass initial data to it as props.",
+      "answer": "Correct answer: **no, state and hooks are available only in Client Components**.\n\nA Server Component runs on the server and is not hydrated in the browser. Hooks like `useState` or `useEffect` require the React client runtime and do not work in a server component: you will get an error about using a hook outside a Client Component.\n\n```tsx\n// app/page.tsx — wrong: the file is a Server Component by default\nexport default function Page() {\n  const [open, setOpen] = useState(false)\n  return <button onClick={() => setOpen(!open)}>Menu</button>\n}\n```\n\nThe correct approach is to move interactivity into a separate file:\n\n```tsx\n// app/menu-button.tsx\n'use client'\nimport { useState } from 'react'\n\nexport function MenuButton({ initial = false }: { initial?: boolean }) {\n  const [open, setOpen] = useState(initial)\n  return <button onClick={() => setOpen(!open)}>{open ? 'Close' : 'Open'}</button>\n}\n```\n\n```tsx\n// app/page.tsx\nimport { MenuButton } from './menu-button'\n\nexport default async function Page() {\n  const data = await getData()\n  return <MenuButton initial={data.menuOpen} />\n}\n```\n\nYou can add `'use client'` directly to `app/page.tsx` and the code will work, but then the whole page and its imports go into the client bundle. It is usually better to isolate a small interactive component.",
+      "pitfalls": [
+        "Adding 'use client' to page.tsx and dragging the entire server page and its imports into the bundle.",
+        "Thinking that useState will work in an async Server Component because \"the data changes anyway\".",
+        "Storing client state in an ordinary variable of a server component and expecting the UI to update."
+      ],
+      "followUps": [
+        {
+          "q": "How do you pass an initial state value from the server to the client?",
+          "a": "Read the data in a Server Component and pass it to a Client Component as a serializable prop, for example `initial={stats.likes}`, then call `useState(initial)` inside."
+        },
+        {
+          "q": "Can you use useState if you add 'use client' to app/page.tsx?",
+          "a": "Yes, the page becomes a Client Component, but all its imports go into the client bundle. It is often better to move interactivity into a small child component."
+        }
+      ],
+      "tags": [
+        "usestate",
+        "server-components",
+        "client-components",
+        "hooks"
+      ],
+      "options": [
+        "Yes, if the component is async and awaits before calling useState",
+        "No: state and hooks are available only in Client Components; interactivity goes into a component with 'use client'",
+        "Yes, but only for values known at build time",
+        "No, but adding useEffect to the same file is enough to make useState work"
+      ]
+    }
   },
   {
     "id": "next-rendering-console-log-runtime",
@@ -266,7 +385,34 @@
         "url": "https://nextjs.org/docs/app/getting-started/server-and-client-components"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Where console.log runs in Server and Client Components",
+      "question": "Where does console.log run in a Server Component and in a Client Component on the first load and during client-side navigation?",
+      "shortAnswer": "A Server Component log appears only in the server terminal (at build time and on request) - its code never ships to the browser. A Client Component log on a direct load appears twice: on the server while rendering HTML and in the browser during hydration; during client-side navigation it appears only in the browser.",
+      "answer": "### Where each log goes\n\n- A **Server Component** runs only on the server: in the terminal of `next dev` / `next start` or in the `next build` log if the route is prerendered. Its log never appears in the browser DevTools.\n- On a **direct load**, a **Client Component** renders twice: on the server (HTML for the first screen) and in the browser (hydration). So `console.log` in the component body fires in both the terminal and the browser.\n- During **client-side navigation**, the server sends only the RSC Payload, and the Client Component renders in the browser - the log appears once.\n\n```tsx\n// app/page.tsx — Server Component\nexport default async function Page() {\n  console.log('page: server only')\n  return <Widget />\n}\n```\n\n```tsx\n// app/widget.tsx\n'use client'\nimport { useEffect } from 'react'\n\nexport function Widget() {\n  console.log('render: server for HTML, then browser')\n  useEffect(() => {\n    console.log('effect: browser only')\n  }, [])\n  return <p>Widget</p>\n}\n```\n\nIn dev mode, some logs may be duplicated because of Strict Mode and repeated renders. Also: never log tokens or personal data in a Client Component - that code runs on the user's machine.",
+      "pitfalls": [
+        "Being surprised by the duplicate log of a Client Component and treating it as a hydration bug.",
+        "Expecting a Server Component console.log to show up in the browser DevTools.",
+        "Logging secrets or tokens inside a Client Component: that code and its output reach the browser."
+      ],
+      "followUps": [
+        {
+          "q": "Why does useEffect in a Client Component not run on the server?",
+          "a": "Effects run only after hydration in the browser, once the component is mounted; there is no DOM on the server."
+        },
+        {
+          "q": "When does a Server Component console.log appear in the build log rather than on a request?",
+          "a": "If the route is statically prerendered, the code runs during `next build`; for a dynamic route it runs in the server runtime on every request."
+        }
+      ],
+      "tags": [
+        "server-components",
+        "client-components",
+        "console-log",
+        "debugging"
+      ]
+    }
   },
   {
     "id": "next-rendering-server-children-composition",
@@ -318,7 +464,34 @@
         "url": "https://react.dev/reference/rsc/use-client"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Composing Server and Client Components via children",
+      "question": "How do you put a Server Component inside a Client Component while keeping it server-rendered?",
+      "shortAnswer": "Do not import it into a file with 'use client'; instead pass it as a ready element from a Server Component via children or another prop. The Client Component receives the already server-rendered result and wraps it in its interactive logic.",
+      "answer": "### The import rule\n\nA Client Component cannot import a Server Component: any import from a file with `'use client'` automatically joins the client graph, and the server component becomes a client component. However, a server parent can pass a ready element into a Client Component through `children` or any prop that accepts a node.\n\n```tsx\n// app/ui/modal.tsx\n'use client'\nimport { useState } from 'react'\n\nexport function Modal({ children }: { children: React.ReactNode }) {\n  const [open, setOpen] = useState(false)\n  return (\n    <>\n      <button onClick={() => setOpen(true)}>Open cart</button>\n      {open && <div role='dialog'>{children}</div>}\n    </>\n  )\n}\n```\n\n```tsx\n// app/page.tsx — Server Component\nimport { Modal } from './ui/modal'\nimport { Cart } from './ui/cart' // server component: reads the database\n\nexport default async function Page() {\n  const items = await getCart()\n  return (\n    <Modal>\n      <Cart items={items} />\n    </Modal>\n  )\n}\n```\n\n`<Cart />` renders on the server, and the client `<Modal>` receives the finished result. A client context provider works the same way: it accepts `children` and wraps server pages in the layout. Important: you cannot pass new props to a server component through `children` based on client state - the server child only updates on a new server render.",
+      "pitfalls": [
+        "Importing Cart into modal.tsx and turning it into a client component along with all its dependencies.",
+        "Trying to pass new props to a server child via the client parent's setState - a server component does not update that way.",
+        "Passing a server function or object to a Client Component instead of a ready React element."
+      ],
+      "followUps": [
+        {
+          "q": "How do you make a client Context provider in a server layout?",
+          "a": "Make ThemeProvider a Client Component that accepts children, and wrap `{children}` with it in the server layout: the pages inside remain server-rendered."
+        },
+        {
+          "q": "Can you pass a Server Component into a Client Component through a named prop instead of children?",
+          "a": "Yes, any React node (for example, `header={<Header />}`) can be passed from a server parent and is rendered on the server."
+        }
+      ],
+      "tags": [
+        "composition",
+        "children",
+        "server-components",
+        "client-components"
+      ]
+    }
   },
   {
     "id": "next-rendering-client-import-server-module",
@@ -377,7 +550,40 @@
         "url": "https://react.dev/reference/rsc/use-client"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Data across the boundary and importing a server module",
+      "question": "A Client Component imports getSecret from lib/db.ts, which holds a database connection and process.env.DATABASE_URL. What happens?",
+      "shortAnswer": "A server module cannot be imported into a file with 'use client': the import becomes part of the client graph, so the code and its dependencies go into the bundle, Node APIs break the build, and secrets risk leaking to the browser. Fetch data in a Server Component and pass minimal serializable props to the client.",
+      "answer": "Correct answer: **the module becomes part of the client graph**.\n\n`'use client'` marks the boundary, and everything imported from a file with it is compiled for the browser. Importing a server module into a Client Component is a design error:\n\n- the module code and its dependencies go into the client bundle;\n- Node.js APIs like `fs` or a database driver break the build;\n- constants, secrets, and server logic risk ending up in the browser.\n\nNext.js will not inline `process.env.DATABASE_URL` without the `NEXT_PUBLIC_` prefix, but that does not make the import safe: the module code still executes on the client. To catch the mistake at build time, mark the server module with `import 'server-only'`.\n\nThe right data flow:\n\n```tsx\n// app/profile/page.tsx — Server Component\nimport { getUser } from '@/lib/user' // inside: import 'server-only'\nimport { ProfileForm } from './profile-form'\n\nexport default async function Page() {\n  const user = await getUser()\n  return <ProfileForm name={user.name} email={user.email} />\n}\n```\n\nPass only the fields the client needs, not the whole database object: everything passed ends up in the RSC Payload and is visible in the page source and network responses.",
+      "pitfalls": [
+        "Passing the entire database object to a Client Component: it is serialized into the RSC Payload and visible in the page source and network.",
+        "Trying to read a secret through process.env in the client and assuming the code is safe because the variable is undefined.",
+        "Not adding import 'server-only' to the DAL and catching an accidental client import only at runtime."
+      ],
+      "followUps": [
+        {
+          "q": "Does 'use client' help hide code from the browser?",
+          "a": "Quite the opposite: everything imported into a module with 'use client' is compiled for the browser. Server code is protected with the `server-only` package and a DAL."
+        },
+        {
+          "q": "What can you pass from a Server Component to a Client Component?",
+          "a": "Serializable values: primitives, plain objects and arrays, Date, Map/Set, promises, React elements. Functions, classes, and objects with methods cannot be passed (the exception is Server Actions)."
+        }
+      ],
+      "tags": [
+        "serialization",
+        "server-only",
+        "security",
+        "client-components"
+      ],
+      "options": [
+        "Next.js will automatically replace the import with a server call and pass the result to the browser",
+        "The module becomes part of the client graph: its code goes into the bundle, the build may fail on Node dependencies, and secrets risk leaking to the browser",
+        "The code will run in the browser, but process.env.DATABASE_URL will be read-only there, so there is no leak",
+        "Next.js will automatically mark the file as server-only and return a hydration error"
+      ]
+    }
   },
   {
     "id": "next-rendering-dynamic-rendering-suspense",
@@ -429,7 +635,34 @@
         "url": "https://nextjs.org/docs/app/getting-started/caching"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Dynamic rendering, Suspense and streaming",
+      "question": "Why does reading cookies() or searchParams make part of the page dynamic, and how does Suspense help avoid blocking the whole route?",
+      "shortAnswer": "Runtime data is only known at request time, so the part that reads it cannot be prerendered. Wrapping it in Suspense lets the static shell and fallback go out immediately while the dynamic part streams once data is ready; without a boundary, waiting blocks the whole route.",
+      "answer": "### Why part of the page is dynamic\n\n`cookies()`, `headers()`, `searchParams`, and unknown `params` are only known at request time. Code that reads them cannot be prerendered and runs on every request. In Next.js 16 with `cacheComponents: true`, this is fine as long as that code is isolated in `<Suspense>`: the static shell and fallback go out immediately, and the dynamic part streams when ready. Without Suspense, the build flags the blockage.\n\n```tsx\n// app/page.tsx\nimport { Suspense } from 'react'\nimport { cookies } from 'next/headers'\n\nasync function Greeting() {\n  const theme = (await cookies()).get('theme')?.value ?? 'light'\n  return <p>Theme: {theme}</p>\n}\n\nexport default function Page() {\n  return (\n    <>\n      <h1>Catalog</h1>\n      <Suspense fallback={<p>Loading profile...</p>}>\n        <Greeting />\n      </Suspense>\n    </>\n  )\n}\n```\n\n### `connection()`\n\nIf the data does not use `cookies()`/`headers()` but should still be computed per request, call `await connection()` from `next/server`:\n\n```ts\nimport { connection } from 'next/server'\nawait connection()\nconst now = new Date()\n```\n\nCode after `connection()` is not prerendered: time, random values, and runtime variables are computed at request time. `<Suspense>` does not speed up the request itself - it lets the shell be sent without waiting for it. That is why personalization belongs in a small island under Suspense rather than making the whole layout dynamic.",
+      "pitfalls": [
+        "Wrapping the static part in Suspense while reading cookies() in the root layout - the whole environment becomes dynamic.",
+        "Thinking that Suspense makes a component dynamic by itself or speeds up data fetching.",
+        "Calling cookies()/headers() inside 'use cache': a cached function cannot read runtime data; pass the values as arguments."
+      ],
+      "followUps": [
+        {
+          "q": "Why do you need await connection() from next/server?",
+          "a": "It explicitly tells Next.js that the code after it runs on every request. This is useful for time, random values, and runtime configuration when cookies()/headers() are not used."
+        },
+        {
+          "q": "What happens to an uncached cookies() read outside Suspense with cacheComponents: true?",
+          "a": "The build or render flags the route as blocked: that part needs to be wrapped in Suspense or cached, otherwise the static shell cannot be separated from the dynamic content."
+        }
+      ],
+      "tags": [
+        "dynamic-rendering",
+        "suspense",
+        "streaming",
+        "connection"
+      ]
+    }
   },
   {
     "id": "next-rendering-root-use-client-rsc-payload",
@@ -481,7 +714,34 @@
         "url": "https://react.dev/reference/rsc/server-components"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "'use client' in the root, RSC Payload and leaks",
+      "question": "Why is 'use client' in the root layout or page considered an anti-pattern, and what actually gets sent to the browser via the RSC Payload?",
+      "shortAnswer": "The directive at the root does not automatically make child pages client components if they arrive via children, but it turns the layout itself and all its imports into the client graph: providers, navigation, utilities, and server modules. What ships to the browser is the RSC Payload with serialized props of Client Components, so extra data is visible in the page source and network.",
+      "answer": "### What the directive does at the root\n\n`'use client'` in `app/layout.tsx` or `app/page.tsx` marks the whole module and its imports as part of the client graph. The layout loses server capabilities, while providers, navigation, analytics, and utilities move into the bundle. However, child pages arriving in the layout as `children` do not become client components - they render on the server. `'use client'` in `page.tsx` \"kills RSC\": the page and all its imports become client components.\n\n### RSC Payload\n\nServer components render into the **RSC Payload** - a serialized description of the tree: render output, references to client chunks, and props of Client Components. On the first load, the payload is embedded in the HTML; during navigation, it arrives separately. Client JS hydrates the markup and updates the DOM from new payloads.\n\n```tsx\n// app/layout.tsx — Server Component\nimport { Providers } from './providers' // 'use client' only here\n\nexport default function RootLayout({ children }: { children: React.ReactNode }) {\n  return <html lang='ru'><body><Providers>{children}</Providers></body></html>\n}\n```\n\n### Risks\n\n- Props of Client Components are serialized and visible in the page source and DevTools: pass DTOs, not a database row with `passwordHash`.\n- Importing a server module or a secret string into a file with `'use client'` drags it into the bundle; a DAL with the `server-only` package protects against that.\n- Keep the boundary low: a server layout and small client islands.",
+      "pitfalls": [
+        "Claiming that 'use client' in a layout automatically turns every page into a client component: children can remain server-rendered, but the layout and its imports lose server capabilities.",
+        "Passing an entire database object to a Client Component: the serialized props end up in the RSC Payload in HTML and network responses.",
+        "Importing a server module or a secret constant into a file with 'use client' and assuming the directive protects server code."
+      ],
+      "followUps": [
+        {
+          "q": "What is dangerous about 'use client' in app/page.tsx rather than in a separate button?",
+          "a": "The page and all its imports become part of the client graph: server database queries and heavy dependencies go into the bundle or break the build, and the JS size grows."
+        },
+        {
+          "q": "How do you send only the needed user fields to the client?",
+          "a": "Build a DTO in the Data Access Layer and pass only the required fields (name, avatarUrl) to the Client Component instead of the entire database object."
+        }
+      ],
+      "tags": [
+        "use-client",
+        "rsc-payload",
+        "hydration",
+        "security"
+      ]
+    }
   },
   {
     "id": "next-rendering-cache-components-boundary",
@@ -533,6 +793,33 @@
         "url": "https://nextjs.org/docs/app/getting-started/caching"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "use cache, Suspense and PPR in Cache Components",
+      "question": "How do you design a page with a personalized header and a shared catalog in Next.js 16.5 with cacheComponents: true: what should be cached with 'use cache', and what should be hidden under Suspense?",
+      "shortAnswer": "Move the catalog into an async function or component with 'use cache' (+ cacheLife/cacheTag) so it becomes part of the static shell. Read personalized data from cookies()/headers() in a separate component under Suspense - that part streams on every request, while the shell and fallback are sent immediately.",
+      "answer": "### Cache Components\n\nWith `cacheComponents: true` (Next.js 16), routes are dynamic by default and caching is chosen explicitly. `'use cache'` on an async function or component preserves the result across requests; `cacheLife` sets the lifetime, and `cacheTag` sets a tag for invalidation. Cached code cannot read `cookies()`, `headers()`, or `searchParams`: read them outside and pass them as arguments.\n\n```ts\n// lib/catalog.ts\nimport { cacheLife, cacheTag } from 'next/cache'\n\nexport async function getCatalog() {\n  'use cache'\n  cacheLife('hours')\n  cacheTag('catalog')\n  return db.product.findMany()\n}\n```\n\n### Where to put Suspense\n\nIn Next.js 16.5, PPR is the default behavior with `cacheComponents: true`: the static shell (markup, cached data, and fallbacks) is sent immediately, and dynamic holes stream in.\n\n```tsx\n// app/catalog/page.tsx\nexport default async function Page() {\n  const items = await getCatalog() // in the shell\n  return (\n    <>\n      <Suspense fallback={<p>Loading profile...</p>}>\n        <UserGreeting /> {/* reads cookies() inside, streams */}\n      </Suspense>\n      <Catalog items={items} />\n    </>\n  )\n}\n```\n\nThe catalog is shared, so cache it. `UserGreeting` reads a cookie and renders on request under Suspense. After a product changes, a Server Action calls `updateTag('catalog')`, clearing the cache and prefetches. Never cache a component that depends on user cookies: other users' data could end up in the shared cache.",
+      "pitfalls": [
+        "Reading cookies() inside 'use cache' or caching a user-dependent component and serving someone else's data.",
+        "Wrapping only the whole page in Suspense and getting an empty shell without the header or catalog.",
+        "Assuming experimental.ppr or dynamicIO still has to be enabled in Next.js 16 - cacheComponents replaced them."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if you cache a component that reads cookies() inside 'use cache'?",
+          "a": "Next.js will not allow request-time APIs inside a cached scope: read cookies()/headers() outside and pass the value as an argument so it becomes part of the cache key."
+        },
+        {
+          "q": "How do you invalidate the cached catalog after a product changes?",
+          "a": "In a Server Action, tag the data with cacheTag('catalog') and call updateTag('catalog') for an immediate purge (or revalidateTag with a profile); immediate invalidation also clears client prefetches."
+        }
+      ],
+      "tags": [
+        "cache-components",
+        "use-cache",
+        "suspense",
+        "ppr"
+      ]
+    }
   }
 ]

@@ -43,6 +43,32 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/export"
       }
     ],
+    "en": {
+      "question": "What is an ES module, and what are `import` and `export` for?",
+      "shortAnswer": "An ES module is a file with its own scope that runs once in strict mode. `export` exposes selected values to the outside, and `import` pulls them from other modules, making dependencies explicit instead of relying on global variables.",
+      "answer": "### A module is a file\n\nEvery ES module has its own scope: top-level declarations do not leak into `window` or the global object. Modules always run in strict mode, execute once, and load their dependencies first.\n\n```js\n// math.js\nexport const PI = 3.14;\nexport function double(x) {\n  return x * 2;\n}\n\n// app.js\nimport { PI, double } from './math.js';\nconsole.log(double(PI)); // 6.28\n```\n\n### Why import and export\n\n- **`export`** marks what a module makes available to others: variables, functions, classes, and a single default export (`export default`).\n- **`import`** declares a file's dependencies. Static imports are resolved before code executes, so bundlers can see the module graph, remove unused code (tree-shaking), and catch name typos at build time.\n\nIn the browser a module is loaded with `<script type=\"module\" src=\"app.js\"></script>`, in Node.js via the `.mjs` extension or `\"type\": \"module\"` in `package.json`. Without modules you would have to keep everything in the global scope or manually manage script loading order.",
+      "topic": "Modules",
+      "pitfalls": [
+        "Saying a module runs again on every import: it is evaluated once, and importers get access to its exports.",
+        "Forgetting that a module's top level creates no globals and always runs in strict mode.",
+        "Assuming `import` is an ordinary function call at runtime; static imports are resolved before the module executes."
+      ],
+      "followUps": [
+        {
+          "q": "Can the same module be imported from several files?",
+          "a": "Yes, it is evaluated once, and all importers get access to the same module instance and its exports."
+        },
+        {
+          "q": "How does a module differ from a regular script?",
+          "a": "A module has its own scope, strict mode, deferred execution, and explicit dependencies via import/export; a script runs in the global scope."
+        }
+      ],
+      "tags": [
+        "modules",
+        "esm",
+        "import-export"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -89,6 +115,32 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import"
       }
     ],
+    "en": {
+      "question": "How does `export default` differ from named exports, and how do you import each?",
+      "shortAnswer": "A module can have many named exports, imported by their exact names inside curly braces. `export default` defines one default export: you can give it any name on import and omit curly braces.",
+      "answer": "### Named exports\n\n```js\n// utils.js\nexport const version = '1.0';\nexport function format(date) { /* ... */ }\n\n// main.js\nimport { version, format as fmt } from './utils.js';\n```\n\nThe import name must match the exported one; you can rename it with `as`. Named exports are easy to search across a project, rename in an IDE, and update with automated refactoring.\n\n### Default export\n\n```js\n// Button.js\nexport default function Button() { /* ... */ }\n\n// main.js\nimport Button from './Button.js';\nimport AnyName from './Button.js'; // the same thing\n\n// default can be imported together with named exports\nimport Button, { variant } from './Button.js';\n```\n\nA module can have only one `export default`. You can export an expression too, for example `export default class {}`. Technically, default is an export named `default`, so re-exporting uses `export { default } from './Button.js'` or `export { Button as default }`.\n\n### Which to choose\n\nPrefer named exports: they make relationships explicit and refactoring easier. `export default` works well for the module's main entity — a component, class, or function — but remember the importer may name it differently, which makes search-by-name harder. Mixing both in one module is allowed, but avoid it without a reason.",
+      "topic": "Modules",
+      "pitfalls": [
+        "Importing a default inside curly braces: `import { Button }` looks for a named export `Button`, not the default.",
+        "Thinking a module can have several default exports: only one is allowed.",
+        "Assuming the default import name must match the name in the source module."
+      ],
+      "followUps": [
+        {
+          "q": "Why do `export default foo` and `export { foo as default }` sometimes behave differently?",
+          "a": "In the second case a live binding to the `foo` variable is exported, whereas `export default foo` captures the expression's value at evaluation time; for functions and classes the difference is usually invisible."
+        },
+        {
+          "q": "Can you rename default on re-export?",
+          "a": "Yes: `export { default as Button } from './Button.js'` turns the default into a named export `Button`."
+        }
+      ],
+      "tags": [
+        "modules",
+        "esm",
+        "export-default"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -135,6 +187,32 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/for...of"
       }
     ],
+    "en": {
+      "question": "Why can't a plain object be iterated with `for...of`, while an array and a `Map` can? What is an iterable?",
+      "shortAnswer": "`for...of` works with iterables — objects that have a `[Symbol.iterator]()` method returning an iterator. Arrays, strings, `Map`, `Set`, and generators have it, while a plain object `{ a: 1 }` does not, so you need `Object.keys`, `for...in`, or a custom iterator.",
+      "answer": "### The iteration protocol\n\nAn iterable can produce an iterator — an object with a `next()` method that returns `{ value, done }`.\n\n```js\nconst list = [10, 20];\nconst it = list[Symbol.iterator]();\nit.next(); // { value: 10, done: false }\nit.next(); // { value: 20, done: false }\nit.next(); // { value: undefined, done: true }\n```\n\n`for...of` first calls `[Symbol.iterator]()`, then calls `next()` over and over until `done` becomes `true`.\n\n### Why a plain object does not qualify\n\n```js\nfor (const value of { a: 1, b: 2 }) {\n  // TypeError: { a: 1, b: 2 } is not iterable\n}\n```\n\nA plain object has no `[Symbol.iterator]`: there is no definition of what its elements are or in what order to return them. You can iterate it like this:\n\n- `for (const key in obj)` — keys, including inherited enumerable properties;\n- `Object.keys(obj)` / `Object.entries(obj)` — arrays of keys or pairs, which are themselves iterable;\n- add `[Symbol.iterator]()` or use a generator.\n\n```js\nconst values = { a: 1, b: 2 };\nfor (const [key, value] of Object.entries(values)) console.log(key, value);\n```",
+      "topic": "Iterators",
+      "pitfalls": [
+        "Confusing `for...in` (keys) with `for...of` (values of an iterable).",
+        "Thinking iterability depends on having `length`: an object with `length` but no `Symbol.iterator` is not iterable.",
+        "Expecting `for...of` over an object to iterate its property values."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a string iterable even though it is a primitive?",
+          "a": "The engine wraps the primitive in an object and reads `Symbol.iterator` from `String.prototype`, so `for...of` iterates Unicode code points rather than bytes."
+        },
+        {
+          "q": "What happens if `Symbol.iterator` returns an object without a `next` method?",
+          "a": "Iteration throws a `TypeError`: the engine checks that the result of `[Symbol.iterator]()` is an object with a callable `next` method."
+        }
+      ],
+      "tags": [
+        "iterators",
+        "for-of",
+        "iterable"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -189,6 +267,38 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Generator"
       }
     ],
+    "en": {
+      "question": "What will the code output?",
+      "options": [
+        "start, created, a, middle, b, end, true",
+        "created, start, a, middle, b, end, true",
+        "created, a, b, true",
+        "created, start, middle, end, a, b, true"
+      ],
+      "shortAnswer": "The code outputs `created`, then `start`, `a`, `middle`, `b`, `end`, and `true`. Calling `steps()` only creates the generator without running its body; each `next()` runs it up to the next `yield`, and the final call completes the function with `done: true`.",
+      "answer": "### Step by step\n\n1. `const it = steps()` creates a generator object. The function body has not run yet, so `start` is not printed — `created` comes first.\n2. The first `it.next()` starts the body up to `yield 'a'`: it prints `start` and returns `{ value: 'a', done: false }`. We take `.value` and print `a`.\n3. The second `it.next()` resumes from where it paused: it prints `middle` and returns `b`.\n4. The third `it.next()` prints `end`, the function reaches its end, and it returns `{ value: undefined, done: true }`. The console gets `true`.\n\nResult: `created, start, a, middle, b, end, true`.\n\n### Why it works this way\n\nA generator is a lazy iterator: between `next()` calls its local variables and execution position are preserved. That is why the code before the first `yield` does not run when `steps()` is called. Calling `next()` after completion does not run the body again and returns `{ value: undefined, done: true }`.",
+      "topic": "Generators",
+      "pitfalls": [
+        "Assuming the generator body runs immediately when `steps()` is called.",
+        "Forgetting that after `done: true`, another `next()` does not run the body again.",
+        "Confusing the `value` with the whole result object `{ value, done }`."
+      ],
+      "followUps": [
+        {
+          "q": "Can such a generator be iterated with `for...of`?",
+          "a": "Yes, a generator is iterable: `for...of` calls `next()` itself, receives `a` and `b`, and stops on `done: true`. The side-effect `console.log` calls run too."
+        },
+        {
+          "q": "What does `return 'x'` inside a generator return?",
+          "a": "It finishes the generator, and the corresponding `next()` returns `{ value: 'x', done: true }`; values after `return` are not yielded during iteration."
+        }
+      ],
+      "tags": [
+        "generators",
+        "iterators",
+        "lazy"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -235,6 +345,32 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules"
       }
     ],
+    "en": {
+      "question": "Why do we need dynamic `import()`, and how does it differ from static import?",
+      "shortAnswer": "`import(specifier)` is an expression that returns a promise for the module namespace object and loads the module on demand at runtime. Unlike static `import`, it can sit inside a condition or loop, is not hoisted to the top of the file, and lets a bundler split code into a separate chunk; the price is asynchrony, error handling, and less static analysis.",
+      "answer": "### What `import()` does\n\n```js\nbutton.addEventListener('click', async () => {\n  try {\n    const { openChart } = await import('./chart.js');\n    openChart();\n  } catch (err) {\n    console.error('Failed to load module', err);\n  }\n});\n```\n\nThe call returns a promise that resolves to the module's **namespace object**. The module is evaluated once, just like with a static import: a repeated `import('./chart.js')` returns the same cached instance.\n\n### Differences from static import\n\n- **Timing:** a static `import` is resolved before the module runs and is hoisted; a dynamic one runs wherever it is called.\n- **Expression:** the argument can be a variable, a template string, or a conditional expression.\n- **Bundling:** a bundler emits a separate chunk loaded on demand, while a static import lands in the initial module graph.\n- **Errors:** a failed load rejects the promise (for example, `ERR_MODULE_NOT_FOUND` in Node.js) instead of breaking file parsing.\n\n### When to use it\n\nFor lazy-loading heavy editors, charts, locales, rarely used modals, and polyfills. Downsides are a network waterfall on click, a delay before the UI appears, and the need for loading and error states. For code critical to the first render, a static import is a better fit. `import()` works in both ESM and CommonJS.",
+      "topic": "Modules",
+      "pitfalls": [
+        "Thinking `import()` returns the module itself rather than a promise: without `await`/`.then` you get a Promise.",
+        "Assuming dynamic import creates a new module instance on every call.",
+        "Using `import()` for everything: it adds latency, loading states, and complicates static analysis."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `import()` work in CommonJS even though `require` is synchronous?",
+          "a": "It is a separate expression syntax defined by the ECMAScript standard; it is available in both module formats and is always asynchronous, unlike `require`."
+        },
+        {
+          "q": "What does `await import('./mod.js')` return for a module with `export default`?",
+          "a": "The namespace object, where the default lives under the `default` property: `mod.default`. Named exports are separate properties."
+        }
+      ],
+      "tags": [
+        "modules",
+        "dynamic-import",
+        "code-splitting"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -281,6 +417,32 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Generator/throw"
       }
     ],
+    "en": {
+      "question": "How does a generator release resources on early completion? What do `return()`, `throw()`, and the `finally` block do?",
+      "shortAnswer": "When a `for...of` loop exits early via `break`, `return`, or an exception, it calls the iterator's `return()` method. On a generator, that call runs `finally` blocks and finishes it with `done: true`; `throw()` injects an exception at the `yield` point, and `finally` guarantees cleanup in every scenario.",
+      "answer": "### Early completion\n\nOn `break`, `return`, or an error, `for...of` calls `iterator.return()`. A generator runs its `finally` blocks and returns `{ value, done: true }`.\n\n```js\nfunction* withLock() {\n  console.log('lock');\n  try {\n    yield 'work';\n    yield 'more';\n  } finally {\n    console.log('unlock');\n  }\n}\n\nconst it = withLock();\nit.next();         // lock, { value: 'work', done: false }\nit.return('stop'); // unlock, { value: 'stop', done: true }\n```\n\n`for (const x of withLock()) break;` does the same: `unlock` is printed right after `break`.\n\n### `throw()` and `yield*`\n\n`it.throw(err)` resumes the generator, but instead of continuing normally it throws `err` at the `yield` point. If there is a `try/catch` inside, the generator can handle the error and continue; otherwise it finishes, runs `finally`, and the exception propagates out.\n\nWith delegation via `yield* inner`, the outer generator's `return()` and `throw()` methods are forwarded to the inner iterator, so its `finally` blocks run as well.\n\n### Be careful\n\nA `return` or `throw` inside `finally` overrides the original completion. After `done: true`, calls to `next()` and `return()` no longer run the body: `next()` returns `{ value: undefined, done: true }`, and `throw()` throws the passed error. For cleaning up files, locks, and subscriptions, `try/finally` inside a generator is a reliable pattern.",
+      "topic": "Generators",
+      "pitfalls": [
+        "Thinking `break` in `for...of` just abandons the iterator: the engine calls `return()`, which matters for cleanup.",
+        "Forgetting that `throw()` can be caught inside the generator so it can keep running.",
+        "Writing `return` in `finally` without realizing it replaces the original value or error."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if you don't finish a generator and just drop the reference to it?",
+          "a": "The garbage collector will eventually collect the generator, but its `finally` will not run: cleanup must happen explicitly through `return()` or a `for...of` loop with `try/finally`."
+        },
+        {
+          "q": "Why is `yield*` useful for composing generators?",
+          "a": "It delegates iteration to the inner iterable, including values, `return()`, and `throw()`, so nested `finally` blocks run correctly."
+        }
+      ],
+      "tags": [
+        "generators",
+        "cleanup",
+        "iteration-protocol"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -328,6 +490,33 @@
         "url": "https://github.com/tc39/proposal-top-level-await"
       }
     ],
+    "en": {
+      "question": "What is top-level await, and what consequences does it have for the module graph?",
+      "shortAnswer": "Top-level await lets you use `await` at the top level of an ES module: the module becomes async, and its importers will not continue evaluating until it finishes. It is convenient for initialization but creates loading waterfalls, complicates module cycles, and is incompatible with synchronous `require()` in Node.js.",
+      "answer": "### How it works\n\n```js\n// config.js\nconst res = await fetch('/api/config');\nexport const config = await res.json();\n\n// app.js\nimport { config } from './config.js';\nconsole.log(config); // runs after config.js finishes\n```\n\n`await` is allowed only at the top level of **ES modules**, not in scripts or CommonJS. A module with TLA is considered async: importers wait for it to finish evaluating before continuing their own code. The thread is not blocked — while waiting, the event loop handles other tasks.\n\n### Consequences\n\n- **Waterfalls:** if module A waits for B and then starts its own request, the steps add up; sequential `await import()` calls also run one after another. Start independent requests in parallel and await `Promise.all`.\n- **Cycles:** if A waits for B's result while B imports A, you can get a deadlock or access a `let`/`const` in the TDZ.\n- **Node.js:** `require()` is synchronous, so `require()` on an ESM graph with TLA throws `ERR_REQUIRE_ASYNC_MODULE`; load such a module with `import`.\n- **Dynamic import:** `import('./mod.js')` resolves only after TLA completes.\n\n### When to use it\n\nFor initialization at the application boundary: config, a DB connection in a script, loading WASM. Avoid TLA in libraries: it makes every importer async and complicates testing and bundling; an explicit `init()` function is preferable.",
+      "topic": "Modules",
+      "pitfalls": [
+        "Thinking TLA blocks the main thread: it only delays the module's evaluation and its importers'.",
+        "Missing that TLA in dependencies turns every module above it in the graph async and can create a waterfall.",
+        "Forgetting about `ERR_REQUIRE_ASYNC_MODULE` when calling `require()` on an ESM module with TLA in Node.js."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't top-level await be used in CommonJS?",
+          "a": "CommonJS modules are loaded synchronously via `require()`, and its contract cannot return a promise; top-level `await` is syntactically unavailable there."
+        },
+        {
+          "q": "Can you reduce a TLA-driven waterfall?",
+          "a": "Yes: start independent async operations in parallel via `Promise.all`, avoid TLA in shared utilities, and move initialization to the application boundary."
+        }
+      ],
+      "tags": [
+        "modules",
+        "esm",
+        "top-level-await",
+        "nodejs"
+      ]
+    },
     "verifiedAt": "2026-12"
   }
 ]

@@ -29,7 +29,19 @@
       "closures",
       "resolver"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement memoize",
+      "summary": "Write memoize(fn, resolver?) that caches call results under a key derived from all arguments or a custom resolver.",
+      "statement": "Implement `memoize(fn, resolver?)`, which caches the results of calls to `fn`.\n\n**Contract:**\n- `memoize` returns a wrapper function; when called, it passes all arguments to `fn` and preserves `this` (via `apply`/`call`).\n- Cache key: if a `resolver` is provided, the key is `resolver(...args)` (it receives the same arguments and the same `this`); otherwise the key is built from all arguments, for example `JSON.stringify(args)`.\n- On a cache hit, `fn` is not called and the stored value is returned (including `undefined`, `0`, `false`).\n- The wrapper must have a `memoized.clear()` method and a `memoized.cache` property (a `Map` instance) so the cache can be cleared or inspected.\n- If `fn` throws an exception, the call is not cached: the error is rethrown, and the next call invokes `fn` again.\n\n```js\nconst add = memoize((a, b) => a + b);\nadd(2, 3); // 5\nadd(2, 3); // 5 from cache\nconst byId = memoize(loadUser, (user) => user.id);\n```",
+      "explanation": "The idea is to close over a `Map` and check key presence with `cache.has`, not `cache.get(key) !== undefined`, otherwise cached `undefined`, `0`, or `false` would be treated as a miss. The default key is built from all arguments; `JSON.stringify(args)` is convenient for primitives but loses types (`undefined` and `NaN` become `null`) and does not distinguish objects by reference — in an interview, it is worth calling out this limitation and suggesting a `resolver` or `WeakMap` for objects. `fn.apply(this, args)` preserves the call context. Exceptions do not enter the cache because `cache.set` runs only after `fn` returns successfully. Complexity: O(1) for a cache hit plus the cost of computing the key; memory grows with the number of unique keys, so `clear` and a size limit (LRU) are a natural follow-up.",
+      "hints": [
+        "Keep the cache in a `Map` inside the closure so it is not directly accessible from outside.",
+        "Check for a hit with `cache.has(key)`, not by comparing the value to `undefined`.",
+        "Return `fn.apply(this, args)` so you do not lose `this` or any arguments.",
+        "Remember to attach `cache` and `clear` to the wrapper, and call `cache.set` only after `fn` succeeds."
+      ]
+    }
   },
   {
     "slug": "js-flatten-deep",
@@ -60,7 +72,18 @@
       "sparse-array",
       "array"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement flattenDeep",
+      "summary": "Write a recursive flattenDeep(array, depth = Infinity) without the built-in flat, correctly handling empty and sparse arrays.",
+      "statement": "Implement `flattenDeep(array, depth = Infinity)` that recursively flattens nested arrays into a new array.\n\n**Requirements:**\n- Do not use the built-in `Array.prototype.flat` or `flatMap` (including `flat` in a call chain).\n- `depth` is the maximum flattening depth: `depth = 0` returns a new array with the top-level elements, `depth = 1` flattens only the first level of nesting, and the default (`Infinity`) flattens completely.\n- Only values end up in the result; nested arrays that remain after `depth` is exhausted stay as elements as they are.\n- Empty arrays add no elements. Sparse arrays (holes) must not produce `undefined`: skipped slots are skipped at any level.\n- The source array and nested arrays are not mutated.\n\n```js\nflattenDeep([1, [2, [3, [4]]]]); // [1, 2, 3, 4]\nflattenDeep([1, [2, [3, [4]]]], 1); // [1, 2, [3, [4]]]\nconst sparse = [1, , 3];\nflattenDeep(sparse); // [1, 3]\n```",
+      "explanation": "Recursive traversal: at each level we iterate over elements by index and either push the value to the result or, if it is an array and the depth has not been reached yet, descend into it. The condition `currentDepth < depth` starting from zero gives the right semantics: `depth = 0` flattens nothing, `depth = 1` flattens only the top level. The `i in items` check distinguishes a real `undefined` from a skipped slot — otherwise a sparse array would turn into a sequence of `undefined`; `forEach` also skips holes, but an explicit loop is clearer. Empty arrays simply contribute no nested values. An iterative version with a stack would avoid stack overflow on very deep nesting, but recursion is easier to read. Complexity is O(n) in the number of visited elements and O(depth) extra memory.",
+      "hints": [
+        "Create an outer `result` array and a recursive function `walk(items, currentDepth)`.",
+        "Flatten a nested array only if `Array.isArray(value)` and `currentDepth < depth`.",
+        "To skip holes, check `i in items` or use `forEach`."
+      ]
+    }
   },
   {
     "slug": "js-promise-all",
@@ -92,7 +115,19 @@
       "async",
       "iterable"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement promiseAll",
+      "summary": "Write your own promiseAll(iterable) without the built-in Promise.all/allSettled/race/any: result order, empty input, non-promises, and rejection reason.",
+      "statement": "Implement your own `promiseAll(iterable)` function, an analogue of `Promise.all`, without using the built-in `Promise.all`, `Promise.allSettled`, `Promise.race`, or `Promise.any`.\n\n**Contract:**\n- Accepts any iterable (array, `Set`, generator, string) and returns a new promise.\n- The result is an array of values in the order of the source elements, regardless of which one settles first.\n- Elements may be promises, thenables, or plain values — the latter appear in the result as is.\n- An empty iterable → a promise that resolves with an empty array `[]`.\n- If at least one element rejects (or an exception occurs while processing it), the returned promise rejects with the exact reason of the temporally first error (the same value, even if it is `undefined`, `0`, or a string). The remaining results are ignored.\n- The returned promise must resolve asynchronously, just like the built-in one; repeated calls to `resolve`/`reject` must not break the state.\n\n```js\nawait promiseAll([Promise.resolve(1), 2, Promise.resolve(3)]); // [1, 2, 3]\nawait promiseAll([]); // []\nawait promiseAll(new Set([Promise.resolve(\"a\"), \"b\"])); // [\"a\", \"b\"]\n```",
+      "explanation": "The key idea is not to rely on the order in which promises settle, but to store values by their original index. First materialize the iterable with `Array.from`: this also forces the generator to run and lets us know the length. Then for each element call `Promise.resolve(item).then(...)`: this handles plain values, promises, and thenables uniformly, and a synchronous exception inside a thenable becomes a rejection. The `remaining` counter decrements only on success; when it reaches zero, resolve the outer promise with the `results` array. On the first error, call `reject(reason)` with the original value — do not wrap it in `new Error`, or you will lose the type and falsy reasons. Repeated `resolve`/`reject` after settlement are safe. Empty input is handled by a separate branch; otherwise `remaining === 0` would never call `resolve`. Complexity is O(n) time and memory.",
+      "hints": [
+        "First turn the iterable into an array with `Array.from(iterable)` and record the length.",
+        "For each element use `Promise.resolve(item).then(...)` to support values and thenables.",
+        "Store the result in `results[index]` and decrement the counter; call `resolve` when it reaches zero.",
+        "On rejection, immediately call `reject(reason)` with the original value without wrapping it."
+      ]
+    }
   },
   {
     "slug": "js-retry-backoff",
@@ -125,7 +160,19 @@
       "async",
       "timers"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement retry with exponential backoff",
+      "summary": "Write retry(fn, { retries, baseDelayMs, factor, shouldRetry? }) with exponential delay, a retry predicate, and proper handling of synchronous exceptions.",
+      "statement": "Implement `retry(fn, options)`, which retries a synchronous or asynchronous function with exponential delay between attempts.\n\n**Options:**\n- `retries = 3` — how many retries to perform after the first attempt (total attempts `retries + 1`; with `retries = 0` there is exactly one attempt);\n- `baseDelayMs = 100` — the delay before the first retry;\n- `factor = 2` — delay multiplier: before retry number k (k = 1, 2, …), wait `baseDelayMs * factor^(k-1)`;\n- `shouldRetry?(error, attempt)` — optional predicate called after a failed attempt before scheduling a retry (`attempt` is the 1-based attempt number). If it returns `false`, retries stop and the promise rejects with the current error.\n\n**Contract:**\n- `fn(attempt)` is called with the attempt number (1, 2, …) and may return a value, return a promise, or throw synchronously.\n- The first successful call resolves the promise with its result; if all attempts are exhausted, the promise rejects with the last attempt's error.\n- `fn` must not be called after `shouldRetry` returns `false`.\n- Implement waiting with `setTimeout`; delays in tests are small, so exact timing is not checked.\n\n```js\nawait retry(fetchData, { retries: 2, baseDelayMs: 10, factor: 2 });\n// attempts 1, 2, 3; waits 10 ms and 20 ms\n```",
+      "explanation": "The async wrapper is built around the loop `for (let attempt = 1; attempt <= maxRetries + 1; attempt++)`. Calling `await fn(attempt)` inside `try` catches both synchronous exceptions and promise rejections. In `catch` we save the error and decide whether to continue: first check the attempt limit, then `shouldRetry`; the delay before a retry is computed as `baseDelayMs * factor ** (attempt - 1)`, so the first retry waits `baseDelayMs`, the second waits `baseDelayMs * factor`, and so on. If retries are exhausted, rethrow the last error rather than the first — this matters for diagnostics. The function always returns a promise, even if `fn` is synchronous. In an interview, discuss cancellation via `AbortSignal`, adding jitter against thundering herds, a maximum delay cap, and the fact that only idempotent operations or transient errors should be retried.",
+      "hints": [
+        "Make the function `async` (or return an IIFE promise) and call `fn` inside `try/catch`.",
+        "There are `retries + 1` attempts in total; after a failure, check the limit and `shouldRetry(error, attempt)`.",
+        "The delay before retry number `attempt` is `baseDelayMs * factor ** (attempt - 1)`; wait via `setTimeout` inside a promise.",
+        "After the loop, rethrow the last saved error, not the first."
+      ]
+    }
   },
   {
     "slug": "js-concurrency-limit",
@@ -158,7 +205,19 @@
       "async",
       "limit"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement a task pool with a concurrency limit",
+      "summary": "Write promisePool(tasks, limit): at most limit active tasks, results in source order, the first error rejects the pool and stops launching new tasks.",
+      "statement": "Implement `promisePool(tasks, limit)`, which runs tasks from an array with a concurrency limit and returns a promise with the results.\n\n**Contract:**\n- `tasks` is an array of argument-less functions: each returns a value or a promise, or throws synchronously.\n- `limit` is an integer ≥ 1; if it is not an integer or is less than 1, the function synchronously throws a `RangeError`. If `limit` is greater than the number of tasks, all tasks are launched.\n- At most `limit` tasks run concurrently: the next task starts only after one of the active ones finishes.\n- The success result is an array of values in the order of the source tasks (not in completion order). An empty task array → `[]`.\n- On the first error in time (a promise rejection or a synchronous exception), the returned promise rejects with that same reason. No new tasks are launched after the error; already launched ones finish, and their results and possible late errors are ignored (without unhandled rejections).\n- If several tasks fail, the reason is the error of the one that failed first in time.\n\n```js\nconst results = await promisePool(\n  [() => fetchA(), () => fetchB(), () => fetchC()],\n  2,\n);\n// at most two calls run at the same time, result is [A, B, C]\n```",
+      "explanation": "The pool is built on launching tasks on demand, using the counters `nextIndex`, `active`, `completed`, and the `failed` flag. The `launch()` function runs tasks in a loop while there are free slots and tasks remain; each task is wrapped in `Promise.resolve().then(() => tasks[index]())` so that a synchronous return and a synchronous exception both become promises in the same way. On success, the result is written strictly to `results[index]`, so order does not depend on completion time; on error, the outer promise rejects once (`failed` prevents a second `reject`), and `launch()` is no longer called — new tasks do not start, but handlers have already been attached, so late rejections do not surface as unhandled. It is important not to forget the `RangeError` for `limit < 1`: otherwise the loop would never launch any tasks. An alternative is `limit` fixed workers pulling the next index from a shared queue; complexity is O(n) time and memory.",
+      "hints": [
+        "First validate `limit` with `Number.isInteger(limit) && limit >= 1` and synchronously throw a `RangeError`.",
+        "Launch tasks in a loop while `active < limit` and unprocessed indices remain; call launch again when a task finishes.",
+        "Write results by their original index `results[index]`, not via `push`.",
+        "On error, set the `failed` flag, call `reject(error)`, and launch no new tasks; handle rejections on all already launched promises."
+      ]
+    }
   },
   {
     "slug": "js-once",
@@ -190,7 +249,19 @@
       "this",
       "memoization"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement once",
+      "summary": "Write once(fn): the function runs only once, preserving this and the arguments of the first call, and subsequent calls return the cached result.",
+      "statement": "Implement `once(fn)`, which returns a wrapper that calls `fn` at most once.\n\n**Contract:**\n- The first call to the wrapper invokes `fn` with the same `this` and the same arguments (including their count) and stores the result.\n- All subsequent calls do not invoke `fn` and return the result of the first successful call — even if `this` and the arguments are different.\n- If `fn` throws an exception on the first call, it is rethrown to the caller and does not count as a successful call: the next call invokes `fn` again.\n- If `fn` returns a promise, that same promise is stored (subsequent calls receive the same promise).\n- `fn` must receive the original `this` of the first call (an arrow wrapper would lose it — use a regular function).\n\n```js\nconst init = once((config) => connect(config));\nconst connection = init({ url: \"db://local\" });\nconst same = init({ url: \"other\" }); // connect was not called, connection is returned\n```",
+      "explanation": "The closure stores two pieces of state: the `called` flag and the `result` variable. The wrapper must be a regular `function`, not an arrow function, so that the `this` of the first call reaches `fn` through `fn.apply(this, args)`; `...args` preserves the number of arguments too. The flag is set only after `fn` returns successfully, so an exception does not consume the single call — the next call tries again. You cannot check `result !== undefined`: a function may legitimately return `undefined`, so a separate boolean flag is required. A promise is just a value, so `once` naturally caches it too: all callers receive the same promise, which is handy for lazy connection initialization. Complexity is O(1) in memory and time; in an interview, you can discuss memoizing a rejected promise or resetting the state.",
+      "hints": [
+        "Keep a `called` flag and a variable for the result in the closure.",
+        "Return a regular function (not an arrow function) and call `fn.apply(this, args)`.",
+        "Check the flag rather than `result !== undefined`: the result may be `undefined`.",
+        "Set `called = true` after a successful call so that an exception does not block a retry."
+      ]
+    }
   },
   {
     "slug": "js-compose",
@@ -222,6 +293,18 @@
       "function-composition",
       "this"
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "title": "Implement compose",
+      "summary": "Write compose(...fns) that applies functions right to left, supporting multiple arguments for the first function, this, and an empty list.",
+      "statement": "Implement `compose(...fns)`, which combines functions into one and applies them from right to left.\n\n**Contract:**\n- `compose(f, g, h)(...args)` is equivalent to `f(g(h(...args)))`: the rightmost function receives all arguments, and each next function receives the single result of the previous one.\n- The `this` of the composition call is passed to all functions in the chain.\n- `compose()` with no arguments returns an identity function: it returns its first argument (or `undefined` if there are no arguments).\n- `compose(fn)` returns a wrapper that behaves like `fn` (preserving `this` and all arguments).\n- If any argument is not a function, `compose` synchronously throws a `TypeError`.\n- Functions in the chain may return `undefined` or any other values; the result of the leftmost function is returned to the caller.\n\n```js\nconst toUpper = (s) => s.toUpperCase();\nconst exclaim = (s) => s + \"!\";\ncompose(exclaim, toUpper)(\"hello\"); // \"HELLO!\"\ncompose((a, b) => a + b)(2, 3); // 5\ncompose()(42); // 42\n```",
+      "explanation": "Composition is a right-to-left fold: the rightmost function is called first and receives all arguments, and each next one receives the single result of the previous. In the implementation it is convenient to validate all arguments first (`typeof fn !== \"function\"` → `TypeError`), then return a regular function rather than an arrow function to preserve `this`. For `fns.length === 0`, return the first argument — this is identity for a single value and does not break a call with no arguments. For one or more functions: `let result = fns[fns.length - 1].apply(this, args)`, then loop from right to left with `fns[i].call(this, result)`. An empty array must not reach `fns[-1]` — that is a classic bug. Complexity is O(k) calls for k functions; composition does not mutate `fns`. In an interview, compare with `pipe` (left to right), discuss TypeScript typing via overloads, and how it differs from `compose` in Redux/ramda.",
+      "hints": [
+        "First check that all arguments are functions; otherwise throw a `TypeError`.",
+        "Return a regular function to preserve `this`; call the rightmost function via `.apply(this, args)`.",
+        "For an empty list return the first argument; otherwise iterate from the second-to-last function back to the first.",
+        "Remember that after the rightmost function, each next function receives exactly one argument — the result of the previous one."
+      ]
+    }
   }
 ]

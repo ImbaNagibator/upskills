@@ -52,7 +52,40 @@
       "React заблокирует страницу и загрузит чанк синхронно, без fallback",
       "Компонент отрисуется как null, а ошибка появится только в production"
     ],
-    "correctOption": 1
+    "correctOption": 1,
+    "en": {
+      "question": "Why is <Suspense> needed, and what happens if a lazy component suspends rendering but there is no nearest <Suspense> boundary above it?",
+      "shortAnswer": "Suspense is a declarative waiting boundary: while a child component isn't ready (for example, React.lazy is still loading), React shows the nearest fallback. Without such a boundary, a suspension causes an error because there is nothing to show the user.",
+      "answer": "### Why a boundary is needed\n\n`<Suspense fallback={...}>` tells React: \"if something inside isn't ready yet, temporarily show this fallback UI.\" This is how `React.lazy`, promises via `use`, and Server Components data work.\n\n```tsx\nconst Chart = lazy(() => import(\"./Chart\"));\n\n<Suspense fallback={<ChartSkeleton />}>\n  <Chart />\n</Suspense>\n```\n\n### What happens\n\nWhile the `Chart` chunk is not loaded, React suspends only that subtree and shows `ChartSkeleton`; the rest of the page stays visible. Once the promise resolves, React re-renders and replaces the fallback with the component.\n\nThe boundary works locally: you can wrap a single widget rather than the whole page. If there is no suitable `<Suspense>` above, React throws an error — there is nowhere to show the fallback. That's why `lazy` components are wrapped in `<Suspense>`, and load errors are additionally caught by an Error Boundary.\n\n`Suspense` is only responsible for waiting, not for fetching data: caching, deduplication, and requests are handled by `fetch`, RSC, or a data library.",
+      "pitfalls": [
+        "Thinks Suspense fetches data and caches requests by itself.",
+        "Doesn't wrap a lazy component in Suspense and gets an error on the first render.",
+        "Puts a single boundary around the whole app and loses local skeletons."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if a new promise is created on every render inside Suspense?",
+          "a": "The component suspends again on every render; the promise must be cached or created outside render."
+        },
+        {
+          "q": "Does Suspense catch chunk loading errors?",
+          "a": "No, a rejected promise's error is caught by the nearest Error Boundary around Suspense."
+        }
+      ],
+      "topic": "Suspense: the basic idea",
+      "tags": [
+        "suspense",
+        "lazy",
+        "loading",
+        "basics"
+      ],
+      "options": [
+        "React renders an empty <div> and retries rendering after the chunk loads",
+        "React throws an error: there is nowhere to show a fallback for the suspended component",
+        "React blocks the page and loads the chunk synchronously, without a fallback",
+        "The component renders as null, and the error appears only in production"
+      ]
+    }
   },
   {
     "id": "react-concurrent-lazy-code-splitting",
@@ -99,7 +132,34 @@
     "section": "react-concurrent",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What does React.lazy do, and why split the bundle into chunks? Explain with a simple example.",
+      "shortAnswer": "React.lazy wraps a dynamic import() in a component that loads on demand. Code splitting lets you avoid downloading heavy code until the user actually needs it.",
+      "answer": "### Why split the bundle\n\nBy default, the bundler puts all of the app's JS into one large file: the browser downloads and parses it before startup. A heavy editor or chart isn't needed by everyone and not right away. Dynamic `import()` asks the bundler to put the module into a separate chunk and load it on demand.\n\n```tsx\nimport { lazy, Suspense } from \"react\";\n\nconst SettingsPanel = lazy(() => import(\"./SettingsPanel\"));\n\nfunction App({ open }: { open: boolean }) {\n  return open ? (\n    <Suspense fallback={<p>Loading…</p>}>\n      <SettingsPanel />\n    </Suspense>\n  ) : null;\n}\n```\n\nWhile `open` is `false`, the panel's code isn't downloaded at all. On the first `true`, the browser requests the chunk, `Suspense` shows the fallback, and the panel renders once loaded.\n\n### What matters\n\n`lazy` takes a function that returns a promise with a module that has a default export. Declare `lazy` at module level, not inside render. The savings come from large, rarely used parts: splitting every tiny component isn't worth it — you end up with a waterfall of small requests. For pages and routes, the router or framework usually does this.",
+      "pitfalls": [
+        "Creates a lazy component inside the component body.",
+        "Expects lazy to speed up a component that's needed on the very first screen.",
+        "Splits everything and ends up with a chain of sequential requests."
+      ],
+      "followUps": [
+        {
+          "q": "How do you load a component with a named export?",
+          "a": "Wrap the import: lazy(() => import('./Chart').then((m) => ({ default: m.Chart })))."
+        },
+        {
+          "q": "When is lazy unnecessary?",
+          "a": "When the component is needed on the first screen or is too small: a separate chunk adds a network request and overhead."
+        }
+      ],
+      "topic": "React.lazy and code splitting",
+      "tags": [
+        "lazy",
+        "code-splitting",
+        "dynamic-import",
+        "bundle"
+      ]
+    }
   },
   {
     "id": "react-concurrent-update-priority",
@@ -146,7 +206,34 @@
     "section": "react-concurrent",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What does \"update priority\" mean in React if everything runs on a single thread? Explain in simple terms.",
+      "shortAnswer": "React doesn't spawn multiple threads: it decides what work to do first and whether a less important render can be interrupted. Input and clicks are urgent and are processed before background list filtering, so the UI doesn't freeze.",
+      "answer": "### One thread, different importance\n\nJavaScript in the browser runs code on a single thread, so there's no \"parallelism\" here. Priority is about ordering and the right to interrupt work. React divides updates into urgent ones (typing, clicks, hover) and non-urgent ones (re-filtering a large list, preparing a new screen).\n\n```tsx\n// Urgent: the character appears in the field immediately\nsetText(next);\n\n// Non-urgent: the heavy list catches up a bit later\nstartTransition(() => {\n  setFilter(next);\n});\n```\n\n### How it feels\n\nIf the user is typing and React is recalculating a huge table at that moment, it can interrupt the background render, handle the input, and only then return to the table. The user sees a responsive field and a slightly lagging list.\n\nPriority doesn't make rendering itself faster and doesn't replace optimization: it only redistributes when React performs the work. The commit to the DOM still happens synchronously and atomically, and the user never sees intermediate states of an interrupted render.",
+      "pitfalls": [
+        "Says React renders in a separate thread or Worker.",
+        "Thinks priority makes rendering faster and removes the need for optimizations.",
+        "Wraps urgent input in a transition and is surprised that the field lags."
+      ],
+      "followUps": [
+        {
+          "q": "Who decides which update is urgent?",
+          "a": "React assigns priority based on context: updates from discrete events are urgent, updates inside startTransition are non-urgent."
+        },
+        {
+          "q": "Can you see the intermediate result of an interrupted render?",
+          "a": "No: an interrupted render is discarded, and only the result of a successful commit reaches the DOM."
+        }
+      ],
+      "topic": "Update priority",
+      "tags": [
+        "priority",
+        "concurrent",
+        "scheduling",
+        "basics"
+      ]
+    }
   },
   {
     "id": "react-concurrent-transition-input",
@@ -201,7 +288,40 @@
       "startTransition нельзя вызывать в обработчике onChange",
       "Нужно сделать компонент Results асинхронным, чтобы transition сработал"
     ],
-    "correctOption": 1
+    "correctOption": 1,
+    "en": {
+      "question": "In a search component, the team wants to update query via startTransition. What's wrong here?",
+      "shortAnswer": "A transition lowers an update's priority, but a controlled input's value must update urgently, otherwise the field starts lagging behind the user's typing. The right approach is to keep the input in urgent state and update separate state for the heavy list in startTransition, or pass useDeferredValue(input) to the list.",
+      "answer": "### What the mistake is\n\nThe controlled `<input value={query}>` reads the same state that is updated inside `startTransition`. A transition is a non-urgent update: React may defer it and interrupt it for more important work. As a result, the input itself gets low priority and can \"stick\", even though it should react first.\n\n### How to fix it\n\nSeparate the urgent state from the heavy state:\n\n```tsx\nconst [input, setInput] = useState(\"\");\nconst [query, setQuery] = useState(\"\");\nconst [isPending, startTransition] = useTransition();\n\nfunction onChange(e: React.ChangeEvent<HTMLInputElement>) {\n  const next = e.target.value;\n  setInput(next);                        // urgent: the input is responsive\n  startTransition(() => setQuery(next)); // non-urgent: the list can wait\n}\n\nreturn (\n  <>\n    <input value={input} onChange={onChange} />\n    <Results query={query} dimmed={isPending} />\n  </>\n);\n```\n\nAn alternative without a second state is `const deferred = useDeferredValue(input)` and filtering by it. `isPending` is useful for an indicator or dimming a stale list, but it must not block input.",
+      "pitfalls": [
+        "Wraps an update that the controlled field's value depends on in a transition.",
+        "Thinks a transition is a debounce or a timer-based delay.",
+        "Forgets that a transition's result can be interrupted and applied later."
+      ],
+      "followUps": [
+        {
+          "q": "What should you do if you need both a responsive input and a heavy list without a second useState?",
+          "a": "Use useDeferredValue(input): the urgent state stays single, and the list filters by the deferred copy."
+        },
+        {
+          "q": "Why isn't the mistake visible on a small list?",
+          "a": "Rendering is fast and finishes within the same tick, so the lag doesn't show; the problem appears on a heavy UI or a slow device."
+        }
+      ],
+      "topic": "startTransition and a controlled input",
+      "tags": [
+        "starttransition",
+        "usetransition",
+        "controlled-input",
+        "debugging"
+      ],
+      "options": [
+        "Everything is correct: a transition is needed for any update related to search",
+        "The controlled input's value also goes into the transition, so typing can lag; update the input urgently and trigger the heavy query update separately",
+        "startTransition cannot be called in an onChange handler",
+        "The Results component must be made async for the transition to work"
+      ]
+    }
   },
   {
     "id": "react-concurrent-deferred-search",
@@ -248,7 +368,34 @@
     "section": "react-concurrent",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How do you use useDeferredValue for searching a large list, and how do you tell that the list is showing stale results?",
+      "shortAnswer": "Pass the urgent input value into useDeferredValue, and run expensive filtering on the deferred copy. While React is catching up to the new value, deferred !== input, and you can show that to the user as a sign of stale results.",
+      "answer": "### Search pattern\n\n`useDeferredValue(value)` returns a copy of the value whose update React can defer. Input stays urgent, while the heavy list re-renders with the deferred value.\n\n```tsx\nfunction Search({ items }: { items: Item[] }) {\n  const [query, setQuery] = useState(\"\");\n  const deferredQuery = useDeferredValue(query);\n  const isStale = query !== deferredQuery;\n\n  const visible = useMemo(\n    () => items.filter((item) => item.title.includes(deferredQuery)),\n    [items, deferredQuery],\n  );\n\n  return (\n    <>\n      <input value={query} onChange={(e) => setQuery(e.target.value)} />\n      <ul style={{ opacity: isStale ? 0.6 : 1 }}>\n        {visible.map((item) => <li key={item.id}>{item.title}</li>)}\n      </ul>\n    </>\n  );\n}\n```\n\n### What matters\n\n- The deferred copy doesn't cache data or speed up filtering: it only gives React the right to perform it at low priority and interrupt it.\n- `isStale` is a normal state: the new character is already in the field while the list still shows the previous result.\n- In React 19, `useDeferredValue` has a second argument `initialValue` — the value for the very first render, if you don't want to use the heavy initial value right away.\n- For very heavy computations you also need algorithm optimization, virtualization, or offloading to a Worker.",
+      "pitfalls": [
+        "Passes the resulting state of the list into useDeferredValue rather than the input value.",
+        "Expects useDeferredValue to cancel a network request or replace debounce.",
+        "Forgets to memoize expensive filtering and recomputes it on every render."
+      ],
+      "followUps": [
+        {
+          "q": "How does useDeferredValue differ from startTransition?",
+          "a": "useDeferredValue defers the resulting value without controlling the state update, while startTransition wraps the setState call itself and gives you isPending."
+        },
+        {
+          "q": "Is it necessary to wrap filtering in useMemo?",
+          "a": "It's desirable if the computation is expensive: otherwise it runs both on the urgent input render and on the deferred one."
+        }
+      ],
+      "topic": "useDeferredValue in search",
+      "tags": [
+        "usedeferredvalue",
+        "search",
+        "concurrent",
+        "performance"
+      ]
+    }
   },
   {
     "id": "react-concurrent-when-transition-fails",
@@ -299,7 +446,34 @@
     "section": "react-concurrent",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "When won't startTransition and useDeferredValue help? List the typical cases.",
+      "shortAnswer": "A transition only changes the priority of a React render: it doesn't make rendering faster, doesn't cancel network requests, and doesn't help if a handler, synchronous DOM code, or blocking work in effects is slow. Non-urgent updates are no substitute for debounce, caching, and profiling.",
+      "answer": "### What a transition does and doesn't do\n\n`startTransition` marks state updates as non-urgent, allowing React to interrupt the render. But it doesn't make rendering faster and doesn't cancel work that has already started.\n\n```tsx\nstartTransition(() => setQuery(next)); // render priority\nfetch(\"/api/search?q=\" + next);       // the network call isn't deferred or cancelled\n```\n\n### When not to expect a benefit\n\n- **The update is urgent by nature.** Typing in a controlled field, hovering, opening a menu, and visual feedback on a click must stay urgent.\n- **It's not rendering that's slow.** Heavy synchronous work in a handler, a layout effect, DOM writes, parsing a large JSON, or an unmemoized computation won't become background work because of a transition.\n- **The problem is the network.** Requests aren't cancelled or deduplicated: you need `AbortController`, a cache, or a data library. Debounce for the API is a separate tool.\n- **The list isn't optimized.** Heavy items, thousands of DOM nodes, or missing `key`s will only be delayed by a transition; you need virtualization and markup optimization.\n- **Rendering is already fast.** The overhead of a transition and an extra state may not pay off.",
+      "pitfalls": [
+        "Expects startTransition to speed up a heavy render or cancel fetch.",
+        "Wraps urgent feedback like typing or opening a menu in a transition.",
+        "Uses a transition instead of debounce, caching, and virtualization."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't a transition cancel a request?",
+          "a": "It controls render priority, not the network layer; cancellation and deduplication are the job of AbortController or a request library."
+        },
+        {
+          "q": "What should you do if the heavy work is outside React?",
+          "a": "Profile and optimize it separately: memoization, virtualization, a Web Worker, or moving computation to the server."
+        }
+      ],
+      "topic": "When a transition doesn't help",
+      "tags": [
+        "starttransition",
+        "concurrent",
+        "performance",
+        "limits"
+      ]
+    }
   },
   {
     "id": "react-concurrent-tearing-external-store",
@@ -351,6 +525,38 @@
     "section": "react-concurrent",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "Why can an external store cause tearing during concurrent rendering, and how does useSyncExternalStore guarantee consistency? Why must getSnapshot return a stable value?",
+      "shortAnswer": "During concurrent rendering React can pause rendering one subtree, let an external store update, and resume with new data — so different parts of the same frame read different versions (tearing). useSyncExternalStore subscribes to the store and synchronizes snapshot reads with render and commit, requiring getSnapshot to return the same value while the store is unchanged.",
+      "answer": "### How tearing happens\n\nImagine `A` and `B` reading the same external store. React starts rendering `A`, then pauses for urgent input; meanwhile the store updates. When React resumes, it may show `A` with the old value and `B` with the new one. The UI is inconsistent within a single frame although there's no bug in the code — that's tearing. Subscribing in `useEffect` makes it worse: an update between render and the effect can be missed.\n\n```tsx\nfunction useStoreValue<T>(store: Store<T>): T {\n  return useSyncExternalStore(\n    store.subscribe,\n    store.getSnapshot,       // () => T, stable while the store is unchanged\n    store.getServerSnapshot, // for SSR and hydration\n  );\n}\n```\n\n### What the hook guarantees\n\n`useSyncExternalStore` subscribes to the store in the commit phase and, on every change, checks that the snapshot still matches what was read during render. If the data has diverged, React synchronously re-renders the subscribed subtree without showing a torn frame. Multiple components reading the same store see one version.\n\n`getSnapshot` must be cheap and return a stable reference: React treats a new object or array on every call as endless changes and warns that the result should be cached. A server snapshot is needed so that SSR markup matches the first client render.",
+      "pitfalls": [
+        "Says tearing is just stale data after a request rather than an inconsistency within a single frame.",
+        "Returns a new object from getSnapshot and gets an infinite render loop.",
+        "Keeps the subscription in useEffect and loses updates between render and commit."
+      ],
+      "followUps": [
+        {
+          "q": "Why shouldn't subscribe be recreated on every render?",
+          "a": "When its reference changes, React resubscribes; a stable function or a store method avoids extra subscribe/unsubscribe cycles."
+        },
+        {
+          "q": "Why is the third argument getServerSnapshot needed?",
+          "a": "On the server the store may not have browser state; the function provides a consistent snapshot for SSR and hydration."
+        },
+        {
+          "q": "Is tearing related to lanes?",
+          "a": "Yes: interrupting and deferring renders by priority is what makes the inconsistency window possible, so external sources must be synchronized with React."
+        }
+      ],
+      "topic": "Tearing and useSyncExternalStore",
+      "tags": [
+        "tearing",
+        "usesyncexternalstore",
+        "concurrent",
+        "external-store",
+        "internals"
+      ]
+    }
   }
 ]

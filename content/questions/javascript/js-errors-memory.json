@@ -43,6 +43,32 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error"
       }
     ],
+    "en": {
+      "question": "How do you catch an error in synchronous code with `try/catch`, and what happens to the exception after the `catch` block?",
+      "shortAnswer": "Wrap code that may throw in `try`, then receive and handle the caught value in `catch`. If `catch` throws again, the exception keeps propagating upward; if it does not, execution continues as if the error were handled.",
+      "answer": "### Basic pattern\n\n```js\nfunction parseConfig(text) {\n  try {\n    const data = JSON.parse(text);\n    return data;\n  } catch (err) {\n    console.error('Invalid config:', err.message);\n    return null;\n  }\n}\n```\n\n`try` runs the code until the first error. As soon as something is thrown (`throw`, a `SyntaxError` from `JSON.parse`, or accessing a property of `null`), control jumps to `catch`, where the exception is available as the argument. If no error occurs, `catch` is skipped.\n\n### What happens to the error next\n\n- **Handled and continue:** `catch` returns a value or logs the problem, so the exception is considered handled.\n- **Rethrown:** `throw err` or `throw new Error(...)` starts propagation again, to be caught by an outer `catch` or to become an uncaught error.\n- **Not caught:** without `try/catch`, the error bubbles up to the application boundary and usually crashes the app or reaches a global handler.\n\n### Common beginner mistakes\n\nAn empty `catch {}` hides the problem and makes debugging harder. Catch only errors you understand and can handle; rethrow the rest. The `finally` block runs in either case and is used for cleanup.",
+      "topic": "Error handling",
+      "pitfalls": [
+        "Swallowing the error with an empty `catch {}` and losing the root cause of the failure.",
+        "Assuming `try/catch` catches errors from asynchronous callbacks (`setTimeout`, event handlers).",
+        "Catching every exception indiscriminately, including programmer errors, and continuing in an invalid state."
+      ],
+      "followUps": [
+        {
+          "q": "Do you have to name a variable in `catch`?",
+          "a": "No. If you do not need it, you can write `catch { ... }` without a parameter or parentheses."
+        },
+        {
+          "q": "Which `return` wins if there is one in both `try` and `catch`?",
+          "a": "If no exception was thrown, the `return` in `try` runs; if one was thrown, execution moves to `catch` and its `return` becomes the function's result."
+        }
+      ],
+      "tags": [
+        "errors",
+        "try-catch",
+        "exceptions"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -89,6 +115,32 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error"
       }
     ],
+    "en": {
+      "question": "What can you pass to `throw`, and why is it conventional to throw only `Error` instances?",
+      "shortAnswer": "`throw` accepts any value: a string, a number, an object, a promise. But only `Error` instances carry `message`, `name`, and a stack, so convention is to throw them or their subclasses: that makes errors easier to log, check with `instanceof`, and debug.",
+      "answer": "### JavaScript lets you throw anything\n\n```js\nthrow 'something went wrong';\nthrow 404;\nthrow { code: 'E_FAIL' };\n```\n\nAll of these are syntactically valid, and `catch` receives exactly what was thrown. But a string or a number carries no call stack, so the log will not show where the problem actually originated.\n\n### Why `Error` is better\n\n```js\nthrow new Error('Failed to save profile');\n```\n\n- **Consistent shape:** `name`, `message`, `stack`; logs and monitoring tools know how to read them.\n- **Type:** your own error can be distinguished from others with `instanceof TypeError` or `instanceof ValidationError`.\n- **Cause chain:** the constructor supports `{ cause }` to preserve the original error.\n- **Tooling support:** DevTools, Sentry, and test runners expect error objects.\n\n### In practice\n\nThrow `Error` subclasses for domain errors (`ValidationError`, `NotFoundError`), set `name`, and add context to the message. If library code throws a non-Error, wrap the value in `new Error(...)` or rethrow it, but never access `err.message` without a check: `typeof err === 'object' && err !== null && 'message' in err`.",
+      "topic": "Error handling",
+      "pitfalls": [
+        "Throwing strings or numbers and then accessing `err.message` in `catch`.",
+        "Assuming `throw` only works with errors created via `new Error`.",
+        "Losing the original error when wrapping it, without using `cause`."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if `throw` runs outside `try`?",
+          "a": "The exception bubbles up to the global handler: in the browser the `error` event fires, in Node.js it is `uncaughtException`; without a handler, script execution stops and a Node.js process exits with an error."
+        },
+        {
+          "q": "Can you throw a promise?",
+          "a": "Yes, `throw` accepts any value, but it is a bad idea: such an object has no stack or meaningful message, which makes debugging harder."
+        }
+      ],
+      "tags": [
+        "errors",
+        "throw",
+        "exceptions"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -135,6 +187,32 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/Error"
       }
     ],
+    "en": {
+      "question": "What is `Error.cause`, and why preserve the original error when wrapping it?",
+      "shortAnswer": "`cause` is an optional error property holding the original reason: pass it as the second argument to the constructor, `new Error(message, { cause })`. Wrapping with `cause` adds understandable context without losing the original stack and message for debugging.",
+      "answer": "### How to set the cause\n\n```js\nfunction loadUser(id) {\n  try {\n    const raw = localStorage.getItem(`user:${id}`);\n    return JSON.parse(raw ?? '');\n  } catch (err) {\n    throw new Error(`Failed to read user ${id}`, { cause: err });\n  }\n}\n```\n\nThe second `Error` argument is an options object with a `cause` field that can hold any value, usually the original error. Subclasses receive options if they pass them to `super(message, options)`.\n\n### Why it matters\n\n- **The root cause is kept:** the wrapper has its own clear stack and message, while `err.cause` still holds the `SyntaxError` from `JSON.parse`.\n- **No string concatenation:** instead of `'Error: ' + err.message`, you get a structure a logger can walk.\n- **Better logging:** Sentry and other trackers display the chain of causes.\n\n```js\ntry {\n  loadUser(42);\n} catch (err) {\n  console.error(err.message);        // Failed to read user 42\n  console.error(err.cause?.message); // Unexpected end of JSON input\n}\n```\n\n### Things to remember\n\n`cause` is optional, and it does not appear in `JSON.stringify(err)` along with `message` and `stack`, because `Error` properties are non-enumerable. The chain can be more than one level deep: check that `err.cause` exists while walking it. Do not wrap an error unnecessarily: if there is no context to add, rethrowing the original is enough.",
+      "topic": "Error handling",
+      "pitfalls": [
+        "Concatenating messages with `+ err.message` instead of keeping a structured cause.",
+        "Expecting `cause` to show up in `JSON.stringify(err)` or among enumerable properties.",
+        "Wrapping and rethrowing the error over and over without adding context, making the chain grow."
+      ],
+      "followUps": [
+        {
+          "q": "How do you print the whole chain of causes?",
+          "a": "Loop over `err`, moving to `err = err.cause` until the value is `undefined`, printing `name`, `message`, and `stack`; cap the depth if needed."
+        },
+        {
+          "q": "Does `AggregateError` have a `cause`?",
+          "a": "Yes, `AggregateError` also accepts options with `cause`, while the list of errors is stored separately in its `errors` property."
+        }
+      ],
+      "tags": [
+        "errors",
+        "error-cause",
+        "debugging"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -184,6 +262,38 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap"
       }
     ],
+    "en": {
+      "question": "An app needs to store service data for each DOM element, and that data should disappear along with the element once it is no longer used. Which collection should you choose?",
+      "options": [
+        "`Map`: the DOM element becomes the key, and we remove the entry manually when the element is removed from the DOM.",
+        "`WeakMap`: the DOM element becomes the key, and the entry can be garbage-collected along with it.",
+        "`WeakSet`: it stores element → data pairs and does not prevent garbage collection.",
+        "A plain array of `[element, data]` pairs: it is cleaned up automatically when the element is removed."
+      ],
+      "shortAnswer": "Use a `WeakMap`: it holds weak references to object keys, so the entry disappears once the DOM element becomes unreachable. `Map` and an array would retain the element until the entry is removed manually, and `WeakSet` stores only the objects themselves, with no values.",
+      "answer": "### Why `WeakMap`\n\n```js\nconst meta = new WeakMap();\n\nfunction track(el, clicks) {\n  meta.set(el, { clicks });\n}\n\ntrack(button, 0);\nconsole.log(meta.get(button)); // { clicks: 0 }\n```\n\nA `WeakMap` key can be an object (a DOM element qualifies). Once nothing else references the element — it was removed from the document and forgotten — the garbage collector can reclaim both the element and the `WeakMap` entry. The app does not need to clean the collection manually.\n\n### The other options\n\n- **`Map`** holds the key strongly: while the element is in the `Map`, it will not be collected even if removed from the DOM. You have to call `delete` manually.\n- **`WeakSet`** stores only objects and answers \"is it in the set?\", but it cannot store a `{ clicks }` value.\n- **An array of pairs** also retains references and is not cleaned up automatically.\n\n### The cost\n\nA `WeakMap` is not iterable and has no `size` or `clear`: that is by design, since the moment of garbage collection is not deterministic. For a cache you need to iterate or clear, use a `Map` with explicit lifetime management.",
+      "topic": "Memory",
+      "pitfalls": [
+        "Choosing `Map` without considering that it keeps element keys alive and prevents garbage collection.",
+        "Confusing `WeakMap` (key → value) with `WeakSet` (a set of objects only).",
+        "Trying to iterate a `WeakMap` or read its `size`: these operations are not available."
+      ],
+      "followUps": [
+        {
+          "q": "Can a value in a `WeakMap` reference its key?",
+          "a": "Yes, that does not prevent collection: modern engines implement `WeakMap` using ephemerons, so a value referencing the key does not keep the key alive."
+        },
+        {
+          "q": "What happens if you use a string key in a `WeakMap`?",
+          "a": "It throws a `TypeError`: keys can only be objects (and non-registered symbols in newer versions of the spec), because weakly holding a primitive makes no sense."
+        }
+      ],
+      "tags": [
+        "weakmap",
+        "memory",
+        "garbage-collection"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -231,6 +341,33 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/try...catch"
       }
     ],
+    "en": {
+      "question": "Why won't a `try/catch` around `setTimeout` catch an error inside the callback? How should such errors be handled?",
+      "shortAnswer": "`try/catch` only guards synchronous execution: `setTimeout` returns control immediately, and the callback runs later in a separate task, after that `try` has already finished. Catch the error inside the callback, handle it through a promise or async function, and keep global handlers as a last resort.",
+      "answer": "### Why it is not caught\n\n```js\ntry {\n  setTimeout(() => {\n    throw new Error('boom');\n  }, 0);\n} catch (err) {\n  console.log('we never get here');\n}\n```\n\n`setTimeout` only registers a timer and returns an ID. By the time the event loop invokes the callback later, the synchronous `try` has long finished, and nothing is left to catch the exception from the new task: in the browser the global `error` event fires, in Node.js it is `uncaughtException`. The same applies to `addEventListener`, `queueMicrotask`, and Node API callbacks.\n\n### How to handle it\n\n- **Inside the callback:** wrap its body in `try/catch`, or use an async function and `.catch`.\n- **Through promises:** an error rejects the promise and is handled next to the call site; do not forget `unhandledrejection`.\n- **Globally, as a safety net:** `window.addEventListener('error')`, `process.on('uncaughtException')`, and `unhandledrejection` for logging and crash handling, not as a replacement for local handling.\n\n```js\nsetTimeout(async () => {\n  try {\n    await save();\n  } catch (err) {\n    logger.error({ err }, 'save failed');\n  }\n}, 0);\n```\n\n### With async/await\n\nInside an async function, `try/catch` around `await` works: a promise rejection arrives as an exception at the `await` point. But it cannot catch an error from a function that started async work and did not return a promise.",
+      "topic": "Error handling",
+      "pitfalls": [
+        "Wrapping a `setTimeout` or `addEventListener` call in `try/catch` and expecting it to catch errors from the callback.",
+        "Handling `uncaughtException` and continuing as if nothing happened: process state may be corrupted.",
+        "Forgetting that an error in an async callback without `catch` becomes an unhandled rejection."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `try/catch` around `await` inside an async function work?",
+          "a": "Because `await` links the continuation to the promise: if the promise is rejected, its reason is delivered as an exception at the `await` point, where it can be caught."
+        },
+        {
+          "q": "How does `uncaughtException` differ from `unhandledRejection` in Node.js?",
+          "a": "The former fires on a synchronous exception not caught in the current task; the latter fires on a rejected promise with no handler attached."
+        }
+      ],
+      "tags": [
+        "errors",
+        "async",
+        "event-loop",
+        "try-catch"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -281,6 +418,38 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/finally"
       }
     ],
+    "en": {
+      "question": "What will the code output?",
+      "options": [
+        "A original, then B ok",
+        "A cleanup, then B late",
+        "A original, then B late",
+        "A cleanup, then B ok"
+      ],
+      "shortAnswer": "It outputs `A cleanup` and `B late`. If the `finally` callback throws or returns a rejected promise, its result overrides the original settlement of the chain; on a normal return, `finally` passes the original value or error through unchanged.",
+      "answer": "### What `finally` does\n\n`promise.finally(onFinally)` receives no arguments and does not change the result when the callback completes normally: the original value or rejection reason is passed along. But if the callback **throws** or **returns a promise that rejects**, the chain is rejected with that new error instead — it overrides the original one.\n\n### Walking through the code\n\n1. In the first chain, `finally` throws `Error('cleanup')`, so the original `original` error is lost and `catch` receives `cleanup` → `A cleanup`.\n2. In the second chain, the promise is fulfilled with `ok`. `finally` returns the rejected promise `Error('late')`: it waits for it and propagates that rejection instead of `ok` → `B late`.\n3. The order `A` before `B` comes from microtask order: the first chain was started earlier.\n\n### Practical consequences\n\n- In `finally`, avoid throwing cleanup errors unless you intend to replace the original one: you may lose the real failure cause. To keep both, attach the new error through `cause` or log it.\n- Returning `Promise.reject(...)` from `finally` behaves the same as `throw`.\n- `finally` does not replace `catch`: without a rejection handler, the rejection remains unhandled.",
+      "topic": "Promises and errors",
+      "pitfalls": [
+        "Assuming `finally` always passes the original result and original error through.",
+        "Forgetting that returning a rejected promise from `finally` also overrides the result.",
+        "Losing the original error by throwing a new one from `finally` without `cause` or logging."
+      ],
+      "followUps": [
+        {
+          "q": "Does the `finally` callback receive the value or error?",
+          "a": "No, `onFinally` is called with no arguments; use `then`/`catch` if you need to read the result."
+        },
+        {
+          "q": "What happens if `finally` returns a plain value, like a number?",
+          "a": "It is ignored: the chain continues with the original value or error. The exception is returning a promise: `finally` will wait for it to settle."
+        }
+      ],
+      "tags": [
+        "promises",
+        "promise-finally",
+        "errors"
+      ]
+    },
     "verifiedAt": "2026-12"
   },
   {
@@ -328,6 +497,33 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/SuppressedError"
       }
     ],
+    "en": {
+      "question": "What are `using` and `await using` in modern JavaScript? How are resources released, and what happens if an error occurs during cleanup?",
+      "shortAnswer": "`using` declares a resource with a `[Symbol.dispose]()` method that is called automatically when leaving the block, in reverse declaration order; `await using` asynchronously calls `[Symbol.asyncDispose]()` (or `[Symbol.dispose]()` as a fallback). If cleanup throws another error, the original is not lost but is chained in a `SuppressedError`.",
+      "answer": "### Deterministic cleanup\n\n```js\nfunction readConfig(path) {\n  using file = openFile(path); // [Symbol.dispose]()\n  return file.read();          // the file is closed\n}\n```\n\n`using x = expr` requires `null`, `undefined`, or an object with a `[Symbol.dispose]()` method. When the scope exits — including via `return` or `throw` — the engine calls `[Symbol.dispose]()` in reverse declaration order. `await using` asynchronously calls `[Symbol.asyncDispose]()` (or `[Symbol.dispose]()` as a fallback).\n\n### Errors during cleanup\n\nIf both the block body and a disposer throw, the engine throws a `SuppressedError`: `suppressed` holds the original error and `error` holds the cleanup error; multiple failures form a chain.\n\n```js\ntry {\n  using conn = { [Symbol.dispose]() { throw new Error('close failed'); } };\n  throw new Error('query failed');\n} catch (e) {\n  e.name;               // 'SuppressedError'\n  e.error.message;      // 'close failed'\n  e.suppressed.message; // 'query failed'\n}\n```\n\n### Where to use it\n\nFor files, connections, locks, and subscriptions. For manual control there are `DisposableStack` and `AsyncDisposableStack`. Limitations: `using` is not allowed at the top level of a script or in `switch`, and support landed in recent engines (Baseline 2026), so older environments need a polyfill or transpilation.",
+      "topic": "Resource management",
+      "pitfalls": [
+        "Assuming `using` releases the resource on garbage collection: cleanup is deterministic and tied to leaving the scope.",
+        "Forgetting that when a disposer throws, the original error is no longer the top-level one and is available via `SuppressedError.suppressed`.",
+        "Returning or retaining a `using` resource outside the block: by the time the caller uses it, it has already been disposed."
+      ],
+      "followUps": [
+        {
+          "q": "How does `using` differ from `try/finally`?",
+          "a": "`using` is shorter, runs on any scope exit, and guarantees that all previously registered disposers are called even if one fails; cleanup errors do not overwrite the original error."
+        },
+        {
+          "q": "Why can't `await using` be used in a synchronous function?",
+          "a": "It must wait for the async disposer before leaving the scope, which requires `await`, so the declaration is only allowed in an async function or a module with top-level await."
+        }
+      ],
+      "tags": [
+        "errors",
+        "using",
+        "resource-management",
+        "suppressed-error"
+      ]
+    },
     "verifiedAt": "2026-12"
   }
 ]

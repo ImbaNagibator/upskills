@@ -37,7 +37,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/const"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "var, let, and const",
+      "question": "How do var, let, and const differ in JavaScript?",
+      "shortAnswer": "var is function-scoped, is hoisted as undefined, and allows redeclaration; let and const are block-scoped and sit in the TDZ before declaration. let can be reassigned, const cannot, but the contents of an object or array declared with const can still be mutated.",
+      "answer": "### The three declarations\n\n| | `var` | `let` | `const` |\n|---|---|---|---|\n| Scope | function/script | block | block |\n| Before declaration | `undefined` | TDZ → `ReferenceError` | TDZ → `ReferenceError` |\n| Reassignment | yes | yes | no |\n| Redeclaration | yes | no | no |\n\n```js\nvar a = 1;\nlet b = 2;\nconst c = 3;\n{\n  var a = 10; // same variable\n  let b = 20; // new block-scoped variable\n  const c = 30;\n  console.log(a, b, c); // 10 20 30\n}\nconsole.log(a, b, c); // 10 2 3\n```\n\n`const` only forbids reassigning the variable. If the value is an object or array, its contents can still be changed: `const list = []; list.push(1);`. To prevent mutation you need `Object.freeze` (shallow for an object).\n\n### In practice\n\nBy default choose `const`, and use `let` when the variable is actually reassigned (counters, accumulators). `var` is not used in new code: its function scope and hoisting to `undefined` lead to surprises. In modules and classes everything runs in strict mode.",
+      "pitfalls": [
+        "Saying that const makes an object immutable.",
+        "Believing let and const are hoisted to undefined: before their declaration they are in the TDZ.",
+        "Forgetting that var ignores block boundaries and does not create a new variable when redeclared in the same function."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a const object still be modified?",
+          "a": "const forbids reassigning the binding, not mutating the object it points to."
+        },
+        {
+          "q": "What is the TDZ?",
+          "a": "The temporal dead zone runs from the start of the scope until the initialization of a let/const/class binding: any access to the variable in that window throws a ReferenceError."
+        }
+      ],
+      "tags": [
+        "var",
+        "let",
+        "const",
+        "scope"
+      ]
+    }
   },
   {
     "id": "js-scope-block-shadowing-output",
@@ -85,7 +112,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/var"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Block scope and shadowing",
+      "question": "What will the code output?",
+      "shortAnswer": "It will output blue, red, 2: the inner let creates a new variable in the inner block and does not change the outer one, while var ignores block boundaries and overwrites the single variable of the function or script.",
+      "answer": "### Step by step\n\n1. The outer `let color = 'red'` lives in the script or module scope.\n2. The curly braces create a block scope. Inside, `let color = 'blue'` declares a new shadowing variable; the outer one is unchanged. So the first output is `blue`, and after the block it is `red` again.\n3. `var size` does not respect block scope: `var size = 2` inside the block is the same declaration and the same variable as outside. The second output is `2`.\n\n```js\nlet color = 'red';\n{\n  let color = 'blue';\n  console.log(color); // 'blue'\n}\nconsole.log(color);   // 'red'\n\nvar size = 1;\n{\n  var size = 2;\n}\nconsole.log(size);    // 2\n```\n\n### Where the trap is\n\nShadowing reads worse than explicit renaming, and linters often flag it with the `no-shadow` rule. `var` inside an `if` or `for` does not create a new variable — a classic source of bugs. In strict mode and modules the behavior of `let`/`const` is unchanged, while `var` is still tied to the function or module, not to the block.",
+      "pitfalls": [
+        "Thinking that let inside an inner block overwrites the outer variable.",
+        "Expecting var inside a block to create a separate variable.",
+        "Forgetting that redeclaring let in the same block is a SyntaxError, while it is allowed in a nested block."
+      ],
+      "followUps": [
+        {
+          "q": "Can you declare a let with the same name in a nested block?",
+          "a": "Yes, it is a new scope and the new variable shadows the outer one; redeclaration in the very same block is forbidden."
+        },
+        {
+          "q": "Why is var inside a for loop a common source of bugs?",
+          "a": "All iterations share one function-scoped variable, so closures and asynchronous callbacks see its final value."
+        }
+      ],
+      "tags": [
+        "scope",
+        "block-scope",
+        "shadowing",
+        "var"
+      ],
+      "options": [
+        "blue, red, 2",
+        "blue, blue, 2",
+        "blue, red, 1",
+        "ReferenceError: color is not defined"
+      ]
+    }
   },
   {
     "id": "js-scope-function-hoisting-output",
@@ -133,7 +193,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Glossary/Hoisting"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "var hoisting inside a function",
+      "question": "What will the code output?",
+      "shortAnswer": "The function will output undefined: the var value declaration inside show is hoisted to the top of the function and creates a local variable initialized to undefined, which shadows the outer value.",
+      "answer": "### What happens\n\nBefore `show` runs, the engine creates its environment and hoists all `var` declarations inside the function. So the local `value` exists from the very start of `show`, but it is `undefined` until the line `var value = 'inner'`. Because the local name shadows the outer one for the entire function, `console.log(value)` prints `undefined`, not `'outer'`.\n\n```js\nvar value = 'outer';\n\nfunction show() {\n  console.log(value); // undefined\n  var value = 'inner'; // the assignment happens only here\n}\n\nshow();\n```\n\n### Why it matters\n\nWith `let` or `const` the same code would throw a `ReferenceError` because of the TDZ, but the global `value` would not be visible either — the local declaration still shadows the outer one from the start of the block. If you remove `var value = 'inner'` from the function, `'outer'` is printed: the function then looks the name up in the surrounding scope.\n\nTo avoid such surprises, declare variables where they are used, use `const`/`let`, and enable the `no-shadow` rule.",
+      "pitfalls": [
+        "Thinking the function will first access the outer value and only then create the local one.",
+        "Confusing hoisting of the declaration with hoisting of the assignment: the value 'inner' appears only on its own line.",
+        "Forgetting that a local var shadows the outer variable for the entire function, even before its declaration."
+      ],
+      "followUps": [
+        {
+          "q": "What changes if var is replaced with let?",
+          "a": "Accessing value before the declaration hits the TDZ and throws a ReferenceError instead of returning undefined or the outer value."
+        },
+        {
+          "q": "How can the function reach the outer value?",
+          "a": "Remove the local value declaration inside show — the scope chain lookup will then reach the outer variable."
+        }
+      ],
+      "tags": [
+        "hoisting",
+        "var",
+        "scope",
+        "functions"
+      ],
+      "options": [
+        "'outer'",
+        "'inner'",
+        "undefined",
+        "ReferenceError: value is not defined"
+      ]
+    }
   },
   {
     "id": "js-scope-lexical-scope",
@@ -173,7 +266,33 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Grammar_and_types"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Lexical scope",
+      "question": "What is lexical scope, and why does a function use a variable from where it was declared rather than where it is called?",
+      "shortAnswer": "Lexical scope means a function looks up variables based on where it was declared in the code, not where it is called. The reference to its environment is fixed when the function is created, so print() sees the global name even though it is called inside run().",
+      "answer": "### Lexical environment\n\nA function's scope is determined by where it is **declared**, not where it is called. Every function holds a reference to the environment in which it was created; variable lookup walks the chain: own variables → outer blocks → enclosing function → module or global scope.\n\n```js\nconst name = 'global';\n\nfunction print() {\n  console.log(name);\n}\n\nfunction run() {\n  const name = 'local';\n  print(); // 'global'\n}\n\nrun();\n```\n\n`print` is declared at the top level, so it sees the global `name`. The fact that the call happens inside `run`, which has its own `name`, does not make that variable visible: JavaScript uses lexical scope, not dynamic scope.\n\n### Connection to closures\n\nA function keeps a reference to its environment, so an inner function can read and modify variables of the outer function even after the outer function has finished. The exception is `this`: for regular functions it is determined by the call site, not the declaration site, so it is often confused with scope.",
+      "pitfalls": [
+        "Explaining the result through the call stack: a function does not see local variables of its caller.",
+        "Assuming that variable names and this are resolved by the same rules.",
+        "Forgetting about intermediate blocks and module scope in the lookup chain."
+      ],
+      "followUps": [
+        {
+          "q": "How does lexical scope differ from dynamic scope?",
+          "a": "With dynamic scope a function would look up variables at the call site; in JavaScript lookup follows the declaration site."
+        },
+        {
+          "q": "How is lexical scope related to closures?",
+          "a": "A closure is a function together with a reference to the lexical environment in which it was created."
+        }
+      ],
+      "tags": [
+        "scope",
+        "lexical-scope",
+        "closures"
+      ]
+    }
   },
   {
     "id": "js-scope-closure-counter-output",
@@ -217,7 +336,39 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Closures and independent state",
+      "question": "What will the code output?",
+      "shortAnswer": "The code will output 1 2 1: each call to makeCounter creates a separate environment with its own count, so the counters a and b are independent.",
+      "answer": "### Walkthrough\n\n`makeCounter` creates a local `count` and returns an arrow function that increments it. The returned function keeps a reference to the call's environment, so `count` keeps living after `makeCounter` returns — that is a closure.\n\n```js\nfunction makeCounter() {\n  let count = 0;\n  return () => ++count;\n}\n\nconst a = makeCounter();\nconst b = makeCounter();\nconsole.log(a(), a(), b()); // 1 2 1\n```\n\nEach call to `makeCounter()` creates a **new** environment with its own `count`. `a()` returns `1` the first time and `2` the second; `b()` works with its own counter and returns `1`. There is no shared state between `a` and `b`.\n\n### Common mistake\n\nThinking that all counters share a single variable. To get a shared counter, call the factory once and pass the resulting function around. If you need read access without mutation, return a pair of functions or an object with methods.",
+      "pitfalls": [
+        "Thinking that all makeCounter calls share the same count variable.",
+        "Thinking that count is destroyed when makeCounter returns and each call starts over from zero.",
+        "Confusing independent environments with shared state: a and b do not affect each other."
+      ],
+      "followUps": [
+        {
+          "q": "How do you make one shared counter for several places in the code?",
+          "a": "Call makeCounter() once and pass the returned function wherever it is needed, or keep the state in a single object."
+        },
+        {
+          "q": "Why is count not garbage-collected after makeCounter returns?",
+          "a": "The returned arrow function holds a reference to the environment containing count, so the variable stays reachable for as long as the function is alive."
+        }
+      ],
+      "tags": [
+        "closures",
+        "scope",
+        "state"
+      ],
+      "options": [
+        "1 2 3",
+        "1 2 1",
+        "1 1 1",
+        "2 3 2"
+      ]
+    }
   },
   {
     "id": "js-scope-strict-global-leak",
@@ -261,7 +412,39 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Strict_mode"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Strict mode and implicit globals",
+      "question": "What happens when this code runs in strict mode?",
+      "shortAnswer": "In strict mode, assigning to an undeclared variable throws ReferenceError: total is not defined. Without 'use strict' in a classic script, the same code would create a global property total.",
+      "answer": "### What strict mode does\n\nIn strict mode (`'use strict'`, ES modules, class bodies), assigning to an undeclared name is forbidden: the engine finds no binding for `total` in the scope chain and throws `ReferenceError: total is not defined`.\n\n```js\n'use strict';\nfunction init() {\n  total = 10; // ReferenceError\n}\ninit();\n```\n\nWithout strict mode in a classic script, this code would silently create a property `total` on the global object (`window.total` in a browser). In strict mode the code fails, so a typo in a variable name is caught immediately.\n\n### How to fix it\n\nDeclare the variable explicitly: `let total = 10`, or hoist `let total` to the surrounding scope. Modern code is strict anyway: modules and classes do not require the directive, and bundlers add it to bundles. Relying on implicit globals is also unsafe because the global object has different names in different environments (browser, Node.js, worker).",
+      "pitfalls": [
+        "Thinking that assignment without a declaration always creates a global variable.",
+        "Forgetting that modules and classes run in strict mode without an explicit directive.",
+        "Expecting the error at parse time: the code is syntactically valid and fails when init() runs."
+      ],
+      "followUps": [
+        {
+          "q": "How do you fix init() quickly?",
+          "a": "Declare the variable with let/const inside the function, or beforehand in the outer scope if it is meant to be shared."
+        },
+        {
+          "q": "Why is this a ReferenceError and not a TypeError in strict mode?",
+          "a": "The read or write operation references an unresolvable binding; per the specification, an unresolvable reference on assignment produces a ReferenceError."
+        }
+      ],
+      "tags": [
+        "strict-mode",
+        "scope",
+        "globals"
+      ],
+      "options": [
+        "A property total with value 10 appears on the global object",
+        "ReferenceError: total is not defined is thrown",
+        "A TypeError is thrown because total cannot be created",
+        "The code runs without errors, but total stays undefined"
+      ]
+    }
   },
   {
     "id": "js-scope-default-param-tdz",
@@ -309,7 +492,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/let"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Default parameters and the TDZ",
+      "question": "What will the code output?",
+      "shortAnswer": "The code throws ReferenceError: Cannot access 'end' before initialization: parameters are initialized left to right in their own environment, and when start = end is evaluated, the end parameter is still in the TDZ.",
+      "answer": "### Initialization order\n\nThe parameter list has its own lexical environment. On a call, default values are evaluated left to right, at call time. In `function range(start = end, end = 10)`, by the time `start` is evaluated, `end` is already declared but not yet initialized — accessing it throws `ReferenceError: Cannot access 'end' before initialization`.\n\n```js\nfunction range(start = end, end = 10) {\n  return end - start;\n}\n\nrange();    // ReferenceError\nrange(2);   // 8: start = 2, end = 10\n```\n\nUsing only earlier parameters works fine: `function f(a = 1, b = a + 1)`.\n\n### Other things to know\n\n- A default value is used only for `undefined`; `null` counts as a passed value.\n- Default expressions are evaluated on every call, not once at declaration.\n- The parameter initializers cannot see variables from the function body: parameters and body are separate environments.\n- `range(undefined, 5)` yields `NaN` because `start` becomes `undefined`.",
+      "pitfalls": [
+        "Thinking that parameters are initialized simultaneously and start will see end = 10.",
+        "Forgetting that a default expression is evaluated in a separate parameter environment, not in the function body.",
+        "Expecting undefined for start to pick up a value from the body or an outer variable named end."
+      ],
+      "followUps": [
+        {
+          "q": "Why does range(2) work?",
+          "a": "start receives the passed value 2, then end is initialized to 10, and 10 - 2 = 8 is returned."
+        },
+        {
+          "q": "Can a default value reference a variable from the function body?",
+          "a": "No: parameter initializers run in the parameter environment before the function body and cannot see its var/let/const declarations."
+        }
+      ],
+      "tags": [
+        "default-parameters",
+        "tdz",
+        "scope",
+        "functions"
+      ],
+      "options": [
+        "8",
+        "NaN",
+        "ReferenceError: Cannot access 'end' before initialization",
+        "-10"
+      ]
+    }
   },
   {
     "id": "js-scope-module-top-level",
@@ -357,7 +573,39 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/var"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "ES module scope",
+      "question": "In the browser module <script type=\"module\"> the code below runs. Which of the following becomes a property of window?",
+      "shortAnswer": "Nothing: an ES module runs in its own module scope rather than the global scope, so neither var, function, nor let/const become properties of window.",
+      "answer": "### Classic script vs module\n\nIn a regular `<script>`, top-level `var` and `function` declarations become properties of the global object: `window.a === 1`, `window.d` is a function. By contrast, `let` and `const` create global lexical bindings that are not properties of `window`.\n\nAn ES module executes in its own module scope. So in the example `window.a`, `window.b`, `window.c`, and `window.d` are all `undefined`:\n\n```js\n// module.js\nvar a = 1;\nlet b = 2;\nconst c = 3;\nfunction d() {}\nconsole.log(window.a); // undefined\nwindow.a = 1;          // explicit — now it appears\n```\n\n### Other consequences of modules\n\n- Module code is always in strict mode; top-level `this` is `undefined`.\n- A top-level `var` in a module lives only inside the module, not on the global object.\n- Declarations do not leak into the global scope accidentally and do not conflict with other scripts.\n\nExposing values on `window` manually is only worthwhile for debugging or integrating with external code: it pollutes the global scope.",
+      "pitfalls": [
+        "Applying classic script behavior to modules: there var and function do not become window properties.",
+        "Thinking that top-level let/const in a classic script also create window.b.",
+        "Forgetting that a module is always strict and its top-level this is undefined."
+      ],
+      "followUps": [
+        {
+          "q": "What happens in a regular script without type=\"module\"?",
+          "a": "window.a and window.d appear, while window.b and window.c remain undefined: let and const create global lexical bindings but not properties of the global object."
+        },
+        {
+          "q": "How do you expose a value from a module to the global scope?",
+          "a": "Explicitly assign it to a window or globalThis property, or import the module from another module via export/import."
+        }
+      ],
+      "tags": [
+        "modules",
+        "scope",
+        "global-object"
+      ],
+      "options": [
+        "window.a, window.b and window.c",
+        "Only window.a and window.d",
+        "Nothing: top-level module declarations do not create window properties",
+        "Only window.a: var lands on window, but function does not"
+      ]
+    }
   },
   {
     "id": "js-scope-memoize-closure",
@@ -397,6 +645,33 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Memoization with closures",
+      "question": "How do you memoize a function with a closure, and what pitfalls does such a cache have?",
+      "shortAnswer": "The closure keeps a private Map of results, and the returned wrapper first looks up a ready answer by arguments before calling the original function. The main traps are a coarse key, losing this, unbounded cache growth, and caching impure functions.",
+      "answer": "### Idea\n\nThe closure keeps a private `Map` of already computed results. The wrapper checks the cache before calling the original function.\n\n```js\nfunction memoize(fn) {\n  const cache = new Map();\n  return function (...args) {\n    const key = JSON.stringify(args);\n    if (cache.has(key)) return cache.get(key);\n    const result = fn.apply(this, args);\n    cache.set(key, result);\n    return result;\n  };\n}\n\nconst slowSquare = memoize((n) => n * n);\nslowSquare(5); // 25, computed\nslowSquare(5); // 25, from cache\n```\n\n### Pitfalls\n\n- `JSON.stringify` is a coarse key: it drops `undefined` and functions, depends on key order, and throws on circular objects. For a single primitive argument, use the value itself as the key.\n- Objects are compared by serialization rather than by reference; two structurally identical arguments hit the same cache entry.\n- The `Map` lives as long as the wrapper and grows without limits — you need a size cap, TTL, or LRU.\n- `fn.apply(this, args)` preserves the call context; an arrow function wrapper would lose `this`.\n- Only pure and expensive functions are worth memoizing; for nondeterministic or side-effecting functions the cache returns a stale result.",
+      "pitfalls": [
+        "Using JSON.stringify as a universal key without accounting for lost types and key order.",
+        "Caching promises or impure functions without an invalidation strategy.",
+        "Forgetting to bound the cache size: a long-lived closure keeps every result in memory."
+      ],
+      "followUps": [
+        {
+          "q": "Why is JSON.stringify unnecessary for a single primitive argument?",
+          "a": "Map stores primitives as keys directly using SameValueZero, so the argument value itself can be the key."
+        },
+        {
+          "q": "What is dangerous about memoizing an async function?",
+          "a": "If a rejected promise is cached, repeat calls get the same error; you should remove the entry on failure or cache only successful results."
+        }
+      ],
+      "tags": [
+        "closures",
+        "memoization",
+        "cache",
+        "performance"
+      ]
+    }
   }
 ]

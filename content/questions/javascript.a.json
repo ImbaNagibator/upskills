@@ -44,7 +44,34 @@
     "section": "js-basics",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What data types exist in JavaScript, and why does typeof null return 'object'? How do you reliably check for null and an array?",
+      "shortAnswer": "JavaScript has eight value types: seven primitives (string, number, bigint, boolean, undefined, symbol, null) and objects. typeof null === 'object' is a historical bug that was kept for compatibility; null is checked with ===, and arrays with Array.isArray.",
+      "answer": "### Value types\n\nThe ECMAScript specification defines 8 value types:\n\n- 7 primitives: `string`, `number`, `bigint`, `boolean`, `undefined`, `symbol`, `null`;\n- objects: plain objects, arrays, functions, `Date`, `RegExp`, `Map`, `Set`, and so on.\n\n```js\ntypeof 42            // 'number'\ntypeof 42n           // 'bigint'\ntypeof 'hi'          // 'string'\ntypeof true          // 'boolean'\ntypeof undefined     // 'undefined'\ntypeof Symbol()      // 'symbol'\ntypeof null          // 'object'  ← historical bug\ntypeof function () {} // 'function' (although a function is an object)\ntypeof []            // 'object'\n```\n\n### Why `typeof null === 'object'`\n\nIn the very first implementation of JavaScript, values were stored with a type tag, and the tag `0` meant object. `null` was given the tag `0` as well, so `typeof` started returning `'object'`. Fixing it would have broken existing web pages, so the bug was baked into the specification.\n\n### How to check\n\n```js\nconst value = null;\nvalue === null;     // true — reliable null check\nArray.isArray([]);  // true — reliable array check\n```\n\n`typeof` does not distinguish between an array, a plain object, and `null`: it returns `'object'` for all three. That said, `typeof undeclaredVariable` is safe — it returns `'undefined'` without a ReferenceError.",
+      "pitfalls": [
+        "Saying that null is an object rather than a separate primitive type.",
+        "Checking for an array with typeof value === 'object' — that matches {}, null, and arrays alike.",
+        "Forgetting that typeof on a function returns 'function' even though functions are objects."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't typeof be used to check for an array?",
+          "a": "It returns 'object' for an array, a plain object, and null alike. An array can only be reliably checked with Array.isArray."
+        },
+        {
+          "q": "What does typeof return for a variable declared with let before it is initialized?",
+          "a": "A ReferenceError is thrown: accessing the variable during the TDZ is forbidden, and typeof is no exception."
+        }
+      ],
+      "topic": "Data types and typeof",
+      "tags": [
+        "types",
+        "typeof",
+        "null",
+        "primitives"
+      ]
+    }
   },
   {
     "id": "js-coercion-rules",
@@ -90,7 +117,33 @@
     "section": "js-basics",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "How does type coercion work in JavaScript? Explain ToPrimitive, ToNumber, and ToString.",
+      "shortAnswer": "JavaScript implicitly converts values to the required type through the abstract operations ToPrimitive, ToNumber, ToString, and ToBoolean. An object is first turned into a primitive (via Symbol.toPrimitive, or otherwise valueOf/toString), and the primitive is then converted to the target type by fixed rules.",
+      "answer": "### Explicit and implicit coercion\n\nCoercion can be explicit (`Number('42')`, `String(1)`) or implicit, triggered by the `+`, `-`, and `==` operators, template literals, and `if` conditions. Under the hood, the abstract operations from the specification do the work.\n\n### ToPrimitive\n\nTo turn an object into a primitive, the engine proceeds as follows:\n\n1. It calls `[Symbol.toPrimitive](hint)` if the method exists.\n2. Otherwise, for the string hint: `toString()`, then `valueOf()`.\n3. Otherwise (number and default hints): `valueOf()`, then `toString()`.\n\n```js\nconst obj = { valueOf: () => 10, toString: () => 'ten' };\nobj + 5;   // 15 — for +, valueOf comes first\n`${obj}`;  // 'ten' — for a template literal, toString comes first\n```\n\nThe exception is `Date`: its `[Symbol.toPrimitive]` behaves like the string hint when `hint` is `default`.\n\n### ToNumber\n\n`undefined` → `NaN`, `null` → `0`, `true` → `1`, `false` → `0`, `''` → `0`, `'  42  '` → `42`, a non-numeric string → `NaN`. `Symbol` throws `TypeError` on implicit conversion to a number, and so does `BigInt` in arithmetic mixed with `number`.\n\n### ToString\n\n`null` → `'null'`, `undefined` → `'undefined'`, `[1, 2]` → `'1,2'`, `{}` → `'[object Object]'`. Template literals and `+` with a string invoke ToString.\n\n### ToBoolean\n\nOnly `false`, `0`, `-0`, `0n`, `''`, `null`, `undefined`, and `NaN` are falsy. Any object, including `[]` and `{}`, is truthy.",
+      "pitfalls": [
+        "Assuming == always converts both values to numbers: for example, null == 0 evaluates to false.",
+        "Forgetting that an object is first converted to a primitive via valueOf/toString (or Symbol.toPrimitive).",
+        "Expecting [] and {} to be falsy in a condition: any object is always truthy."
+      ],
+      "followUps": [
+        {
+          "q": "Why is [] + [] === ''?",
+          "a": "Both arrays are converted to primitives as strings: ToString([]) → '', then '' + '' → ''."
+        },
+        {
+          "q": "What does +new Date() return?",
+          "a": "A number — the milliseconds since January 1, 1970: the unary plus invokes ToNumber, and Date via Symbol.toPrimitive with the number hint returns the timestamp."
+        }
+      ],
+      "topic": "Type coercion",
+      "tags": [
+        "coercion",
+        "types",
+        "toprimitive"
+      ]
+    }
   },
   {
     "id": "js-nan-quiz",
@@ -144,7 +197,39 @@
     "section": "js-basics",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What will the code output: Number.isNaN('abc'), isNaN('abc'), NaN === NaN?",
+      "shortAnswer": "It prints false true false: Number.isNaN does not coerce its argument and only checks for the NaN value, the global isNaN first converts 'abc' to a number (getting NaN), and NaN is not equal to itself.",
+      "answer": "### Breakdown\n\n- `Number.isNaN('abc')` → `false`. The method performs no type coercion: a string is not the number `NaN`, so the result is `false`.\n- `isNaN('abc')` → `true`. The global function first runs `Number('abc')`, gets `NaN`, and only then checks it.\n- `NaN === NaN` → `false`. Under IEEE-754, any comparison of `NaN` with anything is false, including a comparison with itself.\n\n```js\nNumber.isNaN(NaN);        // true\nNumber.isNaN('abc');      // false\nNumber.isNaN(undefined);  // false\nisNaN('abc');             // true\nisNaN(undefined);         // true\nisNaN(null);              // false: Number(null) === 0\nNaN === NaN;              // false\nObject.is(NaN, NaN);      // true\n```\n\n### Practical takeaway\n\nTo check whether a value is actually `NaN`, use `Number.isNaN`. To compare values while accounting for `NaN` and `-0`, use `Object.is`. And to look for `NaN` in an array, `arr.includes(NaN)` is handy: unlike `indexOf`, `includes` uses SameValueZero and finds `NaN`.",
+      "pitfalls": [
+        "Using the global isNaN to test a specific value: it coerces its argument to a number.",
+        "Comparing a value to NaN with ===: such a comparison is always false.",
+        "Assuming Array.prototype.indexOf finds NaN."
+      ],
+      "followUps": [
+        {
+          "q": "Why is NaN === NaN false while Object.is(NaN, NaN) is true?",
+          "a": "=== implements strict IEEE-754 comparison, where NaN equals nothing, while Object.is uses SameValue and treats NaN as equal to NaN."
+        },
+        {
+          "q": "What does arr.includes(NaN) return?",
+          "a": "true: includes uses the SameValueZero algorithm, which treats all NaN values as identical."
+        }
+      ],
+      "topic": "NaN and number comparison",
+      "tags": [
+        "nan",
+        "numbers",
+        "equality"
+      ],
+      "options": [
+        "false true false",
+        "true true false",
+        "false false false",
+        "true false true"
+      ]
+    }
   },
   {
     "id": "js-equality",
@@ -190,7 +275,33 @@
     "section": "js-basics",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What is the difference between == and ===? When can == be useful?",
+      "shortAnswer": "=== compares without type coercion: the values must be of the same type (the only nuances are NaN and -0). Before comparing, == performs coercion according to the specification's table, so '1' == 1 is true while null == 0 is false. By default use ===, and use == deliberately, for example for the x == null check.",
+      "answer": "### Strict comparison `===`\n\n`===` does not coerce types. If the types differ, the result is immediately `false`. Within the same type there are exceptions: `NaN !== NaN`, while `+0 === -0` is `true`.\n\n### Loose comparison `==`\n\nThe Abstract Equality Comparison algorithm is described in the specification. In simplified form:\n\n- values of the same type are compared as with `===`;\n- `null == undefined` → `true`, and neither `null` nor `undefined` equals anything else (`null == 0` → `false`, `null == false` → `false`);\n- number and string: the string is converted to a number;\n- boolean is converted to a number, and the comparison continues;\n- object and primitive: the object is converted to a primitive via `ToPrimitive`;\n- `BigInt` and number are compared by their mathematical value.\n\n```js\n'1' == 1;          // true\n'' == 0;           // true\n[] == ![];         // true: [] → '' → 0, ![] → false → 0\nnull == 0;         // false\nnull == undefined; // true\nNaN == NaN;        // false\n```\n\n### What to use\n\nThe default operator is `===`: the code is easier to read and has no surprising coercions. `==` is appropriate in the `value == null` idiom, which catches both `null` and `undefined` in a single condition without matching `0` or `''`. For special cases there is `Object.is`: `Object.is(NaN, NaN)` is true, while `Object.is(0, -0)` is false.",
+      "pitfalls": [
+        "Claiming that == always converts both operands to numbers: null == undefined is true without any coercion.",
+        "Treating Object.is as a drop-in equivalent of ===: it handles NaN and -0 differently.",
+        "Forgetting that [] == false is true because of the coercion chain."
+      ],
+      "followUps": [
+        {
+          "q": "How does Object.is differ from ===?",
+          "a": "Object.is(NaN, NaN) → true, while Object.is(0, -0) → false; otherwise its behavior matches strict comparison."
+        },
+        {
+          "q": "Why does [] == false evaluate to true?",
+          "a": "The array is converted to '', false to 0, then '' is converted to 0, and 0 == 0 is true."
+        }
+      ],
+      "topic": "Value comparison",
+      "tags": [
+        "equality",
+        "coercion",
+        "operators"
+      ]
+    }
   },
   {
     "id": "js-hoisting-tdz",
@@ -244,7 +355,39 @@
     "section": "js-scope-closures",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What will the code output?",
+      "shortAnswer": "It prints 'function', then undefined, and the third line throws ReferenceError: the variable c is declared with let and is in the temporal dead zone (TDZ) until it is initialized.",
+      "answer": "### What happens when the context is created\n\nBefore executing the code, the engine performs the environment creation phase:\n\n- `function` declarations are fully available before execution, so `typeof a` → `'function'`;\n- `var b` is hoisted but initialized to `undefined`, so the second line prints `undefined`;\n- `let c` and `const` are also registered, but remain uninitialized — this is the TDZ.\n\n```js\nconsole.log(typeof a); // 'function'\nconsole.log(b);        // undefined\nconsole.log(c);        // ReferenceError: Cannot access 'c' before initialization\nlet c = 2;\n```\n\n### The important part about the TDZ\n\nA variable in the TDZ cannot be accessed in any way, not even with `typeof`: it throws `ReferenceError` instead of returning `'undefined'`. Once the line `let c = 2` has run, the error would disappear.\n\n`var` and `function` declarations live in the function (or module) scope, whereas `let`, `const`, and `class` are block-scoped. Function expressions and classes behave like `let`: they are in the TDZ until their declaration is evaluated.",
+      "pitfalls": [
+        "Assuming typeof is safe for let/const variables in the TDZ.",
+        "Believing that var disappears entirely before its declaration: the variable exists with the value undefined.",
+        "Confusing hoisting of the declaration with hoisting of the initialization."
+      ],
+      "followUps": [
+        {
+          "q": "What is the temporal dead zone (TDZ)?",
+          "a": "The span from entering the scope until a let/const/class variable is initialized, during which any access to it throws ReferenceError."
+        },
+        {
+          "q": "Why is a function declaration available before its declaration, while a const arrow function is not?",
+          "a": "A function declaration is initialized during the environment creation phase, whereas a const stays in the TDZ until the assignment line executes."
+        }
+      ],
+      "topic": "Hoisting and TDZ",
+      "tags": [
+        "hoisting",
+        "tdz",
+        "scope"
+      ],
+      "options": [
+        "'function', undefined, 2",
+        "'function', undefined, then ReferenceError",
+        "ReferenceError on the first line",
+        "undefined, undefined, 2"
+      ]
+    }
   },
   {
     "id": "js-closures",
@@ -286,7 +429,33 @@
     "section": "js-scope-closures",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What is a closure and how does it work?",
+      "shortAnswer": "A closure is a function's ability to keep access to the variables of its lexical scope even after the outer function has returned. The function holds a reference to the environment, so those variables live as long as something references them.",
+      "answer": "### Definition\n\nA closure is the combination of a function and the lexical environment in which it was created. In JavaScript every function has a closure: it can read and modify variables from outer scopes for as long as the function itself exists.\n\n```js\nfunction createCounter() {\n  let count = 0;              // environment variable\n  return function increment() {\n    count += 1;               // read and modify the captured variable\n    return count;\n  };\n}\n\nconst counter = createCounter();\ncounter(); // 1\ncounter(); // 2\n```\n\nAfter `createCounter` returns, the variable `count` is not destroyed: the returned function keeps a reference to it. Each call to `createCounter()` creates a fresh, independent environment with its own `count`.\n\n### Where it is used\n\n- private state without classes (counters, encapsulation);\n- callbacks and event handlers that need outer data;\n- currying and partial application;\n- memoization and caching.\n\n```js\nfunction once(fn) {\n  let called = false;\n  let result;\n  return (...args) => {\n    if (!called) {\n      called = true;\n      result = fn(...args);\n    }\n    return result;\n  };\n}\n```\n\n### Pitfalls\n\nA closure captures the variable (the binding) itself, not its value at the moment of creation. That is why in a loop with `var` all functions see the final counter value, while with `let` each sees its own value per iteration. Another risk is memory leaks: a long-lived closure may keep a large object or a DOM node alive longer than necessary.",
+      "pitfalls": [
+        "Saying that a closure captures the value of a variable rather than the binding itself.",
+        "Forgetting that in a loop with var all closures share a single variable.",
+        "Overlooking leak risks: a long-lived closure keeps its entire environment alive."
+      ],
+      "followUps": [
+        {
+          "q": "Why do counters created in a loop with var print the same value?",
+          "a": "var creates a single variable per function, so all closures reference the same binding, which by the time they are called already holds the final value."
+        },
+        {
+          "q": "Can you have private fields without classes?",
+          "a": "Yes: a closure can hide a variable, and a WeakMap can store data tied to an object without leaking memory."
+        }
+      ],
+      "topic": "Closures",
+      "tags": [
+        "closures",
+        "scope",
+        "functions"
+      ]
+    }
   },
   {
     "id": "js-closure-loop-output",
@@ -341,7 +510,40 @@
     "section": "js-scope-closures",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What will the code output?",
+      "shortAnswer": "The first line prints [3, 3, 3], the second prints [0, 1, 2]: var creates a single binding for the whole loop, whereas let creates a new binding for each iteration.",
+      "answer": "### Why `var` gives `[3, 3, 3]`\n\n`var` declares the variable in the function (or module) scope, so all three arrow functions share the same variable `i`. By the time the functions are called, the array has been built and the loop has finished with `i === 3`, so every function returns `3`.\n\n### Why `let` gives `[0, 1, 2]`\n\nIn a `for (let j = ...)` loop, the specification creates a separate lexical environment for each iteration and copies the current value of `j` into it. Each arrow function closes over its own instance of `j` and therefore returns the value of its iteration: `0`, `1`, `2`.\n\n### How to fix the behavior with `var`\n\nIf for some reason you must use `var`, capture the value with an IIFE or `forEach`:\n\n```js\nfor (var i = 0; i < 3; i++) {\n  (function (n) {\n    fns1.push(() => n);\n  })(i);\n}\n```\n\nPassing the value as an argument to `forEach`/`map` has the same effect: the callback gets its own parameter per call. In modern code you would simply use `let` or `const`.",
+      "pitfalls": [
+        "Assuming var creates a new variable on every iteration.",
+        "Forgetting that the functions are called after the loop has finished, when the counter has already changed.",
+        "Explaining the difference only by block scoping without mentioning the separate per-iteration binding that let creates in for."
+      ],
+      "followUps": [
+        {
+          "q": "How do you fix the code with var without switching to let?",
+          "a": "Capture the value for each iteration with an IIFE, an extra function parameter, or the forEach method."
+        },
+        {
+          "q": "How does the scope of var differ from let in a for loop?",
+          "a": "var is a single variable for the whole function, while let creates a separate lexical environment for each loop iteration."
+        }
+      ],
+      "topic": "Closures in a loop",
+      "tags": [
+        "closures",
+        "var",
+        "let",
+        "loops"
+      ],
+      "options": [
+        "[3, 3, 3] and [0, 1, 2]",
+        "[0, 1, 2] and [0, 1, 2]",
+        "[3, 3, 3] and [3, 3, 3]",
+        "[0, 1, 2] and [3, 3, 3]"
+      ]
+    }
   },
   {
     "id": "js-arrow-functions",
@@ -383,7 +585,33 @@
     "section": "js-functions-this",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "How does an arrow function differ from a regular function?",
+      "shortAnswer": "An arrow function has no this, arguments, super, or new.target of its own: they come from the enclosing lexical environment. It cannot be used as a constructor, has no prototype, and call/apply/bind cannot change its this.",
+      "answer": "### Key differences\n\n- **`this`** — lexical: taken from the surrounding function at creation time and independent of how the function is called.\n- **`arguments`** — none of its own; referencing it resolves to the `arguments` of the enclosing regular function.\n- **`new`** — an arrow function cannot be called as a constructor: it has no internal `[[Construct]]` method and no `prototype` property, so `new arrow()` throws `TypeError`.\n- **`super` and `new.target`** — not its own; inherited from the enclosing function.\n- **`call`/`apply`/`bind`** — cannot override `this` (arguments are still passed as usual).\n- **Syntax** — an expression after `=>` is returned implicitly; an object literal in concise form must be wrapped in parentheses.\n\n```js\nconst obj = {\n  value: 7,\n  method() {\n    const arrow = () => this.value;\n    return arrow();\n  },\n};\n\nobj.method(); // 7: the arrow sees the method's this\n\nconst double = x => x * 2;\nconst makeUser = name => ({ name }); // object wrapped in parentheses\n```\n\n### When not to use them\n\nArrow functions are a poor fit for object methods when you need dynamic `this`, and for constructor functions. For class methods, use the regular method syntax. On the other hand, in callbacks such as `map`/`filter` and in handlers that need the outer `this`, arrows are convenient and remove the need for `const self = this`.",
+      "pitfalls": [
+        "Claiming that bind or call can change the this of an arrow function.",
+        "Trying to use an arrow function as a constructor.",
+        "Defining an arrow function as an object method when this should depend on the object."
+      ],
+      "followUps": [
+        {
+          "q": "Why does new on an arrow function throw an error?",
+          "a": "An arrow function has no internal [[Construct]] method and no prototype property, so it is not a constructor."
+        },
+        {
+          "q": "Does an arrow function have its own arguments?",
+          "a": "No: references to arguments inside an arrow resolve to the enclosing regular function; for a variable number of arguments use ...rest."
+        }
+      ],
+      "topic": "Arrow functions",
+      "tags": [
+        "arrow-functions",
+        "this",
+        "functions"
+      ]
+    }
   },
   {
     "id": "js-this-binding",
@@ -425,7 +653,33 @@
     "section": "js-functions-this",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "How is this determined when a function is called? List the rules and their precedence.",
+      "shortAnswer": "The precedence is: a call via new creates a new object; then bind/call/apply set this explicitly; then a method call obj.fn() uses obj; otherwise this is undefined in strict mode or globalThis in sloppy mode. Arrow functions are separate: they take this lexically.",
+      "answer": "### The four rules and their precedence\n\n1. **`new`** — `this` becomes a new object created from the function's prototype.\n2. **Explicit binding** — `fn.call(ctx)`, `fn.apply(ctx, args)`, and `fn.bind(ctx)` set `this`. `new` takes precedence over `bind`, but an arrow function cannot be bound at all.\n3. **Method call** — `obj.fn()` passes `this = obj`. The call site matters: `const f = obj.fn; f()` invokes the function without an object.\n4. **Plain call** — `fn()`: in strict mode `this === undefined`, in sloppy mode it is `globalThis`.\n\n```js\n'use strict';\nconst user = {\n  name: 'Ann',\n  greet() { return this?.name; },\n};\n\nuser.greet();                    // 'Ann'\nconst detached = user.greet;\ndetached();                      // undefined — lost context\ndetached.call({ name: 'Bob' });  // 'Bob'\n```\n\n### Arrow functions and classes\n\nArrow functions have no `this` of their own: they take it from the surrounding lexical environment. That is why an arrow inside a `map` callback sees the outer method's `this`, while a regular callback function does not (unless it is bound). Class and module code is always strict, so a lost `this` becomes `undefined` rather than `globalThis`.\n\n### Losing context\n\nA common mistake is passing a method as a standalone value: `button.addEventListener('click', obj.handle)` or `arr.map(obj.format)`. The fixes are an arrow wrapper `(...args) => obj.handle(...args)` or `obj.handle.bind(obj)`. That said, do not bind `this` just for the sake of it: sometimes a method is meant to work with a different object.",
+      "pitfalls": [
+        "Forgetting about losing this when a method is detached: const f = obj.fn; f().",
+        "Confusing the lexical this of an arrow with the dynamic this of a regular function.",
+        "Thinking that this is determined when the function is declared — for regular functions that is not the case."
+      ],
+      "followUps": [
+        {
+          "q": "What is losing this (losing context)?",
+          "a": "A situation where a method is passed as a standalone function; when called without an object, this becomes undefined (in strict mode) or globalThis."
+        },
+        {
+          "q": "Does bind work for an arrow function?",
+          "a": "No: bind fixes the passed arguments, but the arrow's this stays lexical."
+        }
+      ],
+      "topic": "this",
+      "tags": [
+        "this",
+        "functions",
+        "context"
+      ]
+    }
   },
   {
     "id": "js-call-apply-bind",
@@ -476,7 +730,34 @@
     "section": "js-functions-this",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What is the difference between call, apply, and bind? When would you use each?",
+      "shortAnswer": "call and apply invoke the function immediately with a given this: call takes arguments as a list, apply as an array. bind does not call the function; it returns a new one with this and, optionally, some arguments fixed. call/apply are handy for borrowing methods, bind for preserving context in callbacks.",
+      "answer": "### Signatures\n\n```js\nfn.call(thisArg, arg1, arg2, ...);\nfn.apply(thisArg, [arg1, arg2, ...]);\nconst bound = fn.bind(thisArg, arg1, ...);\n```\n\n`call` and `apply` do the same thing and differ only in how arguments are passed. `apply` is handy when the arguments are already in an array or a collection; modern code more often uses spread: `fn(...args)`.\n\n### bind\n\n`bind` returns a new function:\n\n- its `this` is permanently bound to `thisArg` (re-binding via `call`/`apply` does not work);\n- arguments after `thisArg` are prepended to the argument list — this is partial application;\n- when called with `new`, the `this` binding is ignored and `new` works as usual;\n- a bound function has no `prototype` property of its own.\n\n```js\nconst slice = Array.prototype.slice;\nconst list = slice.call({ 0: 'a', 1: 'b', length: 2 }); // ['a', 'b']\n\nfunction greet(greeting, punct) {\n  return `${greeting}, ${this.name}${punct}`;\n}\nconst forAnn = greet.bind({ name: 'Ann' }, 'Hi');\nforAnn('!'); // 'Hi, Ann!'\n```\n\n### When to use which\n\n`call`/`apply` — for a one-off call with a different `this` and for borrowing methods. `bind` — when the function will be called later (a callback, an event handler, passing a method to another object). Arrow functions and closures also work well for handlers.",
+      "pitfalls": [
+        "Saying that bind invokes the function immediately.",
+        "Forgetting about partial application of arguments in bind.",
+        "Assuming the result of bind can be re-bound with a later call — a bound function ignores a new this."
+      ],
+      "followUps": [
+        {
+          "q": "How do you bind a method to an object and preset some arguments?",
+          "a": "With bind: fn.bind(obj, firstArg) returns a function that waits for the remaining arguments."
+        },
+        {
+          "q": "Why was apply historically used with Math.max?",
+          "a": "Math.max takes numbers as a list, and apply expands an array into an argument list; these days Math.max(...arr) is enough."
+        }
+      ],
+      "topic": "call, apply, and bind",
+      "tags": [
+        "call",
+        "apply",
+        "bind",
+        "functions"
+      ]
+    }
   },
   {
     "id": "js-object-copy-output",
@@ -535,7 +816,39 @@
     "topics": [
       "javascript-core",
       "async-event-loop"
-    ]
+    ],
+    "en": {
+      "question": "What will the code output?",
+      "shortAnswer": "The code prints Ann Kazan: the spread copy is shallow, so the primitive name is copied by value, while the nested address object is the same reference in user and copy.",
+      "answer": "### Step-by-step breakdown\n\n`{ ...user }` creates a new object and copies its own enumerable top-level properties into it. The value of `name` is a primitive, so it is copied by value. The value of `address` is an object, so only the reference is copied.\n\n1. `copy.name = 'Bob'` changes a property of the new object; the original `user.name` stays `'Ann'`.\n2. `copy.address.city = 'Kazan'` follows the shared reference and mutates the object that `user.address` also points to.\n\nSo `console.log(user.name, user.address.city)` prints `Ann Kazan`.\n\n### How to make a deep copy\n\n- `structuredClone(value)` — a built-in option for objects, arrays, `Map`, `Set`, `Date`, and other built-in types; it does not copy functions and does not preserve prototypes;\n- a recursive function or a library (`cloneDeep`) — if you need classes, functions, or special types;\n- `JSON.parse(JSON.stringify(value))` — simple, but it drops `undefined`, functions, and `Symbol`, turns `Date` into a string, and fails on circular references.\n\nShallow copies, as in the example, are also produced by `Object.assign({}, user)` and, for arrays, by `[...arr]`.",
+      "pitfalls": [
+        "Assuming spread makes a deep copy.",
+        "Forgetting that Object.assign and spread copy only own enumerable properties.",
+        "Using JSON serialization for complex objects with Date, Map, or cycles."
+      ],
+      "followUps": [
+        {
+          "q": "How do you get a deep copy of an object?",
+          "a": "Use structuredClone or a dedicated deep-clone function; the JSON trick only works for plain data."
+        },
+        {
+          "q": "Does spread copy getters as getters?",
+          "a": "No: it reads the property value and writes a plain data property with that value into the copy."
+        }
+      ],
+      "topic": "Copying objects",
+      "tags": [
+        "objects",
+        "spread",
+        "shallow-copy"
+      ],
+      "options": [
+        "Ann Moscow",
+        "Bob Kazan",
+        "Ann Kazan",
+        "Bob Moscow"
+      ]
+    }
   },
   {
     "id": "js-map-set-quiz",
@@ -588,7 +901,39 @@
     "section": "js-basics",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "Which statements about Map and Set, compared with plain objects and arrays, are true?",
+      "shortAnswer": "Map stores key-value pairs with keys of any type and preserves insertion order; Set stores only unique values. Both collections are iterable and support size, has, delete, and clear, unlike a plain object.",
+      "answer": "### Map\n\n`Map` stores key → value pairs. Unlike a plain object:\n\n- a key can be any value: an object, a function, a number, `NaN`, a string; keys are distinguished by reference (for objects) and by SameValueZero (for primitives) and are not coerced to strings;\n- insertion order is strictly preserved;\n- it has `size` and the methods `get`, `set`, `has`, `delete`, `clear`;\n- the collection is iterable: `for...of`, `map.keys()`, `map.values()`, `map.entries()`, and the constructor accepts an iterable of pairs.\n\n```js\nconst m = new Map();\nconst key = { id: 1 };\nm.set(key, 'value');\nm.get(key);       // 'value'\nm.get({ id: 1 }); // undefined — a different object, a different reference\nm.size;           // 1\n```\n\n### Set\n\n`Set` stores unique values of any type, determining uniqueness via SameValueZero (so `NaN` is not duplicated). It has `add`, `has`, `delete`, `clear`, `size`, and iteration in insertion order. A common trick is deduplicating values: `[...new Set(arr)]`.\n\n### Limitations\n\nMap/Set are great for iteration and size, but not for plain JSON serialization: `JSON.stringify` turns Map and Set into `{}`. For structural serialization you need `structuredClone` or manual conversion via `Array.from(map)`.",
+      "pitfalls": [
+        "Assuming Map keys are coerced to strings, as they are for objects.",
+        "Forgetting that two objects with identical contents but different identities are different Map keys.",
+        "Expecting JSON.stringify to serialize Map and Set correctly."
+      ],
+      "followUps": [
+        {
+          "q": "Why does map.get({ id: 1 }) not find the value even though the key looks the same?",
+          "a": "Object keys are compared by reference: a new object is a different key."
+        },
+        {
+          "q": "How do you get an array of unique values?",
+          "a": "With [...new Set(values)] or Array.from(new Set(values))."
+        }
+      ],
+      "topic": "Map and Set",
+      "tags": [
+        "map",
+        "set",
+        "collections"
+      ],
+      "options": [
+        "Map keys, like object keys, are coerced to strings, and Set allows duplicates.",
+        "Map stores keys of any type and preserves insertion order, and Set stores only unique values; both collections are iterable and have a size.",
+        "Map can only be iterated with Object.keys, and Set does not support iteration.",
+        "Set stores key-value pairs, and Map stores only unique values."
+      ]
+    }
   },
   {
     "id": "js-modules-esm-cjs",
@@ -635,7 +980,34 @@
     "section": "js-modules-iterators",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "Compare ES modules and CommonJS: syntax, loading behavior, and key differences.",
+      "shortAnswer": "ESM uses static import/export, loads asynchronously, is strict by default, supports live bindings, and enables tree-shaking. CommonJS uses require/module.exports, loads synchronously, and exports an object. In Node.js the module type is determined by the file extension or the type field in package.json.",
+      "answer": "### Syntax and the nature of a module\n\n```js\n// ESM\nimport { readFile } from 'node:fs/promises';\nexport const version = 1;\nexport default function main() {}\n\n// CommonJS\nconst { readFile } = require('node:fs/promises');\nmodule.exports = { version: 1, main() {} };\n```\n\nA CommonJS module runs inside the wrapper `(function (exports, require, module, __filename, __dirname) { ... })`. That is where `__dirname`, `__filename`, and `require` come from. ESM has no such variables: the current file path is obtained via `import.meta.url`, and `require` via `createRequire` or a dynamic `import()`.\n\n### Loading and characteristics\n\n| | ESM | CommonJS |\n|---|---|---|\n| Import | static, parsed before execution | function call at runtime |\n| Loading | asynchronous | synchronous |\n| Strict mode | always | only with `'use strict'` |\n| Top-level await | yes | no |\n| Export | live bindings | the `module.exports` object |\n| Tree-shaking | possible | difficult |\n\nESM imports are hoisted and executed before the module body; static names let bundlers drop unused code. CommonJS exports are a plain object, so the value is captured at the moment of access.\n\n### In Node.js and the browser\n\nThe module type is determined by the `.mjs`/`.cjs` extension or by the `\"type\": \"module\"` / `\"commonjs\"` field in the nearest `package.json`. ESM can import CommonJS: `import pkg from './cjs.cjs'` receives `module.exports` as the default export. In the browser, only ESM works natively, via `<script type=\"module\">`.",
+      "pitfalls": [
+        "Saying that ESM exports are copies of values: they are live bindings.",
+        "Claiming that require is available in ESM by default.",
+        "Forgetting that ESM imports are hoisted and evaluated before the module body."
+      ],
+      "followUps": [
+        {
+          "q": "Why is ESM better suited to tree-shaking?",
+          "a": "Imports and exports are static and known before execution, so a bundler can build the dependency graph and drop unused code."
+        },
+        {
+          "q": "How do you get the equivalent of __dirname in ESM?",
+          "a": "Via import.meta.url and fileURLToPath(new URL('.', import.meta.url)), or via createRequire."
+        }
+      ],
+      "topic": "Modules",
+      "tags": [
+        "modules",
+        "esm",
+        "commonjs",
+        "nodejs"
+      ]
+    }
   },
   {
     "id": "js-bigint",
@@ -677,7 +1049,33 @@
     "section": "js-basics",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "Why do we need BigInt, and what are its limitations?",
+      "shortAnswer": "BigInt is a primitive type for integers of arbitrary precision that solves the loss of Number precision beyond ±(2^53 − 1). It is used for large identifiers, cryptography, and exact calculations, but it does not mix with number in arithmetic, does not support fractions, and does not serialize to JSON.",
+      "answer": "### Why it exists\n\nThe `number` type is an IEEE-754 double-precision floating-point number. Integers are represented exactly only up to `Number.MAX_SAFE_INTEGER` (2^53 − 1 ≈ 9·10^15). Beyond that, calculations lose precision:\n\n```js\n9007199254740992 + 1; // 9007199254740992 — the increment is lost\nNumber.isSafeInteger(9007199254740992); // false\n```\n\n`BigInt` stores integers of arbitrary length:\n\n```js\nconst big = 9007199254740992n;\nbig + 1n;                              // 9007199254740993n\nBigInt('123456789012345678901234567890');\ntypeof big;                            // 'bigint'\n```\n\n### Limitations\n\n- **Cannot be mixed with `number`** in arithmetic: `1n + 1` throws `TypeError`. The exceptions are comparisons and loose equality: `1n == 1` is true, `1n === 1` is false.\n- **Integers only:** division truncates the fractional part (`5n / 2n === 2n`), and the type has no `Infinity`, `NaN`, or fractions.\n- **No `Math` methods:** `Math.max(1n, 2n)` does not work; for wrapping to a fixed bit width there are `BigInt.asIntN`/`BigInt.asUintN`.\n- **JSON:** `JSON.stringify(1n)` throws `TypeError`; you need custom serialization to a string.\n- **Performance:** operations on long numbers are slower than regular ones.\n- **Truthiness:** `0n` is falsy, all other values are truthy.\n\nBigInt is used for database IDs, cryptographic computations, exact monetary amounts in minor units, and large counters where `number` is no longer safe.",
+      "pitfalls": [
+        "Trying to add a BigInt to a regular number.",
+        "Expecting JSON.stringify to serialize a BigInt.",
+        "Assuming BigInt supports fractional numbers and Math methods."
+      ],
+      "followUps": [
+        {
+          "q": "How does 1n == 1 differ from 1n === 1?",
+          "a": "Loose equality compares mathematical values and returns true; strict equality sees different types and returns false."
+        },
+        {
+          "q": "What does 5n / 2n evaluate to?",
+          "a": "2n: integer division truncates the remainder toward zero."
+        }
+      ],
+      "topic": "BigInt",
+      "tags": [
+        "bigint",
+        "types",
+        "numbers"
+      ]
+    }
   },
   {
     "id": "js-error-handling",
@@ -727,7 +1125,33 @@
     "section": "js-errors-memory",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "How should you handle errors in JavaScript: try/catch/finally, Error.cause, custom errors, and AggregateError?",
+      "shortAnswer": "Errors are thrown with throw as instances of Error or its subclasses and caught with try/catch. finally runs regardless of the outcome, and catch can omit its parameter. For the chain of causes use { cause }, for multiple errors use AggregateError; custom errors extend Error and set name.",
+      "answer": "### try / catch / finally\n\n```js\ntry {\n  risky();\n} catch (err) {\n  console.error('Error:', err.message);\n  throw err; // if we cannot handle it, rethrow\n} finally {\n  cleanup(); // runs on success, on an exception, and on return\n}\n```\n\n`catch` catches any thrown value, but you should throw instances of `Error`: they carry `message`, `name`, and `stack`. The `finally` block always runs; if it contains a `return` or `throw`, it overrides the result of `try`/`catch` — a frequent source of bugs. You may write `catch {}` without a binding if you do not need it.\n\n### Custom errors and causes\n\n```js\nclass ValidationError extends Error {\n  constructor(message, options) {\n    super(message, options);\n    this.name = 'ValidationError';\n  }\n}\n\ntry {\n  JSON.parse('{ bad json');\n} catch (err) {\n  throw new ValidationError('Invalid API response', { cause: err });\n}\n```\n\nThe `cause` option stores the original error in `error.cause` without losing context. Checking the type is convenient with `instanceof`. `AggregateError` holds a list of errors in its `errors` property and is used, for example, by `Promise.any`.\n\n### In practice\n\nDo not swallow errors with an empty `catch`; handle only the cases you understand and rethrow the rest. Do not use exceptions for ordinary control flow. At application boundaries, log the error and return a controlled response instead of letting the process or the request fail without a trace.",
+      "pitfalls": [
+        "Swallowing an error with an empty catch and losing the cause.",
+        "Returning a value from finally and overriding the result of try.",
+        "Throwing strings instead of Error and losing the stack."
+      ],
+      "followUps": [
+        {
+          "q": "Why do we need the cause option?",
+          "a": "To preserve the original error when wrapping it in another one, keeping the stack and the details of the root cause."
+        },
+        {
+          "q": "Does finally always run?",
+          "a": "On normal completion, on an exception, and on a return inside try/catch — yes; it only fails to run if the process is aborted."
+        }
+      ],
+      "topic": "Error handling",
+      "tags": [
+        "errors",
+        "exceptions",
+        "error-handling"
+      ]
+    }
   },
   {
     "id": "js-symbol",
@@ -773,7 +1197,33 @@
     "section": "js-basics",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What is Symbol, why is it needed, and how do well-known symbols work?",
+      "shortAnswer": "Symbol is a primitive type whose every value is unique and immutable. Symbols are used as collision-free property keys and as protocol hooks (Symbol.iterator, Symbol.toPrimitive, Symbol.hasInstance). Properties with symbol keys do not show up in Object.keys or JSON, but are visible through Reflect.ownKeys.",
+      "answer": "### What it is and why\n\n```js\nconst id = Symbol('id');\nconst other = Symbol('id');\nid === other; // false — the descriptions match, but the symbols are different\n```\n\nEvery call to `Symbol(description)` creates a new unique primitive. It works as a property key that cannot collide with keys from other code and does not appear when string keys are enumerated.\n\n```js\nconst sym = Symbol('secret');\nconst obj = { [sym]: 42, visible: true };\n\nObject.keys(obj);                  // ['visible']\nJSON.stringify(obj);               // '{\"visible\":true}'\nObject.getOwnPropertySymbols(obj); // [Symbol(secret)]\nReflect.ownKeys(obj);              // ['visible', Symbol(secret)]\nobj[sym];                          // 42\n```\n\nSymbol keys are still copied by the spread operator and `Object.assign` if the property is enumerable: they are own properties of the object.\n\n### Symbol.for and the registry\n\n`Symbol.for('key')` looks up or creates a symbol in the global registry, so the same key yields the same symbol across different modules. `Symbol.keyFor(sym)` returns the key from the registry. For local unique keys the registry is not needed.\n\n### Well-known symbols\n\nThe engine uses symbols as extension points for protocols:\n\n- `Symbol.iterator` — a method that returns an iterator; invoked by `for...of` and spread;\n- `Symbol.toPrimitive` — controls conversion of an object to a primitive;\n- `Symbol.hasInstance` — overrides the behavior of `instanceof`;\n- `Symbol.toStringTag` — sets the string used by `Object.prototype.toString`.\n\n```js\nclass Range {\n  constructor(to) { this.to = to; }\n  *[Symbol.iterator]() {\n    for (let i = 0; i <= this.to; i++) yield i;\n  }\n}\n[...new Range(3)]; // [0, 1, 2]\n```\n\nA symbol cannot be implicitly converted to a string: `'' + sym` and `` `${sym}` `` throw `TypeError`; the explicit `String(sym)` and `sym.description` work.",
+      "pitfalls": [
+        "Assuming Symbol.for creates a unique symbol on every call: it is a shared registry.",
+        "Thinking that symbol properties are completely invisible: spread and Reflect.ownKeys see them.",
+        "Trying to implicitly concatenate a symbol with a string."
+      ],
+      "followUps": [
+        {
+          "q": "How does Symbol() differ from Symbol.for('x')?",
+          "a": "Symbol() always creates a new unique symbol, whereas Symbol.for('x') returns the same symbol from the global registry."
+        },
+        {
+          "q": "How do you make an object iterable?",
+          "a": "Implement a [Symbol.iterator]() method that returns an iterator with a next() method."
+        }
+      ],
+      "topic": "Symbol",
+      "tags": [
+        "symbol",
+        "types",
+        "well-known-symbols"
+      ]
+    }
   },
   {
     "id": "js-coercion-output",
@@ -827,7 +1277,39 @@
     "section": "js-basics",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What will the code output?",
+      "shortAnswer": "The code prints [object Object], true, 1 NaN, and 3 52.",
+      "answer": "### Line-by-line breakdown\n\n1. **`[] + {}`** → `'[object Object]'`. Both operands are objects, and `+` invokes `ToPrimitive`: `[]` becomes `''`, `{}` becomes `'[object Object]'`. What follows is string concatenation.\n2. **`[] == ![]`** → `true`. First `![]` → `false` (an array is truthy). Then `[] == false`: the boolean is converted to `0`, and `[]` becomes `''` and then `0`. We get `0 == 0`.\n3. **`null + 1, undefined + 1`** → `1 NaN`. `null` via ToNumber gives `0`, `undefined` gives `NaN`, and `NaN + 1` stays `NaN`.\n4. **`'5' - 2, '5' + 2`** → `3 52`. The `-` operator converts its operands to numbers: `5 - 2 = 3`. The `+` operator with a string performs concatenation: `'5' + 2 = '52'`, which `console.log` prints as `52` without quotes.\n\n```js\n[] + {};          // '[object Object]'\n[] == ![];        // true\nnull + 1;         // 1\nundefined + 1;    // NaN\n'5' - 2;          // 3\n'5' + 2;          // '52'\n```\n\n### Why it matters\n\nSuch expressions are almost never seen in real code, but questions like these test your understanding of the `ToPrimitive` and `ToNumber` algorithms rather than memorization. In production code, convert types explicitly: `Number(value)`, `String(value)`, `value === null`.",
+      "pitfalls": [
+        "Thinking that [] + {} gives NaN: the + operator with two objects concatenates strings.",
+        "Forgetting that ![] === false because every array is truthy.",
+        "Expecting '5' + 2 to give 7: + with a string performs concatenation."
+      ],
+      "followUps": [
+        {
+          "q": "Why is [] == ![] true, even though an array and false look different?",
+          "a": "![] is false; with ==, false is converted to 0, and [] becomes '' and then 0, so 0 == 0 is true."
+        },
+        {
+          "q": "What is the reliable way to get a number from the string '5'?",
+          "a": "With Number('5') or parseInt('5', 10); the unary plus +'5' works too."
+        }
+      ],
+      "topic": "Type coercion",
+      "tags": [
+        "coercion",
+        "output",
+        "operators"
+      ],
+      "options": [
+        "[object Object] / false / 1 NaN / 3 52",
+        "NaN / true / 1 NaN / 7 52",
+        "[object Object] / true / 1 NaN / 3 52",
+        "[object Object] / true / NaN NaN / 3 52"
+      ]
+    }
   },
   {
     "id": "js-this-arrow-output",
@@ -881,7 +1363,39 @@
     "section": "js-functions-this",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What will the code output?",
+      "shortAnswer": "It prints 42, 1, and 42: the regular method `regular` gets this from obj, the arrow `arrow` captured this from outer.make (that is, outer), and the nested arrow inside `nested` sees the this of the nested method, which is obj.",
+      "answer": "### Which `this` each call gets\n\n1. **`obj.regular()`** — a regular method called on `obj`. By the method call rule, `this === obj`, so it returns `obj.value`, which is `42`.\n2. **`obj.arrow()`** — the arrow function was created inside `make()`. Its `this` is lexical and permanently equals the `this` of the `outer.make()` call, that is, `outer`. It does not react to being called as the method of `obj`. The result is `outer.value`, which is `1`.\n3. **`obj.nested()`** — a regular method, so `this === obj`. Inside it, an arrow is created and inherits the `this` of the `nested` method, which is also `obj`. The result is `42`.\n\n```js\nconst outer = {\n  value: 1,\n  make() {\n    return {\n      value: 42,\n      regular() { return this.value; }, // this = obj → 42\n      arrow: () => this.value,         // this = outer → 1\n      nested() {\n        return (() => this.value)();   // this = obj → 42\n      },\n    };\n  },\n};\n\nconst obj = outer.make();\n```\n\n### Output\n\nThe key idea: an arrow function is permanently tied to the `this` of the place where it is **created**, while a regular function gets its `this` at the moment of the **call**. That is why re-binding `arrow` via `call`/`bind` is pointless: it will not change the result.",
+      "pitfalls": [
+        "Assuming that the `arrow` function gets this from obj simply because it is called as obj.arrow().",
+        "Forgetting that the nested arrow takes its this from the nearest regular function — the nested method.",
+        "Thinking that bind or call can change the this of an arrow function."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if you call obj.arrow.call({ value: 99 })?",
+          "a": "The result is still 1: call does not change the lexical this of an arrow function."
+        },
+        {
+          "q": "How would you make arrow return 42?",
+          "a": "Replace the arrow with a regular method, or create it outside make, or store the desired object in a variable and reference it explicitly."
+        }
+      ],
+      "topic": "this in methods and arrow functions",
+      "tags": [
+        "this",
+        "arrow-functions",
+        "output"
+      ],
+      "options": [
+        "42, undefined, 42",
+        "42, 1, 42",
+        "42, 42, 42",
+        "42, 1, 1"
+      ]
+    }
   },
   {
     "id": "js-prototype-chain",
@@ -927,7 +1441,33 @@
     "section": "js-objects-prototypes",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "How does the prototype chain work? What is the difference between a function's prototype property and an object's internal [[Prototype]]?",
+      "shortAnswer": "Every object has an internal [[Prototype]] reference to another object or null; property lookup walks this chain up to Object.prototype. The prototype property exists only on functions and sets the [[Prototype]] of objects created with new; it is itself a plain object with a constructor property.",
+      "answer": "### Internal `[[Prototype]]`\n\nAlmost every object holds an internal `[[Prototype]]` reference. When reading a property, the engine looks for it on the object itself, then on its prototype, then on the prototype's prototype, and so on until `null`.\n\n```js\nconst animal = { eat() { return 'eating'; } };\nconst dog = Object.create(animal);\ndog.bark = () => 'woof';\n\ndog.bark(); // 'woof' — own property\ndog.eat();  // 'eating' — found in the prototype\n\nObject.getPrototypeOf(dog) === animal;              // true\nObject.getPrototypeOf(animal) === Object.prototype; // true\nObject.getPrototypeOf(Object.prototype);            // null\n```\n\nThe prototype is read and changed via `Object.getPrototypeOf`/`Object.setPrototypeOf`; `__proto__` is a legacy accessor for the same thing. Changing the prototype on the fly is expensive for engines.\n\n### `prototype` vs `[[Prototype]]`\n\n`prototype` is an ordinary own property of a function (except arrows and methods). It is only needed for constructors:\n\n```js\nfunction User(name) { this.name = name; }\nUser.prototype.greet = function () { return `Hi, ${this.name}`; };\n\nconst u = new User('Ann');\nObject.getPrototypeOf(u) === User.prototype; // true\nu.greet(); // 'Hi, Ann'\n```\n\nWhen `new User()` is called, an object is created whose `[[Prototype]]` becomes `User.prototype`. `User.prototype` has a `constructor` property pointing back to `User`. Meanwhile, the prototype of the `User` function itself is `Function.prototype`, not `User.prototype`.\n\nClasses follow the same model: `Child.prototype` inherits from `Parent.prototype`, and `instanceof` checks whether `F.prototype` appears anywhere in the object's prototype chain.",
+      "pitfalls": [
+        "Confusing a function's prototype with an object's internal prototype.",
+        "Assuming that Object.create(animal) copies animal's methods: it only links the prototypes.",
+        "Forgetting that the prototype chain ends with null."
+      ],
+      "followUps": [
+        {
+          "q": "How does instanceof work?",
+          "a": "It walks the object's [[Prototype]] chain and checks whether F.prototype appears anywhere in it."
+        },
+        {
+          "q": "What does Object.create(null) do?",
+          "a": "It creates an object with no prototype: it has no inherited methods such as toString or hasOwnProperty."
+        }
+      ],
+      "topic": "Prototypes",
+      "tags": [
+        "prototypes",
+        "inheritance",
+        "objects"
+      ]
+    }
   },
   {
     "id": "js-prototype-quiz",
@@ -980,7 +1520,39 @@
     "section": "js-objects-prototypes",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "How does Object.create(null) differ from a regular {}?",
+      "shortAnswer": "Such an object is created without a prototype: it has no inherited methods like toString or hasOwnProperty, fails instanceof Object, and is handy as a pure dictionary store.",
+      "answer": "### What happens\n\n`Object.create(null)` creates an ordinary object, but its internal `[[Prototype]]` is `null`. It has no prototype chain, therefore:\n\n- `obj.toString`, `obj.hasOwnProperty`, and `obj.__proto__` do not exist;\n- `obj instanceof Object` → `false`;\n- `Object.prototype.isPrototypeOf(obj)` → `false`;\n- `obj` can be used as a dictionary without worrying about collisions with `__proto__`, `constructor`, and other names from `Object.prototype`.\n\n```js\nconst dict = Object.create(null);\ndict.__proto__ = 'regular property';\ndict.toString = 1;\n\nObject.keys(dict);            // ['__proto__', 'toString']\nObject.getPrototypeOf(dict);  // null\nObject.hasOwn(dict, '__proto__'); // true\n```\n\n### Practical difference\n\nOn a regular `{}`, the assignment `dict['__proto__'] = value` invokes the inherited setter and changes the prototype, whereas on an object without a prototype it is just a key. On the other hand, you cannot call `dict.hasOwnProperty('key')` on such an object — own properties must be checked with `Object.hasOwn(dict, 'key')`. `toString` and template literals do not work with it either unless you define an explicit method.\n\n### What it does not do\n\n`Object.create(null)` does not freeze the object or forbid enumeration: you can still add, change, and delete properties. `Object.freeze` and `Object.seal` are separate operations that restrict modifications but do not remove the prototype. For prototype-free dictionaries people also often reach for `Map`.",
+      "pitfalls": [
+        "Assuming Object.create(null) returns a frozen object.",
+        "Calling hasOwnProperty on such an object instead of Object.hasOwn.",
+        "Expecting an assignment to dict.__proto__ to act as an inherited setter."
+      ],
+      "followUps": [
+        {
+          "q": "Why is Object.create(null) chosen for dictionaries?",
+          "a": "It has no inherited keys and no __proto__ setter, so user-supplied keys do not collide with Object.prototype."
+        },
+        {
+          "q": "How does Object.freeze differ from an object without a prototype?",
+          "a": "freeze prohibits changing or deleting existing properties, whereas the absence of a prototype does not restrict writes at all."
+        }
+      ],
+      "topic": "Prototypes",
+      "tags": [
+        "prototypes",
+        "objects",
+        "dictionary"
+      ],
+      "options": [
+        "Nothing: it is a synonym for an object literal.",
+        "The object has no prototype: inherited methods like toString and hasOwnProperty are missing, and obj instanceof Object === false.",
+        "The object is frozen: properties cannot be added or changed.",
+        "The object's properties cannot be enumerated with for...in."
+      ]
+    }
   },
   {
     "id": "js-classes-inheritance",
@@ -1031,7 +1603,34 @@
     "section": "js-objects-prototypes",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "How do classes and inheritance work in JavaScript? What is super, and how does class differ from a constructor function?",
+      "shortAnswer": "Classes are syntactic sugar over prototypes with stricter semantics: the code is always strict, a class cannot be called without new, and its methods are non-enumerable. extends links Child.prototype to Parent.prototype, super calls the parent constructor or method, and a subclass cannot access this before calling super.",
+      "answer": "### Classes are prototypes\n\nClass methods are defined on `Class.prototype` as non-enumerable, and `static` methods go on the constructor itself. With `extends`, the engine sets up two links:\n\n```js\nclass Animal {\n  constructor(name) { this.name = name; }\n  speak() { return `${this.name} makes a sound`; }\n}\n\nclass Dog extends Animal {\n  constructor(name, breed) {\n    super(name);          // calls the Animal constructor\n    this.breed = breed;\n  }\n  speak() {\n    return `${super.speak()}, and specifically barks`;\n  }\n}\n\nconst dog = new Dog('Rex', 'labrador');\nObject.getPrototypeOf(Dog.prototype) === Animal.prototype; // true\nObject.getPrototypeOf(Dog) === Animal;                    // true\ndog.speak(); // 'Rex makes a sound, and specifically barks'\n```\n\n### super\n\n`super(...args)` in a subclass constructor calls the parent constructor. In a derived class, `this` is unavailable until that call: accessing it before `super()` throws `ReferenceError`. `super.method()` looks up the method in the parent prototype while preserving the current `this`.\n\n### Differences from a constructor function\n\n- a class cannot be called without `new` — it throws `TypeError`;\n- the class body runs in strict mode;\n- class methods do not appear in `for...in` or in `Object.keys` of an instance;\n- classes, like `let`, are in the TDZ until their declaration;\n- `extends` works with built-in classes too (`Array`, `Error`), unlike the old `F.prototype = new Parent()` pattern.\n\n```js\nclass MyError extends Error {\n  constructor(message) {\n    super(message);\n    this.name = 'MyError';\n  }\n}\n```\n\nInstance fields (`breed = 'x'`) are initialized as own properties after `super()`, and private `#fields` are inaccessible from the outside.",
+      "pitfalls": [
+        "Saying that classes are a fundamentally different inheritance mechanism rather than sugar over prototypes.",
+        "Accessing this in a subclass constructor before super().",
+        "Treating super as a reference to an object: it is a call of the parent constructor or method with the current this."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't you use this before super() in a subclass?",
+          "a": "The this object is created and initialized by the parent constructor; until that call, accessing this in a derived class is forbidden."
+        },
+        {
+          "q": "What does extends do to the prototype chain?",
+          "a": "It sets Child.prototype.__proto__ = Parent.prototype and Child.__proto__ = Parent, so both instance methods and static methods are inherited."
+        }
+      ],
+      "topic": "Classes and inheritance",
+      "tags": [
+        "classes",
+        "inheritance",
+        "super",
+        "prototypes"
+      ]
+    }
   },
   {
     "id": "js-private-fields",
@@ -1077,7 +1676,33 @@
     "section": "js-objects-prototypes",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "Why do we need private fields #field, and how are they better than the _field convention?",
+      "shortAnswer": "Private fields and methods with a # prefix provide true encapsulation at the language level: the engine does not allow outside access and hides them from Object.keys, JSON, and reflection. The _ underscore is only a convention; such a field is accessible to any external code.",
+      "answer": "### How it works\n\n```js\nclass BankAccount {\n  #balance = 0;              // private field\n  static #count = 0;         // private static field\n\n  constructor(owner) {\n    this.owner = owner;\n    BankAccount.#count += 1;\n  }\n\n  deposit(amount) {\n    if (amount <= 0) throw new RangeError('Amount must be positive');\n    this.#balance += amount;\n    return this.#balance;\n  }\n\n  #log() {                    // private method\n    return `${this.owner}: ${this.#balance}`;\n  }\n\n  get info() { return this.#log(); }\n}\n\nconst acc = new BankAccount('Ann');\nacc.deposit(100);   // 100\nacc.#balance;       // SyntaxError: private field is not declared in this scope\nacc['#balance'];    // undefined — this does not reach the field\nObject.keys(acc);   // ['owner'] — #balance is not enumerated\nacc.info;           // 'Ann: 100'\n```\n\n### Why it is better than `_balance`\n\n- **Real protection:** `_balance` is an ordinary property that can be read, overwritten, or accidentally touched by a subclass or other code.\n- **No collisions:** identical `#x` names in a parent and a child are different fields; a subclass cannot accidentally break the parent's private state.\n- **Brand check:** `#balance in acc` checks whether the object has this private field. Accessing `#balance` on an object without the field (for example, via `Object.create(acc)` or a borrowed method) throws `TypeError`.\n- **Invisible to reflection:** `Object.getOwnPropertyNames`, `Reflect.ownKeys`, `JSON.stringify`, and spread do not expose private fields.\n\n### Limitations\n\nPrivate fields exist only on instances created by the class; they cannot be added from outside or accessed through a proxy without binding the methods. For data associated with arbitrary objects, `WeakMap` is still the tool of choice.",
+      "pitfalls": [
+        "Treating _field as private: it is only a convention.",
+        "Trying to read #field via obj['#field'] or Object.keys.",
+        "Forgetting that a method accessing a #field throws TypeError on an object that does not have that field."
+      ],
+      "followUps": [
+        {
+          "q": "What happens when you access a #field on an object that is not an instance of the class?",
+          "a": "A TypeError is thrown: the object does not have the class's private brand."
+        },
+        {
+          "q": "Can you declare a private method?",
+          "a": "Yes: #method() or #method = () => {}; it is also brand-checked and invisible from the outside."
+        }
+      ],
+      "topic": "Private fields",
+      "tags": [
+        "classes",
+        "private-fields",
+        "encapsulation"
+      ]
+    }
   },
   {
     "id": "js-property-descriptors",
@@ -1128,7 +1753,34 @@
     "section": "js-objects-prototypes",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What are property descriptors? Explain Object.defineProperty, Object.freeze, and Object.seal.",
+      "shortAnswer": "Every object property is described by a descriptor: value/writable/enumerable/configurable for a data property, or get/set for an accessor. Object.defineProperty sets a descriptor directly, Object.freeze prevents changing and deleting own properties, and Object.seal only prevents deleting and reconfiguring them.",
+      "answer": "### Property descriptor\n\nA property has the following attributes:\n\n- `value` — the value (for a data property);\n- `writable` — whether the value can be changed;\n- `enumerable` — whether the property shows up in `for...in`, `Object.keys`, spread, and `JSON.stringify` (for own enumerable properties);\n- `configurable` — whether the property can be deleted, its descriptor changed, and its type switched between data and accessor;\n- `get`/`set` — accessor functions instead of a value.\n\n```js\nconst user = {};\nObject.defineProperty(user, 'id', {\n  value: 1,\n  writable: false,\n  enumerable: false,\n  configurable: false,\n});\n\nuser.id = 2;        // silently ignored (TypeError in strict mode)\nObject.keys(user);  // []\nObject.getOwnPropertyDescriptor(user, 'id');\n// { value: 1, writable: false, enumerable: false, configurable: false }\n```\n\nImportant: with `Object.defineProperty`, omitted flags default to `false`, whereas a normal assignment creates a property with all three flags set to `true`.\n\n### Accessors\n\n```js\nconst temp = {\n  _celsius: 20,\n  get fahrenheit() { return (this._celsius * 9) / 5 + 32; },\n  set fahrenheit(v) { this._celsius = ((v - 32) * 5) / 9; },\n};\ntemp.fahrenheit = 212;\ntemp._celsius; // 100\n```\n\n### freeze and seal\n\n- `Object.freeze(obj)` — sets `writable: false` and `configurable: false` on all own properties. New properties cannot be added and existing ones cannot be changed or deleted.\n- `Object.seal(obj)` — sets only `configurable: false`: existing properties can be changed, but not deleted, and new ones cannot be added.\n- Both operations are **shallow** and do not affect nested objects; the state is checked with `Object.isFrozen` and `Object.isSealed`.",
+      "pitfalls": [
+        "Forgetting that defineProperty defaults flags to false.",
+        "Thinking Object.freeze is a deep freeze: nested objects remain mutable.",
+        "Assuming that enumerable: false prevents reading the property directly."
+      ],
+      "followUps": [
+        {
+          "q": "How does Object.seal differ from Object.freeze?",
+          "a": "seal prohibits deletion and reconfiguration but allows changing the values of existing properties; freeze prohibits writes as well."
+        },
+        {
+          "q": "How do you make a deep freeze?",
+          "a": "Recursively walk all nested objects and call Object.freeze on each; there is no built-in deep freeze method."
+        }
+      ],
+      "topic": "Property descriptors",
+      "tags": [
+        "descriptors",
+        "objects",
+        "freeze",
+        "seal"
+      ]
+    }
   },
   {
     "id": "js-modules-live-bindings",
@@ -1179,7 +1831,34 @@
     "section": "js-modules-iterators",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What are live bindings in ES modules, and how do circular imports behave?",
+      "shortAnswer": "An ESM import is a read-only reference to the exported binding rather than a copy of the value: if the exporting module changes a let variable, the importer sees the new value. In a cycle, functions are available thanks to hoisting, while access to let/const/class before initialization throws ReferenceError because of the TDZ.",
+      "answer": "### Live bindings\n\n```js\n// counter.js\nexport let count = 0;\nexport function increment() { count += 1; }\n\n// main.js\nimport { count, increment } from './counter.js';\nconsole.log(count); // 0\nincrement();\nconsole.log(count); // 1 — the importer sees the updated value\n```\n\n`import { count }` creates a binding in `main.js` to the `count` cell in `counter.js`. The imported name cannot be assigned to — in strict mode that is a `TypeError`. This is fundamentally different from CommonJS, where `require` returns the `exports` object and destructuring `const { count } = require('./counter')` takes a snapshot of the value.\n\n### Circular imports\n\nESM parses the module graph before execution and then evaluates it. If `a.js` imports `b.js` and `b.js` imports `a.js`, dependencies are evaluated first, and code may see a partially initialized module:\n\n- **Functions** (`function`) exported from a module are available immediately: declarations are hoisted and initialized before the body is evaluated.\n- **`let`, `const`, `class`** are in the TDZ until their own line: accessing them from the cycle throws `ReferenceError`.\n- In the same situation, CommonJS `require` returns the `exports` object filled only partially — no error, but unexpected `undefined` values.\n\n```js\n// a.js\nimport { b } from './b.js';\nexport const a = 'A';\nexport function getB() { return b; }\n\n// b.js\nimport { a } from './a.js';\nexport const b = 'B';\nexport function getA() { return a; } // called after initialization — fine\n```\n\n### What to do\n\nCircular imports are a signal of tangled architecture. Move shared code into a third module, or break the cycle with functions or a dynamic `import()`. If a cycle is unavoidable, make sure that accesses to `let`/`const`/`class` happen after initialization.",
+      "pitfalls": [
+        "Treating an import as a copy of a value.",
+        "Trying to assign to an imported variable.",
+        "Thinking that any cycle immediately breaks the application: functions are available before the module executes, while access to let/const/class is what is dangerous."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't an imported variable be reassigned?",
+          "a": "An import is a read-only binding to the export; only the exporting module can change the value."
+        },
+        {
+          "q": "How does cycle behavior in ESM differ from CommonJS?",
+          "a": "In ESM a cycle is handled statically: functions are available, while uninitialized let/const throw ReferenceError; in CommonJS require returns a partially filled exports object."
+        }
+      ],
+      "topic": "Live bindings and circular imports",
+      "tags": [
+        "modules",
+        "esm",
+        "live-bindings",
+        "circular-imports"
+      ]
+    }
   },
   {
     "id": "js-weakmap-weakset",
@@ -1226,7 +1905,34 @@
     "section": "js-errors-memory",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "Why do we need WeakMap and WeakSet, and how do they differ from Map and Set?",
+      "shortAnswer": "WeakMap and WeakSet hold weak references to object keys: once nothing else references a key, the entry disappears with it and does not stand in the way of garbage collection. The trade-off is that they are not iterable and have no size or clear — that is the price of safe memory management.",
+      "answer": "### A weak reference to the key\n\nIn a `WeakMap`, the key can only be an object (and in modern ECMAScript versions, a non-registered `Symbol`), while the value can be anything. If no references to the key remain, the garbage collector can remove both the key and the associated value.\n\n```js\nconst meta = new WeakMap();\n\nfunction attach(element) {\n  meta.set(element, { clicks: 0 });\n}\n```\n\nOnce a DOM node is removed from the document and no other references to it remain, the `WeakMap` entry does not keep it in memory — unlike a regular `Map`, which would keep the node alive forever.\n\n### WeakSet\n\n`WeakSet` is a set of weak references to objects. It is handy as a set of \"marked\" objects: for example, to mark nodes that have already been processed or to check whether an object has been accounted for.\n\n```js\nconst visited = new WeakSet();\nfunction mark(obj) { visited.add(obj); }\nfunction isMarked(obj) { return visited.has(obj); }\n```\n\n### Limitations and differences from Map/Set\n\n- They cannot be iterated (`keys`, `values`, `entries`, `forEach`), and there is no `size` or `clear`: because garbage collection is lazy, the size would be unpredictable.\n- The API is only `get`/`set`/`has`/`delete` for WeakMap and `add`/`has`/`delete` for WeakSet.\n- Keys cannot be primitives such as strings or numbers: a primitive cannot be held weakly, although `Symbol` is an exception as an object-like value.\n\nWeakMap is also used for private data associated with instances and for memoization keyed by objects. For observing garbage collection there are `WeakRef` and `FinalizationRegistry`, but you must not rely on the timing of cleanup in your logic.",
+      "pitfalls": [
+        "Trying to iterate a WeakMap with for...of or to read its size.",
+        "Using a string or a number as a WeakMap key.",
+        "Thinking that WeakMap frees memory manually: it merely does not prevent garbage collection."
+      ],
+      "followUps": [
+        {
+          "q": "Why does WeakMap have no size?",
+          "a": "Entries are removed by the garbage collector at unpredictable times, so an exact size is unavailable without side effects."
+        },
+        {
+          "q": "When should you choose Map over WeakMap?",
+          "a": "When you need iteration, size, primitive keys, or when the lifetime of the collection should not depend on its keys."
+        }
+      ],
+      "topic": "WeakMap and WeakSet",
+      "tags": [
+        "weakmap",
+        "weakset",
+        "memory",
+        "collections"
+      ]
+    }
   },
   {
     "id": "js-iterators-generators",
@@ -1272,7 +1978,33 @@
     "section": "js-modules-iterators",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What are the iteration protocol, iterators, and generators?",
+      "shortAnswer": "An iterable object implements a [Symbol.iterator]() method returning an iterator with a next() method that yields { value, done }. The for...of loop, spread, and destructuring use this protocol. A generator is a function with an asterisk that returns an iterator and can pause execution at each yield.",
+      "answer": "### The iteration protocol\n\nAn object is iterable if it has a `[Symbol.iterator]()` method that returns an iterator. An iterator has a `next()` method that returns a result of the form `{ value, done }`.\n\n```js\nconst range = {\n  from: 1,\n  to: 3,\n  [Symbol.iterator]() {\n    let current = this.from;\n    const last = this.to;\n    return {\n      next() {\n        return current <= last\n          ? { value: current++, done: false }\n          : { value: undefined, done: true };\n      },\n    };\n  },\n};\n\n[...range];          // [1, 2, 3]\nconst [first] = range; // 1\n```\n\nThe protocol is used by `for...of`, spread, destructuring, `Array.from`, and the `Map`/`Set` constructors. If a `for...of` loop is interrupted by `break` or `return`, the engine calls the iterator's optional `return()` method to release resources.\n\n### Generators\n\nA function declared with `function*` does not run its body when called; it returns a generator — an object that is both an iterator and an iterable.\n\n```js\nfunction* idGenerator() {\n  let id = 0;\n  while (true) {\n    const reset = yield ++id;\n    if (reset) id = 0;\n  }\n}\n\nconst gen = idGenerator();\ngen.next();     // { value: 1, done: false }\ngen.next();     // { value: 2, done: false }\ngen.next(true); // { value: 1, done: false } — true became the result of yield\n```\n\n`yield` pauses execution and preserves the local state; the argument of the next `next(value)` becomes the value of the `yield` expression. Generators are lazy, which makes them suitable for infinite sequences, pagination, and tree traversal. `return value` finishes the generator, and `yield*` delegates iteration to another iterable object.",
+      "pitfalls": [
+        "Thinking that the generator body runs when the function is called: it only starts on the first next().",
+        "Forgetting that the argument to next(value) becomes the result of the previous yield.",
+        "Reducing the iteration protocol to arrays: for...of works with any iterable object."
+      ],
+      "followUps": [
+        {
+          "q": "What does yield* do?",
+          "a": "It delegates iteration to another iterable object, yielding its values one after another."
+        },
+        {
+          "q": "How does a generator help with infinite sequences?",
+          "a": "It computes the next value only on demand via next(), so it does not need to keep the entire sequence in memory."
+        }
+      ],
+      "topic": "Iterators and generators",
+      "tags": [
+        "iterators",
+        "generators",
+        "protocols"
+      ]
+    }
   },
   {
     "id": "js-generator-output",
@@ -1326,7 +2058,39 @@
     "section": "js-modules-iterators",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What will the code output?",
+      "shortAnswer": "It prints { value: 11, done: false } and { value: 30, done: true }: the first next() starts the generator up to yield 1, next(10) passes 10 into x and returns 11, and next(20) passes 20 into y and finishes the generator with the value 30.",
+      "answer": "### Step-by-step execution\n\n1. `const it = gen()` creates the generator, but the function body has not run yet.\n2. `it.next()` runs the body up to the first `yield 1` and returns `{ value: 1, done: false }`. The result of the call is ignored, but the generator is now paused at that `yield`.\n3. `it.next(10)` passes `10` as the result of the `yield 1` expression, so `x = 10`. Next, `x + 1`, that is `11`, is computed, and execution pauses again at `yield 11`. It prints `{ value: 11, done: false }`.\n4. `it.next(20)` passes `20` as the result of `yield x + 1`, so `y = 20`. `return x + y` evaluates to `30`, and the generator finishes with `done: true`. It prints `{ value: 30, done: true }`.\n\n```js\nfunction* gen() {\n  const x = yield 1;        // x receives the argument of the following next\n  const y = yield x + 1;    // y receives the argument of the following next\n  return x + y;             // final value\n}\n\nconst it = gen();\nit.next();        // { value: 1, done: false } — result discarded\nit.next(10);      // { value: 11, done: false }\nit.next(20);      // { value: 30, done: true }\n```\n\n### What happens next\n\nAfter completion, any further `it.next()` returns `{ value: undefined, done: true }`. The argument passed to the very first `next()` is ignored: the generator has not reached a `yield` yet. If you write code after the last `yield` instead of `return`, it runs on `next(20)`, and the `value` of that final result is `undefined` unless you explicitly return a value.",
+      "pitfalls": [
+        "Thinking that the argument of the first next() goes into the first yield.",
+        "Forgetting that next(10) returns the value of the next yield rather than 10.",
+        "Thinking that return in a generator returns the iterator object: it produces { value: 30, done: true }."
+      ],
+      "followUps": [
+        {
+          "q": "What does one more it.next() return after the generator has finished?",
+          "a": "{ value: undefined, done: true }: the generator is already finished and does not restart."
+        },
+        {
+          "q": "Where does the argument passed to the first next(5) go?",
+          "a": "Nowhere: the generator is not paused at a yield yet, so the argument is ignored."
+        }
+      ],
+      "topic": "Generators",
+      "tags": [
+        "generators",
+        "iterators",
+        "output"
+      ],
+      "options": [
+        "{ value: 1, done: false }, then { value: 21, done: true }",
+        "{ value: 11, done: false }, then { value: 30, done: true }",
+        "{ value: undefined, done: false }, then { value: 30, done: true }",
+        "{ value: 11, done: false }, then { value: 20, done: true }"
+      ]
+    }
   },
   {
     "id": "js-memory-gc",
@@ -1368,7 +2132,33 @@
     "section": "js-errors-memory",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "How is memory managed in JavaScript, and what most often causes leaks?",
+      "shortAnswer": "Memory is managed by the garbage collector: an object is alive as long as it can be reached through references from roots (the global object, the stack, active closures). A leak is not forgotten memory but an accidentally retained reference: global variables, timers, subscriptions, growing caches, closures over large objects.",
+      "answer": "### How garbage collection works\n\nPrimitives and objects are allocated on the heap, and the collector periodically frees unreachable objects. The core idea is reachability: an object is considered alive if it can be reached by following references from roots (the global object, the call stack, active closures, the DOM). Modern engines use generational collection: short-lived objects are collected often, long-lived ones less often. The moment of collection is not defined, so memory reclamation is non-deterministic.\n\n```js\nfunction makeCache() {\n  const bigData = new Array(1_000_000).fill('x');\n  return function get(i) {\n    return bigData[i]; // the closure keeps the entire array alive\n  };\n}\nconst cache = makeCache(); // bigData lives as long as cache lives\n```\n\n### Typical causes of leaks\n\n- **Accidental globals** — an assignment without a declaration or storing data on `window`.\n- **Forgotten subscriptions and timers** — `addEventListener`, `setInterval`: as long as the event source lives, the callback and its closures live too.\n- **Growing caches and collections** — `Map`s and arrays with no size limit and no eviction.\n- **Closures holding large objects** — a function lives long and captures data it does not need.\n- **References to removed DOM nodes** — the node is gone from the document but still stored in an array or a `Map`.\n- **Circular references** — not a problem by themselves for a modern collector, but they can keep an object alive if something live references the cycle.\n\n### Finding and preventing leaks\n\nDevTools provide heap snapshots and allocation profiles that show which objects are retained. In code, help comes from unsubscribing and cleaning up on teardown, bounded caches (LRU), nulling out references, and `WeakMap`/`WeakSet` for metadata tied to objects. Remember: assigning `null` does not free memory immediately — it only removes one reference, and the object becomes collectable once all other references are gone.",
+      "pitfalls": [
+        "Assuming that memory is freed immediately when a block exits or after assigning null.",
+        "Thinking that a Map removes unused keys on its own.",
+        "Trying to trigger garbage collection from ordinary code: there is no standard API for that."
+      ],
+      "followUps": [
+        {
+          "q": "Why does WeakMap help avoid leaks?",
+          "a": "It does not keep the key alive: once other references disappear, the entry can be removed by the collector along with the key."
+        },
+        {
+          "q": "How do you find a memory leak in the browser?",
+          "a": "Take heap snapshots before and after the actions, look for growing groups of objects, and inspect retaining reference chains in the DevTools Memory panel."
+        }
+      ],
+      "topic": "Memory and garbage collection",
+      "tags": [
+        "memory",
+        "garbage-collection",
+        "performance"
+      ]
+    }
   },
   {
     "id": "js-proxy-reflect",
@@ -1414,7 +2204,33 @@
     "section": "js-errors-memory",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What are Proxy and Reflect? Give an example use case and describe the limitations.",
+      "shortAnswer": "Proxy creates a wrapper around an object and intercepts fundamental operations through traps: get, set, has, deleteProperty, ownKeys, apply, and others. Reflect exposes the same internal operations as functions and is convenient for correctly forwarding to the target. Proxies are used for validation, default values, logging, and reactivity, but they add overhead and break direct identity.",
+      "answer": "### Proxy\n\n```js\nconst target = { count: 0, name: 'demo' };\n\nconst proxy = new Proxy(target, {\n  get(obj, prop, receiver) {\n    if (prop in obj) return Reflect.get(obj, prop, receiver);\n    if (typeof prop === 'symbol') return undefined;\n    return 'no value';\n  },\n  set(obj, prop, value) {\n    if (prop === 'count' && (typeof value !== 'number' || value < 0)) {\n      throw new RangeError('count must be a non-negative number');\n    }\n    return Reflect.set(obj, prop, value);\n  },\n});\n\nproxy.count;      // 0\nproxy.unknown;    // 'no value'\nproxy.count = 5;  // ok\nproxy.count = -1; // RangeError\n```\n\nThe traps mirror the object's internal methods: `get`, `set`, `has`, `deleteProperty`, `ownKeys`, `getPrototypeOf`, `getOwnPropertyDescriptor`, `apply` (for functions), `construct`, and others.\n\n### Reflect\n\n`Reflect` is a set of functions for those same internal operations: `Reflect.get`, `Reflect.set`, `Reflect.has`, `Reflect.ownKeys`, `Reflect.apply`. Inside a trap, `Reflect.get(target, prop, receiver)` passes the correct `receiver` and preserves the invariants, which is why it is the standard way to forward an operation.\n\n### Limitations\n\n- **Performance:** every access goes through a trap, which is more expensive than a plain object.\n- **Invariants:** a proxy cannot violate the rules of its target. For example, for a non-configurable, non-writable property `get` must return the original value, otherwise `TypeError`.\n- **Identity and private fields:** `proxy !== target`, and a class method that uses a `#field`, called on a proxy, throws `TypeError` because the proxy lacks the private brand; methods need to be bound to the target.\n- **Transparency:** a proxy cannot be reliably distinguished from a plain object without a separate flag.\n\nProxies underpin reactivity in modern frameworks and are used for validation, default values, observation, and virtual objects with on-demand property access.",
+      "pitfalls": [
+        "Forgetting about invariants: a trap must respect the constraints imposed by the target object.",
+        "Expecting that proxy === target, or that class methods using private fields work through a proxy without binding.",
+        "Returning a new value from get for a non-configurable, non-writable property."
+      ],
+      "followUps": [
+        {
+          "q": "Why use Reflect inside traps?",
+          "a": "Reflect performs the standard internal operation with the correct receiver and in compliance with invariants, so forwarding does not break semantics."
+        },
+        {
+          "q": "Why can a class method with a #field fail on a proxy?",
+          "a": "A private field is checked against the object's own brand; a proxy is a different object without that brand, so the method needs to be bound to the target."
+        }
+      ],
+      "topic": "Proxy and Reflect",
+      "tags": [
+        "proxy",
+        "reflect",
+        "metaprogramming"
+      ]
+    }
   },
   {
     "id": "js-map-object-key-output",
@@ -1469,6 +2285,39 @@
     "section": "js-basics",
     "topics": [
       "javascript-core"
-    ]
+    ],
+    "en": {
+      "question": "What will the code output?",
+      "shortAnswer": "It prints 2 and 1. In a Map an object key and the string '[object Object]' are two different keys, while when written to a plain object the object key is coerced to a string and overwrites the very same property.",
+      "answer": "### Map: 2\n\n`Map` stores keys without coercing them to strings. The object key `key` and the string `'[object Object]'` are different values, so the collection has two entries, and `m.size` prints `2`. If the object key were reused, `m.set(key, ...)` would overwrite the value for the same reference.\n\n### Plain object: 1\n\nA plain object's property names are strings or symbols. When `o[key] = 'object'` executes, the object key is converted to a string: `String(key)` → `'[object Object]'`. Then `o['[object Object]'] = 'string'` writes to the very same property and overwrites the value. In the end the object has one key, and `Object.keys(o).length` prints `1`.\n\n```js\nconst m = new Map();\nconst key = { id: 1 };\nm.set(key, 'object');\nm.set('[object Object]', 'string');\nm.size; // 2\n\nconst o = {};\no[key] = 'object';              // key → '[object Object]'\no['[object Object]'] = 'string'; // overwrite\nObject.keys(o); // ['[object Object]']\n```\n\n### Takeaway\n\n`Map` distinguishes keys by reference for objects and by SameValueZero for primitives, whereas an object can only use string and symbol keys. So when keys are entities or objects, `Map` is safer: it does not collapse different objects into a single `'[object Object]'`.",
+      "pitfalls": [
+        "Assuming that Map, like a plain object, coerces keys to strings.",
+        "Forgetting that in a plain object all object keys turn into '[object Object]' and overwrite each other.",
+        "Expecting Object.keys to return two entries for the same string key."
+      ],
+      "followUps": [
+        {
+          "q": "What would happen if both set calls in the Map used the same object key?",
+          "a": "The second set would overwrite the value for the same reference, and m.size would be 1."
+        },
+        {
+          "q": "How do you store object keys in a plain object without collapsing them?",
+          "a": "Use a Map with object keys, or assign each object a unique string id and keep the mapping in a WeakMap."
+        }
+      ],
+      "topic": "Map and object keys",
+      "tags": [
+        "map",
+        "objects",
+        "keys",
+        "output"
+      ],
+      "options": [
+        "1 and 1",
+        "2 and 2",
+        "2 and 1",
+        "1 and 2"
+      ]
+    }
   }
 ]

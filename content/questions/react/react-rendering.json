@@ -43,7 +43,33 @@
         "url": "https://react.dev/learn/updating-objects-in-state"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What causes a React component to re-render, and why can't you mutate state directly, for example `user.name = \"Ira\"`?",
+      "shortAnswer": "A component re-renders when its state changes through a setter, when it receives new props, or when a context it subscribes to updates. Direct mutation keeps the same reference, so React does not see a change and does not schedule a render.",
+      "answer": "### What triggers a re-render\n\n- Calling a `useState` setter with a new value: `setCount(count + 1)`.\n- New props from the parent, or the parent itself re-rendering.\n- A change in the value of a context the component subscribes to.\n- Changing an element's `key` — the old instance unmounts and a new one mounts.\n\nA re-render is another call to the component function. React compares the returned JSX with the previous output and updates the DOM only where it differs.\n\n### Why mutation does not work\n\n```jsx\nconst [user, setUser] = useState({ name: \"Anya\" });\n\nfunction rename() {\n  user.name = \"Ira\"; // ❌ mutate the object in place\n  setUser(user);     // same reference: Object.is(old, new) === true\n}\n```\n\n`setState` compares the new value with the old one via `Object.is`. After mutation it is the same object, so React considers nothing changed and skips the update. The screen keeps the old name even though the object has already been modified.\n\n### The right way\n\n```jsx\nfunction rename() {\n  setUser((prev) => ({ ...prev, name: \"Ira\" })); // new object\n}\n```\n\nThe same applies to arrays: `[...items, newItem]`, `items.map(...)`, `items.filter(...)` instead of `push` and `splice`. Immutability also matters for comparing props in `memo` and for keeping past renders from changing retroactively.",
+      "pitfalls": [
+        "Mutates `state.name` or calls `items.push(...)` and is surprised the UI did not update.",
+        "Believes changing any JS variable inside a component triggers a render.",
+        "Copies an object only at the top level but mutates a nested field."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't `setUser(user)` re-render the component even if something inside changed?",
+          "a": "React compares values with `Object.is`: the reference is the same, so by contract the state has not changed. React may sometimes call the component function before ignoring the result, but it will not update the DOM."
+        },
+        {
+          "q": "What happens if you change a plain `let count` variable in a click handler?",
+          "a": "It changes, but React knows nothing about it and will not schedule a render. Besides, such a variable does not survive between renders — that is exactly what state is for."
+        }
+      ],
+      "topic": "Re-rendering and state mutation",
+      "tags": [
+        "rerender",
+        "state",
+        "immutability"
+      ]
+    }
   },
   {
     "id": "react-rendering-strictmode-double-render",
@@ -89,7 +115,33 @@
         "url": "https://react.dev/learn/keeping-components-pure"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why does a component inside `<StrictMode>` render twice in development, and is this visible in production?",
+      "shortAnswer": "In development, StrictMode intentionally calls the component function twice to find impure renders and side effects inside them. This is a check, not a bug: in a production build the render runs once, and only the result is committed to the DOM.",
+      "answer": "### What happens in development\n\n```jsx\nfunction Profile({ user }) {\n  console.log(\"render\", user.name);\n  return <h1>{user.name}</h1>;\n}\n\n// Input:\n<StrictMode>\n  <Profile user={{ name: \"Anya\" }} />\n</StrictMode>\n```\n\nIn dev mode the console will show two `render Anya` lines per render: React intentionally calls the component function twice. It also runs `useState` initializer functions, reducers, and effects twice (mount → cleanup → mount). There are no repeated calls in production.\n\n### Why this is needed\n\n- **Checking render purity.** If a render accidentally mutates props, writes to an external variable, or changes another component's state, the double call makes it visible.\n- **Checking effects.** Double mount with cleanup helps find effects that do not clean up after themselves: timers, subscriptions, requests.\n- **Preparing for concurrent rendering.** React must be able to interrupt and replay renders; impure components would break in that mode.\n\n### What this does not mean\n\nReact does not insert the result into the DOM twice: there is one commit. A double log is no reason to remove StrictMode or wrap everything in `memo`. If logging or a request happens during render, move it to an event handler or an effect.",
+      "pitfalls": [
+        "Treats double rendering as a bug and turns off StrictMode, hiding real impure side effects.",
+        "Calls `fetch` or performs a mutation directly in the component body and then wonders why two requests were sent.",
+        "Expects double rendering in a production build."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a log in the component body appear twice after a single click?",
+          "a": "In development, StrictMode calls the component function twice for the same render to check purity. The result in the DOM is still only one."
+        },
+        {
+          "q": "Does StrictMode double rendering happen only in development?",
+          "a": "Yes, double calls and the remount of effects are enabled only in development. In a production build StrictMode adds no overhead."
+        }
+      ],
+      "topic": "StrictMode and double rendering",
+      "tags": [
+        "strict-mode",
+        "rendering",
+        "development"
+      ]
+    }
   },
   {
     "id": "react-rendering-inline-object-memo",
@@ -143,7 +195,39 @@
         "url": "https://react.dev/reference/react/useMemo"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "`UserCard` is wrapped in `memo`, yet it re-renders on every click on the counter in the parent. Why?",
+      "shortAnswer": "`memo` compares props shallowly with `Object.is`: every render creates new `user` and `style` objects, so the references differ and the optimization does not kick in. Stabilize the objects or hoist them out of the component.",
+      "answer": "### What `memo` sees\n\n`React.memo` skips a re-render only when all props are shallowly equal to the previous ones: for each key React checks `Object.is(prev[k], next[k])`. In the code above, the `{ name: \"Anya\" }` and `{ padding: 8 }` literals are recreated on every `Dashboard` render — they are new objects with new references. So `user` and `style` are not equal to the previous ones, and `UserCard` renders again even though the data has not changed.\n\n### How to fix it\n\n```jsx\nconst STYLE = { padding: 8 };\n\nfunction Dashboard() {\n  const [count, setCount] = useState(0);\n  const user = useMemo(() => ({ name: \"Anya\" }), []);\n\n  return (\n    <>\n      <button onClick={() => setCount((c) => c + 1)}>{count}</button>\n      <UserCard user={user} style={STYLE} />\n    </>\n  );\n}\n```\n\n### Other things to keep in mind\n\n- `useMemo` is needed when the object depends on changing data; for constants, hoisting the object outside the component is enough.\n- If the object really must update, `memo` will not help — pass primitives instead (`name=\"Anya\"`, `padding={8}`).\n- React Compiler 1.0 in a project that uses it automatically memoizes such literals, but a manual `memo` without stable props remains useless.",
+      "pitfalls": [
+        "Wraps a component in `memo` but passes fresh objects, arrays, or arrow functions on every render.",
+        "Tries to fix this with `useMemo` for a constant instead of hoisting the object outside the component.",
+        "Writes a custom `areEqual` with deep comparison on every render — which is often more expensive than the render itself."
+      ],
+      "followUps": [
+        {
+          "q": "How do you verify that `memo` is actually working?",
+          "a": "React DevTools Profiler shows which components rendered; you can also log inside render and compare the number of `UserCard` renders with the number of clicks. Don't trust `memo` blindly."
+        },
+        {
+          "q": "Will `useCallback` save the day for an object?",
+          "a": "`useCallback` returns a function; for objects use `useMemo`. Alternatively, pass primitives and don't create an object where the `memo` component compares it."
+        }
+      ],
+      "topic": "Inline objects and memo",
+      "tags": [
+        "memo",
+        "referential-equality",
+        "optimization"
+      ],
+      "options": [
+        "`memo` does not support objects in props — only strings and numbers.",
+        "`memo` re-renders a child component on every parent `setState` unless the parent is wrapped in `useMemo`.",
+        "The literals `{ name: \"Anya\" }` and `{ padding: 8 }` create new objects on every render, and shallow comparison sees different references.",
+        "The problem is `style`: `memo` ignores nested objects and compares only `user`."
+      ]
+    }
   },
   {
     "id": "react-rendering-profiler",
@@ -189,7 +273,33 @@
         "url": "https://react.dev/learn/react-developer-tools"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you measure which components re-render and why, using React DevTools Profiler and the `<Profiler>` component?",
+      "shortAnswer": "React DevTools Profiler records a session and shows which components rendered, how much time they took, and why they updated. For programmatic measurement, wrap a tree in `<Profiler onRender={...}>` and inspect `actualDuration` and `baseDuration`.",
+      "answer": "### 1. React DevTools Profiler\n\nOpen the **Profiler** tab in React DevTools, press record, perform an action (a click, typing), and stop. The flame chart shows which components rendered and how long they took; the **Ranked** tab sorts them by time. The \"Why did this render?\" checkbox explains the cause: state, props, context, or parent changed.\n\nUse a production build without StrictMode: development mode skews the numbers.\n\n### 2. The `<Profiler>` component\n\n```jsx\nimport { Profiler } from \"react\";\n\nfunction onRender(id, phase, actualDuration, baseDuration) {\n  console.log(id, phase, Math.round(actualDuration), Math.round(baseDuration));\n}\n\n<Profiler id=\"TodoList\" onRender={onRender}>\n  <TodoList todos={todos} />\n</Profiler>\n```\n\n- `phase` — `\"mount\"`, `\"update\"`, or `\"nested-update\"`.\n- `actualDuration` — how many milliseconds the current render of this subtree took.\n- `baseDuration` — an estimate of the full render cost without memoization. A large gap between `baseDuration` and `actualDuration` suggests `memo` is working, while a large `actualDuration` points to a bottleneck inside.\n\n### How to interpret the results\n\nFirst find expensive components that render often, then remove the cause: lower the state, avoid unnecessary objects in props, virtualize lists. Do not optimize components that rarely render or are cheap.",
+      "pitfalls": [
+        "Profiles a dev build with StrictMode and draws conclusions from double renders and inflated numbers.",
+        "Tries to measure re-renders with `console.log` in render but confuses StrictMode logs with real updates.",
+        "Optimizes a component based on \"Why did this render?\" without checking how much time it actually takes."
+      ],
+      "followUps": [
+        {
+          "q": "Why shouldn't you leave `<Profiler>` in production?",
+          "a": "Every `onRender` call adds work in the commit phase and can affect the behavior being measured. Enable it selectively for diagnostics or collect metrics deliberately."
+        },
+        {
+          "q": "What does `actualDuration` being less than `baseDuration` mean?",
+          "a": "Part of the subtree did not re-render thanks to memoization or skipped updates. If `actualDuration` is still large, look for expensive work in the components that do render."
+        }
+      ],
+      "topic": "Measuring re-renders",
+      "tags": [
+        "profiling",
+        "react-devtools",
+        "performance"
+      ]
+    }
   },
   {
     "id": "react-rendering-list-index-key",
@@ -244,6 +354,39 @@
         "url": "https://react.dev/learn/rendering-lists"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A user pinned the row \"Boris\", then the list was sorted. What will appear on screen?",
+      "shortAnswer": "The pin will move to \"Vera\". The key is the index, so after sorting the rows with keys 0, 1, 2 stayed in place, while the `pinned` state is tied to key 1 rather than to \"Boris\".",
+      "answer": "### What React does\n\nWhen the list updates, React matches elements by `key`. Here the key is the index: the rows keep the same `key={0}`, `key={1}`, `key={2}`, and only the `label` prop of the second element changes from \"Boris\" to \"Vera\". React treats it as the same `Row` instance, preserves its `pinned = true` state, and changes only the text. So 📌 \"moves\" to \"Vera\".\n\n```jsx\n// Correct: identity tied to data\n{items.map((item) => (\n  <Row key={item} label={item} />\n))}\n```\n\nWith a key derived from the value, React moves the DOM node together with its state to the new position: 📌 stays with \"Boris\" even when he ends up third.\n\n### When an index key is acceptable\n\nOnly for a static list that is never sorted, filtered, added to, or removed from, and whose rows have no state or focus of their own. In all other cases you need a stable id.\n\n### Why this matters in practice\n\nThe same issue breaks uncontrolled inputs, open accordions, checkboxes, and animations: state stays attached to the position while the data changes. Visually it looks like \"the data got mixed up\" after a sort or delete.",
+      "pitfalls": [
+        "Thinks `key={index}` is safe for a display-only list — until the first deletion or sort.",
+        "Thinks React resets state whenever the array changes.",
+        "Puts the key on an inner element instead of the row component, and the problem remains."
+      ],
+      "followUps": [
+        {
+          "q": "What changes if the key is `item`?",
+          "a": "React recognizes each row by value and moves it together with its state and DOM node to the new position — the pin stays with \"Boris\"."
+        },
+        {
+          "q": "Why is sorting especially dangerous for index keys?",
+          "a": "It changes the order of items but not their count or the indices 0..n-1. React sees no additions or removals and reuses every instance in place, changing only props."
+        }
+      ],
+      "topic": "Lists, indexes, and keys",
+      "tags": [
+        "lists",
+        "keys",
+        "index",
+        "state"
+      ],
+      "options": [
+        "📌 stays with \"Boris\": React keeps state together with the label.",
+        "📌 stays on the second row — now next to \"Vera\": keys 0, 1, 2 did not change, so the state for key=1 was preserved.",
+        "All 📌 disappear: React resets the state of every row when the list is sorted.",
+        "📌 moves to the first row because React matches rows by data order."
+      ]
+    }
   }
 ]

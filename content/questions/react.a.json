@@ -43,7 +43,33 @@
     "section": "react-fundamentals",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "JSX",
+      "question": "What is JSX, what does it compile to, and which rules are important to remember when using it?",
+      "shortAnswer": "JSX is a syntax extension for describing UI, similar to HTML. A bundler compiles it into calls to `jsx`/`jsxs` (formerly `React.createElement`); expressions go inside `{}`, attributes are camelCase, and values are escaped by default.",
+      "answer": "### Essence\n\nJSX is not a template engine or an HTML string, but syntactic sugar over JavaScript. The modern transform compiles it into calls to `jsx`/`jsxs` from `react/jsx-runtime`, so `import React` is no longer needed in every file.\n\n```jsx\nconst el = <button className=\"btn\" onClick={handleClick}>Hello, {name}</button>;\n// roughly equivalent to:\nconst el = jsx(\"button\", { className: \"btn\", onClick: handleClick, children: [\"Hello, \", name] });\n```\n\n### Things to remember\n\n- Inside `{}` you can put any JS expression: a variable, a function call, a ternary, `map`. Statements like `if` are not allowed — only expressions.\n- Attributes are camelCase: `onClick`, `tabIndex`, `className` instead of `class`, `htmlFor` instead of `for` (the latter are reserved in JS).\n- Values are escaped by default, so user input can be safely rendered via `{text}`. The exception is `dangerouslySetInnerHTML`, which must be used deliberately and validated (XSS).\n- Fragments `<>...</>` let you return multiple elements without an extra DOM node. A fragment can only receive a `key` in its full form `<Fragment key={id}>`.\n- Component names start with a capital letter: `<Card />` is a component, `<card />` is an HTML tag.\n- Adjacent elements require a common parent or a fragment.\n- JSX is not tied to React: other libraries support it too, but element semantics depend on the runtime.",
+      "pitfalls": [
+        "Calls JSX a template or an HTML string and confuses `className` with `class`.",
+        "Forgets about fragments and wraps everything in extra `div`s.",
+        "Carelessly uses `dangerouslySetInnerHTML` with user data."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `import React` not needed in every file in React 17+?",
+          "a": "The new JSX transform compiles markup into calls to `jsx`/`jsxs` from `react/jsx-runtime`, which are imported automatically; the old `React.createElement` required React to be in scope."
+        },
+        {
+          "q": "How do you render several elements without a wrapper?",
+          "a": "Return a fragment `<>...</>` or an array with keys; if the fragment itself needs a key, use `<Fragment key={...}>`."
+        }
+      ],
+      "tags": [
+        "jsx",
+        "rendering",
+        "basics"
+      ]
+    }
   },
   {
     "id": "react-render-cycle",
@@ -90,7 +116,34 @@
     "section": "react-fundamentals",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "Render and commit",
+      "question": "Describe the path from a state change to a DOM update: what are render, reconciliation, and commit?",
+      "shortAnswer": "A state update schedules a render: React calls the component and builds a new element tree, reconciliation compares it with the previous one, and commit applies the minimal changes to the DOM. Render must be pure, while side effects live in event handlers and `useEffect`.",
+      "answer": "### The three phases\n\n1. **Trigger.** The initial render or an update of state/props/context. `setState` does not change the DOM synchronously — it queues an update.\n2. **Render.** React calls the component function and gets a UI description (an element tree). This phase must be pure: no mutations of external variables, no requests, no DOM writes. In development StrictMode may render the component twice as a purity check.\n3. **Reconciliation.** The new tree is compared with the previous one. If the type and `key` match, the node is updated in place; if the type or key differs, the old node is unmounted and a new one is mounted from scratch. Components with the same structure keep their state.\n4. **Commit.** React applies only the actual differences to the DOM, updates `ref`s, then runs layout effects before painting and `useEffect` after it.\n\n### Keep these apart\n\n- Rendering a component is not the same as writing to the DOM: if the diff result is unchanged, the DOM is untouched, yet the component function still ran.\n- State is immutable: mutating an object keeps the same reference, so an `Object.is` comparison may not detect a change and React may skip re-rendering the component.\n\n```jsx\n// ✅ create a new object\nsetUser((u) => ({ ...u, name: \"Ada\" }));\n// ❌ mutation: same reference, no re-render may happen\nuser.name = \"Ada\";\nsetUser(user);\n```\n\nUnderstanding the phases explains why you cannot read fresh state right after `setState` and why effects run only after commit.",
+      "pitfalls": [
+        "Says that `setState` changes the DOM synchronously right away.",
+        "Believes that re-rendering a component always means a DOM write.",
+        "Performs side effects or mutates state directly during render."
+      ],
+      "followUps": [
+        {
+          "q": "Why does React require a pure component function?",
+          "a": "A pure render can be safely repeated, interrupted, and cached; in StrictMode and concurrent rendering React may call the component multiple times, and side effects would produce unpredictable results."
+        },
+        {
+          "q": "What happens if the element type changes at the same position?",
+          "a": "React unmounts the old subtree and mounts a new one from scratch: state and DOM nodes are not preserved."
+        }
+      ],
+      "tags": [
+        "rendering",
+        "reconciliation",
+        "commit",
+        "purity"
+      ]
+    }
   },
   {
     "id": "react-components-props",
@@ -137,7 +190,34 @@
     "section": "react-fundamentals",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "Components and props",
+      "question": "What are components and props in React? How does one-way data flow work and why do we need children?",
+      "shortAnswer": "A component is a pure function that returns a UI description from props and state. Props are immutable inputs flowing top-down; `children` is just a regular prop holding nested JSX, which enables UI composition without inheritance.",
+      "answer": "### Component and props\n\nA component is a reusable function with a capitalized name: it takes a single `props` object and returns JSX. A component must be pure with respect to its inputs: it does not mutate `props` and does not change external variables during render.\n\nProps are immutable for the receiver: a child component cannot overwrite a passed value; it can only ask the parent to change state through a callback prop. This is one-way data flow: data flows down, events flow up.\n\n```jsx\nfunction Card({ title, children, onClose }) {\n  return (\n    <section className=\"card\">\n      <header>\n        <h2>{title}</h2>\n        <button onClick={onClose} aria-label=\"Close\">×</button>\n      </header>\n      {children}\n    </section>\n  );\n}\n```\n\n### children and composition\n\n`children` is just another prop, only conveniently passed as nested JSX. Together with other \"slots\" (`header={<Header />}`, `footer={...}`) it enables composition: the component owns layout and behavior, while the calling code supplies the content. Component inheritance is not used in React.\n\n- If a parent passes `children` to `Card`, React keeps the reference to those elements, and state updates in `Card` do not have to re-render the passed subtree.\n- Do not define a component inside another component's body: each render creates a new type, and React unmounts the subtree, losing state.\n- `key` does not appear in `props`: it is a special field for lists.",
+      "pitfalls": [
+        "Mutates `props` or thinks a child component can directly change the parent's state.",
+        "Defines a component inside another component's render and loses its state on updates.",
+        "Thinks `children` is a special entity rather than a regular prop."
+      ],
+      "followUps": [
+        {
+          "q": "How does a child notify a parent about an event?",
+          "a": "Through a callback prop: the parent passes a function, the child calls it with the relevant data, and the parent remains the one changing state."
+        },
+        {
+          "q": "Can you mutate an object passed in a prop?",
+          "a": "No: it breaks predictability and can break memoization and reference comparisons. Create a new object and pass it through the parent's setter."
+        }
+      ],
+      "tags": [
+        "components",
+        "props",
+        "children",
+        "composition"
+      ]
+    }
   },
   {
     "id": "react-usestate",
@@ -187,7 +267,33 @@
     "section": "react-fundamentals",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "useState",
+      "question": "How does useState work? Why does state not change immediately after calling the setter, and when do you need the functional update form?",
+      "shortAnswer": "`useState` returns a snapshot of state for the current render and a setter; calling the setter does not change the variable in this handler, it schedules a new render. When the new value depends on the previous one, use the functional form `setX(prev => ...)` so all queued updates are applied.",
+      "answer": "### State as a snapshot\n\n```jsx\nconst [count, setCount] = useState(0);\n```\n\nThe initial value is used only on the first render. Every render gets its own `count` — a constant snapshot. Calling `setCount` does not rewrite it: it schedules an update, and React re-renders the component with the new value.\n\n```jsx\nfunction handleClick() {\n  setCount(count + 1);      // 0 + 1 = 1\n  setCount(count + 1);      // again 0 + 1 = 1\n  setCount((c) => c + 1);   // applied to the queue result: 1 + 1 = 2\n  console.log(count);       // still 0\n}\n```\n\nDirect calls with the same value effectively duplicate the instruction \"replace with 1\"; functional updates are applied one after another. So the result here is 2, not 3.\n\n### When the functional form is required\n\n- The new value is computed from the previous one: `setCount(c => c + 1)`, `setItems(prev => [...prev, item])`.\n- The update happens in a timer, subscription, or handler that may have closed over an old `count`.\n- Several updates in one batch must accumulate.\n\n### Other nuances\n\n- `useState` is tied to the component's position in the tree, not to the variable name: an early conditional return before the hook shifts state.\n- A costly initial value is passed lazily: `useState(() => computeInitial())`.\n- If the setter receives the same value according to `Object.is`, React usually skips re-rendering, though it may render once before bailing out.\n- Objects and arrays are updated immutably by creating new references.",
+      "pitfalls": [
+        "Thinks the setter synchronously changes the state variable.",
+        "Reads state right after calling the setter and is surprised by the old value.",
+        "Mutates a state object or array hoping React will see the change."
+      ],
+      "followUps": [
+        {
+          "q": "What happens with setCount(count) using the same value?",
+          "a": "React compares the value with `Object.is` and usually skips the re-render; however, in some cases the component may still render once before bailing out."
+        },
+        {
+          "q": "Why pass a function as the initial value to useState?",
+          "a": "It is called only on the first render, so an expensive initial state computation is not repeated on every update."
+        }
+      ],
+      "tags": [
+        "usestate",
+        "state",
+        "hooks"
+      ]
+    }
   },
   {
     "id": "react-usestate-functional-update",
@@ -240,7 +346,38 @@
     "section": "react-fundamentals",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "useState and the update queue",
+      "question": "What will the counter show after three clicks on the button?",
+      "options": [
+        "Counter: 3",
+        "Counter: 2",
+        "Counter: 4",
+        "Counter: 1"
+      ],
+      "shortAnswer": "`count` is a snapshot of the current render, so all three calls schedule the same value 1. After three clicks the counter shows 1; with the functional form `setCount(c => c + 1)` it would be 3.",
+      "answer": "### Walkthrough\n\nIn the handler `count` is `0` for all three calls (after the first click it is `1`, and so on). Each call schedules replacing the value with `count + 1`, which is the same number every time.\n\nReact batches the updates together and applies the queue in order:\n\n1. replace with `1`;\n2. replace with `1`;\n3. replace with `1`.\n\nThe result of one click is `1`, regardless of how many times it is repeated. After three clicks the button still shows `Counter: 1`.\n\n### How to get 3\n\n```jsx\nfunction handleClick() {\n  setCount((c) => c + 1);\n  setCount((c) => c + 1);\n  setCount((c) => c + 1);\n}\n```\n\nHere three functions enter the queue, and each receives the previous result: `0 → 1 → 2 → 3`. Note that updater functions must be pure and free of side effects: in StrictMode React may call them twice.\n\nA common mistake in a written exercise is to assume three calls produce 3; what actually matters is not the batch size but which value each update reads from.",
+      "pitfalls": [
+        "Adds up the number of calls and gets 3, ignoring that they all read the same snapshot.",
+        "Thinks `setCount` calls run one after another and see the already updated `count`."
+      ],
+      "followUps": [
+        {
+          "q": "How do you rewrite the handler so three calls add +3?",
+          "a": "Use functional updates: `setCount(c => c + 1)` three times; then each function receives the previous result."
+        },
+        {
+          "q": "How many renders do three setCount calls in one handler cause?",
+          "a": "One: React batches updates from the same event into a single render."
+        }
+      ],
+      "tags": [
+        "usestate",
+        "state",
+        "output"
+      ]
+    }
   },
   {
     "id": "react-automatic-batching",
@@ -295,7 +432,40 @@
     "section": "react-rendering",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "topic": "Automatic batching",
+      "question": "How many renders will App perform after the click (including the timer) and what will count be after it runs?",
+      "options": [
+        "4 renders — one per setCount; final count is 4",
+        "2 renders — one after the click handler, one after the timer; final count is 4",
+        "2 renders — one after the click, one after the timer; final count is 2",
+        "1 render after the click; the timer does not trigger a render, final count is 2"
+      ],
+      "shortAnswer": "Automatic batching groups updates within a single tick, including timers and promises: the click causes one render with `count = 2`, the timer another one with `count = 4`. Two renders in total.",
+      "answer": "### What happens\n\n**Click.** Both updater functions enter one batch and are applied in order: `0 → 1 → 2`. The component renders once and logs `render 2`.\n\n**Timer.** In React 18+ automatic batching applies not only to React event handlers but also to promises, `setTimeout`, and native handlers. The two updates in the timer are batched too: `2 → 3 → 4`, one render `render 4`.\n\nResult: two re-renders after the click, and the final `count` is `4`. In React 17 updates inside `setTimeout` were not batched, so there would be more renders; React 18 made this behavior uniform, and React 19 keeps it.\n\n### When it does not apply\n\nUpdates from different macrotasks (separate clicks, separate timers) are separate batches. If you need to force the queue to flush synchronously (for example, to measure the DOM right after an update), `flushSync` exists, but avoid overusing it: it breaks batching and can hurt performance.",
+      "pitfalls": [
+        "Thinks every `setCount` triggers a separate render.",
+        "Believes batching works only inside React event handlers.",
+        "Forgets that functional updates are applied sequentially and accumulate."
+      ],
+      "followUps": [
+        {
+          "q": "How does automatic batching differ from React 17 behavior?",
+          "a": "In React 17 updates were batched only inside React event handlers; in 18+ updates in promises, timers, and native handlers are batched as well."
+        },
+        {
+          "q": "When can updates end up in different renders?",
+          "a": "When they happen in different macrotasks or the queue is forcibly flushed in between with `flushSync`."
+        }
+      ],
+      "tags": [
+        "batching",
+        "state",
+        "react18",
+        "quiz"
+      ]
+    }
   },
   {
     "id": "react-lists-keys",
@@ -341,7 +511,33 @@
     "section": "react-fundamentals",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "Lists and keys",
+      "question": "Why are keys needed when rendering lists, and why is the array index a bad key?",
+      "shortAnswer": "`key` helps React match list items between renders and preserve their state and DOM nodes. The index breaks on insertion, deletion, and sorting: items \"move\", and state and uncontrolled inputs end up attached to the wrong data.",
+      "answer": "### Why keys\n\nWhen a list updates, React needs to know which item stayed the same and which appeared or disappeared. `key` is a stable identifier of an item within the list. React uses it to preserve DOM nodes and local component state.\n\n```jsx\n{items.map((item) => (\n  <TodoRow key={item.id} item={item} />\n))}\n```\n\n### Why the index is bad\n\nThe index changes on deletion, insertion at the beginning, and sorting. React assumes the item with `key={0}` stayed in place and passes it new data, while the old component's state is preserved.\n\n```jsx\n// Before: [A, B, C] with keys 0, 1, 2\n// Deleted A → now [B, C] with keys 0, 1\n// React updates the row with key=0 (formerly A) with B's data,\n// keeping its state: a checked checkbox, typed text, focus.\n```\n\nThe index is acceptable only for a static list that is never reordered and never changes composition.\n\n### Rules\n\n- A key is unique among siblings and stable between renders; `item.id`, a composite key, or a server identifier works well.\n- `Math.random()` or `Date.now()` as a key is a bug: the item will be unmounted on every render.\n- `key` does not arrive in `props`; if you need it inside, pass the id as a separate prop.\n- A fragment in a list needs a key: `<Fragment key={item.id}>...</Fragment>`.\n- Changing a `key` is a legitimate way to intentionally reset component state, e.g. `<Profile key={userId} />`.",
+      "pitfalls": [
+        "Uses the index by default and does not notice the problem until the list is sorted or items are removed.",
+        "Generates a random key on every render, causing DOM recreation and state loss.",
+        "Expects to see `key` inside the component's `props`."
+      ],
+      "followUps": [
+        {
+          "q": "Can a key be used to reset a component's state?",
+          "a": "Yes: changing `key` makes React unmount the old instance and mount a new one with fresh state — a standard technique, for example when switching users."
+        },
+        {
+          "q": "What happens if two siblings share the same key?",
+          "a": "React warns about duplicate keys and matching becomes incorrect: state and DOM may be updated on the wrong items."
+        }
+      ],
+      "tags": [
+        "lists",
+        "keys",
+        "reconciliation"
+      ]
+    }
   },
   {
     "id": "react-controlled-uncontrolled",
@@ -392,7 +588,34 @@
     "section": "react-forms-events",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "Forms: controlled and uncontrolled",
+      "question": "How do controlled components differ from uncontrolled ones, and how do forms work in React 19?",
+      "shortAnswer": "In a controlled field React state is the source of truth: `value` comes from state and `onChange` updates it. An uncontrolled field keeps its value in the DOM: set the initial value with `defaultValue` and read it on submit via `FormData` or a ref. In React 19 `<form action={fn}>` automatically resets uncontrolled fields after a successful action.",
+      "answer": "### Controlled\n\n```jsx\nconst [name, setName] = useState(\"\");\n\n<input\n  value={name}\n  onChange={(e) => setName(e.target.value)}\n/>\n```\n\nEvery keystroke goes through React state, which makes validation, masks, dependent fields, and a submit button disabled until valid easy. Passing `value` without `onChange` makes the field effectively read-only and React warns about it. Never switch a field between controlled and uncontrolled: use `value={name ?? \"\"}`.\n\n### Uncontrolled\n\n```jsx\nfunction handleSubmit(e) {\n  e.preventDefault();\n  const data = new FormData(e.currentTarget);\n  console.log(data.get(\"email\"));\n}\n\n<form onSubmit={handleSubmit}>\n  <input name=\"email\" defaultValue=\"\" />\n</form>\n```\n\nThe value lives in the DOM; set the initial value with `defaultValue`/`defaultChecked`, and read it on submit from `FormData` or a ref. Simpler and faster for large forms without complex validation. `<input type=\"file\">` is always uncontrolled because its value cannot be set from code.\n\n### React 19: form actions\n\nIn React 19 a form can receive a function in `action`:\n\n```jsx\n<form action={async (formData) => { await save(formData); }}>\n  <input name=\"title\" />\n  <button type=\"submit\">Save</button>\n</form>\n```\n\nReact passes `FormData` to the action and resets the form's uncontrolled fields after a successful run. Controlled fields have to be reset manually. Submission status is available via `useFormStatus` (from `react-dom`), and the action result via `useActionState` (from `react`).",
+      "pitfalls": [
+        "Passes `value` without `onChange` and is surprised the field cannot be edited.",
+        "Switches an input between controlled and uncontrolled values.",
+        "Tries to make a file input controlled via `value` on `input type=\"file\"`."
+      ],
+      "followUps": [
+        {
+          "q": "What is wrong with `<input value={name} />` without onChange?",
+          "a": "React logs a warning and the field becomes read-only: typing does not update the value."
+        },
+        {
+          "q": "What does React 19 do with a form after a successful action?",
+          "a": "It automatically resets the form's uncontrolled fields; controlled fields must be reset manually by updating the corresponding state."
+        }
+      ],
+      "tags": [
+        "forms",
+        "controlled",
+        "uncontrolled",
+        "react19"
+      ]
+    }
   },
   {
     "id": "react-synthetic-events",
@@ -438,7 +661,33 @@
     "section": "react-forms-events",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "Events and synthetic events",
+      "question": "What are synthetic events in React and which differences from native events are important to know?",
+      "shortAnswer": "React wraps native events in `SyntheticEvent` with a unified API across browsers. Since React 17 handlers are delegated to the root container instead of `document`; event pooling was removed back in React 17, so the event object can be read asynchronously.",
+      "answer": "### What it is\n\n`SyntheticEvent` is a cross-browser wrapper over a native event. React normalizes names and behavior: `onChange` for text inputs fires on every keystroke (like native `input`), `onFocus`/`onBlur` bubble, and props are camelCase.\n\n```jsx\nfunction handleKeyDown(e) {\n  console.log(e.key);              // synthetic event\n  console.log(e.nativeEvent.key);  // original native event\n  console.log(e.target, e.currentTarget);\n}\n```\n\n### What changed in React 17\n\n- Handlers are no longer attached to `document`: React delegates them to the root DOM container the tree renders into. This simplified nesting multiple React versions and integrating with other libraries.\n- Event pooling was removed. Previously the event object was reused between handlers and required `e.persist()` for async access; now `e` can be safely read in `setTimeout` and promises.\n\n### Useful details\n\n- `e.stopPropagation()` stops propagation through the React tree; `e.preventDefault()` cancels the default action (for example, form submission).\n- `e.currentTarget` is the element the handler is attached to, `e.target` is the original element where the event occurred.\n- For rare/custom native events or events outside the React tree, use `addEventListener` in `useEffect` with cleanup.\n- Passing `onClick={() => remove(id)}` creates a new function on every render — fine for a DOM node, but important if the handler goes into a `memo` component.",
+      "pitfalls": [
+        "Looks for `e.persist()` in modern React: event pooling was removed in React 17.",
+        "Does not distinguish `e.target` from `e.currentTarget`.",
+        "Believes React handlers are still attached to `document`."
+      ],
+      "followUps": [
+        {
+          "q": "How do you access the native event?",
+          "a": "Through `e.nativeEvent` inside the handler."
+        },
+        {
+          "q": "Why pass the handler as onClick={handleClick} rather than onClick={handleClick()}?",
+          "a": "Parentheses call the function during render and put its result (often `undefined`) into `onClick`; without parentheses React calls the handler itself when the event happens."
+        }
+      ],
+      "tags": [
+        "events",
+        "synthetic-events",
+        "react17"
+      ]
+    }
   },
   {
     "id": "react-useeffect-lifecycle",
@@ -484,7 +733,33 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "useEffect: lifecycle",
+      "question": "How does useEffect work: when does it run, why return a cleanup, and how does this relate to the component lifecycle?",
+      "shortAnswer": "`useEffect` synchronizes a component with external systems and runs after commit, once changes are painted. The returned cleanup function runs before the next effect execution and on unmount — it cancels subscriptions, timers, and requests.",
+      "answer": "### When it runs\n\n`useEffect` runs **after** commit and usually after the frame is painted. It is not a one-to-one replacement for `componentDidMount`: think of an effect as synchronization with the outside world (a network request, subscription, timer, non-React API).\n\n```jsx\nuseEffect(() => {\n  const id = setInterval(() => setTick((t) => t + 1), 1000);\n  return () => clearInterval(id);\n}, []);\n```\n\nDependencies control the behavior:\n\n| Dependencies | When it runs |\n|---|---|\n| omitted | after every render |\n| `[]` | once on mount; cleanup on unmount |\n| `[a, b]` | on mount and when `a` or `b` changes by `Object.is` |\n\n### Cleanup\n\nIf an effect created a subscription or a resource, it must return a cleanup function. React calls it:\n\n1. before the next effect execution (old cleanup first, then new setup);\n2. on component unmount;\n3. additionally in development StrictMode, to verify the setup/cleanup pair is symmetrical.\n\nWithout cleanup, timers and subscriptions duplicate, and responses from old requests keep updating state.\n\n### Things to remember\n\n- `useEffect` is not for deriving values from props/state — compute those during render.\n- To measure the DOM before painting, use `useLayoutEffect`.\n- Effects do not run in top-down declaration order: child effects run before the parent's.\n- If a dependency changes on every render (an object created during render), the effect will run constantly.",
+      "pitfalls": [
+        "Does not return cleanup from a subscription or timer and gets leaks and duplicates.",
+        "Uses useEffect to compute a value from props/state.",
+        "Expects the effect to run synchronously during render or before the frame is painted."
+      ],
+      "followUps": [
+        {
+          "q": "How does useLayoutEffect differ from useEffect?",
+          "a": "`useLayoutEffect` runs synchronously after DOM mutations but before the browser paints — for measurements and synchronous layout fixes; `useEffect` runs after painting and does not block it."
+        },
+        {
+          "q": "In what order do parent and child useEffect run on mount?",
+          "a": "Child component effects run first, then the parent's."
+        }
+      ],
+      "tags": [
+        "useeffect",
+        "lifecycle",
+        "cleanup"
+      ]
+    }
   },
   {
     "id": "react-useeffect-dependencies",
@@ -535,7 +810,34 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "useEffect: dependencies and stale closures",
+      "question": "How do you choose useEffect dependencies correctly and what is a stale closure? Why was useEffectEvent added in React 19?",
+      "shortAnswer": "Everything the effect reads from props/state that changes between renders belongs in its dependencies; otherwise the effect closes over outdated values (a stale closure). Dependencies are trimmed with functional updates or `useEffectEvent` (stable in React 19.2), which reads fresh values without restarting the effect.",
+      "answer": "### Stale closure\n\nAn effect creates a closure over the values of the render in which it was created. If the dependency array is incomplete, the effect does not restart when those values change:\n\n```jsx\n// ❌ the effect forever sees roomId from the first render\nuseEffect(() => {\n  const conn = createConnection(roomId);\n  conn.connect();\n  return () => conn.disconnect();\n}, []);\n\n// ✅ reconnect when the room changes\nuseEffect(() => {\n  const conn = createConnection(roomId);\n  conn.connect();\n  return () => conn.disconnect();\n}, [roomId]);\n```\n\n### Choosing dependencies\n\n- Follow the `react-hooks/exhaustive-deps` rule and do not suppress it without understanding why.\n- If an effect uses a function or object created during render, they change on every render and the effect will run constantly. Fix it by defining the function inside the effect, moving it out, stabilizing it with `useCallback`/`useMemo`, or restructuring the code.\n- State setters do not need to be in dependencies — React guarantees they are stable.\n- If an effect reads `count` to do `setCount(count + 1)`, replace it with `setCount(c => c + 1)` — the dependency on `count` disappears.\n- Keep effects focused: several small ones are clearer than one \"monolith\".\n\n### useEffectEvent\n\nReact 19.2 stabilized `useEffectEvent`: it lets you move logic out of an effect that needs fresh props/state but should not be reactive.\n\n```jsx\nconst onVisit = useEffectEvent((url) => {\n  logVisit(url, numberOfItems);\n});\n\nuseEffect(() => {\n  onVisit(url);\n}, [url]); // numberOfItems is not needed in dependencies\n```\n\nEffect Events are called only from effects and never go into the dependency array.",
+      "pitfalls": [
+        "Removes a dependency to stop an infinite loop and ends up with a stale closure.",
+        "Puts an object or function created during render into dependencies — the effect runs after every render.",
+        "Suppresses the exhaustive-deps rule with a comment without investigating the cause."
+      ],
+      "followUps": [
+        {
+          "q": "Can a function be listed in useEffect dependencies?",
+          "a": "Yes, but if it is recreated on every render the effect will restart each time. Define it inside the effect, stabilize it with `useCallback` and proper dependencies, or use `useEffectEvent` if it should not restart the effect."
+        },
+        {
+          "q": "Why can't useEffectEvent be used as a regular function in a click handler?",
+          "a": "By contract Effect Events are called only from effects; they are not reactive and must not appear in dependencies."
+        }
+      ],
+      "tags": [
+        "useeffect",
+        "dependencies",
+        "stale-closure",
+        "useeffectevent"
+      ]
+    }
   },
   {
     "id": "react-useeffect-fetch-race",
@@ -582,7 +884,34 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "useEffect: fetch and request races",
+      "question": "How do you cancel requests and avoid races when fetching in useEffect?",
+      "shortAnswer": "The effect returns cleanup that cancels the outdated request: `AbortController` aborts `fetch`, and an `ignore` flag prevents applying a response that has already arrived. This protects against races where an older request resolves after a newer one.",
+      "answer": "### Why a race happens\n\nThe user selects user 1 and then quickly user 2. The effect for 1 has not finished yet, and the request for 2 may resolve faster. If both handlers simply call `setUser`, state may end up with user 1's data — the slower response wins.\n\nWithout cleanup you also get state updates after unmount and extra requests in StrictMode.\n\n### Solution: cleanup + AbortController\n\n```jsx\nuseEffect(() => {\n  const controller = new AbortController();\n  let ignore = false;\n\n  async function load() {\n    try {\n      const res = await fetch(`/api/users/${userId}`, { signal: controller.signal });\n      if (!res.ok) throw new Error(`HTTP ${res.status}`);\n      const data = await res.json();\n      if (!ignore) setUser(data);\n    } catch (err) {\n      if (err.name !== \"AbortError\") setError(err);\n    }\n  }\n\n  setLoading(true);\n  setError(null);\n  load().finally(() => {\n    if (!ignore) setLoading(false);\n  });\n\n  return () => {\n    ignore = true;\n    controller.abort();\n  };\n}, [userId]);\n```\n\n- Cleanup runs before the next effect execution and on unmount.\n- `controller.abort()` cancels the network request and saves traffic; `ignore` is an extra safeguard if the response already arrived.\n- `AbortError` should not be shown to the user as an error.\n- `useEffect` does not accept an `async` function: it would return a Promise instead of cleanup. So the async function is declared inside and called.\n\n### What to say about architecture\n\nIn a real application, manual fetch in `useEffect` quickly accumulates caching, retries, deduplication, and invalidation needs. Usually you reach for TanStack Query, SWR, router/framework loaders, or Server Components, while keeping the manual pattern in mind for basic cases and for understanding what the library does under the hood.",
+      "pitfalls": [
+        "Sets state from the first request without checking freshness and gets a race.",
+        "Makes the useEffect callback async and returns a Promise instead of cleanup.",
+        "Shows `AbortError` to the user as a loading error."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't you write useEffect(async () => ..., [])?",
+          "a": "An `async` function always returns a Promise, while React expects either nothing or a cleanup function; so async logic is declared inside the effect and then called."
+        },
+        {
+          "q": "Is the ignore flag alone enough without AbortController?",
+          "a": "For state correctness, yes, but the request keeps running and consuming network. `AbortController` actually cancels the request."
+        }
+      ],
+      "tags": [
+        "useeffect",
+        "fetch",
+        "race-condition",
+        "cleanup"
+      ]
+    }
   },
   {
     "id": "react-useeffect-order",
@@ -636,7 +965,39 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "Effect order",
+      "question": "In what order will the logs be printed on mount, and then after the first click on the button (production, without StrictMode)?",
+      "options": [
+        "child effect → parent effect; after the click: child cleanup → child effect → parent cleanup → parent effect",
+        "parent effect → child effect; after the click: parent cleanup → parent effect",
+        "child effect → parent effect; after the click: parent cleanup → parent effect",
+        "child effect → parent effect; after the click: parent effect → parent cleanup"
+      ],
+      "shortAnswer": "On mount effects run bottom-up: `child effect` first, then `parent effect`. The click changes `show`, so only the parent effect restarts: `parent cleanup` first, then `parent effect`.",
+      "answer": "### Mount\n\nAfter commit React runs `useEffect` bottom-up through the tree: child component effects first, then the parent's. So the logs will be:\n\n```\nchild effect\nparent effect\n```\n\n### First click\n\n`setShow` changes `Parent`'s state. `Parent` re-renders, `Child` may re-render too (it is not wrapped in `memo`), but the child's effect has `[]` dependencies and they did not change — its effect does not restart and no cleanup is called.\n\nThe parent's effect depends on `show`, which changed, so React first runs the cleanup of the previous run and then the new setup:\n\n```\nparent cleanup\nparent effect\n```\n\nResult: `child effect → parent effect` on mount and `parent cleanup → parent effect` after the click.\n\n### Why it matters\n\n- Cleanup always runs before the next setup of the same effect and on unmount.\n- The \"children → parent\" order applies to effect setup on mount; do not confuse it with render order.\n- In development under StrictMode effects run twice on mount (setup → cleanup → setup), so the logs differ — it is a cleanup robustness check.",
+      "pitfalls": [
+        "Assumes the parent effect always fires first on mount.",
+        "Expects both effects to restart on the click, including the one with empty dependencies.",
+        "Forgets that cleanup runs before a new effect execution when a dependency changes."
+      ],
+      "followUps": [
+        {
+          "q": "Will the log order change in development mode under StrictMode?",
+          "a": "Yes: on mount each effect runs twice with an extra setup → cleanup → setup cycle; there will be more logs, though \"child effects before parent effects\" still holds."
+        },
+        {
+          "q": "Why is cleanup of the [] effect not called after the click?",
+          "a": "That effect has no changed dependencies, so React does not re-run it; cleanup happens only when `Child` unmounts."
+        }
+      ],
+      "tags": [
+        "useeffect",
+        "output",
+        "lifecycle"
+      ]
+    }
   },
   {
     "id": "react-strictmode-effects",
@@ -691,7 +1052,40 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "StrictMode and double-invoked effects",
+      "question": "What will the console output in development mode inside `<StrictMode>` on the first mount?",
+      "options": [
+        "setup, cleanup",
+        "setup, setup",
+        "setup, cleanup, setup",
+        "cleanup, setup"
+      ],
+      "shortAnswer": "In development mode StrictMode intentionally runs the effect twice: `setup, cleanup, setup` — to verify that cleanup is correct and re-running is safe. In production there will be a single `setup`.",
+      "answer": "### Walkthrough\n\nStrictMode is a development tool that helps find bugs related to side effects and purity. In development it, among other things:\n\n- calls component functions and initializers twice — to catch impure rendering;\n- runs **setup → cleanup → setup** for every effect on mount;\n- in React 19 also re-runs ref callbacks (setup → cleanup → setup) — useful for checking ref cleanup.\n\nSo the console shows:\n\n```\nsetup\ncleanup\nsetup\n```\n\nThere is no `cleanup` at the end because the component did not unmount. In a production build StrictMode does not double-invoke anything, and the log is a single `setup`.\n\n### How to treat this\n\nThe double run is not a bug but a signal: if something breaks after it (two subscriptions, two timers, duplicate analytics), the effect either fails to cancel itself in cleanup or is not idempotent. The right reaction is to make the effect resilient, not to remove StrictMode.\n\nIf an effect sends analytics and duplicates in dev, it makes sense to move the send out of the effect into an event handler or use a duplicate guard rather than disabling the check.",
+      "pitfalls": [
+        "Thinks StrictMode double-invokes effects in production too.",
+        "Calls the double run a React bug and removes cleanup.",
+        "Does not know that React 19 StrictMode re-runs ref callbacks as well."
+      ],
+      "followUps": [
+        {
+          "q": "Why is an effect with a subscription and no cleanup especially dangerous in StrictMode?",
+          "a": "The first run creates a subscription and cleanup never unsubscribes; the second run creates another one — duplication is visible right away in dev and also shows up in production on real remounts."
+        },
+        {
+          "q": "Does StrictMode affect production build performance?",
+          "a": "No: the extra calls and checks run only in development mode."
+        }
+      ],
+      "tags": [
+        "strictmode",
+        "useeffect",
+        "react19",
+        "output"
+      ]
+    }
   },
   {
     "id": "react-useref",
@@ -742,7 +1136,34 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "useRef: DOM and mutable values",
+      "question": "What is useRef for: how does a DOM ref differ from a ref used as a value store, and why does changing a ref not trigger a re-render?",
+      "shortAnswer": "`useRef` creates a `{ current }` object that survives renders and does not trigger a re-render when changed. It is used to access a DOM node and to hold mutable values (timer id, flag, previous value) that should not affect the rendered markup.",
+      "answer": "### Two scenarios\n\n**1. Accessing the DOM.**\n\n```jsx\nfunction Search() {\n  const inputRef = useRef(null);\n\n  useEffect(() => {\n    inputRef.current?.focus();\n  }, []);\n\n  return <input ref={inputRef} />;\n}\n```\n\n`ref.current` points to the DOM node after commit; before the first render it is `null`. In React 19 `ref` is a regular prop of a function component, so the `forwardRef` wrapper is no longer needed.\n\n**2. A mutable value.**\n\n```jsx\nfunction Timer() {\n  const idRef = useRef(null);\n  const isFirst = useRef(true);\n\n  function start() {\n    idRef.current = setInterval(tick, 1000);\n  }\n\n  function stop() {\n    clearInterval(idRef.current);\n  }\n}\n```\n\nSuch values do not participate in markup, so they live in a ref: changing `current` does not trigger a re-render. If a value must be displayed or affect the UI, it is state.\n\n### Important rules\n\n- Do not read or write `ref.current` during render (except for initialization): render must be pure, and StrictMode may call it twice.\n- The initial value expression is evaluated on every render even if the ref already exists; for expensive initialization check `if (ref.current === null)`.\n- In React 19 a callback ref can return a cleanup function — React calls it when the ref changes or on unmount instead of passing `null`:\n\n```jsx\n<div ref={(node) => {\n  // e.g. subscribe to node\n  return () => { /* cleanup */ };\n}} />\n```\n\n- `useRef` does not replace `useState`: if a change must update the UI, you need state.",
+      "pitfalls": [
+        "Expects a re-render after changing `ref.current`.",
+        "Writes to a ref during render and breaks purity.",
+        "Thinks components still have to be wrapped in `forwardRef` in React 19."
+      ],
+      "followUps": [
+        {
+          "q": "When is a value better kept in a ref than in state?",
+          "a": "When it does not affect markup: a timer id, a previous value for comparison, a first-render flag, an external library instance."
+        },
+        {
+          "q": "What changed about refs in React 19?",
+          "a": "`ref` can be accepted as a regular prop of a function component (without `forwardRef`), and a callback ref can return a cleanup function."
+        }
+      ],
+      "tags": [
+        "useref",
+        "refs",
+        "dom",
+        "react19"
+      ]
+    }
   },
   {
     "id": "react-useref-vs-state",
@@ -796,7 +1217,39 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "useEffect, useRef, and stale closures",
+      "question": "What will the timer show 3 seconds after mounting?",
+      "options": [
+        "3",
+        "0",
+        "1",
+        "An infinitely growing number"
+      ],
+      "shortAnswer": "It will show 1: the effect with an empty dependency array closed over `count = 0` forever, so every tick calls `setCount(1)` and after the first tick the value never changes again.",
+      "answer": "### Why not 3\n\nThe effect is created once on mount and its callback closes over `count` from the first render, which is `0`. Every second it runs `setCount(0 + 1)` → `setCount(1)`.\n\nAfter the first tick `count` becomes `1` and the component re-renders, but the effect does not restart (dependencies are `[]`), so the interval keeps calling `setCount(1)`. React compares values with `Object.is` and usually skips the re-render, so the screen stays at `1`.\n\n### How to fix it\n\n**Functional update:**\n\n```jsx\nsetCount((c) => c + 1);\n```\n\nThen the interval does not depend on the outer `count` and counts correctly: by the third second it will be `3`.\n\n**Or `useEffectEvent` (React 19.2):**\n\n```jsx\nconst onTick = useEffectEvent(() => setCount(count + 1));\n\nuseEffect(() => {\n  const id = setInterval(onTick, 1000);\n  return () => clearInterval(id);\n}, []);\n```\n\n**Or a ref** if you need a mutable value that does not affect rendering; but a ref is not suitable for a UI counter because changing it does not trigger a re-render.\n\nAdding `count` to the dependencies is also possible, but then the interval is recreated every second — extra work and potential skipped ticks.",
+      "pitfalls": [
+        "Answers 3 without noticing the empty dependency array and the closure over the first value.",
+        "Thinks `setCount(1)` increments the value each time just because \"setCount is called\"."
+      ],
+      "followUps": [
+        {
+          "q": "Why wouldn't a ref with count solve the problem here?",
+          "a": "Changing `ref.current` does not trigger a re-render, so the value on screen would not update; displayed state needs `useState`."
+        },
+        {
+          "q": "What changes if `count` is added to the dependency array?",
+          "a": "The effect will restart after every tick: the old interval is cleared and a new one is created. It would work, but with unnecessary timer recreation and possible skipped ticks."
+        }
+      ],
+      "tags": [
+        "useeffect",
+        "useref",
+        "stale-closure",
+        "quiz"
+      ]
+    }
   },
   {
     "id": "react-memo-usememo-usecallback",
@@ -847,7 +1300,34 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "memo, useMemo, useCallback",
+      "question": "When do React.memo, useMemo, and useCallback actually help, and when do they become unnecessary noise?",
+      "shortAnswer": "`memo` skips re-rendering a component when props are shallowly equal, `useMemo` caches a value, and `useCallback` caches a function. They help with expensive computations and stable references that memo components or effects depend on, but are useless if the parent creates a new object every render or the function never crosses a memo boundary.",
+      "answer": "### What each one does\n\n- `React.memo(Component)` — skips re-rendering when new props are shallowly equal to old ones (`Object.is` per key). Its own state and context still trigger re-renders.\n- `useMemo(fn, deps)` — caches the computation result between renders with the same dependencies.\n- `useCallback(fn, deps)` — caches the function itself; essentially `useMemo(() => fn, deps)`.\n\n```jsx\nconst visible = useMemo(() => filterTodos(todos, filter), [todos, filter]);\n\nconst handleSelect = useCallback((id) => onSelect(id), [onSelect]);\n\nconst Row = memo(function Row({ item, onSelect }) {\n  return <li onClick={() => onSelect(item.id)}>{item.name}</li>;\n});\n```\n\n### When they help\n\n- An expensive computation during render: filtering/sorting large arrays, heavy transformations.\n- A stable reference to a function or object passed to a `memo` component or listed in an effect's dependencies.\n- A value used as a dependency of another hook.\n\n### Traps\n\n- `memo` compares props shallowly: a new inline object or function breaks the optimization. `useCallback` without `memo` on the receiving side often achieves nothing.\n- Do not wrap everything: hooks and prop comparison also cost time and complicate code. Measure with the Profiler first.\n- `useMemo` is an optimization, not a semantic guarantee: React may discard the cache. Do not use it for side effects.\n- React Compiler 1.0 automatically memoizes computations and values when code follows the Rules of React; manual `memo`/`useMemo`/`useCallback` remain for targeted control and places the compiler does not cover.",
+      "pitfalls": [
+        "Wraps every component in `memo` without measuring or explaining where the bottleneck is.",
+        "Passes an inline object or function to a memo component and expects it not to re-render.",
+        "Uses `useMemo` to write side effects."
+      ],
+      "followUps": [
+        {
+          "q": "Why is useCallback without memo on the child often useless?",
+          "a": "The parent re-renders the child anyway, and comparing the old and new functions saves little; a stable reference matters where there is a memo boundary or an effect dependency."
+        },
+        {
+          "q": "Can useMemo guarantee that the computation never runs again?",
+          "a": "No. React is free to drop the cache, for example when the component leaves the screen; `useMemo` is purely a performance optimization."
+        }
+      ],
+      "tags": [
+        "memo",
+        "usememo",
+        "usecallback",
+        "performance"
+      ]
+    }
   },
   {
     "id": "react-memo-trap",
@@ -901,7 +1381,39 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "memo and props stability",
+      "question": "Why doesn't `memo` save `Row` from re-rendering on every change to the input text?",
+      "options": [
+        "`memo` does not work with components that accept more than one prop",
+        "`onSelect` is recreated on every render of `List`, so the shallow prop comparison sees a change",
+        "`memo` compares props with `JSON.stringify`, which does not support functions",
+        "The problem is `key={item.id}`: lists should use indexes"
+      ],
+      "shortAnswer": "The `onSelect` function is declared inside `List` and gets a new reference on every render, so `memo` sees a changed prop and re-renders every row. `useCallback`, moving the handler out, or the React Compiler will help.",
+      "answer": "### What happens\n\nTyping in the input changes `List`'s state, so it re-renders. A new `onSelect` function is created along the way. The `item` prop may still be the same object if the `items` array did not change, but `onSelect` is new.\n\nBy default `memo` compares props shallowly: each key via `Object.is`. The old and new functions are different values, so props are not equal and every `Row` re-renders.\n\n### How to fix it\n\n```jsx\nconst onSelect = useCallback((id) => console.log(\"select\", id), []);\n```\n\nNow the function reference stays the same between renders and `item` is stable, so `memo` skips re-rendering the rows.\n\nOther options:\n\n- move `onSelect` outside the component if it does not use its state;\n- move the input and its state into a separate component so `List` does not re-render on typing at all;\n- rely on React Compiler 1.0, which automatically memoizes the function when code follows the Rules of React.\n\nInside `Row`, `() => onSelect(item.id)` creates a new function on every row render, but it is passed to the plain DOM element `li`, not to a `memo` component, so it does not trigger re-renders on its own.",
+      "pitfalls": [
+        "Thinks `memo` does a deep comparison of props or does not support functions.",
+        "Adds `useCallback` with a dependency that itself changes every render and cannot see why the optimization fails."
+      ],
+      "followUps": [
+        {
+          "q": "How do you verify that Row really stopped re-rendering?",
+          "a": "Open React DevTools Profiler, record an interaction, and see which components rendered while typing, or temporarily add `console.log` to `Row`'s body."
+        },
+        {
+          "q": "Why doesn't the inline function inside Row have to be stable?",
+          "a": "It is passed to the DOM element `li` and recreated only when `Row` itself renders; as long as `memo` skips rendering `Row`, the function is not created."
+        }
+      ],
+      "tags": [
+        "memo",
+        "usecallback",
+        "performance",
+        "quiz"
+      ]
+    }
   },
   {
     "id": "react-usereducer",
@@ -947,7 +1459,33 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "useReducer",
+      "question": "When should you choose useReducer over useState, and how do you write a reducer correctly?",
+      "shortAnswer": "`useReducer` keeps state in one object and updates it through a pure reducer in response to actions — handy when fields change together and there are many transitions. `dispatch` is stable; the reducer must be pure, without mutations or side effects, or StrictMode and batching will expose bugs.",
+      "answer": "### How it is structured\n\n```jsx\nfunction reducer(state, action) {\n  switch (action.type) {\n    case \"add\":\n      return {\n        ...state,\n        todos: [...state.todos, { id: action.id, text: action.text, done: false }],\n      };\n    case \"toggle\":\n      return {\n        ...state,\n        todos: state.todos.map((t) =>\n          t.id === action.id ? { ...t, done: !t.done } : t\n        ),\n      };\n    case \"remove\":\n      return { ...state, todos: state.todos.filter((t) => t.id !== action.id) };\n    default:\n      throw new Error(`Unknown action: ${action.type}`);\n  }\n}\n\nconst [state, dispatch] = useReducer(reducer, undefined, createInitialState);\n```\n\nThe third argument is a lazy initializer: it is called only on the first render.\n\n### When to choose useReducer\n\n- Several fields change together and invariants must hold (a cart, a form, a game or wizard flow).\n- Many event types: transition logic lives in one place and is easy to test as a pure function.\n- You need to pass `dispatch` down or via context: its reference is stable, so it does not break memoization and does not need to be in effect dependencies.\n- For simple independent values (`isOpen`, `query`, a counter), `useState` is shorter and clearer.\n\n### Reducer rules\n\n- Compute the new state only: no mutations, requests, `localStorage`, or randomness. Pass random values and ids in the action.\n- State updates apply to the result of the previous reducer in the queue; React may call the reducer twice in StrictMode to check purity.\n- Perform side effects in event handlers or in effects after the state change.\n- `dispatch` does not return a result and is batched with other updates.\n\n`useReducer` + Context is a common way to replace a global store at the feature level: state and dispatch can live in separate contexts so dispatch consumers do not re-render when state changes.",
+      "pitfalls": [
+        "Mutates state inside the reducer or performs requests and localStorage writes there.",
+        "Chooses `useReducer` for a single independent flag where `useState` is simpler.",
+        "Thinks the reducer runs synchronously and immediately returns the new state inside the handler."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't dispatch need to be listed in useEffect dependencies?",
+          "a": "React guarantees a stable identity for the `dispatch` function for the component's lifetime, so it does not trigger effect restarts."
+        },
+        {
+          "q": "How do you test reducer logic?",
+          "a": "A reducer is a pure function: import it and test \"state + action → new state\" pairs with unit tests, without rendering the component."
+        }
+      ],
+      "tags": [
+        "usereducer",
+        "state",
+        "hooks"
+      ]
+    }
   },
   {
     "id": "react-usecontext-rerenders",
@@ -998,7 +1536,34 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "useContext and unnecessary rerenders",
+      "question": "Why does useContext cause unnecessary re-renders and how can you reduce them?",
+      "shortAnswer": "When the context value changes, all consumers re-render even if each one only reads part of the data. Another common cause is a new object in `value` on every provider render. Memoizing the value, splitting contexts, and passing a heavy subtree via `children` help.",
+      "answer": "### How context works\n\n`useContext(MyContext)` subscribes a component to the nearest provider. When the value changes by `Object.is`, all consumers inside re-render. Context has no selectors like \"give me only the `theme` field\" — it is not Redux.\n\nThe second cause of extra re-renders is the value itself:\n\n```jsx\n// ❌ a new object on every provider render\n<ThemeContext.Provider value={{ theme, setTheme }}>\n  {children}\n</ThemeContext.Provider>\n```\n\nIf the provider re-renders for any reason, all consumers receive a new object and re-render even when `theme` did not change. In React 19 you can write it shorter: `<ThemeContext value={...}>`; the `.Provider` form is still supported.\n\n### How to reduce them\n\n- Memoize the value if the provider renders often: `useMemo(() => ({ theme, setTheme }), [theme])`.\n- Split contexts by change frequency: state in one, stable `dispatch`/setters in another. Consumers of the stable context do not re-render when state changes.\n- Pass the heavy subtree through `children` from a component above the provider: then its elements are not recreated when the provider's state updates.\n- Keep consumers small and wrap them in `memo` if unrelated props change above them.\n- For frequently changing data with fine-grained subscriptions, use an external store with selectors and `useSyncExternalStore`, or a state library.\n\n### When context is appropriate\n\nTheme, locale, the current user, permissions, `dispatch` — data that changes rarely and is needed by many components at different levels. Putting all application state into one context is a bad idea: any change re-renders every consumer.",
+      "pitfalls": [
+        "Passes a new object or function to the provider without memoization and gets re-renders of all consumers.",
+        "Expects fine-grained updates from context like from Redux selectors.",
+        "Uses context for local state of a single component."
+      ],
+      "followUps": [
+        {
+          "q": "Why is a separate context for dispatch a good idea?",
+          "a": "`dispatch` is stable and does not change on state updates, so components that only dispatch actions will not re-render."
+        },
+        {
+          "q": "If the provider updates its own state, do all context consumers re-render?",
+          "a": "Yes, if the context value changed by `Object.is`; if you pass a stable value, subscribers may skip re-rendering, although children created inside the provider may still render."
+        }
+      ],
+      "tags": [
+        "usecontext",
+        "context",
+        "rerenders",
+        "performance"
+      ]
+    }
   },
   {
     "id": "react-useid",
@@ -1040,7 +1605,33 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "useId",
+      "question": "What is useId for and why is it not suitable for list keys?",
+      "shortAnswer": "`useId` generates a stable unique identifier that matches on the server and client — for `label`/`htmlFor` and ARIA attributes. It is not suitable for list `key`s: a key must be tied to data, not to a component instance or position.",
+      "answer": "### Why\n\nIf an id is generated randomly or with a global counter, server rendering and hydration will produce different values, and React will hit a hydration mismatch. `useId` returns an identifier that is the same on the server and client and unique for each component instance.\n\n```jsx\nfunction EmailField() {\n  const id = useId();\n\n  return (\n    <div>\n      <label htmlFor={`${id}-email`}>Email</label>\n      <input id={`${id}-email`} aria-describedby={`${id}-hint`} />\n      <p id={`${id}-hint`}>We never send spam</p>\n    </div>\n  );\n}\n```\n\nIf you need several ids, add suffixes to the base value. Call `useId` at the top level of a component or custom hook, like any other hook.\n\n### Why not for list keys\n\n- `key` must represent the identity of a data item: on sorting and insertion React must recognize the same item and preserve its state.\n- `useId` is tied to the component instance/position in the tree, not to business data. Using it as a `key` means state moves with the position on reordering — the same problem as with the index.\n- For lists, take `item.id` from the data; to reset component state when an entity changes, intentionally use `key={userId}`.\n\n### Where else it helps\n\n`aria-labelledby`, `aria-controls`, `aria-describedby`, `htmlFor` relationships, and generating ids for internal elements of a design system (tooltips, popovers) where a component is used many times on a page.",
+      "pitfalls": [
+        "Generates an id with `Math.random()` and gets a hydration mismatch during SSR.",
+        "Uses `useId` as a list key.",
+        "Calls `useId` inside a condition or a loop."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't a global counter replace useId?",
+          "a": "On the server and client the order and number of renders can differ, so counters diverge and hydration breaks; `useId` takes the component's position in the tree into account."
+        },
+        {
+          "q": "Can useId be used for several related elements?",
+          "a": "Yes: take one `id` and add suffixes like `${id}-input` and `${id}-error`."
+        }
+      ],
+      "tags": [
+        "useid",
+        "accessibility",
+        "ssr"
+      ]
+    }
   },
   {
     "id": "react-usesyncexternalstore",
@@ -1083,7 +1674,34 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "useSyncExternalStore",
+      "question": "What is useSyncExternalStore for and how is it better than subscribing to an external store in useEffect?",
+      "shortAnswer": "`useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)` connects React to an external data source so reads are consistent and tearing does not occur during concurrent rendering. It works correctly with SSR and with store changes between render and commit.",
+      "answer": "### The problem with manual subscription\n\nA naive hook reads the store value during render and subscribes in `useEffect`. The store can change between render and effect, and the update is lost. Under concurrent rendering different parts of the UI may see different versions of the store (tearing).\n\n### Hook contract\n\n```jsx\nfunction useOnline() {\n  return useSyncExternalStore(\n    (onStoreChange) => {\n      window.addEventListener(\"online\", onStoreChange);\n      window.addEventListener(\"offline\", onStoreChange);\n      return () => {\n        window.removeEventListener(\"online\", onStoreChange);\n        window.removeEventListener(\"offline\", onStoreChange);\n      };\n    },\n    () => navigator.onLine,\n    () => true // value for the server/hydration\n  );\n}\n```\n\n- `subscribe(callback)` is called on mount; the store must call `callback` on any change and return an unsubscribe function. If `subscribe` changes between renders, React resubscribes.\n- `getSnapshot()` must return a consistent value: the same result while the store is unchanged. Returning a new object or array on every call sends React into an infinite loop (and it warns that the snapshot must be cached).\n- The third argument `getServerSnapshot` is needed for server rendering and hydration; without it the server will throw.\n\n### Where it is used\n\n- Browser APIs: `navigator.onLine`, `matchMedia`, size/scroll, `localStorage` events.\n- External stores: Redux, Zustand, and Jotai use this hook internally (directly or through a shim) to work correctly with concurrent React.\n- When state lives outside React and changes not through `setState`, this is the right bridge, not a `useEffect` + `useState` workaround.",
+      "pitfalls": [
+        "Returns a new object from getSnapshot on every call and gets an infinite re-render loop.",
+        "Forgets getServerSnapshot and breaks SSR.",
+        "Leaves a subscription without unsubscribing and leaks handlers."
+      ],
+      "followUps": [
+        {
+          "q": "Why must getSnapshot return a cached value?",
+          "a": "React compares the returned results with `Object.is`; fresh references every call look like a store change, which leads to an infinite render loop."
+        },
+        {
+          "q": "Can useSyncExternalStore be used for a custom global store?",
+          "a": "Yes, it is the standard approach: keep state and listeners outside React, and subscribe components through `useSyncExternalStore`."
+        }
+      ],
+      "tags": [
+        "usesyncexternalstore",
+        "external-store",
+        "concurrent",
+        "ssr"
+      ]
+    }
   },
   {
     "id": "react-custom-hooks",
@@ -1129,7 +1747,33 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "Custom hooks",
+      "question": "What is a custom hook and how does it help reuse logic? What mistakes are most common?",
+      "shortAnswer": "A custom hook is a function prefixed with `use` that calls built-in hooks and returns data or functions. It reuses logic, not state: each call has its own isolated state, and it must be called according to the Rules of Hooks at the top level.",
+      "answer": "### Essence\n\nA custom hook is a regular function whose name starts with `use` and that calls other hooks inside. React does not share state between components calling the same hook: each call gets its own `useState`, `useEffect`, etc.\n\n```jsx\nfunction useOnlineStatus() {\n  const [online, setOnline] = useState(true);\n\n  useEffect(() => {\n    const update = () => setOnline(navigator.onLine);\n    update();\n    window.addEventListener(\"online\", update);\n    window.addEventListener(\"offline\", update);\n    return () => {\n      window.removeEventListener(\"online\", update);\n      window.removeEventListener(\"offline\", update);\n    };\n  }, []);\n\n  return online;\n}\n\nfunction StatusBar() {\n  const online = useOnlineStatus();\n  return <span>{online ? \"Online\" : \"Offline\"}</span>;\n}\n```\n\n### What matters\n\n- The `use` prefix is required: the `react-hooks/rules-of-hooks` linter uses it to recognize that hooks may be called inside and checks the rules.\n- A hook is called only at the top level of a component or another hook — not in conditions, loops, or plain functions.\n- Return a clear contract: a value or an object/tuple with data and actions, like `useState` returns `[value, setValue]`. Stable setter functions are convenient to pass on.\n- A hook should be self-contained: avoid a \"god hook\" with twenty parameters; compose several small ones instead.\n- If state must be shared between components, a hook alone will not do it: lift state, use context or an external store, and keep the hook for logic.\n\n### Common mistakes\n\n- Expecting two components with `useFetch(url)` to share the request result.\n- Hiding a condition inside a hook that changes the order of internal hook calls.\n- Returning a new function on every render while the consumer expects a stable reference, breaking memoization.",
+      "pitfalls": [
+        "Thinks two components calling the same hook share state.",
+        "Names the function without the `use` prefix and loses linter checks.",
+        "Turns the hook into a universal monolith with dozens of flags and parameters."
+      ],
+      "followUps": [
+        {
+          "q": "How do you share state between two components using a common hook?",
+          "a": "The hook alone will not do it: lift state to a common parent, put it in context or an external store, and use the hook to access it."
+        },
+        {
+          "q": "Can a custom hook call another custom hook?",
+          "a": "Yes, hooks compose: one hook can call others as long as both follow the Rules of Hooks."
+        }
+      ],
+      "tags": [
+        "custom-hooks",
+        "hooks",
+        "reuse"
+      ]
+    }
   },
   {
     "id": "react-rules-of-hooks",
@@ -1175,7 +1819,33 @@
     "section": "react-hooks",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "Rules of Hooks",
+      "question": "State the Rules of Hooks and explain why hooks cannot be called in conditions or loops.",
+      "shortAnswer": "Hooks are called only at the top level of a component or another hook — not in conditions, loops, or nested functions. React matches hooks by call order, so a conditional call shifts the mapping of state and breaks the component.",
+      "answer": "### Two rules\n\n1. **Top level only.** Do not call hooks inside `if`, loops, nested functions, or after an early `return` that may not always happen.\n2. **React functions only.** Hooks work in function components and custom hooks; not in class components, plain functions, or event handlers.\n\n```jsx\n// ❌ conditional call\nif (isLoggedIn) {\n  const [user, setUser] = useState(null);\n}\n\n// ✅ all hooks first, conditions after\nconst [user, setUser] = useState(null);\nif (!isLoggedIn) return <Login />;\n```\n\n### Why order matters\n\nReact does not know variable names from your code. It stores hook state for each component instance as an ordered sequence of slots and hands them out in call order on every render. If a hook is called in one render and skipped or an extra one is called in another, the slots shift: `useState` gets someone else's value and effects attach to the wrong dependencies. React usually throws an error like \"Rendered fewer hooks than expected\".\n\nTherefore:\n\n- Put conditions and loops inside the effect, the handler, or after all hooks have been called.\n- Never place a hook after a conditional `return`.\n- The ESLint plugin `react-hooks/rules-of-hooks` catches violations statically, and `exhaustive-deps` helps with dependencies.\n\n### The React 19 exception\n\nThe `use` hook (reading a promise or context) is special: it can be called inside conditions and loops, but not inside `try/catch`. This makes it convenient to read context conditionally and promises in conditional branches; all other hooks still require a fixed order.",
+      "pitfalls": [
+        "Calls a hook after a conditional return or inside an if.",
+        "Thinks the variable name (`const [x, setX]`) ties the hook to its state.",
+        "Forgets that event handlers and plain functions are not places for calling hooks."
+      ],
+      "followUps": [
+        {
+          "q": "Can a hook be called inside useEffect?",
+          "a": "No: the effect callback is neither a component nor a custom hook. Call the hook at the top level and pass its result into the effect via closure or dependencies."
+        },
+        {
+          "q": "What is special about the use hook from React 19?",
+          "a": "`use` can be called conditionally and in loops, but cannot be wrapped in `try/catch`; it is designed for reading promises and context."
+        }
+      ],
+      "tags": [
+        "hooks",
+        "rules-of-hooks",
+        "react19"
+      ]
+    }
   },
   {
     "id": "react-error-boundaries",
@@ -1221,7 +1891,33 @@
     "section": "react-forms-events",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "Error boundaries",
+      "question": "How do error boundaries work, what do they not catch, and how do you handle errors at the app root in React 19?",
+      "shortAnswer": "An error boundary is a class component with `static getDerivedStateFromError` and/or `componentDidCatch` that shows fallback UI instead of crashing the whole tree. They do not catch errors in event handlers, async code, SSR, or the boundary itself; in React 19 `createRoot` has `onUncaughtError` and `onCaughtError` callbacks for logging.",
+      "answer": "### How an error boundary works\n\nA boundary catches errors thrown during render, in lifecycle methods, and in constructors of child components.\n\n```jsx\nclass ErrorBoundary extends Component {\n  state = { error: null };\n\n  static getDerivedStateFromError(error) {\n    return { error };\n  }\n\n  componentDidCatch(error, info) {\n    reportToMonitoring(error, info.componentStack);\n  }\n\n  render() {\n    if (this.state.error) {\n      return this.props.fallback ?? <p>Something went wrong</p>;\n    }\n    return this.props.children;\n  }\n}\n```\n\n`getDerivedStateFromError` updates state to render the fallback; `componentDidCatch` is for logging. There is no hook equivalent — a boundary remains a class component (in practice people often use a ready library or a wrapper around the class).\n\n### What is not caught\n\n- Errors in event handlers (`onClick`) — use `try/catch` and error state.\n- Errors in async code (`setTimeout`, promises) — handle them in `catch`/`.catch`.\n- Errors during SSR and in the boundary itself (its `render` or `componentDidCatch`).\n- Hydration errors — they have their own mechanisms.\n\n### Practice\n\n- Place boundaries at the route, large widget, and risky block levels rather than one for the whole app.\n- Give the user a \"Retry\" action: reset the boundary state, often by changing a `key` or calling a reset method.\n- In React 19 `createRoot(container, { onCaughtError, onUncaughtError, onRecoverableError })` provides centralized logging for errors caught by boundaries, uncaught errors, and recovery/hydration errors. It complements boundaries but does not replace fallback UI.",
+      "pitfalls": [
+        "Expects an error boundary to catch an error in an `onClick` handler or in `setTimeout`.",
+        "Tries to find a hook equivalent of `componentDidCatch`.",
+        "Places a single boundary around the whole app so any error takes down the whole interface."
+      ],
+      "followUps": [
+        {
+          "q": "Will an error boundary catch an error thrown in onClick?",
+          "a": "No. Event handlers do not participate in rendering or lifecycle, so you need `try/catch` and your own error state there."
+        },
+        {
+          "q": "Why does createRoot in React 19 have onCaughtError and onUncaughtError callbacks?",
+          "a": "They provide a single place to log errors caught by boundaries and errors they did not catch, without duplicating logic in every boundary."
+        }
+      ],
+      "tags": [
+        "error-boundaries",
+        "errors",
+        "react19"
+      ]
+    }
   },
   {
     "id": "react-portals",
@@ -1264,7 +1960,34 @@
     "section": "react-forms-events",
     "topics": [
       "react-hooks-state"
-    ]
+    ],
+    "en": {
+      "topic": "Portals",
+      "question": "What are portals in React, why are they needed, and how do events from a portal bubble?",
+      "shortAnswer": "`createPortal(children, domNode)` renders a DOM node elsewhere in the document but keeps it in the logical React tree. So context and synthetic event bubbling follow the React tree, not the DOM hierarchy.",
+      "answer": "### What it is\n\n```jsx\nimport { createPortal } from \"react-dom\";\n\nfunction Modal({ onClose, children }) {\n  useEffect(() => {\n    const onKeyDown = (e) => e.key === \"Escape\" && onClose();\n    document.addEventListener(\"keydown\", onKeyDown);\n    return () => document.removeEventListener(\"keydown\", onKeyDown);\n  }, [onClose]);\n\n  return createPortal(\n    <div className=\"backdrop\" onClick={onClose}>\n      <div className=\"modal\" role=\"dialog\" aria-modal=\"true\"\n           onClick={(e) => e.stopPropagation()}>\n        {children}\n      </div>\n    </div>,\n    document.body\n  );\n}\n```\n\nA portal mounts a DOM subtree into `document.body` (or any other node) while it stays at the call site in the React tree. It is needed when a modal, tooltip, dropdown, or toast must escape a container with `overflow: hidden`, a low `z-index`, or its own stacking context.\n\n### What matters\n\n- **Events bubble through the React tree.** A click inside a portal reaches the parent component's `onClick` even though in the DOM the portal lives in `body`. `e.stopPropagation()` works within the React tree.\n- **Context is available.** Providers from the React tree apply to the portal content.\n- **CSS and DOM environment follow the insertion point.** Inherited styles and selectors depend on the real DOM parent, not the React parent.\n- **SSR.** `document.body` does not exist on the server: create the portal only after mounting on the client or inside an effect.\n- **Accessibility is on you.** A portal does not make a window modal: you need `role=\"dialog\"`, `aria-modal`, focus management, closing on Escape, and focus restoration. The native `<dialog>` already provides some of this.\n\nPortals are about DOM placement and do not replace state architecture: modal logic, open state, and data still live in React components.",
+      "pitfalls": [
+        "Thinks events from a portal do not bubble to the React parent.",
+        "Expects the portal itself to handle focus, Escape, and accessibility.",
+        "Accesses `document` during server rendering without a guard."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a click inside a modal portal trigger the parent's onClick?",
+          "a": "Because synthetic events bubble through the React tree, not the DOM; the portal remains a logical descendant of the component that rendered it."
+        },
+        {
+          "q": "Can a portal be rendered into a node that is not a descendant of the root container?",
+          "a": "Yes, `createPortal` accepts any DOM node in the same document, for example `document.body`; events still bubble through the React tree."
+        }
+      ],
+      "tags": [
+        "portals",
+        "modals",
+        "events",
+        "dom"
+      ]
+    }
   },
   {
     "id": "react-rerender-causes",
@@ -1310,7 +2033,33 @@
     "section": "react-rendering",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "topic": "Rerenders and performance",
+      "question": "Why does a component re-render and which of these actually affects performance? Where should optimization start?",
+      "shortAnswer": "Re-renders are triggered by a state/reducer change, context or external store changes, a parent re-render, a `key` change, and in development by StrictMode. A re-render is a function call plus tree diffing, not necessarily a DOM write, so start with measurements and remove unnecessary updates instead of wrapping everything in `memo`.",
+      "answer": "### What triggers a re-render\n\n- `setState` or `dispatch` that returns a new state.\n- A context value change — all consumers re-render.\n- A change in an external store snapshot (`useSyncExternalStore`).\n- A parent re-render: without `memo` the child component is called again.\n- A `key` or element type change — that is an unmount and a fresh mount.\n- In development — the extra render in StrictMode, which is not a production problem.\n\n### Re-render ≠ DOM write\n\nDuring render React calls the component and builds an element tree. In commit it compares it with the previous one and changes the DOM only where there are differences. So \"re-renders\" does not automatically mean \"expensive\": one extra call of a lightweight component is cheaper than a complex memoization system.\n\nIt becomes expensive when:\n\n- a component does heavy computation or renders thousands of rows in one render;\n- state lives at the root and typing in one field re-renders the whole app;\n- effects trigger chains of updates and redundant requests;\n- a list uses unstable keys, causing items to be recreated.\n\n### Where to start\n\n1. **Measure.** React DevTools Profiler shows which components render and how long render takes. Optimizing without measurements is guesswork.\n2. **Colocate state.** Move form state into a small component, separate an expensive list from the input, use `children` for stable parts.\n3. **Remove extra effects and derived state.** Compute values during render instead of syncing them via `useEffect`.\n4. **For heavy computations and lists** — `useMemo`, `memo`, virtualization (windowing), then React Compiler 1.0, which automatically memoizes code that follows the Rules of React.\n5. **For long UI updates** — `startTransition`/`useDeferredValue` and lazy code loading; these are concurrent features and a separate big topic.\n\nThe main antipattern is \"optimizing\" everything with `useCallback` and `memo` without measuring where the real bottleneck is.",
+      "pitfalls": [
+        "Believes every re-render means rewriting the DOM.",
+        "Wraps everything in `memo` and `useCallback` without measurements or understanding what is expensive.",
+        "Keeps form state in the root component and re-renders the whole app on every keystroke."
+      ],
+      "followUps": [
+        {
+          "q": "When the parent re-renders, will the child's DOM change if its props did not?",
+          "a": "The child function without `memo` is called again, but in commit React will not change the DOM if the render output is the same; with `memo` even the call itself can be skipped."
+        },
+        {
+          "q": "How does state lifted too high affect performance?",
+          "a": "Any change to it re-renders a large subtree; moving state closer to where it is used shrinks the re-render scope."
+        }
+      ],
+      "tags": [
+        "rerenders",
+        "performance",
+        "profiler"
+      ]
+    }
   },
   {
     "id": "react-derived-state",
@@ -1360,6 +2109,32 @@
     "section": "react-rendering",
     "topics": [
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "topic": "Derived state and lifting state",
+      "question": "What is derived state, when should state be lifted up, and why is syncing props → state via useEffect considered an antipattern?",
+      "shortAnswer": "Derived state is values computed from existing props or state; there is no need to store them separately. If data is needed by several components, lift state to a common parent. Copying props into state and syncing via `useEffect` creates a second source of truth, an extra render, and stale frames.",
+      "answer": "### Derived state\n\nIf a value can be derived from existing data, compute it during render instead of storing it in `useState`.\n\n```jsx\nconst [items, setItems] = useState([]);\nconst [query, setQuery] = useState(\"\");\n\n// ✅ derived value\nconst visible = items.filter((item) =>\n  item.name.toLowerCase().includes(query.toLowerCase())\n);\n```\n\nIf the computation is truly expensive, wrap it in `useMemo`; otherwise it is unnecessary complexity.\n\n### Antipattern: useEffect for synchronization\n\n```jsx\n// ❌ two sources of truth and an extra render\nconst [fullName, setFullName] = useState(first + \" \" + last);\nuseEffect(() => {\n  setFullName(first + \" \" + last);\n}, [first, last]);\n```\n\nHere `fullName` is one render behind, the component renders twice, and the logic gets more complex. Just compute the string during render.\n\nA similar trap is copying a prop into state \"just in case\". It is justified only when the user must edit an independent copy, and then make that explicit (for example, a form draft).\n\n### Lifting state\n\nIf two sibling components need the same data, move state to their nearest common parent. The parent becomes the single source of truth, and the value plus a callback for changing it flow down. This is the standard technique when a filter and a list, or two panels, must stay in sync.\n\nWhen state must reset on entity change, do not write `useEffect(() => setComment(\"\"), [userId])` — use a `key`:\n\n```jsx\n<ProfileForm key={userId} />\n```\n\nChanging `key` unmounts the form and creates it with fresh state without an extra render.\n\nRule from the docs: if something can be computed from props or state, compute it; if an independent copy is needed, make it explicit; handle user events in event handlers, not in effects.",
+      "pitfalls": [
+        "Stores a derived value in state and syncs it via useEffect.",
+        "Copies props into state although the user is not editing an independent copy.",
+        "Resets form state with an effect on userId change instead of using `key`."
+      ],
+      "followUps": [
+        {
+          "q": "How do you reset form state when the user changes without useEffect?",
+          "a": "Pass `key={userId}` to the form component: when the key changes React unmounts the old instance and creates a new one with initial state."
+        },
+        {
+          "q": "When is derived state still worth storing in state?",
+          "a": "When the value becomes independent after creation — for example, the user edits a draft and changes must not be overwritten when the source props change."
+        }
+      ],
+      "tags": [
+        "derived-state",
+        "lifting-state",
+        "antipatterns"
+      ]
+    }
   }
 ]

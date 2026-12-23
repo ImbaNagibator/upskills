@@ -48,7 +48,34 @@
     "section": "next-routing",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "How does the App Router fundamentally differ from the Pages Router, and why do new projects start with the app/ folder?",
+      "shortAnswer": "The App Router is built on React Server Components, nested layouts, streaming, and Server Actions. The Pages Router is the classic client-side page model with getServerSideProps/getStaticProps and a single _app, where data arrives as props.",
+      "answer": "### Rendering model\n\nIn `app/`, pages and layouts are **Server Components** by default: they run on the server, can access the database and secrets directly, and only the RSC Payload plus JS for Client Components is sent to the browser. In `pages/`, the page component is a regular React component that is hydrated on the client, while server code lives in `getServerSideProps` / `getStaticProps`.\n\n```tsx\n// pages/blog/[id].tsx — Pages Router\nexport async function getServerSideProps({ params }) {\n  return { props: { post: await getPost(params.id) } }\n}\n\n// app/blog/[id]/page.tsx — App Router\nexport default async function Page({ params }: { params: Promise<{ id: string }> }) {\n  const post = await getPost((await params).id)\n  return <Post post={post} />\n}\n```\n\n### Routing and composition\n\n- App Router: nested `layout.tsx` files preserve state across navigations; there are route groups `(group)`, parallel `@slot` and intercepting `(..)` routes, plus `loading`, `error`, `not-found`, and `template` files.\n- Pages Router: one page = one file in `pages/`; the shared shell is defined in `_app.tsx` and `_document.tsx`, and data comes from `getStaticProps`, `getServerSideProps`, and `getStaticPaths` exports.\n\n### Data and mutations\n\nIn the App Router you fetch data directly in async components and mutate via Server Actions or Route Handlers (`route.ts`). In the Pages Router, mutations are API Routes in `pages/api`, and the client refreshes data itself afterwards.\n\n### Compatibility\n\nBoth routers can coexist in the same project, which enables gradual migration. But new capabilities (Server Actions, Cache Components, PPR) are available only in the App Router.",
+      "pitfalls": [
+        "Says \"App Router is just the same Pages Router with different syntax\" and never mentions Server Components or the RSC Payload.",
+        "Thinks the Pages Router has been removed or that both routers cannot live in one project.",
+        "Forgets that App Router components are server components by default, so familiar hooks and browser APIs do not work there."
+      ],
+      "followUps": [
+        {
+          "q": "Can you migrate from the Pages Router gradually?",
+          "a": "Yes: `app/` and `pages/` coexist, so you move routes one at a time while old pages keep working in `pages/`."
+        },
+        {
+          "q": "What is the RSC Payload?",
+          "a": "A serialized representation of the rendered Server Component tree: the render result, references to client chunks, and props for Client Components."
+        }
+      ],
+      "topic": "App Router vs Pages Router",
+      "tags": [
+        "app-router",
+        "pages-router",
+        "rsc",
+        "migration"
+      ]
+    }
   },
   {
     "id": "next-file-conventions-layout-page",
@@ -99,7 +126,34 @@
     "section": "next-routing",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "How do App Router file conventions work: layout, page, route groups, and dynamic segments?",
+      "shortAnswer": "A folder maps to a URL segment: page.tsx makes a route publicly accessible, and layout.tsx wraps the segment and preserves state during navigation. Groups (name) are omitted from the URL, while [id], [...slug], and [[...slug]] define dynamic params.",
+      "answer": "### Basic mapping\n\n```\napp/\n  layout.tsx          // root layout: <html> and <body> are required\n  page.tsx            // /\n  (marketing)/\n    about/page.tsx    // /about, the group is not part of the URL\n  shop/[slug]/\n    layout.tsx\n    page.tsx          // /shop/42 → params.slug === '42'\n```\n\n- **`page.tsx`** — the route leaf; only this file makes a segment public. A folder without a `page` is just a place to colocate components.\n- **`layout.tsx`** — a wrapper that does not re-render during navigations within its segment and does not receive `searchParams`. The root layout must contain `<html>` and `<body>`.\n- **Dynamic segments**: `[id]` matches a single segment, `[...slug]` is catch-all (an array), and `[[...slug]]` is an optional catch-all. Values arrive in `params` as a `Promise`.\n- **Route groups** `(group)` help organize code and define multiple root layouts. Navigating between different root layouts triggers a full page reload; the same URL in two different groups is an error.\n- **`route.ts`** (Route Handler) cannot live in the same segment as `page.tsx`.\n\nFile nesting order: `layout` → `template` → `error` → `loading` → `not-found` → `page`.",
+      "pitfalls": [
+        "Expects a `searchParams` prop in a layout — layouts do not receive it; `searchParams` is available only to pages.",
+        "Thinks a folder of components without page.tsx creates a route, or that a group (admin) appears in the URL.",
+        "Forgets to await params: in Next.js 15+ it is a Promise, and sync access was removed in 16."
+      ],
+      "followUps": [
+        {
+          "q": "Can you have multiple root layouts?",
+          "a": "Yes, via route groups without a shared root layout: each group gets its own layout with `<html>`/`<body>`. Moving between them is a full reload."
+        },
+        {
+          "q": "How does a template differ from a layout?",
+          "a": "`template.tsx` gets a new key when the segment changes, so client state and effects reset, while a layout preserves state."
+        }
+      ],
+      "topic": "App Router file conventions",
+      "tags": [
+        "app-router",
+        "file-conventions",
+        "layouts",
+        "route-groups"
+      ]
+    }
   },
   {
     "id": "next-template-vs-layout",
@@ -152,7 +206,39 @@
     "section": "next-routing",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "What is the key difference between template.tsx and layout.tsx during navigation?",
+      "shortAnswer": "A layout preserves state and is not remounted when navigating within its segment, while a template gets a new key on every segment change, so child Client Components lose their state and effects run again.",
+      "answer": "Correct answer: **a template remounts, a layout does not**.\n\nIn the tree, the template renders between the layout and its children:\n\n```\n<Layout>\n  <Template key={routeParam}>{children}</Template>\n</Layout>\n```\n\n`Template` automatically gets a unique key for its segment. When a navigation changes that segment or its dynamic parameter, React treats it as a new element:\n\n- state of child Client Components is reset;\n- `useEffect` runs again;\n- the DOM inside is recreated.\n\n`layout` stays mounted, so navigating within the segment does not reset, for example, an open menu or typed text.\n\nWhen you need a template:\n- to reset a form or state when navigating to another section;\n- to replay an enter animation or an effect tied to the route;\n- to show a Suspense fallback on every navigation rather than only on the first load.\n\nNote: changing only `searchParams` does not remount the template, and navigation inside deeper segments does not remount templates at higher levels.",
+      "pitfalls": [
+        "Does not mention the key and remounting — the main reason for the template behavior.",
+        "Says the template resets on searchParams changes too (it actually does not)."
+      ],
+      "followUps": [
+        {
+          "q": "When is a layout enough?",
+          "a": "When you need to preserve the shared shell and state across navigations: navigation, sidebar, theme providers."
+        },
+        {
+          "q": "Where does a template render by default?",
+          "a": "As a Server Component; you can use Client Components inside it when necessary."
+        }
+      ],
+      "topic": "template.js vs layout.js",
+      "tags": [
+        "app-router",
+        "template",
+        "layouts",
+        "navigation"
+      ],
+      "options": [
+        "template runs only on the server and layout only on the client",
+        "template gets a new key when its segment changes, so child state is reset and effects re-run; layout preserves state",
+        "template cannot be nested inside layout, while layout can be nested inside template",
+        "template disables prefetching for all nested links"
+      ]
+    }
   },
   {
     "id": "next-loading-error-not-found",
@@ -203,7 +289,34 @@
     "section": "next-routing",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "How do loading.tsx, error.tsx, and not-found.tsx work in the App Router, and which errors do they catch?",
+      "shortAnswer": "loading.tsx wraps the segment in Suspense and shows an instant loading state, error.tsx is a client error boundary for nested segments, and not-found.tsx renders when notFound() is called. Each file applies to its own segment, and it does not catch errors from a layout at the same level.",
+      "answer": "### `loading.tsx`\n\nNext.js automatically wraps `page.tsx` and nested segments in `<Suspense fallback={<Loading />}>`. The fallback is included in prefetching, so navigation feels instant and a fast transition can be interrupted. It is the same mechanism as a manual `<Suspense>`, just at the segment level.\n\n### `error.tsx`\n\nThe file **must** be a Client Component (`'use client'`) and receives:\n\n- `error` — the thrown value (in production, messages from Server Component errors are hidden and only `digest` remains);\n- `reset()` — re-render the boundary without refetching;\n- `retry()` — re-render and refetch the data (stable since Next.js 16.3).\n\nThe boundary catches errors in nested `page`, `loading`, `not-found`, and child layouts, but **not** errors in a `layout.tsx` or `template.tsx` at the same level. For root layout errors there is `global-error.tsx`, which renders `<html>` and `<body>` itself.\n\n```tsx\n// app/dashboard/error.tsx\n'use client'\nexport default function Error({ error, retry }: { error: Error; retry: () => void }) {\n  return (\n    <div>\n      <p>Could not load the dashboard</p>\n      <button onClick={() => retry()}>Try again</button>\n    </div>\n  )\n}\n```\n\n### `not-found.tsx`\n\nIt renders when a component or Server Action calls `notFound()` from `next/navigation`. The nearest `not-found.tsx` is shown in place of the segment; for a nonexistent URL without a `notFound()` call, the root 404 is used.\n\n### Expected errors vs exceptions\n\nValidation errors in Server Actions should not be thrown: return them as a value and display them via `useActionState`. `redirect()` and `notFound()` are control-flow exceptions; code after them does not execute.",
+      "pitfalls": [
+        "Tries to make error.tsx a Server Component or expects it to catch an error from a layout at the same level.",
+        "Throws form validation errors as exceptions instead of returning state for useActionState.",
+        "Relies on error.message in production for server errors."
+      ],
+      "followUps": [
+        {
+          "q": "What is the difference between reset() and retry() in error.tsx?",
+          "a": "`retry()` refetches the data and re-renders the segment, while `reset()` simply clears the error state and re-renders without refetching."
+        },
+        {
+          "q": "Will error.tsx catch an error in an onClick handler?",
+          "a": "No: React error boundaries do not catch errors in event handlers; you have to handle them in the handler itself."
+        }
+      ],
+      "topic": "loading, error, and not-found",
+      "tags": [
+        "app-router",
+        "error-handling",
+        "suspense",
+        "not-found"
+      ]
+    }
   },
   {
     "id": "next-server-client-components",
@@ -251,7 +364,34 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How do Server Components differ from Client Components in the App Router, and when do you need 'use client'?",
+      "shortAnswer": "Server Components run only on the server, never ship in the JS bundle, and can read the database and secrets directly. Client Components are marked with 'use client', are needed for state, effects, event handlers, and browser APIs, and hydrate in the browser.",
+      "answer": "### Server Components (the default)\n\nEvery `layout.tsx` and `page.tsx` in `app/` is a server component. They can be `async`, query the database through an ORM, call internal APIs, use secrets, and output ready HTML/RSC Payload. Limitations: no `useState`, `useEffect`, `onClick` handlers, `window`, or `localStorage`.\n\n### Client Components\n\nThe `'use client'` directive at the top of a file marks a **boundary**: this module and everything it imports go into the client bundle. In the browser they get hooks, effects, events, and browser APIs. That said, Client Components are still rendered on the server for the initial HTML and then hydrated.\n\n### Typical composition\n\n```tsx\n// app/posts/[id]/page.tsx — Server Component\nimport { LikeButton } from './like-button'\nimport { getPost } from '@/lib/data'\nexport default async function Page({ params }: { params: Promise<{ id: string }> }) {\n  const { id } = await params\n  const post = await getPost(id)\n  return (\n    <article>\n      <h1>{post.title}</h1>\n      <LikeButton likes={post.likes} />\n    </article>\n  )\n}\n```\n\n```tsx\n// app/posts/[id]/like-button.tsx — Client Component\n'use client'\nimport { useState } from 'react'\n\nexport function LikeButton({ likes }: { likes: number }) {\n  const [count, setCount] = useState(likes)\n  return <button onClick={() => setCount(count + 1)}>♥ {count}</button>\n}\n```\n\nRule: keep the client boundary as low in the tree as possible so less JS goes to the browser. Do not turn an entire layout into a client component because of a single button.",
+      "pitfalls": [
+        "Puts 'use client' at the root layout or page \"just in case\" and pulls the whole site into the client bundle.",
+        "Tries to use useState or onClick in a component that is server by default.",
+        "Thinks Client Components are not rendered on the server and do not take part in SSR."
+      ],
+      "followUps": [
+        {
+          "q": "Can you use Context in Server Components?",
+          "a": "No. Context works only in Client Components; create a client provider and pass server-rendered children into it."
+        },
+        {
+          "q": "Do Server Component props end up in the client bundle?",
+          "a": "No; only a serialized RSC Payload goes to the browser with the render result and props for Client Components."
+        }
+      ],
+      "topic": "Server Components vs Client Components",
+      "tags": [
+        "rsc",
+        "use-client",
+        "server-components",
+        "client-components"
+      ]
+    }
   },
   {
     "id": "next-use-client-boundary",
@@ -303,7 +443,34 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How does the 'use client' boundary actually work, and what mistakes happen when passing data and components across it?",
+      "shortAnswer": "'use client' marks an entry point into the client graph: the module and all of its imports go into the client bundle. Only serializable props can cross the boundary, and a Server Component can be nested inside a Client Component only as children or a ready-made element, not by importing it into a client file.",
+      "answer": "### What the directive does\n\n`'use client'` is placed once at the top of a module and defines a **boundary**. Everything that module imports is considered client code: it is compiled into the browser bundle even if the file itself has no directive. The reverse is not true: a Server Component can import a Client Component — the import site becomes a reference to a client chunk.\n\n### What can cross the boundary\n\nProps from a Server Component to a Client Component are serialized into the RSC Payload. Primitives, plain objects/arrays, `Date`, `Map`/`Set`, `Promise`, and React elements are allowed. You **cannot** pass an event handler function (`onClick`), a class instance, a symbol, or an object with methods. The exception is a Server Action: it is a reference to a server function, so it can be passed.\n\nBad: passing the whole user object with fields and methods. Good: passing only the fields you need (`user.name`, `user.avatarUrl`).\n\n### Nesting components\n\n```tsx\n// Client Component\n'use client'\nexport function Modal({ children }: { children: React.ReactNode }) {\n  return <div className=\"modal\">{children}</div>\n}\n\n// Server Component\nimport { Modal } from './modal'\nimport { Cart } from './cart' // server component\n\nexport default function Page() {\n  return (\n    <Modal>\n      <Cart />\n    </Modal>\n  )\n}\n```\n\n`<Cart />` is rendered on the server, and the client `<Modal>` receives it as a ready-made element. You cannot import a server component inside a client file: it would become a client component.\n\n### Pitfalls\n\n- `'use client'` does not mean \"browser only\": components still go through SSR prerendering.\n- Secrets and server modules in a client file leak into the bundle; the `server-only` package guards against this.\n- A Context provider must be a client component, and children are passed into it from the server layout.",
+      "pitfalls": [
+        "Imports a Server Component into a file with 'use client' — the component silently becomes a client component.",
+        "Passes a function or a class instance from a Server Component to a Client Component and gets a serialization error.",
+        "Passes an entire database object to the client, including sensitive fields, when only a few are needed."
+      ],
+      "followUps": [
+        {
+          "q": "How do you pass an event handler from a Server Component to a Client Component?",
+          "a": "You cannot: functions are not serialized. Declare the handler inside the client component or call a Server Action."
+        },
+        {
+          "q": "Why does 'use client' not protect against a secret leak?",
+          "a": "The client module and its imports go into the browser bundle, so any server code or variable there becomes available to the user."
+        }
+      ],
+      "topic": "The 'use client' boundary",
+      "tags": [
+        "use-client",
+        "rsc",
+        "serialization",
+        "security"
+      ]
+    }
   },
   {
     "id": "next-params-searchparams-promise",
@@ -362,7 +529,40 @@
     "section": "next-routing",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "What will the page render for the request /products/42?tab=reviews in Next.js 16?",
+      "shortAnswer": "params and searchParams are Promises in Next.js 15+. Here searchParams is awaited, but params.id is read without await, so id is undefined, a warning appears in dev, and the markup is none:reviews.",
+      "answer": "Correct answer: **`none:reviews`**.\n\nIn Next.js 15, `params` and `searchParams` became Promises, and in Next.js 16 synchronous access to them was removed entirely. `params` here is a Promise object, which has no own `id` property. Accessing `params.id` returns `undefined` (in dev mode Next.js also prints a warning about synchronous access, and TypeScript with correct types would report an error).\n\n`await searchParams` is done correctly, so `tab` equals `'reviews'` rather than the default.\n\nHow to fix it:\n\n```tsx\ntype Props = {\n  params: Promise<{ id: string }>\n  searchParams: Promise<{ tab?: string }>\n}\n\nexport default async function Page({ params, searchParams }: Props) {\n  const { id } = await params\n  const { tab = 'info' } = await searchParams\n  return <p>{id}:{tab}</p> // 42:reviews\n}\n```\n\nIn a Client Component, instead of `await` use `React.use(params)` or the `useParams()` / `useSearchParams()` hooks from `next/navigation`. In Next.js 15.5+, page types can be derived via `PageProps<'/products/[id]'>` and `npx next typegen`.",
+      "pitfalls": [
+        "Thinks Next.js transparently unwraps params and gets undefined at runtime.",
+        "Omits await for searchParams and is surprised that destructuring gives an empty object.",
+        "Pulls searchParams into a layout — it is not available there, only in page."
+      ],
+      "followUps": [
+        {
+          "q": "How do you read params in a Client Component?",
+          "a": "Through `React.use(params)` from props or `useParams()` from `next/navigation`."
+        },
+        {
+          "q": "What does awaiting params give you for caching?",
+          "a": "While the param is unknown, the segment cannot be prerendered; with `generateStaticParams`, known values go into the static shell and unknown ones resolve on the request."
+        }
+      ],
+      "topic": "params and searchParams as Promises",
+      "tags": [
+        "app-router",
+        "params",
+        "search-params",
+        "async"
+      ],
+      "options": [
+        "none:reviews — params was not awaited, so the Promise property yields undefined; searchParams is handled correctly",
+        "42:reviews — Next.js automatically awaits params",
+        "none:info — searchParams could not be read either",
+        "500 Internal Server Error — mixing synchronous and asynchronous access is not allowed"
+      ]
+    }
   },
   {
     "id": "next-link-prefetch-navigation",
@@ -413,7 +613,34 @@
     "section": "next-routing",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "How do <Link> and client-side navigation work in the App Router, and what exactly gets prefetched?",
+      "shortAnswer": "<Link> performs client-side navigation without a full reload: Next.js requests the RSC Payload, reuses shared layouts, and updates only the changed segments. In production, links in the viewport are prefetched: static routes in full, dynamic routes up to the nearest loading.tsx or not at all.",
+      "answer": "### Client-side navigation\n\nFollowing a `<Link>` does not reload the document. Next.js requests the RSC Payload for the new route, keeps already mounted shared layouts, and replaces only the segments that changed. A plain `<a href>` triggers a full reload and loses application state.\n\n### Prefetch\n\nPrefetching works **only in production**. `<Link>` starts it when the link enters the viewport (plus on hover/touch) and schedules the load so a page with dozens of links does not saturate the network.\n\n- **Static route** — prefetched in full; data sits in the client cache (5 minutes by default, `staleTimes.static`).\n- **Dynamic route** — without `loading.tsx` it is not prefetched; with `loading.tsx` the shell up to the nearest Suspense boundary is prefetched, and data streams after the click.\n- `prefetch={false}` disables automatic prefetch; Next.js 16.5 also added `\"shell\"`, `\"prefetch\"`, and `\"navigation\"` values for Partial Prefetching.\n\n### Gotchas\n\n- A link to a Route Handler with a side effect (e.g. signing out via GET) may execute during prefetch — use a form/Server Action for actions.\n- For programmatic navigation use `useRouter` from `next/navigation`, and `router.prefetch(href)` lets you warm a route manually.\n\n```tsx\n<Link href=\"/blog\" prefetch={false}>Blog</Link> // disable auto-prefetch\n\nconst router = useRouter()\nrouter.prefetch('/pricing')                     // warm up manually\n```\n- In dev mode, the absence of prefetch is normal; verify behavior on a production build.",
+      "pitfalls": [
+        "Expects prefetching in next dev and draws wrong conclusions about production behavior.",
+        "Uses <Link> for a GET sign-out endpoint: the transition may fire on hover.",
+        "Thinks prefetch always downloads the entire dynamic page."
+      ],
+      "followUps": [
+        {
+          "q": "Why does navigating to a dynamic route without loading.tsx feel slow?",
+          "a": "Such a route is not prefetched: the client waits for the full RSC Payload response. Adding loading.tsx gives an instant fallback and partial prefetch."
+        },
+        {
+          "q": "What gets cached on the client after prefetch?",
+          "a": "The route's RSC Payload in memory; its lifetime is controlled by `staleTimes` (5 minutes by default for static, disabled by default for dynamic)."
+        }
+      ],
+      "topic": "Link, prefetch, and client-side navigation",
+      "tags": [
+        "link",
+        "prefetch",
+        "navigation",
+        "app-router"
+      ]
+    }
   },
   {
     "id": "next-partial-prefetching",
@@ -464,7 +691,34 @@
     "section": "next-routing",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "What are Partial Prefetching and the App Shell in Next.js 16, and how do they change <Link> behavior?",
+      "shortAnswer": "With partialPrefetching enabled (together with Cache Components), <Link> prefetches by default not the whole page but the route's shared App Shell — its static and cached part. The rest streams after navigation, and URL-dependent cached data can be fetched upfront via prefetch={true}.",
+      "answer": "### What gets prefetched\n\n`partialPrefetching: true` is enabled together with `cacheComponents: true` and is part of the new default for apps created with `create-next-app` in Next.js 16.\n\nA route is split into:\n\n- **App Shell** — the static frame and cached content that is the same for all users (or personal but derived from a cookie on the server);\n- **dynamic parts** — what lives behind `<Suspense>` and reads uncached runtime data.\n\nBy default, `<Link>` prefetches one App Shell per route. Multiple links to the same route reuse it, so fewer requests are made than with full prefetching. Everything else streams after the click.\n\n### How to fetch URL-dependent data upfront\n\nThe regular shell does not know the `searchParams` and `params` of a specific link. If search results on the page are wrapped in `use cache`, then `<Link href=\"/search?q=shoes\" prefetch={true}>` makes Next.js render the route with the URL substituted, and the cached result is included in the prefetch before the click. This costs a server render per link, so enable it selectively.\n\n```tsx\n<Link href=\"/search?q=shoes\" prefetch={true}>Sneakers</Link>\n```\n\n`prefetch=\"navigation\"` (renders content behind `await navigation()`) and manual `router.prefetch(href, { kind: 'full' | 'navigation' })` are also available.\n\n### Invalidation\n\nImmediate invalidations from Server Actions (`updateTag`, `revalidatePath`, `revalidateTag` with `expire: 0`) clear the prefetch cache, so a stale shell is never shown.",
+      "pitfalls": [
+        "Enables partialPrefetching without cacheComponents or vice versa and gets unexpected behavior.",
+        "Expects prefetch={true} to be free: every link with URL data triggers a separate server render.",
+        "Forgets that with partialPrefetching the default changed and the full route is no longer prefetched."
+      ],
+      "followUps": [
+        {
+          "q": "How does prefetch={true} differ from the default with Partial Prefetching?",
+          "a": "By default only the shared App Shell is prefetched, without URL-dependent data; `true` additionally renders the route for the specific URL and includes cached content matching the link's parameters."
+        },
+        {
+          "q": "What happens to prefetches after updateTag?",
+          "a": "The client prefetch cache and back/forward data are cleared, and the page is re-rendered with the Server Action response."
+        }
+      ],
+      "topic": "Partial Prefetching and the App Shell",
+      "tags": [
+        "prefetch",
+        "partial-prefetching",
+        "cache-components",
+        "app-shell"
+      ]
+    }
   },
   {
     "id": "next-fetching-data-rsc",
@@ -516,7 +770,34 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How do you fetch data properly in Server Components, and why is fetch not cached by default?",
+      "shortAnswer": "In Server Components you can await fetch directly or query the database through an ORM. Since Next.js 15, fetch is not cached by default, while identical requests within a single render are memoized; for caching you explicitly use use cache in Cache Components or cache: 'force-cache' in the previous model.",
+      "answer": "### Direct data access\n\nA Server Component can be `async` and call the data source directly:\n\n```tsx\nexport default async function Page() {\n  const [user, posts] = await Promise.all([getUser(), getPosts()])\n  return <Profile user={user} posts={posts} />\n}\n```\n\nFor your own API, do not call your own Route Handler over HTTP — that is an extra network hop and loses context. Call the function from the Data Access Layer directly.\n\n### Memoization and caching\n\n- **Request memoization**: identical `fetch` calls with identical options in one render execute once. For arbitrary async functions (database, SDK) use `React.cache(fn)` — the cache lives for the duration of a single request.\n- **Data cache**: since Next.js 15 `fetch` is not cached by default (`no-store`), and routes without caching render dynamically. Previously, implicit `force-cache` was a source of stale data.\n- In **Cache Components** (Next.js 16), caching is enabled with the `use cache` directive on a function or component, and lifetime is set with `cacheLife`.\n- In the old model without `cacheComponents`, you can explicitly pass `fetch(url, { cache: 'force-cache', next: { tags: ['posts'] } })` or use `unstable_cache` for non-fetch functions.\n\n### Request waterfalls\n\nSequential `await`s create a waterfall. Start independent requests in parallel via `Promise.all`, and wrap slow parts in `<Suspense>` so the page streams. Data needed by both `generateMetadata` and the page is wrapped in `React.cache` so it is not fetched twice.",
+      "pitfalls": [
+        "Assumes fetch is cached by default, as in Next.js 13/14, and gets fresh data only by accident.",
+        "Awaits independent requests sequentially and creates a waterfall.",
+        "Calls its own Route Handler from a Server Component instead of calling the DAL directly."
+      ],
+      "followUps": [
+        {
+          "q": "How does React.cache differ from use cache?",
+          "a": "`React.cache` lives only within one render/request and deduplicates calls, while `use cache` persists the result across requests according to `cacheLife`."
+        },
+        {
+          "q": "How do you keep a request uncached without blocking the page?",
+          "a": "Run it in an async component under `<Suspense>`: the shell is sent immediately, and the data streams as it becomes ready."
+        }
+      ],
+      "topic": "Fetching data in Server Components",
+      "tags": [
+        "data-fetching",
+        "rsc",
+        "fetch",
+        "react-cache"
+      ]
+    }
   },
   {
     "id": "next-cache-layers-16",
@@ -568,7 +849,34 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What caching layers existed in the App Router, and what changed in Next.js 16 with Cache Components?",
+      "shortAnswer": "Classically there were Request Memoization, Data Cache, Full Route Cache, and Router Cache. In Next.js 16 with Cache Components the model is simpler: data is dynamic by default, caching is opted into explicitly via use cache with cacheLife and cacheTag, and the result becomes part of the static shell through Partial Prerendering.",
+      "answer": "### The classic model (before Cache Components)\n\n1. **Request Memoization** — deduplication of identical `fetch` calls within a single render (lives for one request).\n2. **Data Cache** — persistent cache of `fetch`/`unstable_cache` results across requests and deployments, with tags and `revalidate`.\n3. **Full Route Cache** — prerendered HTML and RSC Payload of a route at build/revalidation time (SSG/ISR).\n4. **Router Cache** — client-side cache of RSC Payload for navigations and prefetches; its lifetime is set by `staleTimes`.\n\n### What Next.js 16 changed\n\n`cacheComponents: true` is a stable top-level flag (enabled by default in new apps along with `partialPrefetching`):\n\n- **Dynamic by default**: `fetch` is not implicitly cached, and a route does not become static \"by accident\".\n- **Explicit caching**: `'use cache'` on a function, component, or page; lifetime via `cacheLife`, tags via `cacheTag`. Not only `fetch` but any computation and UI can be cached.\n\n```tsx\nexport async function getProducts() {\n  'use cache'\n  cacheLife('hours')\n  cacheTag('products')\n  return db.product.findMany()\n}\n```\n\n- **Partial Prerendering by default**: static and cached parts form the static shell, and uncached data streams from behind `<Suspense>`.\n- **Segment configs removed**: with `cacheComponents` enabled you cannot use `dynamic`, `revalidate`, `fetchCache`, or `dynamicParams`; only the Node.js runtime is supported.\n- **Revalidation**: `revalidateTag(tag, profile)` requires a second argument, `cacheLife`/`cacheTag` are stable without `unstable_`, and `updateTag` and `refresh` have arrived.\n\nRouter Cache and request memoization did not disappear — they simply stopped being the main way to control data caching.",
+      "pitfalls": [
+        "Says fetch is cached by default again in Next.js 16.",
+        "Does not know that route segment configs dynamic/revalidate/fetchCache are removed when cacheComponents is enabled.",
+        "Confuses Request Memoization (one request) with use cache (across requests)."
+      ],
+      "followUps": [
+        {
+          "q": "Why is use cache better than unstable_cache?",
+          "a": "`use cache` is part of the Cache Components model: it works for functions, components, and whole pages, participates in PPR and prefetching, and has a unified cacheLife/cacheTag mechanism, while `unstable_cache` is an API of the previous model."
+        },
+        {
+          "q": "Where does the use cache result live on serverless?",
+          "a": "In instance memory by default, so it may not survive a request; for a shared durable cache there is `use cache: remote` with a configured cache handler."
+        }
+      ],
+      "topic": "Caching layers and what changed in Next.js 16",
+      "tags": [
+        "caching",
+        "cache-components",
+        "ppr",
+        "next-16"
+      ]
+    }
   },
   {
     "id": "next-use-cache-directive",
@@ -620,7 +928,34 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How does 'use cache' work, what are its limitations, and what are cacheLife and cacheTag for?",
+      "shortAnswer": "'use cache' makes an async function, component, or module cacheable: the key includes arguments, closures, implementation, and env, and the result lives according to cacheLife. Inside it you cannot read cookies(), headers(), or searchParams — read them outside and pass them as arguments; cacheTag lets you invalidate an entry by tag.",
+      "answer": "### How to enable it and where to put it\n\n```tsx\nimport { cacheLife, cacheTag } from 'next/cache'\n\nexport async function getProducts() {\n  'use cache'\n  cacheLife('hours')\n  cacheTag('products')\n  return db.query('SELECT * FROM products')\n}\n```\n\nThe directive works with `cacheComponents: true`. It can be placed at the top of an async function, a component, or an entire file (then all exports of the file are cached). Inside a Route Handler, `use cache` is not written directly — move it into a helper.\n\n### Cache key\n\nThe key includes: the function identifier, serializable arguments, values captured from closures, the hash of the implementation (and imports), and the env variables read. Different arguments — different entries.\n\n### Limitations\n\n- You cannot read `cookies()`, `headers()`, or `searchParams`: read them outside and pass values in, otherwise you get the `next-request-in-use-cache` error.\n- Arguments and the result must be serializable.\n- Without `cacheLife`, the `default` profile applies (stale 5 min, revalidate 15 min).\n- \"Short\" caches (`seconds`, `revalidate: 0`, `expire` under 5 minutes) do not make it into the prerender and become dynamic holes.\n- By default the result is stored in instance memory. For shared storage there is `'use cache: remote'`, and for user-dependent data there is `'use cache: private'`.\n\n### What tags are for\n\n`cacheTag('products')` marks the entry so that after a mutation you can call `updateTag('products')` or `revalidateTag('products', 'max')`. Without tags, only time-based expiry or `revalidatePath` remains.",
+      "pitfalls": [
+        "Reads cookies() or searchParams inside use cache and gets an error.",
+        "Expects an entry without cacheLife to live forever.",
+        "Tries to set a short cache and is surprised it did not make it into the static shell."
+      ],
+      "followUps": [
+        {
+          "q": "Why does changing an argument create a new entry?",
+          "a": "Serialized arguments are part of the cache key, so each set of inputs is cached separately."
+        },
+        {
+          "q": "How does use cache: private differ from use cache?",
+          "a": "`private` can read runtime data such as cookies and stores the result only in the browser (per-session/per-prefetch cache), not in the shared server cache."
+        }
+      ],
+      "topic": "The use cache directive",
+      "tags": [
+        "use-cache",
+        "cache-components",
+        "cache-life",
+        "cache-tag"
+      ]
+    }
   },
   {
     "id": "next-revalidate-update-tag",
@@ -679,7 +1014,40 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "After a mutation, the user must see their changes immediately. Which call inside a Server Action should you choose in Next.js 16?",
+      "shortAnswer": "For the read-your-own-writes scenario you need updateTag('posts'): it expires the tag's cache immediately, the next render waits for fresh data, and the client Router Cache is updated in the Server Action response. revalidateTag with the 'max' profile gives stale-while-revalidate and a delayed update.",
+      "answer": "Correct answer: **`updateTag('posts')`**.\n\n### API comparison\n\n| API | Available in | Behavior |\n|---|---|---|\n| `updateTag(tag)` | Server Actions only | Expires the tag immediately; the next read waits for fresh data; the action response carries the re-rendered route and clears the client prefetch/back-forward cache |\n| `revalidateTag(tag, profile)` | Server Actions and Route Handlers | Marks data as stale. With `'max'` — stale-while-revalidate: the user sees old data while revalidation happens in the background; no immediate re-render |\n| `{ expire: 0 }` in `revalidateTag` | Server Actions and Route Handlers | Immediate invalidation; in a Server Action it has the same client effects as `updateTag` |\n| `revalidatePath('/posts')` | Server Actions and Route Handlers | Invalidates the cache by route path; coarser and broader than tags |\n| `refresh()` | Server Actions | Refetches the RSC Payload of the current route without invalidating the cache |\n\nImportant changes in Next.js 16:\n\n- `revalidateTag` now requires a second argument — a profile (`'max'`, another `cacheLife` profile, or `{ expire }`). The old single-argument call is deprecated and behaves close to immediate invalidation.\n- `revalidateTag('posts', 'max')` does **not** trigger a re-render in the action response: the update happens on the next read.\n- `redirect()` throws an exception, so call invalidation before it.\n\n```ts\n'use server'\nimport { updateTag } from 'next/cache'\nimport { redirect } from 'next/navigation'\n\nexport async function createPost(formData: FormData) {\n  const post = await db.post.create({ data: { title: String(formData.get('title')) } })\n  updateTag('posts')\n  redirect(`/posts/${post.id}`)\n}\n```\n\nIf a delay in updating is acceptable (catalog, docs), use `revalidateTag('posts', 'max')`.",
+      "pitfalls": [
+        "Writes revalidateTag('posts') in Next.js 16 and gets a type error: a second profile argument is required.",
+        "Expects immediate updates from revalidateTag(tag, 'max') and shows the user stale data.",
+        "Calls redirect() before revalidation and loses the cache update."
+      ],
+      "followUps": [
+        {
+          "q": "Why is revalidatePath coarser than tags?",
+          "a": "It invalidates data by URL path and may touch unrelated entries; tags describe precisely which data became stale."
+        },
+        {
+          "q": "When do you need refresh() rather than updateTag?",
+          "a": "When data changed outside the cache (e.g. database state that was not cached) and you need to re-render the current route without invalidating tags."
+        }
+      ],
+      "topic": "updateTag vs revalidateTag vs revalidatePath",
+      "tags": [
+        "revalidation",
+        "update-tag",
+        "revalidate-tag",
+        "server-actions"
+      ],
+      "options": [
+        "revalidatePath('/posts') — always updates the client cache instantly and precisely",
+        "revalidateTag('posts') with one argument — immediately clears the cache without warnings",
+        "updateTag('posts') — expires the tag cache immediately, the next render waits for fresh data, and the client cache is updated by the action response",
+        "refresh() — invalidates the data cache by tag and deletes all entries"
+      ]
+    }
   },
   {
     "id": "next-cache-components-ppr",
@@ -732,7 +1100,35 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What does cacheComponents: true enable in Next.js 16, and how does Partial Prerendering work in practice?",
+      "shortAnswer": "Cache Components is a single stable Next.js 16 flag that enables 'use cache' and Partial Prerendering with a \"dynamic by default\" model. Next.js serves a static shell made of static and cached parts, and anything that reads uncached runtime data must stream from behind <Suspense>.",
+      "answer": "### What the flag enables\n\n`cacheComponents: true` in `next.config.ts` (with `partialPrefetching: true` recommended alongside) is a stable top-level flag that replaced `experimental.ppr`, `dynamicIO`, and `useCache` from Next.js 15. In apps created with `create-next-app`, both options are already enabled.\n\nIt gives you:\n\n- the `'use cache'` directive and the `cacheLife` and `cacheTag` functions;\n- Partial Prerendering (PPR) as the default behavior;\n- a model where data is dynamic and uncached by default.\n\n### How PPR works\n\nAt build time Next.js produces the route's **static shell**: HTML of static parts, cached blocks, and `<Suspense>` fallbacks. It can be served instantly from a CDN. Anything that depends on the request (cookies, headers, `searchParams`, unknown `params`, uncached database reads) lives inside `<Suspense>` and streams during the request.\n\n```tsx\nexport default function Page() {\n  return (\n    <>\n      <Header />                    {/* static */}\n      <CachedPosts />               {/* 'use cache' → in the shell */}\n      <Suspense fallback={<CartSkeleton />}>\n        <Cart />                    {/* cookies() → streamed */}\n      </Suspense>\n    </>\n  )\n}\n```\n\n### What to keep in mind\n\n- An uncached read of runtime data or random values outside `<Suspense>` produces a `blocking-route` error/hint in dev and at build time.\n- Segment options `dynamic`, `revalidate`, `fetchCache`, and `dynamicParams` are removed when the flag is enabled; only the Node.js runtime is supported.\n- Short-lived `use cache` entries (`seconds`, `expire` < 5 minutes) do not make it into the prerender.\n- React `<Activity>` preserves navigation state: hidden routes are not unmounted.\n- For params outside `generateStaticParams`, the App Shell is served and completed in the background (ISR with Cache Components).",
+      "pitfalls": [
+        "Tries to enable cacheComponents and use export const dynamic/revalidate at the same time.",
+        "Leaves cookies() outside Suspense and gets a blocking-route error.",
+        "Thinks PPR requires experimental.ppr (the flag was removed in Next.js 16).",
+        "Runs Cache Components on the Edge runtime — the flag requires Node.js."
+      ],
+      "followUps": [
+        {
+          "q": "Where should a cookies()-dependent block go?",
+          "a": "Into an async component under `<Suspense>`: the fallback goes into the static shell, and the block with personal data streams on the request."
+        },
+        {
+          "q": "What happens to metadata that depends on data?",
+          "a": "It may stream for regular clients; for bots that need a complete `<head>`, Next.js renders the page dynamically."
+        }
+      ],
+      "topic": "Cache Components and Partial Prerendering",
+      "tags": [
+        "cache-components",
+        "ppr",
+        "suspense",
+        "next-16"
+      ]
+    }
   },
   {
     "id": "next-dynamic-rendering-connection",
@@ -784,7 +1180,34 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What switches a route to dynamic rendering, and what is connection() from next/server for?",
+      "shortAnswer": "Dynamic rendering is triggered by reading request-time data — cookies(), headers(), searchParams, unknown params — or by explicitly calling await connection(). connection() guarantees that the following code runs only after the request arrives, so random values and runtime env are computed per request rather than at build time.",
+      "answer": "### Dynamic rendering\n\nA route (or part of it) renders on every request if it accesses something only known at request time: `cookies()`, `headers()`, `searchParams`, dynamic `params` without `generateStaticParams`, or `connection()`. In the previous model this made the whole route dynamic; with Cache Components the static shell is kept and the dynamic part streams from behind `<Suspense>`.\n\n### What connection() is for\n\n`connection()` from `next/server` is an `await` that does not resolve during prerendering until a real user request arrives:\n\n```tsx\nimport { connection } from 'next/server'\n\nexport default async function Page() {\n  await connection()\n  // runs only on the request\n  const region = process.env.RUNTIME_REGION\n  return <p>{region} · {Math.random()}</p>\n}\n```\n\nUse it when:\n- reading runtime environment variables (`process.env`) from one image across environments: without `connection()` the value is inlined at build time;\n- you need `Math.random()`, `Date.now()`, or a call to a synchronous driver like `better-sqlite3` that cannot run at build time.\n\n### Difference from io()\n\n`io()` from `next/cache` also defers reading a random value/time outside prerendering, but it does not wait for the actual request: on a request, in the cache, and on the client it resolves immediately. `connection()` is specifically about waiting for the incoming request (e.g. runtime env). Both must be wrapped in `<Suspense>`, or you get a blocked shell.\n\n### Common mistake\n\nAdding `connection()` \"just in case\" to the root layout: this disables prerendering for everything below and kills the benefits of the static shell.",
+      "pitfalls": [
+        "Reads runtime env without connection() and gets a value baked in at build time.",
+        "Puts connection() in the root layout and deprives the app of the static shell.",
+        "Confuses connection() and io(): io() does not wait for a real request, it only defers execution."
+      ],
+      "followUps": [
+        {
+          "q": "Is connection() suitable for reading a random number?",
+          "a": "Yes, but usually `await io()` is enough: it is simpler and resolves immediately on the request. connection() is needed when the arrival of the request itself matters."
+        },
+        {
+          "q": "Why does reading cookies() in Cache Components not make the whole route dynamic?",
+          "a": "PPR splits the route: the static shell is rendered ahead of time, and the component calling cookies() streams inside Suspense on the request."
+        }
+      ],
+      "topic": "Dynamic rendering and connection()",
+      "tags": [
+        "dynamic-rendering",
+        "connection",
+        "caching",
+        "ppr"
+      ]
+    }
   },
   {
     "id": "next-streaming-suspense",
@@ -836,7 +1259,34 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How does streaming work in the App Router, and why is <Suspense> important beyond a pretty spinner?",
+      "shortAnswer": "The server sends HTML in chunks: the shell and fallbacks arrive immediately, and slow blocks stream as they become ready. In the Cache Components model, <Suspense> is also the boundary between the static shell and dynamic data: without it an uncached read blocks the route and validation reports an error.",
+      "answer": "### Mechanics\n\nNext.js streams HTML and embeds the RSC Payload in it. Fast parts and `<Suspense>` fallbacks land in the first chunk, slow async components in subsequent ones. The browser shows the fallback and then replaces it with the finished content. The same happens during client-side navigations.\n\n`loading.tsx` is an automatic Suspense boundary around the segment, while a manual `<Suspense>` lets you place the boundary more precisely.\n\n### Why the boundary matters structurally\n\n- **Better TTFB and perceived speed**: the shell appears immediately even if one block hangs for 2 seconds.\n- **Slow isolation**: an error or delay in one block does not hold back the others.\n- **Cache Components**: static and cached parts form the static shell, and anything that reads runtime data or an uncached database must sit under `<Suspense>`. Otherwise Next.js reports `blocking-route` and suggests wrapping the component or moving the read lower.\n\n### How not to break it\n\n- Do not put a single `<Suspense>` around the whole layout: wrapping the root delays the shell. Wrap the specific slow component.\n- Do not await independent requests sequentially: start the promises first, then `await`/`Promise.all`.\n- Move dynamic reads (`cookies`, `params`) down the tree so more static content lands in the shell.\n- Keep in mind that the fallback is included in prefetch and may flash on a direct visit; bots get a full render.\n\n```tsx\n<Suspense fallback={<RecommendationsSkeleton />}>\n  <Recommendations userId={userId} />\n</Suspense>\n```",
+      "pitfalls": [
+        "Wraps the whole page or layout in Suspense and thinks it made loading faster.",
+        "Leaves a slow request outside Suspense in Cache Components and gets a blocking-route error.",
+        "Awaits sequentially instead of starting independent requests in parallel."
+      ],
+      "followUps": [
+        {
+          "q": "What makes loading.tsx better than a manual Suspense?",
+          "a": "It automatically creates a boundary for the whole segment and participates in prefetch/partial prefetch, but it is less granular; a manual Suspense gives more precise control over what streams and when."
+        },
+        {
+          "q": "Why should the fallback not be heavy?",
+          "a": "It renders immediately and is part of the static shell/prefetch, so it bloats the critical HTML and can cause layout shift."
+        }
+      ],
+      "topic": "Streaming and Suspense",
+      "tags": [
+        "streaming",
+        "suspense",
+        "loading",
+        "ppr"
+      ]
+    }
   },
   {
     "id": "next-server-actions-basics",
@@ -888,7 +1338,34 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What are Server Actions, how are they declared, and how does calling one from a form differ from calling it from a handler?",
+      "shortAnswer": "A Server Action is an async function with the 'use server' directive that runs on the server while the client calls it over the network via POST. From a form you pass it to action; from an event handler you wrap it in startTransition; after a mutation Next.js can return updated UI in the same response.",
+      "answer": "### Declaration\n\nThe directive goes at the top of an async function (you can define it right inside a Server Component) or at the top of a separate file, and then all of its exports become Server Actions:\n\n```ts\n// app/actions.ts\n'use server'\n\nimport { revalidatePath } from 'next/cache'\n\nexport async function createPost(formData: FormData) {\n  const session = await auth()\n  if (!session?.user) throw new Error('Unauthorized')\n  await db.post.create({ data: { title: String(formData.get('title')), authorId: session.user.id } })\n  revalidatePath('/posts')\n}\n```\n\n### Calling from a form\n\n```tsx\nimport { createPost } from './actions'\n\nexport default function NewPost() {\n  return (\n    <form action={createPost}>\n      <input name=\"title\" />\n      <button type=\"submit\">Publish</button>\n    </form>\n  )\n}\n```\n\n`<form action={...}>` works without client JS (progressive enhancement) and gives pending state automatically via `useFormStatus`/`useActionState`.\n\n### Calling from a handler\n\nIn a Client Component you can call an imported Server Action manually, but you must wrap it in `startTransition`, otherwise React does not track the transition:\n\n```tsx\n'use client'\nimport { useTransition } from 'react'\nimport { deletePost } from './actions'\n\nexport function DeleteButton({ id }: { id: string }) {\n  const [pending, startTransition] = useTransition()\n  return (\n    <button disabled={pending} onClick={() => startTransition(() => deletePost(id))}>\n      Delete\n    </button>\n  )\n}\n```\n\n### What happens on call\n\nIt is always a POST. A single HTTP response can carry both the return value and the new RSC Payload of the current route if the action triggered immediate revalidation (`updateTag`, `revalidatePath`, `refresh`, `redirect`) or changed a cookie. The client executes Server Actions sequentially, one after another.",
+      "pitfalls": [
+        "Forgets 'use server' or makes the function non-async.",
+        "Calls a Server Action from onClick without startTransition and loses pending state.",
+        "Thinks a Server Action is a GET endpoint or that it can be called from another domain without setup."
+      ],
+      "followUps": [
+        {
+          "q": "Can you define a Server Action inline inside a Client Component?",
+          "a": "No. In a Server Component you can, with the directive in the function body; in client code you import the action from a file with 'use server'."
+        },
+        {
+          "q": "Does the updated page come back in the action response?",
+          "a": "Yes, if the action performed immediate revalidation or changed cookies: the return value and the new RSC Payload arrive in one response."
+        }
+      ],
+      "topic": "Server Actions: the basics",
+      "tags": [
+        "server-actions",
+        "use-server",
+        "forms",
+        "mutations"
+      ]
+    }
   },
   {
     "id": "next-server-actions-security",
@@ -940,7 +1417,35 @@
     "section": "next-security-proxy",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "What threats do Server Actions introduce, and how do you defend against them?",
+      "shortAnswer": "Every Server Action is a public POST endpoint, even if the button is visible only to admins. Inside it you must check authentication, authorize resource ownership, and validate input; return minimal data, do not rely on the UI, and never keep secrets in closures.",
+      "answer": "### Threat model\n\n`'use server'` turns a function into a network entry point. Next.js does not expose it as a UI route, but a POST can be sent directly with forged FormData and IDs. \"We only show the form to admins\" is not protection.\n\n### What the framework provides\n\n- **CSRF check**: `Origin` is compared with `Host`/`X-Forwarded-Host`; for a proxied domain configure `experimental.serverActions.allowedOrigins`.\n- **Body limit**: 1 MB by default (`bodySizeLimit`).\n- **Encrypted action IDs**: references to Server Actions are encrypted and periodically regenerated (at most 14 days), and unused actions are removed from the client bundle.\n- **Closure encryption**: variables captured by an inline action are encrypted. For multiple instances/builds set a stable `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`.\n\nThis reduces risk but does not replace application-level checks.\n\n### What to do in every action\n\n1. **Authentication**: get the session and verify it is valid.\n2. **Authorization**: check ownership of the resource by ID, using the session, not the client.\n3. **Validation**: `zod`/`valibot` for FormData; TypeScript types do not guarantee permissions.\n4. **Minimal response**: return a DTO/status, not a database record.\n5. **Idempotency and rate limiting** for expensive operations (emails, payments).\n\n```ts\n'use server'\nexport async function deletePost(postId: string) {\n  const session = await auth()\n  if (!session?.user) throw new Error('Unauthorized')\n  const post = await db.post.findFirst({ where: { id: postId, authorId: session.user.id } })\n  if (!post) throw new Error('Forbidden')\n  await db.post.delete({ where: { id: post.id } })\n  updateTag('posts')\n}\n```\n\nFor deletions it makes sense to require re-verification of the session or stricter authorization.",
+      "pitfalls": [
+        "Checks permissions only when rendering the form, not inside the Server Action.",
+        "Accepts the whole object from the client and updates it by id without checking the owner.",
+        "Returns the full database record with private fields from the action.",
+        "Thinks an encrypted action ID is sufficient authorization."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't you trust a user ID coming from the form?",
+          "a": "The client can supply someone else's identifier; identity and resource ownership must be derived from the session and checked in the database."
+        },
+        {
+          "q": "What happens with multiple instances without a shared encryption key?",
+          "a": "\"Failed to find Server Action\" errors: an action encrypted by one instance or build cannot be decrypted by another. A shared `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` is required."
+        }
+      ],
+      "topic": "Server Actions security",
+      "tags": [
+        "server-actions",
+        "security",
+        "authorization",
+        "validation"
+      ]
+    }
   },
   {
     "id": "next-use-action-state",
@@ -1000,7 +1505,40 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What happens to the form when it is submitted with an empty name field?",
+      "shortAnswer": "The Server Action receives the previous state as its first argument and returns the string 'Name is required', which becomes the new state and is rendered in the error paragraph. While the request is in flight, pending is true (the button is disabled), then resets, and no database record is created.",
+      "answer": "Correct answer: **the action returns an error string, the form shows \"Name is required\", `pending` is `true` for the duration of the request and then becomes `false`**.\n\nThe React 19 `useActionState` signature is `[state, formAction, isPending] = useActionState(action, initialState)`. The hook creates a wrapper you can pass to `<form action={...}>`.\n\n- The first argument to a Server Action used with `useActionState` is the previous state (initially `initial`), and the second is `FormData`.\n- The return value replaces `state`: with an empty field it is the string `'Name is required'`, so `{error && <p>...}` renders the message.\n- The third value is `pending`: React automatically runs the action in a transition and keeps `pending === true` while it executes. The button is disabled and changes its label.\n- `createUser` is not called: the empty `name` is rejected before the database write.\n- The expected error is returned as a value, not thrown: otherwise the error boundary would trigger.\n\nNuance: after the action completes, React resets uncontrolled form fields. If you need to preserve the entered value after an error, return it in state and pass it to the field's `defaultValue`.\n\nFor button state inside the form itself without `useActionState`, use `useFormStatus()` from `react-dom`, and `useOptimistic` for instant feedback.\n\n```tsx\nconst [error, action, pending] = useActionState(save, null)\n// save(prevState, formData) → new state\n<button disabled={pending}>{pending ? 'Saving…' : 'Save'}</button>\n```",
+      "pitfalls": [
+        "Forgets the first prevState argument in the action signature and breaks the call.",
+        "Throws validation errors as exceptions instead of returning state.",
+        "Expects the entered value to be preserved automatically after the action: uncontrolled fields are reset."
+      ],
+      "followUps": [
+        {
+          "q": "Where is useFormStatus used?",
+          "a": "In a child component of the form to get pending without prop drilling; it applies to the nearest parent form."
+        },
+        {
+          "q": "What is useOptimistic next to a Server Action?",
+          "a": "A hook that temporarily shows the expected state while the action runs and rolls back to the real state if it fails."
+        }
+      ],
+      "topic": "useActionState and forms",
+      "tags": [
+        "server-actions",
+        "use-action-state",
+        "forms",
+        "react-19"
+      ],
+      "options": [
+        "pending is always false because a Server Action cannot be tracked from the client",
+        "useActionState calls save during render and shows the error immediately",
+        "With an empty field the state becomes the string 'Name is required', the form shows it, and pending is true during the request and resets afterwards",
+        "With an empty field the Server Action throws an exception and error.tsx handles it"
+      ]
+    }
   },
   {
     "id": "next-server-action-idempotency",
@@ -1048,7 +1586,34 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "Why should Server Actions be idempotent, and how do repeated and concurrent calls behave?",
+      "shortAnswer": "Every call is a separate POST that can be repeated due to a double click, a retry, or a resubmitted form, so a mutation must be idempotent. Within one client Next.js executes Server Actions sequentially, but that does not protect against repeats or calls from other tabs and clients.",
+      "answer": "### What Next.js guarantees\n\nThe Next.js client dispatcher sends Server Actions **one at a time**: if the user clicks a button three times, the second and third run after the first finishes. This keeps the re-rendered tree consistent with the order of mutations.\n\nThis does not imply that:\n\n- the server queues actions — each request is handled independently and in parallel with other clients;\n- `Promise.all` on the client parallelizes actions — it only queues them;\n- exactly-once delivery is guaranteed: a response can be lost, the user can refresh the tab, resubmit the form, or a proxy can retry.\n\n### What makes a mutation idempotent\n\n- **Idempotency key** in a hidden form field: the client generates a UUID, the server stores the key (unique index in the DB/Redis) and on a repeat returns the result of the first call.\n- **Unique constraints and upsert**: instead of `INSERT` — `INSERT ... ON CONFLICT DO NOTHING`/upsert by a natural key.\n- **State checks**: \"pay for the order if it is still in pending status\" with an atomic status update or optimistic locking.\n- **Side effects via outbox/deduplication**: emails and payments must not be sent twice on a repeat.\n\n```ts\n'use server'\nexport async function placeOrder(formData: FormData) {\n  const key = String(formData.get('idempotencyKey'))\n  const existing = await db.order.findUnique({ where: { idempotencyKey: key } })\n  if (existing) return { orderId: existing.id }\n  ...\n}\n```\n\nUI side: disable the button while `pending`, update the interface optimistically, and treat a repeat error as a normal scenario rather than \"something broke\".",
+      "pitfalls": [
+        "Thinks Next.js guarantees exactly-once delivery and execution.",
+        "Tries to parallelize Server Actions with Promise.all on the client.",
+        "Charges money or sends an email without idempotency — a double submit runs the operation twice."
+      ],
+      "followUps": [
+        {
+          "q": "Where should the idempotency key be generated?",
+          "a": "On the client once per form/action (e.g. in state or a hidden field) and reused on repeats, then checked on the server with a unique index."
+        },
+        {
+          "q": "How do you guard against a double click in the UI?",
+          "a": "Use pending from `useActionState`/`useTransition` and `disabled` on the button, but still verify idempotency on the server."
+        }
+      ],
+      "topic": "Server Actions idempotency",
+      "tags": [
+        "server-actions",
+        "idempotency",
+        "mutations",
+        "reliability"
+      ]
+    }
   },
   {
     "id": "next-route-handlers-vs-actions",
@@ -1100,7 +1665,34 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "When should you use a Route Handler (route.ts) and when a Server Action?",
+      "shortAnswer": "A Route Handler is a public HTTP endpoint for webhooks, external and mobile clients, streaming, and custom responses. A Server Action is an internal mutation from a UI form that can return data and update RSC in the same response; for regular forms it is simpler, while a Route Handler is needed when you need an HTTP contract.",
+      "answer": "### Route Handler\n\nA file `app/api/.../route.ts` exports handlers `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` and works with the Web `Request`/`Response` (extended as `NextRequest`/`NextResponse`). It cannot live in the same segment as `page.tsx`.\n\n```ts\n// app/api/webhooks/stripe/route.ts\nimport type { NextRequest } from 'next/server'\n\nexport async function POST(req: NextRequest) {\n  const signature = req.headers.get('stripe-signature')\n  if (!signature) return new Response('Missing signature', { status: 400 })\n  // verify the signature and handle the event\n  return Response.json({ received: true })\n}\n```\n\nWhen it fits:\n- webhooks and third-party integrations;\n- public or partner API, mobile clients;\n- non-standard responses: files, redirects, streaming, custom headers, CORS;\n- `GET` endpoints not called from forms (e.g. RSS/JSON for a widget).\n\n### Server Action\n\nA function with `'use server'` for mutations initiated by your UI: forms, buttons, optimistic updates. It is called over POST, receives `FormData`/arguments, can return a value for `useActionState`, and can update the UI in the same response. It is not meant to be a general-purpose REST API: there are no HTTP methods, status codes, or convenient contracts for external consumers.\n\n### How to choose\n\n- A mutation from your own form/button → Server Action.\n- You need an HTTP contract, an external client, a webhook, or streaming → Route Handler.\n- To read data from a Server Component, do not call your own Route Handler: call the DAL directly.\n- In both cases, verify authentication, authorization, and validation on the server.",
+      "pitfalls": [
+        "Builds the entire API on Server Actions even though a mobile app or webhooks must call it.",
+        "Calls its own Route Handler over HTTP from a Server Component instead of calling the function directly.",
+        "Forgets authorization in a Route Handler, assuming \"it is an internal API anyway\"."
+      ],
+      "followUps": [
+        {
+          "q": "Can a Server Action return JSON to an external client?",
+          "a": "Technically the action responds, but it is not an HTTP API: no methods, status codes, or stable contract. External clients need a Route Handler."
+        },
+        {
+          "q": "Are Route Handlers cached by default?",
+          "a": "No. GET can be cached via `force-static` in the previous model or via `use cache` in a helper with Cache Components."
+        }
+      ],
+      "topic": "Route Handlers vs Server Actions",
+      "tags": [
+        "route-handlers",
+        "server-actions",
+        "api",
+        "app-router"
+      ]
+    }
   },
   {
     "id": "next-route-handler-caching",
@@ -1159,7 +1751,40 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "How do GET Route Handlers behave with respect to caching in Next.js 16?",
+      "shortAnswer": "Route Handlers are not cached by default. With cacheComponents enabled, GET follows the route model: it is prerendered if it does not read request-time or uncached data, and use cache is used in a helper function, not in the handler body. Without cacheComponents, caching is enabled via dynamic = 'force-static'.",
+      "answer": "Correct answer: **they are not cached by default; beyond that it depends on the caching mode**.\n\n### Without Cache Components\n\n- `GET` is not cached unless you explicitly opt in: `export const dynamic = 'force-static'` (or `fetch` options with `force-cache`/`revalidate`).\n- `POST`, `PUT`, `PATCH`, `DELETE` are never cached.\n- Reading `cookies()`, `headers()`, or `request` makes the handler dynamic.\n\n### With Cache Components (`cacheComponents: true`)\n\n- `GET` follows the same model as UI routes: if the handler does not touch the request, network, database, random values, or runtime APIs, it can be prerendered at build time.\n- Accessing `request.url`, `request.headers`, `cookies()`, `headers()`, `connection()`, or `Math.random()` stops prerendering and makes the response dynamic.\n- `use cache` **cannot** be written directly in a `GET` / `POST` body — move the directive into a separate async function:\n\n```ts\n// app/api/products/route.ts\nimport { cacheLife } from 'next/cache'\n\nexport async function GET() {\n  return Response.json(await getProducts())\n}\n\nasync function getProducts() {\n  'use cache'\n  cacheLife('hours')\n  return db.product.findMany()\n}\n```\n\n- A cached response is revalidated according to `cacheLife` on the next request.\n- Segment-level `export const dynamic` is not supported with `cacheComponents` enabled.\n\n### Why the other options are wrong\n\n`use cache` in the handler body is a compile error; POST is not cached; \"always static\" is wrong because reading the request turns GET dynamic.",
+      "pitfalls": [
+        "Expects GET to be cached automatically and is surprised by database queries on every call.",
+        "Writes 'use cache' in the route handler body and gets an error.",
+        "Tries to use export const dynamic with cacheComponents enabled."
+      ],
+      "followUps": [
+        {
+          "q": "How do you make a dynamic GET with Cache Components?",
+          "a": "Read the request (`request.headers`, `cookies()`) or call `await connection()`; then prerendering stops and the response is built on the request."
+        },
+        {
+          "q": "Can you cache a POST response?",
+          "a": "The standard Next.js cache does not apply to POST; if you need to cache the computed result, cache the function with `use cache` or an external cache."
+        }
+      ],
+      "topic": "Caching Route Handlers",
+      "tags": [
+        "route-handlers",
+        "caching",
+        "cache-components",
+        "get"
+      ],
+      "options": [
+        "Route Handlers are not cached by default; with cacheComponents GET is prerendered unless it reads request-time/uncached data, and use cache goes into a helper; without cacheComponents caching is enabled via dynamic = 'force-static'",
+        "All Route Handlers are cached like static pages until you call cookies()",
+        "GET always runs at build time, and POST is cached by URL",
+        "use cache can be written directly in the GET body, and then the response is cached forever"
+      ]
+    }
   },
   {
     "id": "next-proxy-instead-of-middleware",
@@ -1211,7 +1836,35 @@
     "section": "next-security-proxy",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "What changed in Next.js 16 with middleware.ts → proxy.ts, and what are the limitations of Proxy?",
+      "shortAnswer": "In Next.js 16 middleware was renamed to proxy (file proxy.ts, export proxy) to emphasize the network boundary. Proxy always runs on the Node.js runtime, executes before rendering, and is suitable for redirects, rewrites, and headers, but not for slow data fetching and not as full authorization.",
+      "answer": "### What changed\n\n`middleware.ts` and the `middleware` export are deprecated; the new file is `proxy.ts` at the project root (or in `src/`, at the same level as `app/`), and the export is default or named `proxy`. Flags such as `skipMiddlewareUrlNormalize` were renamed to `skipProxyUrlNormalize`.\n\n```ts\n// proxy.ts\nimport { NextResponse } from 'next/server'\nimport type { NextRequest } from 'next/server'\n\nexport function proxy(request: NextRequest) {\n  if (!request.cookies.has('session') && request.nextUrl.pathname.startsWith('/dashboard')) {\n    return NextResponse.redirect(new URL('/login', request.url))\n  }\n  return NextResponse.next()\n}\n\nexport const config = {\n  matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)'],\n}\n```\n\n### Limitations\n\n- **Node.js runtime only**: `edge` is not supported, and `export const runtime` cannot be configured. The deprecated `middleware` remains for edge scenarios.\n- **Not for slow requests**: do not query the database on every request; checks in Proxy must be optimistic, based on cookies/headers.\n- **Directives do not work**: `'use cache'` and `'use server'` are not transformed in Proxy, and `fetch` with `cache`/`next.tags`/`revalidate` is not cached.\n- **Do not share state**: do not rely on shared modules or globals — the code may run on the CDN edge.\n- **Matcher**: without it Proxy runs on every request, including `_next/static`, `_next/image`, and files from `public`, which can accidentally break assets or block static files with authorization.\n- **One file per project**; logic can be imported from modules.\n- **Not supported with `output: 'export'`**.\n\n### What it is good for\n\nRedirects and rewrites, A/B tests, adding headers, locales, an optimistic check for a session cookie. Real session and permission checks belong in the Data Access Layer, Server Components, Server Actions, and Route Handlers. You can pass data from Proxy to the app via headers, cookies, or rewrites.",
+      "pitfalls": [
+        "Tries to use the edge runtime or export const runtime in proxy.ts.",
+        "Does a database query in Proxy on every prefetch and gets slow pages.",
+        "Forgets the matcher and breaks static asset loading or redirects them.",
+        "Treats Proxy as sufficient data protection and does not check permissions in the DAL."
+      ],
+      "followUps": [
+        {
+          "q": "Why must a session check in Proxy be optimistic?",
+          "a": "Proxy runs on every request, including prefetches and static assets; a database round-trip there is expensive, so it is limited to cookie reads and a quick redirect, while the exact check is done closer to the data."
+        },
+        {
+          "q": "Where should logic that needs Node.js APIs and data go?",
+          "a": "Into a Server Component, Server Action, or Route Handler; if needed, into the Data Access Layer."
+        }
+      ],
+      "topic": "proxy.ts instead of middleware.ts",
+      "tags": [
+        "proxy",
+        "middleware",
+        "routing",
+        "next-16"
+      ]
+    }
   },
   {
     "id": "next-auth-route-protection",
@@ -1263,7 +1916,35 @@
     "section": "next-security-proxy",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "How do you reliably protect routes and data in the App Router?",
+      "shortAnswer": "Protection is built in several layers: an optimistic redirect in proxy.ts based on a cookie, session and permission checks in the Data Access Layer next to the data, and in Server Actions and Route Handlers. A layout is not a guarantee: it does not re-render on navigation and does not prevent nested segments from rendering.",
+      "answer": "### Layers of protection\n\n1. **Proxy (optional)** — a fast redirect based on the presence/signature of a cookie without a DB call. It is a UX filter, not a security boundary: Proxy also runs on prefetches, so heavy checks are not allowed there.\n2. **Data Access Layer (DAL)** — a module with `import 'server-only'` where queries and authorization live. For example, `getCurrentUser`, wrapped in `React.cache`, verifies the session and returns a safe DTO; every data-fetching function checks permissions.\n\n```ts\nimport 'server-only'\nimport { cache } from 'react'\nimport { cookies } from 'next/headers'\n\nexport const getCurrentUser = cache(async () => {\n  const session = await verifySession((await cookies()).get('session')?.value)\n  if (!session?.userId) return null\n  return new UserDto(session.userId) // safe fields only\n})\n```\n3. **Server Actions** — check the session and resource ownership inside every action.\n4. **Route Handlers** — check the session/token and permissions, without assuming the endpoint is \"internal\".\n\n### Why a layout is a bad place for checks\n\n- A layout does not re-render on client-side navigations within its segment, so the check may not run for a new page.\n- A layout does not control rendering of other segments and parallel slots: a slot hidden in the layout still renders and ends up in the RSC Payload.\n- Perform the check in the page or next to the data — where the user actually receives the content.\n\n### Streaming and the shell\n\n`await cookies()` or `getUser()` at the top level of a layout delays the first chunk and hides `{children}`. If the session is needed only for the user menu, move the check into a separate component under `<Suspense>` so the rest of the page streams immediately. Do not wrap content in Suspense that must be hidden until the check completes unless you are ready for fallback states.\n\n### Details\n\n- For 403/401 you can use `forbidden()`/`unauthorized()` with `experimental.authInterrupts` enabled.\n- Do not pass the whole session object to Client Components: only the required fields and with taint protection.\n- Store passwords as argon2/bcrypt hashes and sessions in an httpOnly `secure` `sameSite` cookie (or use a ready-made library like Auth.js).",
+      "pitfalls": [
+        "Checks authorization only in a layout and considers the route protected.",
+        "Performs permission checks only on the client or only when rendering a button.",
+        "Queries the database from proxy.ts on every request and prefetch.",
+        "Stores the session in localStorage instead of an httpOnly cookie."
+      ],
+      "followUps": [
+        {
+          "q": "Why does a check in a layout not protect parallel slots?",
+          "a": "The layout does not control which segments the router renders: slots render independently, and their content can end up in the RSC Payload even if the layout did not render it."
+        },
+        {
+          "q": "Why use React.cache in the DAL?",
+          "a": "So that `getCurrentUser` runs once per request even when called from different components, and does not duplicate session decoding."
+        }
+      ],
+      "topic": "Authentication and route protection",
+      "tags": [
+        "authentication",
+        "authorization",
+        "proxy",
+        "dal"
+      ]
+    }
   },
   {
     "id": "next-metadata-seo",
@@ -1310,7 +1991,34 @@
     "section": "next-config-deploy",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "How does the Metadata API work in the App Router: metadata, generateMetadata, and inheritance?",
+      "shortAnswer": "In layout.tsx and page.tsx (Server Components only) you export a static metadata object or an async generateMetadata({ params, searchParams }) function. Metadata is collected from the root down to the page: nested fields override parent ones, title.template standardizes titles, and metadataBase sets the base for URLs.",
+      "answer": "### Static and dynamic metadata\n\n```tsx\n// app/layout.tsx\nimport type { Metadata } from 'next'\n\nexport const metadata: Metadata = {\n  metadataBase: new URL('https://example.com'),\n  title: { default: 'Store', template: '%s — Store' },\n  description: 'The best products',\n}\n```\n\n```tsx\n// app/products/[id]/page.tsx\nimport type { Metadata } from 'next'\n\nexport async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {\n  const { id } = await params\n  const product = await getProduct(id)\n  return {\n    title: product.name,               // → \"Sneakers — Store\"\n    openGraph: { images: [`/og/${id}.png`] },\n  }\n}\n\nexport default async function Page() { /* ... */ }\n```\n\n`metadata` and `generateMetadata` work only in server components; `params` and `searchParams` in `generateMetadata` are Promises. `title.template` from a layout applies to child segments' `title`, and `title.absolute` opts out.\n\n### Inheritance\n\nMetadata fields merge top-down: the page overrides what the layout set, and fields not listed are inherited. Nested objects (e.g. `openGraph`) are replaced, so repeat the fields you need in full.\n\n### What else the Metadata API provides\n\n- **File conventions**: `icon`, `opengraph-image.tsx`, `sitemap.ts`, `robots.ts` — Next.js generates the tags and routes.\n- **viewport/themeColor** are moved to separate `viewport`/`generateViewport` exports.\n- **`metadataBase`** is needed so relative OG image URLs become absolute.\n- **Metadata streaming**: on dynamic pages metadata may arrive after the HTML; for bots like Twitterbot/Slackbot (`htmlLimitedBots`) Next.js renders the page with a full `<head>`.\n- Deduplicate repeated requests between `generateMetadata` and the page with `React.cache`.\n\nFor products/articles with a limited set of pages, metadata is static and ends up in the prerender.",
+      "pitfalls": [
+        "Tries to export metadata or generateMetadata from a Client Component — that is not supported.",
+        "Forgets to await params in generateMetadata and gets undefined.",
+        "Does not set metadataBase and is then surprised by relative URLs in og:image."
+      ],
+      "followUps": [
+        {
+          "q": "How do you set up a title template for the whole site?",
+          "a": "Set `title: { template: '%s — Site', default: 'Site' }` in the root layout; child pages return only their own title."
+        },
+        {
+          "q": "Why may metadata of a dynamic page miss the first HTML?",
+          "a": "It is streamed separately so it does not block rendering; the exception is services defined as htmlLimitedBots, for which the page is rendered with a finished head."
+        }
+      ],
+      "topic": "Metadata API and SEO",
+      "tags": [
+        "metadata",
+        "seo",
+        "generate-metadata",
+        "app-router"
+      ]
+    }
   },
   {
     "id": "next-image-optimization",
@@ -1362,7 +2070,35 @@
     "section": "next-config-deploy",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "How does next/image optimize images, and what is important to know in Next.js 16?",
+      "shortAnswer": "<Image> generates an adaptive srcset/sizes, serves modern formats, lazy-loads images, and reserves space to prevent CLS. In Next.js 16 priority is deprecated in favor of preload, qualities defaults to [75], and external sources are allowlisted via remotePatterns.",
+      "answer": "### What the component does\n\n- **Size and format optimization**: the built-in loader resizes images per request and serves WebP/AVIF; `sizes` tells the browser which size to pick from `srcset`.\n- **CLS prevention**: for static imports width/height are known automatically; for remote images and `src` strings specify `width`/`height` or `fill` with sized parent.\n- **Lazy loading**: `loading=\"lazy\"` by default.\n- **Blur placeholder**: `placeholder=\"blur\"` + `blurDataURL` (automatic for static imports).\n\n```tsx\nimport Image from 'next/image'\n\n<Image src=\"/hero.jpg\" alt=\"Collection\" width={1200} height={630} preload fetchPriority=\"high\" />\n```\n\n### Changes in Next.js 16\n\n- **`priority` is deprecated** → use `preload` for the LCP image; add `fetchPriority=\"high\"` if needed.\n- **`qualities` defaults to `[75]`**: any other quality must be explicitly allowed in `images.qualities`, otherwise it is coerced to the nearest allowed value.\n- **`minimumCacheTTL` defaults to 4 hours** instead of 60 seconds.\n- **`images.domains` is deprecated** → `images.remotePatterns` with protocol/hostname/pathname.\n- Local images with a query string require `images.localPatterns` with `search`.\n- By default local IPs are blocked (`dangerouslyAllowLocalIP`), at most 3 redirects are followed (`maximumRedirects`), and SVG is not optimized without `dangerouslyAllowSVG`.\n\n### When to use a custom loader\n\nIf images are already served by an external CDN (Cloudinary, imgix, etc.), configure `loader`/`loaderFile`. Then built-in `remotePatterns` and other optimizer protections no longer apply — your loader implements them. For static export (`output: 'export'`) the default loader is unavailable: use `unoptimized` or a custom loader.",
+      "pitfalls": [
+        "Sets priority on every image or does not use preload for the LCP image.",
+        "Forgets sizes for fill/responsive images and ships a heavy srcset.",
+        "Allows remotePatterns like \"any host\" and opens up SSRF/optimizer abuse.",
+        "Expects optimization with output: 'export' without a custom loader."
+      ],
+      "followUps": [
+        {
+          "q": "How does preload differ from priority?",
+          "a": "`preload` explicitly injects a `<link rel=\"preload\">` for the image and arrived in Next.js 16 to replace the deprecated `priority`; `fetchPriority` is set separately."
+        },
+        {
+          "q": "Why does fill need sizes?",
+          "a": "Without `sizes` the browser assumes the image spans the full viewport width and downloads an overly large variant."
+        }
+      ],
+      "topic": "Image optimization",
+      "tags": [
+        "images",
+        "next-image",
+        "performance",
+        "next-16"
+      ]
+    }
   },
   {
     "id": "next-font-optimization",
@@ -1409,7 +2145,34 @@
     "section": "next-config-deploy",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "How does next/font eliminate external requests and layout shift when loading fonts?",
+      "shortAnswer": "At build time next/font downloads Google fonts or takes local files and serves them from your domain, generating CSS with fallback metrics to reduce shift. A font is applied via className or a CSS variable; display: 'swap' and preload are enabled by default.",
+      "answer": "### How it works\n\nAt build time `next/font` downloads the specified fonts and stores them as static assets of the application. The browser no longer requests `fonts.googleapis.com`, which speeds up loading and removes a privacy concern. Next.js generates the `@font-face` rules and picks a fallback with adjusted metrics (`size-adjust`, `ascent-override`) so text does not \"jump\" when the web font swaps in — this reduces CLS.\n\n```tsx\n// app/layout.tsx\nimport { Inter } from 'next/font/google'\n\nconst inter = Inter({\n  subsets: ['latin'],\n  display: 'swap',\n  variable: '--font-inter',\n})\n\nexport default function RootLayout({ children }: { children: React.ReactNode }) {\n  return (\n    <html lang=\"ru\" className={inter.variable}>\n      <body>{children}</body>\n    </html>\n  )\n}\n```\n\n### Google and local fonts\n\n- `next/font/google` — a variable or font functions; for a variable font you do not need to list weights.\n- `next/font/local` — your own files: `src: './fonts/MyFont.woff2'` or an array of sources with `weight`/`style`.\n- A font can be applied via `className` (applied to an element) or via `variable` (a CSS variable for Tailwind/CSS Modules). The scope is the component where the function is called; for the whole app, call the font in the root layout.\n\n### Options and pitfalls\n\n- `display` defaults to `'swap'`, `preload` to `true`: a preload link for the specified `subsets` is added to `<head>`.\n- Specify only the `subsets` you need, otherwise preload pulls extra files.\n- `preload: false` is appropriate for fonts used on rare pages.\n- `adjustFontFallback` tunes fallback metrics; disable it deliberately.\n- Do not load Google Fonts via a plain `<link>`/`@import` — that brings back the external request and FOUT/CLS.\n- One font instance per module; do not call `Inter()` inside a component on every render.",
+      "pitfalls": [
+        "Loads fonts with a <link> tag to Google Fonts and loses self-hosting and CLS protection.",
+        "Omits subsets or specifies extras, bloating preload.",
+        "Calls next/font inside a component's render instead of at module level."
+      ],
+      "followUps": [
+        {
+          "q": "Why does the fallback font not cause a big shift?",
+          "a": "Next.js generates a fallback with metrics adjusted to the web font (size-adjust and other descriptors), so lines take a similar height."
+        },
+        {
+          "q": "How do you use two fonts?",
+          "a": "Call two functions at module level and apply both via className or CSS variables on the required elements."
+        }
+      ],
+      "topic": "Font optimization",
+      "tags": [
+        "fonts",
+        "next-font",
+        "performance",
+        "cls"
+      ]
+    }
   },
   {
     "id": "next-dynamic-import-code-splitting",
@@ -1456,7 +2219,34 @@
     "section": "next-config-deploy",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "When do you need next/dynamic, and how does it differ from a regular import in the App Router?",
+      "shortAnswer": "The App Router already splits client code by route, and next/dynamic (a wrapper over React.lazy and Suspense) splits code within a route — for example, a heavy editor not everyone needs and not immediately. ssr: false is only allowed in Client Components and disables server rendering for that chunk.",
+      "answer": "### What Next.js already does\n\nNext.js automatically code-splits the client bundle by route: the user loads JS only for the current page. Server Components never enter the client bundle at all. `next/dynamic` is needed when a single route contains large or rarely used client code.\n\n### How to use it\n\n```tsx\n'use client'\nimport { useState } from 'react'\nimport dynamic from 'next/dynamic'\n\nconst Editor = dynamic(() => import('./editor'), {\n  loading: () => <p>Loading the editor…</p>,\n  ssr: false,\n})\n\nexport function CommentBox() {\n  const [open, setOpen] = useState(false)\n  return (\n    <>\n      <button onClick={() => setOpen(true)}>Open editor</button>\n      {open && <Editor />}\n    </>\n  )\n}\n```\n\n`next/dynamic` is a composition of `React.lazy()` and `<Suspense>`. If `loading` or `ssr: false` is provided, the component creates a Suspense boundary with that fallback itself.\n\n### When it makes sense\n\n- heavy libraries/editors/charts opened on click;\n- code that reads `window`/`document` at import time — with `ssr: false`;\n- rarely opened modals and tabs.\n\nDo not wrap small, always-visible components: every dynamic import is an extra network request. For code that is certain to be needed after interaction, it is useful to preload the module (e.g. on hover/focus) so the click does not wait for the download.\n\n### Important limitations\n\n- `ssr: false` **does not work in Server Components** — move the wrapper into a client component. For browser-only rendering without lazy loading there is `use(browser())` inside `<Suspense>`.\n- A dynamic import of a Server Component lazily loads only its client children and prefetches CSS, not the server component itself.\n- An alternative without Next.js specifics is `React.lazy()` + `<Suspense>`, but `ssr: false` is not available there.",
+      "pitfalls": [
+        "Uses ssr: false in a Server Component and gets an error.",
+        "Wraps everything in dynamic imports and creates dozens of extra requests.",
+        "Thinks next/dynamic lazily loads the Server Component code itself."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a dynamic import make UX worse?",
+          "a": "If the module is needed right at the first render or click, the user waits for an extra network chunk. It is better to import it normally or preload the module ahead of time."
+        },
+        {
+          "q": "How does ssr: false differ from use(browser())?",
+          "a": "`ssr: false` excludes the module from server rendering and loads it lazily, while `use(browser())` defers rendering until the browser without necessarily splitting the code into a separate chunk."
+        }
+      ],
+      "topic": "next/dynamic and code splitting",
+      "tags": [
+        "dynamic-import",
+        "code-splitting",
+        "performance",
+        "next-dynamic"
+      ]
+    }
   },
   {
     "id": "next-static-export",
@@ -1504,7 +2294,35 @@
     "section": "next-config-deploy",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "What can and cannot you do with output: 'export' in Next.js 16?",
+      "shortAnswer": "Static export generates HTML/CSS/JS into out/ at build time and needs no Node server. Therefore dynamic routes must be listed in generateStaticParams, and Server Actions, cookies(), Route Handlers that use Request, Proxy, redirects, ISR, and built-in image optimization are unavailable.",
+      "answer": "### How to enable it\n\n```ts\n// next.config.ts\nconst nextConfig = { output: 'export' }\nexport default nextConfig\n```\n\n`next build` creates an `out/` folder with finished HTML files and assets that you can deploy to any static host or CDN.\n\n### What works\n\n- Server Components run at build time; their HTML and RSC Payload go into the static output.\n- Client-side data fetching (SWR, TanStack Query) and client navigations between prebuilt pages work like an SPA.\n- `generateStaticParams` lists all variants of dynamic routes.\n- `next/font` and `next/image` with `unoptimized` or a custom loader.\n\n### What does not work\n\n- dynamic routes without `generateStaticParams` or with `dynamicParams: true`;\n- Route Handlers that depend on `Request`, as well as `cookies()`, `headers()`, Draft Mode;\n- Server Actions, Proxy (`proxy.ts`), `redirects`, `rewrites`, `headers` from the config;\n- ISR and server-side revalidation;\n- the standard `next/image` loader (use `unoptimized` or a custom loader);\n- intercepting routes `(..)`.\n\nAlso, as of Next.js 16, Cache Components and Partial Prefetching are **not supported** with static export — they must be disabled. Using forbidden functionality in `next dev` produces an error, as with `dynamic = 'error'`.\n\n### When it fits\n\nMarketing sites, documentation, blogs with content known at build time. For forms, authentication, personal data, and APIs you need a server (Node/self-host or a platform like Vercel).",
+      "pitfalls": [
+        "Tries to use Server Actions or cookies() with output: 'export'.",
+        "Forgets generateStaticParams for a dynamic route and gets a build error.",
+        "Leaves cacheComponents/partialPrefetching enabled with static export.",
+        "Expects next/image to optimize images without a custom loader."
+      ],
+      "followUps": [
+        {
+          "q": "How do you optimize images with static export?",
+          "a": "Set `images.unoptimized: true` or a custom `loader`/`loaderFile` that serves already optimized images from a CDN."
+        },
+        {
+          "q": "Can you later move from static export to server rendering?",
+          "a": "Yes, export is a build mode; removing output: 'export' lets you enable server features and redeploy the app."
+        }
+      ],
+      "topic": "Static export",
+      "tags": [
+        "static-export",
+        "deployment",
+        "limitations",
+        "next-16"
+      ]
+    }
   },
   {
     "id": "next-self-hosting-standalone",
@@ -1556,7 +2374,35 @@
     "section": "next-config-deploy",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "What should you consider when self-hosting Next.js across multiple instances, and what is output: 'standalone' for?",
+      "shortAnswer": "output: 'standalone' builds a minimal server with traced dependencies in .next/standalone, to which you must copy public and .next/static. For multiple instances, a shared cache handler, a shared NEXT_SERVER_ACTIONS_ENCRYPTION_KEY, the same build ID/deploymentId, and a reverse proxy in front of the app are critical.",
+      "answer": "### Standalone build\n\n```ts\n// next.config.ts\nconst nextConfig = {\n  output: 'standalone',\n  outputFileTracingRoot: process.cwd(), // useful in a monorepo\n}\nexport default nextConfig\n```\n\nAfter `next build` you get `.next/standalone` with a minimal `server.js` and only the needed files from `node_modules`. Running it:\n\n```bash\ncp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/\nnode .next/standalone/server.js\n```\n\nNext.js does not copy `public` and `.next/static` itself — you must place them alongside manually or serve them from a CDN. `PORT` and `HOSTNAME` are set via environment variables.\n\n### Multiple instances behind a load balancer\n\n- **Cache**: by default, ISR/page cache is stored in memory and on local disk of each instance. For a shared view, configure `cacheHandler` (Redis, S3, etc.) and usually `cacheMaxMemorySize: 0`. The handler must serialize Buffer/Map and index tags, otherwise `revalidateTag` on one pod will not see another.\n- **`cacheHandlers` for `use cache`**: for Cache Components, a shared durable cache is provided by `'use cache: remote'` with a configured handler.\n- **Server Actions key**: `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` must be the same across all instances and builds (base64, AES key of 16/24/32 bytes). Otherwise encrypted closures and action IDs cannot be decrypted — \"Failed to find Server Action\".\n- **Deployment version**: build one artifact and roll it out; for rolling deployments set a stable `generateBuildId` or `deploymentId`, otherwise a client with an old tab requests chunks that no longer exist.\n- **Reverse proxy** (nginx, Envoy) in front of the Node server: body limits, rate limiting, TLS, slow connection protection.\n- **Runtime env**: `NEXT_PUBLIC_*` is inlined at build time; server variables that must be read at runtime should be read after `await connection()`.\n- **Graceful shutdown** and health checks, `instrumentation.ts` for starting telemetry.\n- **Images**: the built-in optimizer needs `sharp` in production.\n\nFor a simple single-instance project with a persistent disk, `next start` is enough; standalone is for a compact Docker image and predictable deployment.",
+      "pitfalls": [
+        "Runs standalone but forgets to copy public and .next/static and gets pages without styles and images.",
+        "Rolls out several pods without a shared cache handler and sees cache inconsistency.",
+        "Sets different NEXT_SERVER_ACTIONS_ENCRYPTION_KEY values across instances and hits Server Actions errors.",
+        "Builds an image per environment, even though NEXT_PUBLIC_* is inlined at build time."
+      ],
+      "followUps": [
+        {
+          "q": "Why must public and .next/static be copied manually in standalone?",
+          "a": "They are meant to be served from a CDN or copied next to server.js; the minimal server does not include them in the bundle by default."
+        },
+        {
+          "q": "What happens during a rolling deployment without deploymentId?",
+          "a": "Old clients may reference removed chunks and old Server Action IDs; version skew causes load errors and \"Failed to find Server Action\"."
+        }
+      ],
+      "topic": "Self-hosting and standalone",
+      "tags": [
+        "self-hosting",
+        "standalone",
+        "deployment",
+        "cache-handler"
+      ]
+    }
   },
   {
     "id": "next-observability-instrumentation",
@@ -1604,7 +2450,35 @@
     "section": "next-config-deploy",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "How do you wire up observability in a Next.js app, and what are instrumentation.ts and onRequestError for?",
+      "shortAnswer": "instrumentation.ts at the root (or src) exports register(), which runs once when the server instance starts before requests are handled — there you register OpenTelemetry and monitoring SDKs. The onRequestError hook receives server errors with request context and sends them to Sentry/OTel without wrapping every handler.",
+      "answer": "### The startup point\n\nThe `instrumentation.ts` file goes in the project root or in `src/`. The `register()` export is called once when a new server instance initializes and must finish before the server starts accepting requests:\n\n```ts\n// instrumentation.ts\nimport { registerOTel } from '@vercel/otel'\n\nexport function register() {\n  registerOTel('my-app')\n}\n```\n\nHere you register the OpenTelemetry SDK, initialize Sentry/DataDog, or warm up connections. In `register()` you can check `process.env.NEXT_RUNTIME` if the code should run only in Node.js.\n\n### Request errors\n\n`onRequestError(err, request, context)` is called when the server caught an error while handling a request: in a Server Component, Server Action, Route Handler, or Proxy. It receives the request `path`, `method`, `headers`, and `context` (router, route, render type):\n\n```ts\nimport type { Instrumentation } from 'next'\n\nexport const onRequestError: Instrumentation.onRequestError = async (err, request, context) => {\n  await reportError({\n    message: err instanceof Error ? err.message : String(err),\n    digest: typeof err === 'object' && err !== null && 'digest' in err ? String(err.digest) : undefined,\n    path: request.path,\n    routerKind: context.routerKind,\n    routePath: context.routePath,\n  })\n}\n```\n\nThe error may be wrapped by React during Server Component rendering — in that case `digest` helps identify the original type. You must `await` the async report, otherwise it may not complete.\n\n### What else to consider\n\n- Browser errors are caught by the error boundary (`error.tsx`) and client-side `instrumentation-client.ts`; server `onRequestError` does not see them.\n- User metrics (TTFB, LCP, INP) are collected via `useReportWebVitals` or external analytics.\n- `after()` lets you send telemetry/logs after the response is sent without delaying the user.\n- Do not log secrets, tokens, or personal data; use structured logs with a request id.\n- In dev, `logging` in `next.config` and forwarding the browser console to the terminal are useful.",
+      "pitfalls": [
+        "Tries to initialize OTel inside a layout or every Route Handler — that is what register() is for.",
+        "Does not await the error report in onRequestError and loses events.",
+        "Expects onRequestError to catch errors in browser event handlers.",
+        "Writes tokens and personal data to logs."
+      ],
+      "followUps": [
+        {
+          "q": "How does a Server Component error differ from an onClick error from a monitoring perspective?",
+          "a": "A Server Component error reaches the error boundary/onRequestError on the server, while an onclick error is caught only by client code and window.onerror/browser instrumentation."
+        },
+        {
+          "q": "When should you use after() for telemetry?",
+          "a": "When writing a log or metric must not delay the response: after() runs after the response has been sent to the user."
+        }
+      ],
+      "topic": "Observability and instrumentation",
+      "tags": [
+        "observability",
+        "instrumentation",
+        "opentelemetry",
+        "logging"
+      ]
+    }
   },
   {
     "id": "next-data-security-secrets",
@@ -1656,7 +2530,35 @@
     "section": "next-security-proxy",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "How do you prevent secrets and unnecessary data from leaking into the Next.js client bundle?",
+      "shortAnswer": "Everything imported into the client graph ('use client') ends up in the browser, so server secrets must live behind 'server-only' in Server Components, Server Actions, and Route Handlers. Return only the required DTO fields; NEXT_PUBLIC_* is inlined into the bundle at build time, and the taint API is a safety net.",
+      "answer": "### Where the boundary is\n\nThe client bundle is public information. If a module is imported from a file with `'use client'`, the module and all its imports end up in the browser. Client Components are also rendered on the server (SSR), but that does not make their code trusted.\n\n- **Environment variables** without the prefix are available only on the server. `NEXT_PUBLIC_*` is embedded into JS at `next build` — it is not a secret and not a way to change config without rebuilding.\n- **`import 'server-only'`** in a module with the database/secrets fails the build if the module is accidentally imported into a Client Component. In Next.js this package is handled built-in.\n\n```ts\n// lib/payments.ts — server only\nimport 'server-only'\nconst apiKey = process.env.PAYMENTS_API_KEY // not NEXT_PUBLIC_\nexport async function charge(orderId: string) { /* ... */ }\n```\n\n- **Data Access Layer** returns minimal DTOs and checks authorization; do not expose raw database records or the whole session object.\n- **Taint API** (`experimental_taintObjectReference`, `experimental_taintUniqueValue` with `experimental.taint: true`) — an extra safety net: React throws if a tainted object/value is passed to a Client Component.\n\n### Server Actions and return values\n\nThe return value of a Server Action is serialized and sent to the client too. Return `{ success: true }` or UI fields, not a user model with a password hash. Variables captured by closures are encrypted, but do not put secrets there relying on that.\n\n### XSS and headers\n\nReact escapes values in JSX, but `dangerouslySetInnerHTML` with user HTML opens up XSS — sanitize it (DOMPurify on the server). To protect against script injection, configure a Content-Security-Policy (nonce/hashes) via headers served by Next.js.\n\n### Dependencies and errors\n\n- Keep `next`, `react`, and dependencies on current patch versions, follow security advisories, use a lockfile and `npm audit` in CI.\n- In production, server error messages are not sent to the client in full — do not rely on that and do not log secrets.\n- Design the DAL so that every new data query checks permissions by default.",
+      "pitfalls": [
+        "Puts DATABASE_URL or an API key into NEXT_PUBLIC_* and thinks it is just a setting.",
+        "Passes the whole user record or session to a client component.",
+        "Uses dangerouslySetInnerHTML with unsanitized user input.",
+        "Relies only on the taint API and does not filter data in the DAL."
+      ],
+      "followUps": [
+        {
+          "q": "Why is 'server-only' needed if server code does not reach the browser anyway?",
+          "a": "It catches an accidental import of a server module into a client file at build time, before the leak reaches production."
+        },
+        {
+          "q": "Do NEXT_PUBLIC_* variables change without a rebuild?",
+          "a": "No, they are inlined into the bundle at build time; for runtime configuration use server variables after `connection()`."
+        }
+      ],
+      "topic": "Data security and secrets",
+      "tags": [
+        "security",
+        "secrets",
+        "data-security",
+        "xss"
+      ]
+    }
   },
   {
     "id": "next-testing-strategy",
@@ -1707,7 +2609,34 @@
     "section": "next-migration-testing",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "How do you test a Next.js application with Server Components and Server Actions?",
+      "shortAnswer": "Unit tests cover the DAL, validation, pure functions, and synchronous components (Vitest/Jest + Testing Library). Tools like Vitest do not yet render async Server Components directly, so the main focus is E2E (Playwright) on user scenarios and tests of server logic without UI.",
+      "answer": "### The pyramid for the App Router\n\n- **Unit tests**: business logic, validation schemas, the DAL (with a test DB or mocks), utilities. For Server Actions you can test the function itself as a server function: mock `auth`, `db`/`next/cache` and invoke it with `FormData`. These are fast contract tests, but they do not verify serialization and the client flow.\n- **Component tests**: synchronous Server and Client Components, hooks, `useActionState` in isolation — Vitest/Jest + Testing Library with jsdom.\n- **E2E (Playwright/Cypress)**: the main way to verify async Server Components, streaming, `loading`/`error`/`not-found` boundaries, navigation, prefetch, Server Actions, and authorization. Run against a production build (`next build && next start`), because some behavior (prefetch, caching, error hiding) differs from dev.\n\nThe Next.js docs explicitly note: because `async` Server Components are new to the ecosystem, Vitest does not yet support rendering them, and E2E is recommended for them.\n\n### What to test\n\n- Authentication and permissions: attempting to call a Server Action/Route Handler without a session and with someone else's resource.\n- Forms: validation, pending state, errors, resubmission/idempotency.\n- Caching and revalidation: after `updateTag`/`revalidateTag` the data updates.\n- SEO: title/description/OG tags present on key pages.\n- Accessibility and keyboard navigation.\n\n### Practice\n\n- Playwright: start the server via `webServer`, use storageState for authenticated scenarios, avoid `waitForTimeout` — wait for visible changes.\n\n```ts\ntest('creates a post', async ({ page }) => {\n  await page.goto('/posts/new')\n  await page.getByLabel('Title').fill('Hello')\n  await page.getByRole('button', { name: 'Publish' }).click()\n  await expect(page.getByRole('heading', { name: 'Hello' })).toBeVisible()\n})\n```\n\n- Mock external HTTP services with MSW or test containers; do not mock the DB where you are verifying queries.\n- Isolate state between tests (transactions, a separate DB schema), otherwise parallel tests will fail.",
+      "pitfalls": [
+        "Tries to render an async Server Component in Vitest and wastes time working around an unsupported scenario.",
+        "Tests only units and skips E2E for forms, navigation, and authorization.",
+        "Runs E2E only against the dev server and misses differences in prefetch and production errors."
+      ],
+      "followUps": [
+        {
+          "q": "Why is it better to run E2E against a production build?",
+          "a": "In production, prefetch, caching, error message hiding, and streaming behave differently; dev mode can hide problems."
+        },
+        {
+          "q": "How do you test a Server Action in isolation?",
+          "a": "Import the function into a Node/Vitest test, mock auth, the DB, and next/cache, call it with FormData/arguments, and assert the result and side-effect calls."
+        }
+      ],
+      "topic": "Testing Next.js applications",
+      "tags": [
+        "testing",
+        "playwright",
+        "vitest",
+        "server-components"
+      ]
+    }
   },
   {
     "id": "next-migration-pages-router",
@@ -1755,7 +2684,35 @@
     "section": "next-migration-testing",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "How do you migrate from the Pages Router to the App Router gradually without stopping development?",
+      "shortAnswer": "pages/ and app/ can coexist: routes are moved one at a time while the rest keep working in pages/. First move _app/_document into the root app/layout.tsx, next/head into the Metadata API, getServerSideProps/getStaticProps into async Server Components, next/router into next/navigation hooks, and API Routes into Route Handlers or Server Actions.",
+      "answer": "### Strategy\n\n1. **Preparation**: upgrade Next.js/React, enable TypeScript strict, make sure shared components are not tightly coupled to `next/router`. Both routers can work in one project; do not place the same URL in both `pages/` and `app/` — move a route as a whole.\n2. **Root layout**: move global styles and providers from `pages/_app` to `app/layout.tsx` with `<html>`/`<body>`. Replace `next/head` from `_document` with `metadata`/`generateMetadata`, and scripts with `next/script`. While `pages/` still exists, do not delete `_app`/`_document` — the remaining pages need them.\n3. **Routes one by one**: start with simple pages or a new section, then move more complex ones.\n4. **Data**:\n   - `getStaticProps` → prerender by default or `'use cache'`/`fetch` with caching; `getStaticPaths` → `generateStaticParams`;\n   - `getServerSideProps` → an async Server Component reading `cookies()`/`headers()`/`params`; runtime env — via `connection()`;\n   - `revalidate` → `cacheLife`/`revalidateTag` (or route segment config if Cache Components is disabled).\n\n```tsx\n// pages/dashboard.tsx — before\nexport async function getServerSideProps() {\n  return { props: { user: await getUser() } }\n}\n\n// app/dashboard/page.tsx — after (cookies()/headers() are read by the DAL)\nexport default async function Page() {\n  const user = await getUser()\n  return <Dashboard user={user} />\n}\n```\n\n5. **Mutations and API**: `pages/api` → Route Handlers (`app/api/.../route.ts`) or Server Actions for forms.\n6. **Navigation**: `next/router` (`useRouter` with `pathname`, `query`) → `useRouter`, `usePathname`, `useSearchParams`, `useParams` from `next/navigation`. For components that must work in both routers there is `next/compat/router`. `next/link` in the App Router does not need `legacyBehavior`/`passHref`.\n7. **Client libraries**: check `next/dynamic` with `ssr: false`, which in the App Router is allowed only in Client Components; for browser APIs use `useEffect`/`use(browser())`.\n\n### After the move\n\nDelete the old `pages` routes, `_app`, `_document`; verify middleware/proxy (`proxy.ts` works for both routers), metadata, sitemap, analytics, and redirects; run E2E. Migrate in vertical slices: route + its data + its tests.\n\nNote: `next/font`, `next/image`, `next/dynamic` work in both routers, while Server Components, Server Actions, and Cache Components are available only in `app/`.",
+      "pitfalls": [
+        "Deletes pages/_app and _document before moving the last pages and breaks the remaining routes.",
+        "Leaves the same URL in both pages/ and app/ and gets unexpected routing.",
+        "Moves useRouter from next/router into an App Router client component without switching to next/navigation.",
+        "Forgets that ssr: false for next/dynamic is forbidden in Server Components."
+      ],
+      "followUps": [
+        {
+          "q": "How does useRouter from next/navigation differ from the old one?",
+          "a": "It does not return pathname and query: there are separate hooks usePathname, useSearchParams, useParams; the router object is used for push/replace/back/refresh."
+        },
+        {
+          "q": "What if a component must work in both routers?",
+          "a": "Use useRouter from next/compat/router and shared components without server directives; after the full migration switch to next/navigation."
+        }
+      ],
+      "topic": "Migrating from the Pages Router",
+      "tags": [
+        "migration",
+        "pages-router",
+        "app-router",
+        "next-navigation"
+      ]
+    }
   },
   {
     "id": "next-output-server-client",
@@ -1811,7 +2768,40 @@
     "topics": [
       "nextjs",
       "react-rendering"
-    ]
+    ],
+    "en": {
+      "question": "What happens at build/render time for this app/page.tsx file?",
+      "shortAnswer": "The file is a Server Component by default, while useState and an onClick handler are only allowed in a Client Component. The build or render fails with a hint to add 'use client' or move the interactive part into a separate client component.",
+      "answer": "Correct answer: **an error — hooks and event handlers are not available in a Server Component**.\n\nIn the App Router, `page.tsx` and `layout.tsx` are Server Components by default. They run on the server and render into the RSC Payload, so you cannot:\n\n- use `useState`, `useEffect`, `useReducer`, and other state/effect hooks;\n- attach `onClick`, `onChange`, and other handlers;\n- access `window`, `document`, `localStorage`.\n\nNext.js throws an error like \"useState only works in a Client Component\" and suggests a fix. It is not \"the button does not work\" and not \"count is always 0\" — the code fails the build/render.\n\n### How to fix it\n\nMove the interactivity into a separate file with the `'use client'` directive:\n\n```tsx\n// app/counter.tsx\n'use client'\nimport { useState } from 'react'\n\nexport function Counter() {\n  const [count, setCount] = useState(0)\n  return <button onClick={() => setCount(count + 1)}>{count}</button>\n}\n```\n\n```tsx\n// app/page.tsx — remains a Server Component\nimport { Counter } from './counter'\n\nexport default function Page() {\n  return (\n    <main>\n      <h1>Counter</h1>\n      <Counter />\n    </main>\n  )\n}\n```\n\n`<Counter />` goes through SSR prerendering (the user sees HTML immediately), then hydrates and becomes interactive. Adding `'use client'` to the whole `page.tsx` would also work, but the entire page would move into the client bundle — keep the boundary as low as possible.",
+      "pitfalls": [
+        "Thinks Next.js automatically detects components with hooks as client components.",
+        "After the fix, puts 'use client' on the whole layout or page instead of a small interactive component.",
+        "Thinks a Client Component is not rendered on the server and does not produce HTML before hydration."
+      ],
+      "followUps": [
+        {
+          "q": "Can you use useState in a Server Component if you really need to?",
+          "a": "No. State lives in a Client Component; the server component can pass initial data to it as props."
+        },
+        {
+          "q": "Why does a Client Component still output HTML?",
+          "a": "Next.js prerenders client components on the server for the initial HTML, then hydrates them in the browser."
+        }
+      ],
+      "topic": "Where code runs",
+      "tags": [
+        "rsc",
+        "use-client",
+        "hooks",
+        "output"
+      ],
+      "options": [
+        "The build/render fails: useState and onClick are available only in Client Components — move the interactivity into a separate component with 'use client'",
+        "The code builds, but count is always 0 because a Server Component is not hydrated",
+        "The code builds and the button works: Next.js automatically turns components with hooks into client components",
+        "The code builds, but onClick does not work because there is no Suspense boundary"
+      ]
+    }
   },
   {
     "id": "next-16-breaking-changes",
@@ -1870,6 +2860,40 @@
     "section": "next-migration-testing",
     "topics": [
       "nextjs"
-    ]
+    ],
+    "en": {
+      "question": "Which statement about Next.js 16 is true?",
+      "shortAnswer": "In Next.js 16 Turbopack is the default for next dev and next build, middleware.ts is renamed to proxy.ts, synchronous access to params/cookies/headers is removed, and revalidateTag requires a profile as its second argument. next lint is removed.",
+      "answer": "Correct answer: **Turbopack by default, proxy.ts instead of middleware.ts, fully asynchronous request APIs, and revalidateTag with a profile**.\n\nKey changes in Next.js 16:\n\n- **Turbopack by default** in `next dev` and `next build`; if a webpack config exists, the Turbopack build fails until you migrate to Turbopack or add `--webpack`. The `turbopack` option moved to the top level of the config.\n- **`middleware.ts` → `proxy.ts`**: the export is `proxy`, the runtime is Node.js only, edge is not supported; flags like `skipProxyUrlNormalize` were renamed.\n- **Async Request APIs**: `params`, `searchParams`, `cookies()`, `headers()`, `draftMode()` no longer support synchronous access; in `opengraph-image`/`sitemap` the parameters are Promises too.\n- **Caching**: `cacheLife` and `cacheTag` are stable (no `unstable_`), `revalidateTag(tag, profile)` requires a second argument, `updateTag` and `refresh` appeared, and `cacheComponents: true` enables `use cache` and PPR. The `experimental.ppr`, `dynamicIO`, and `useCache` flags were removed.\n\n```ts\nimport { revalidateTag } from 'next/cache'\n\n// Next.js 16: the profile is required, otherwise a type error\nrevalidateTag('posts', 'max')\n```\n\n- **`next lint` is removed**, and `next build` no longer runs linting; ESLint is configured separately (Flat Config).\n- **`next/image`**: `priority` is deprecated in favor of `preload`, `qualities` defaults to `[75]`, `minimumCacheTTL` is 4 hours, `images.domains` is deprecated.\n- **Removed**: AMP, `serverRuntimeConfig`/`publicRuntimeConfig`, `devIndicators` options like `buildActivity`.\n- Parallel routes require an explicit `default.js`, otherwise the build fails; minimum Node.js version is 20.9.\n\nSo the option about \"Edge-only middleware\" is wrong (Proxy is Node.js), and so is \"mandatory Cache Components\": the flag is stable and enabled in new projects, but existing apps opt in deliberately.",
+      "pitfalls": [
+        "Thinks Turbopack is an optional flag, as in Next.js 15.",
+        "Keeps calling revalidateTag with one argument and ignores type warnings.",
+        "Expects synchronous params or cookies(), as in old code.",
+        "Thinks proxy.ts can run on Edge."
+      ],
+      "followUps": [
+        {
+          "q": "What if the project still builds with webpack?",
+          "a": "Either migrate the config to Turbopack or run `next build --webpack`; Turbopack is the default."
+        },
+        {
+          "q": "Why can next build fail because of parallel routes?",
+          "a": "In Next.js 16 every `@slot` must have a `default.js`; without it the build fails with an error."
+        }
+      ],
+      "topic": "Next.js 16 changes",
+      "tags": [
+        "next-16",
+        "turbopack",
+        "proxy",
+        "breaking-changes"
+      ],
+      "options": [
+        "Turbopack must be enabled explicitly with the --turbopack flag, and next lint remains the primary linting command",
+        "middleware.ts now runs only on Edge, while proxy.ts runs only on Node.js, and both can be used together in one project",
+        "Turbopack is the default for next dev and next build; middleware.ts is renamed to proxy.ts; synchronous access to params/cookies() is removed; revalidateTag requires a profile as its second argument",
+        "Cache Components are force-enabled for all existing apps, and the use cache directive is removed"
+      ]
+    }
   }
 ]

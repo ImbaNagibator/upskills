@@ -39,7 +39,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Why generics are needed",
+      "question": "What is a generic parameter, and what problem does `identity<T>` solve compared to `any`?",
+      "shortAnswer": "A generic parameter is a type variable through which a function, class, or interface links input and output types. The compiler infers it from arguments and checks consistency, whereas `any` disables checks and erases the relationship.",
+      "answer": "### The problem without generics\n\n```ts\nfunction identityAny(value: any): any {\n  return value;\n}\nconst a = identityAny(\"hi\"); // any: the type is lost\n```\n\n`any` lets anything through downstream: `a.toFixed()` compiles and crashes at runtime. Writing overloads for every type (`string → string`, `number → number`, ...) is endless.\n\n### The solution\n\n```ts\nfunction identity<T>(value: T): T {\n  return value;\n}\n\nconst a = identity(\"hi\");    // string\nconst b = identity(42);      // number\nconst c = identity([1, 2]);  // number[]\n```\n\n`T` is a type parameter. At the call site the compiler infers it from the argument: `string` for `\"hi\"`, `number` for `42`. The return type `T` preserves the same relationship: pass a string, get a string back.\n\n### How it works\n\nGenerics exist only at the type level: `T` is erased at compile time, leaving an ordinary JS function. Checking and inference happen statically, with no runtime overhead. Constraints (`extends`) narrow the set of allowed `T`, defaults provide a fallback type, and `const` parameters preserve literals.",
+      "pitfalls": [
+        "Replacing `T` with `any` in the return type — the link between input and output disappears.",
+        "Thinking that a generic parameter is available at runtime: it is erased at compile time.",
+        "Assuming `T` inside the function is `any`: it is a single unknown type, but fixed for the call."
+      ],
+      "followUps": [
+        {
+          "q": "How is `unknown` in a return type different from a generic `T`?",
+          "a": "`unknown` requires the caller to check it; `T` preserves the concrete type inferred from the argument."
+        },
+        {
+          "q": "Why explicitly specify `<string>` on `identity`?",
+          "a": "Usually you don't need to: the compiler infers the type itself; an explicit argument helps when inference is ambiguous."
+        }
+      ],
+      "tags": [
+        "generics",
+        "type-safety",
+        "basics"
+      ]
+    }
   },
   {
     "id": "ts-generics-array-element",
@@ -94,7 +120,40 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/functions.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Generics for arrays",
+      "question": "What types will `a`, `b`, and `c` get?",
+      "shortAnswer": "All three get `X | undefined`: `T` is inferred as the array element type (`number`, `string`, `boolean`), and `undefined` is possible if the array is empty.",
+      "answer": "### Type inference\n\nIn the signature `first<T>(items: T[]): T | undefined`, the parameter `T` appears in the argument type, so the compiler infers it from the concrete array:\n\n- `[1, 2, 3]` → `number[]`, so `T = number`, result `number | undefined`;\n- `[\"x\", \"y\"]` → `string[]`, result `string | undefined`;\n- `[true]` → `boolean[]`, result `boolean | undefined`.\n\n### Why `| undefined`\n\nAn array can be empty, and then `items[0]` returns `undefined`. The compiler must reflect that in the type even if the specific literal at the call site is non-empty. If emptiness is ruled out, encode it in the signature:\n\n```ts\nfunction firstOfNonEmpty<T>(items: [T, ...T[]]): T {\n  return items[0];\n}\n\nconst n: number = firstOfNonEmpty([1, 2, 3]);\n```\n\n### What the type does not guarantee\n\n`T` is not checked at runtime: `first<number>([\"a\"] as any)` compiles and returns a string. Generics infer a type from the argument; they do not validate data. An explicit `first<string>([\"x\"])` is also allowed when you need to pin inference.",
+      "pitfalls": [
+        "Assuming `a` has type `number[]`: `T` is the element type, not the array type.",
+        "Forgetting `| undefined`: an empty array is a valid argument for `T[]`.",
+        "Expecting elements to be checked at runtime: the generic type is erased."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `first([])` without an annotation give `never | undefined`?",
+          "a": "An empty array is inferred as `never[]`, so `T` becomes `never`; the result is `undefined`."
+        },
+        {
+          "q": "How do you require at least one element?",
+          "a": "Constrain the parameter to a tuple `[T, ...T[]]`, or return `T` only after checking the length."
+        }
+      ],
+      "tags": [
+        "generics",
+        "inference",
+        "arrays",
+        "quiz"
+      ],
+      "options": [
+        "`a: number | undefined`, `b: string | undefined`, `c: boolean | undefined`",
+        "`a: number`, `b: string`, `c: boolean`",
+        "`a: unknown | undefined`, `b: unknown | undefined`, `c: unknown | undefined`",
+        "`a: number[] | undefined`, `b: string[] | undefined`, `c: boolean[] | undefined`"
+      ]
+    }
   },
   {
     "id": "ts-generics-extends-constraint",
@@ -136,7 +195,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "extends constraints",
+      "question": "Why does the declaration `<T extends { id: string }>` need the `extends` constraint, and what does it preserve?",
+      "shortAnswer": "The constraint defines the minimum the compiler guarantees about `T`: for example, the presence of an `id: string` field. Inside the function it can be accessed, while `T` remains the concrete argument type with all its extra fields.",
+      "answer": "### Without a constraint\n\n```ts\nfunction findById<T>(items: T[], id: string) {\n  return items.find((item) => item.id === id);\n  // Property 'id' does not exist on type 'T'.\n}\n```\n\nInside a generic function, all that is known about `T` is that it is some type. You cannot access `item.id`: the compiler does not know the field exists.\n\n### With a constraint\n\n```ts\nfunction findById<T extends { id: string }>(items: T[], id: string): T | undefined {\n  return items.find((item) => item.id === id);\n}\n\nconst users = [{ id: \"1\", name: \"Ann\", role: \"admin\" }];\nconst found = findById(users, \"1\");\n// found: { id: string; name: string; role: string } | undefined\n```\n\n`extends { id: string }` is an upper bound: `T` must be compatible with an object that has a string `id`. Inside the function `item.id` is accessible, yet `T` does not collapse to `{ id: string }` — it keeps `name` and `role` in the result.\n\n### Not inheritance\n\n`extends` in a generic constraint is a structural compatibility check, not class inheritance. The constraint can be a primitive (`T extends string`), a union, `keyof`, or another type. An overly narrow constraint will reject a call that makes sense.",
+      "pitfalls": [
+        "Accessing `item.id` without a constraint: nothing is known about `T`.",
+        "Thinking that `T extends { id: string }` turns the result into `{ id: string }`: extra fields are preserved.",
+        "Treating `extends` here as class inheritance: it is structural compatibility."
+      ],
+      "followUps": [
+        {
+          "q": "What does `<T extends string>` give you compared to `<T>`?",
+          "a": "It allows string operations on `T` but rejects numbers and objects."
+        },
+        {
+          "q": "Can `T` be constrained to a union?",
+          "a": "Yes, `T extends string | number` is valid and accepts only those types."
+        }
+      ],
+      "tags": [
+        "generics",
+        "constraints",
+        "extends"
+      ]
+    }
   },
   {
     "id": "ts-generics-defaults",
@@ -182,7 +267,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-3.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Default type parameters",
+      "question": "How do default values for generic parameters work, and when does the default kick in?",
+      "shortAnswer": "`<T = unknown>` sets the type used when the parameter is not passed explicitly and is not inferred from arguments. An explicit argument or successful inference always wins over the default; required parameters must come before parameters with defaults.",
+      "answer": "### Where they are useful\n\n```ts\ninterface ApiResponse<T = unknown> {\n  data: T;\n  status: number;\n}\n\ntype UnknownResponse = ApiResponse;        // data: unknown\ntype UsersResponse = ApiResponse<string[]>; // data: string[]\n```\n\nIf the type parameter is omitted, the default is substituted. For an API response, `unknown` is safer than `any`: it forces you to validate the data before use.\n\n### On functions\n\n```ts\nfunction makeBox<T = string>(): { value: T | null } {\n  return { value: null };\n}\n\nconst box = makeBox();            // { value: string | null }\nconst numBox = makeBox<number>(); // { value: number | null }\n```\n\nHere `T` does not appear in the arguments, so it cannot be inferred and the default applies. When the parameter is inferred from an argument, inference beats the default: `function wrap<T = unknown>(value: T): T[]` called as `wrap(1)` gives `number[]`, not `unknown[]`.\n\n### Rules\n\n- Parameters with defaults come after required ones: `interface Page<T, M = string>`; `type Bad<T = string, U>` is a compiler error.\n- A default can reference earlier parameters: `interface Pair<A, B = A>`.\n- On functions, defaults are rarely useful: they apply only when there is no inference at all and can mask a forgotten argument. More often defaults are used in interfaces, classes, and type aliases.",
+      "pitfalls": [
+        "Putting a parameter with a default before a required one — the compiler reports an ordering error.",
+        "Expecting the default to override an inferred type: inference from arguments takes priority.",
+        "Choosing `any` as the default: it defeats the purpose of generics; `unknown` is safer."
+      ],
+      "followUps": [
+        {
+          "q": "How is `ApiResponse` with no arguments different from `ApiResponse<any>`?",
+          "a": "The former gives `data: unknown` and requires checking; the latter removes all control over `data`."
+        },
+        {
+          "q": "Can you write `B = A` in `interface Pair<A, B = A>`?",
+          "a": "Yes, a default may reference a previously declared type parameter."
+        }
+      ],
+      "tags": [
+        "generics",
+        "default-type-parameters",
+        "interfaces"
+      ]
+    }
   },
   {
     "id": "ts-generics-multiple-inference",
@@ -228,7 +339,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/functions.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Multiple parameters and inference",
+      "question": "How are multiple generic parameters inferred, and why does a callback parameter get its type without an annotation?",
+      "shortAnswer": "The compiler infers parameters from argument positions: `T` from the array and `U` from the callback's return type. The already known `T` contextually types the callback parameter, so `(item) => ...` needs no annotation.",
+      "answer": "### Two parameters, two sources\n\n```ts\nfunction map<T, U>(items: T[], fn: (item: T) => U): U[] {\n  return items.map(fn);\n}\n\nconst lengths = map([\"a\", \"bb\"], (item) => item.length);\n// lengths: number[]\nconst labels = map([1, 2], (n) => `#${n}`);\n// labels: string[]\n```\n\nInference order:\n\n1. From `[\"a\", \"bb\"]`, `T = string` is inferred.\n2. The type of `fn` becomes `(item: string) => U`, so `item` in the callback is contextually typed as `string` — no annotation needed.\n3. From the callback's return value (`number`), `U = number` is inferred, giving `number[]`.\n\nIf the callback returns different types, `U` can become a union: `map([1, 2], (n) => (n > 1 ? \"x\" : n))` gives `(string | number)[]`.\n\n### Contextual typing\n\nIt also works the other way: when the signature specifies the expected callback type, arguments inside it are typed in place. That is why in `items.map((item) => item.id)` `item` has all element fields, and `reduce` infers the accumulator type from the initial value and the callback return.\n\nWhen inference is ambiguous, an explicit argument helps: `map<string, number>(items, fn)` — but usually letting the compiler infer types from arguments is enough.",
+      "pitfalls": [
+        "Annotating the callback parameter by hand and getting a conflict with the inferred `T`.",
+        "Thinking that the order of generic parameters dictates inference order: candidates are collected from all signature positions.",
+        "Expecting `U` to be inferred from the array: its source is the callback's return value."
+      ],
+      "followUps": [
+        {
+          "q": "What happens to `U` if the callback returns `string` in one branch and `number` in another?",
+          "a": "`U` becomes the union `string | number`, unless a contextual constraint prevents it."
+        },
+        {
+          "q": "Why does `item` in the callback need no annotation?",
+          "a": "It is contextually typed by the `fn` signature after `T` is inferred from the array."
+        }
+      ],
+      "tags": [
+        "generics",
+        "inference",
+        "contextual-typing"
+      ]
+    }
   },
   {
     "id": "ts-generics-interfaces-classes",
@@ -274,7 +411,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/classes.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Generic interfaces and classes",
+      "question": "How does a generic parameter of a class or interface differ from a generic parameter of an individual method?",
+      "shortAnswer": "A class or interface parameter is fixed for the whole instance: all its methods and fields see the same `T`. A method's own parameter (`<U>`) is declared anew on every call and may be completely unrelated to `T`.",
+      "answer": "### A parameter for the whole type\n\n```ts\ninterface Repository<T, Id = string> {\n  findById(id: Id): T | undefined;\n  save(entity: T): void;\n}\n\nclass Box<T> {\n  constructor(private value: T) {}\n\n  get(): T { return this.value; }\n\n  map<U>(fn: (value: T) => U): Box<U> {\n    return new Box(fn(this.value));\n  }\n}\n\nconst box = new Box(21).map((n) => n.toString());\n// box: Box<string>\n```\n\n`Repository<T>` and `Box<T>` tie `T` to all members. Each `Box` instance has its own `T`, but within one instance it is the same. With `implements Repository<User>`, the class must implement its methods in terms of `User`.\n\n### A method parameter\n\n`map<U>` declares its own parameter `U`, inferred on each call from the return type of `fn`. It is unrelated to `T` and is not stored on the instance: `new Box(21)` has type `Box<number>`, and the result of `map` is a new `Box<string>`.\n\n### Consequences\n\n- The class parameter is not available in `static` members: statics belong to the constructor, not the instance.\n- A method can use both parameters: `<U>` for the specific call and `T` from the class.\n- Generic types are erased: at runtime `Box<number>` and `Box<string>` are the same class.",
+      "pitfalls": [
+        "Thinking that the class `T` is available in `static` methods: statics are not tied to an instance.",
+        "Confusing the method's `<U>` with the class's `<T>`: a method parameter lives only for the duration of the call.",
+        "Expecting `T` to be checked at runtime: `Box<number>` and `Box<string>` are the same JS class."
+      ],
+      "followUps": [
+        {
+          "q": "Can a generic method use both `T` and its own `<U>`?",
+          "a": "Yes, the class parameter is visible inside the method, and `<U>` adds an independent type for the specific call."
+        },
+        {
+          "q": "Why `Id = string` in `Repository<T, Id = string>`?",
+          "a": "It is a default value: IDs are usually strings, but you can override it, e.g. `Repository<User, number>`."
+        }
+      ],
+      "tags": [
+        "generics",
+        "classes",
+        "interfaces"
+      ]
+    }
   },
   {
     "id": "ts-generics-const-type-params",
@@ -320,7 +483,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "const type parameters",
+      "question": "What does the `const` modifier on a type parameter (`<const T>`) provide, and in which tasks does it replace `as const`?",
+      "shortAnswer": "A `const` type parameter makes inference as narrow as possible: literals instead of `string`/`number`, readonly tuples instead of arrays. This preserves exact values and shape without `as const` at the call site.",
+      "answer": "### The problem\n\n```ts\nfunction tuple<T extends readonly unknown[]>(...args: T): T {\n  return args;\n}\n\nconst a = tuple(\"a\", 1);\n// a: [string, number] — literals were widened\n```\n\nWithout `const` the compiler widens `\"a\"` to `string` and `1` to `number`.\n\n### With `const`\n\n```ts\nfunction constTuple<const T extends readonly unknown[]>(...args: T): T {\n  return args;\n}\n\nconst b = constTuple(\"a\", 1);\n// b: readonly [\"a\", 1]\n\nfunction defineConfig<const T>(config: T): T {\n  return config;\n}\n\nconst c = defineConfig({ mode: \"dark\" });\n// c: { readonly mode: \"dark\" }\n```\n\n`const` acts like `as const` on the arguments: it preserves literal types and adds `readonly`. Callers no longer need to write `tuple(\"a\", 1 as const)`.\n\n### Where to apply it\n\n- Config helpers: `defineConfig<const T>(config: T): T` preserves exact values like `mode: \"dark\"` for downstream typing.\n- Tuple and list factories for routes or fields, where names and order matter.\n- Wrappers around APIs that accept literal settings.\n\n### The cost\n\nThe result becomes `readonly`, and literal types are narrower than code expecting `string` or a mutable array might want. Don't put `const` on general-purpose functions like `identity`: it will unexpectedly freeze types for all callers. The modifier appeared in TypeScript 5.0.",
+      "pitfalls": [
+        "Putting `<const T>` on a general-purpose function and getting unexpected readonly types at every call.",
+        "Expecting `const` to change runtime behavior: it is only an inference rule, and the value remains an ordinary object or array.",
+        "Forgetting about readonly: a mutable array or object may no longer be assignable after such inference."
+      ],
+      "followUps": [
+        {
+          "q": "How is `<const T>` different from `as const`?",
+          "a": "A `const` parameter sets the inference rule on the function side, while `as const` is written at the call site; the former spares callers the extra syntax."
+        },
+        {
+          "q": "Why does `constTuple` with `\"a\", 1` give a readonly tuple?",
+          "a": "The modifier preserves literals and disallows mutation of the inferred structure."
+        }
+      ],
+      "tags": [
+        "generics",
+        "const-type-parameters",
+        "literal-types"
+      ]
+    }
   },
   {
     "id": "ts-generics-noinfer",
@@ -366,7 +555,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "NoInfer",
+      "question": "What problem does `NoInfer<T>` solve, and what changes if you remove it from the signature?",
+      "shortAnswer": "`NoInfer<T>` forbids using the marked position as an inference source for `T`: the type comes from the other arguments, and only an already compatible value can be passed there. Without it, the second argument widens `T`, and the compiler accepts values that are not in the main source.",
+      "answer": "### The inference problem\n\n```ts\nfunction createStreetLight<C extends string>(\n  colors: C[],\n  defaultColor?: NoInfer<C>,\n) {\n  return { colors, defaultColor };\n}\n\ncreateStreetLight([\"red\", \"yellow\", \"green\"], \"red\"); // ok\ncreateStreetLight([\"red\", \"yellow\", \"green\"], \"blue\");\n// Argument of type '\"blue\"' is not assignable to parameter of type\n// '\"red\" | \"yellow\" | \"green\" | undefined'\n```\n\n`C` is inferred only from the `colors` array, so it becomes the union `\"red\" | \"yellow\" | \"green\"`. The second argument is checked against that finished type, and `\"blue\"` is rejected.\n\n### If you remove NoInfer\n\n```ts\ndeclare function createBad<C extends string>(colors: C[], defaultColor?: C): void;\n\ncreateBad([\"red\", \"yellow\", \"green\"], \"blue\"); // compiles\n```\n\nThe compiler collects candidates from both arguments and infers `C = \"red\" | \"yellow\" | \"green\" | \"blue\"`. The signature becomes wider than the intended contract: a typo in the default color passes the check.\n\n### How it works\n\n`NoInfer<T>` is a built-in type alias (TypeScript 5.4) that blocks a position as a candidate source for `T` while still checking the value against the inferred `T`. It does not exist at runtime. Before 5.4 people used a hand-rolled conditional type.\n\nIt is used when one argument defines the type and the others only have to conform to it: a default color, a fallback, a hint value.",
+      "pitfalls": [
+        "Thinking that `NoInfer<T>` forbids passing a value: it only removes the position from inference sources; the value is still checked against the inferred `T`.",
+        "Expecting an error on `\"blue\"` without `NoInfer`: the second argument widens the union and the call compiles.",
+        "Thinking that `NoInfer` works at runtime: it is a type-level mechanism only."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `\"blue\"` pass without `NoInfer`?",
+          "a": "The compiler infers `C` from all arguments and adds `\"blue\"` to the union, weakening the contract."
+        },
+        {
+          "q": "In which version did `NoInfer` appear?",
+          "a": "In TypeScript 5.4, as a built-in type."
+        }
+      ],
+      "tags": [
+        "generics",
+        "noinfer",
+        "inference"
+      ]
+    }
   },
   {
     "id": "ts-generics-factory-new",
@@ -412,7 +627,33 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/generics.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Generic factories and constructors",
+      "question": "How do you type a generic factory that accepts a class, and why is `abstract new` needed?",
+      "shortAnswer": "A constructor is typed with the signature `new (...args: any[]) => T`; `T` is inferred from the instance type. If the parameter must also accept abstract classes, use `abstract new (...) => T`: an abstract class cannot be invoked with `new`, but its constructor is compatible with that signature.",
+      "answer": "### A factory for concrete classes\n\n```ts\ntype Ctor<T> = new (...args: any[]) => T;\n\nfunction create<T>(Ctor: Ctor<T>): T {\n  return new Ctor();\n}\n\nclass Logger {\n  log(message: string) { console.log(message); }\n}\n\nconst logger = create(Logger); // Logger\n```\n\n`T` is inferred from the type the constructor returns under `new`, so `logger` gets `Logger`. The same approach types factories, DI containers, and decorators.\n\n### Abstract classes\n\n```ts\nabstract class Base { abstract run(): void; }\nclass Task extends Base { run() {} }\n\ntype AbstractCtor<T> = abstract new (...args: any[]) => T;\n\nfunction bind<T>(token: AbstractCtor<T>, factory: () => T) {\n  return { token, factory };\n}\n\nbind(Base, () => new Task()); // ok\nbind(Task, () => new Task()); // ok\n```\n\n`abstract new` describes a constructor that cannot be called directly. Both abstract and concrete classes match it. A plain `new () => Base` will not accept `Base`: \"Cannot assign an abstract constructor type to a non-abstract constructor type\".\n\n### Choosing\n\n- If you need to call `new Ctor()` inside, use plain `new` only; an abstract class cannot be instantiated.\n- If you only need the instance type for a token, registry, or mixin, use `abstract new`: it accepts more classes.\n- For the type of the class value itself, `typeof Logger` works; for the instance type, `InstanceType<typeof Logger>`.",
+      "pitfalls": [
+        "Declaring `new () => T` and being surprised that an abstract class cannot be passed.",
+        "Trying to call `new` on an `abstract new` type inside the function — such a constructor cannot be instantiated.",
+        "Thinking that a generic parameter gives access to static fields of the class: those need `typeof C` or a separate constraint."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `AbstractCtor` accept both `Base` and `Task`?",
+          "a": "The `abstract new` signature is compatible with an abstract class constructor and with a concrete subclass constructor."
+        },
+        {
+          "q": "How do you get the instance type from the `Logger` class?",
+          "a": "`InstanceType<typeof Logger>`; `typeof Logger` is the type of the constructor itself."
+        }
+      ],
+      "tags": [
+        "generics",
+        "factory",
+        "constructors"
+      ]
+    }
   },
   {
     "id": "ts-generics-recursive-constraints",
@@ -458,6 +699,32 @@
         "url": "https://www.typescriptlang.org/docs/handbook/2/classes.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "topic": "Recursive constraints",
+      "question": "What does the recursive constraint `T extends Comparable<T>` mean, and what guarantee does it give generic code?",
+      "shortAnswer": "It is F-bounded polymorphism: `T` must implement an interface parameterized by `T` itself. The compiler knows that `compareTo` accepts a value of the same type `T`, so `max(a, b)` cannot mix incomparable types.",
+      "answer": "### The declaration\n\n```ts\ninterface Comparable<T> {\n  compareTo(other: T): number;\n}\n\nfunction max<T extends Comparable<T>>(a: T, b: T): T {\n  return a.compareTo(b) >= 0 ? a : b;\n}\n\nclass Version implements Comparable<Version> {\n  constructor(readonly major: number) {}\n  compareTo(other: Version) {\n    return this.major - other.major;\n  }\n}\n\nconst latest = max(new Version(1), new Version(2)); // Version\n// max(new Version(1), 2); // compile error\n```\n\n### What it gives you\n\nThe constraint `T extends Comparable<T>` ties the type parameter to itself. Inside `max` it is known that `a.compareTo` expects an argument of type `T`, and `b` is exactly `T`, so the call is type-safe. `T` is inferred from the arguments as `Version`, and the result is `Version` too.\n\nWithout the recursive constraint you would have to write `T extends Comparable<any>` or `Comparable<unknown>`, losing the relationship between `a` and `b`. The call `max(new Version(1), 2)` does not compile: `number` has no `compareTo`.\n\n### Where it shows up\n\nThe same technique appears in `interface Builder<T extends Builder<T>>`, `clone(): T`, and `equals(other: T): boolean`: fluent chains and algorithms preserve the concrete subclass type. The tool is powerful, but overusing recursive constraints complicates signatures and error messages.",
+      "pitfalls": [
+        "Replacing `Comparable<T>` with `Comparable<any>` — the compiler stops catching mixes of incomparable types.",
+        "Expecting `max(new Version(1), 2)` to infer a common type: `number` does not implement `compareTo`.",
+        "Treating a recursive constraint as inheritance: it is a structural compatibility check of `T` against `Comparable<T>`."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `max(new Version(1), new Version(2))` return `Version` rather than `Comparable<Version>`?",
+          "a": "`T` is inferred from the arguments as the concrete class `Version`; the constraint only checks its compatibility."
+        },
+        {
+          "q": "Where else is `T extends Foo<T>` useful?",
+          "a": "In fluent builders and `clone()`/`merge()` methods that return the subclass type, as well as in generic comparison algorithms."
+        }
+      ],
+      "tags": [
+        "generics",
+        "constraints",
+        "recursive-types"
+      ]
+    }
   }
 ]
