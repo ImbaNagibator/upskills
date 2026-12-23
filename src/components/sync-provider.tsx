@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { User } from "@supabase/supabase-js";
+import { getAccountIdentity, type AccountIdentity } from "@/lib/account";
 import { withBase } from "@/lib/base-path";
 import { clearLocalData } from "@/lib/db";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
@@ -20,7 +20,7 @@ export type SyncStatus = "disabled" | "signed-out" | "idle" | "syncing" | "synce
 
 type SyncContextValue = {
   configured: boolean;
-  user: Pick<User, "id" | "email"> | null;
+  user: AccountIdentity | null;
   status: SyncStatus;
   error: string | null;
   lastSyncedAt: number | null;
@@ -34,7 +34,7 @@ const SyncContext = createContext<SyncContextValue | null>(null);
 const LAST_SYNCED_KEY = "upskills:last-synced";
 
 export function SyncProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<Pick<User, "id" | "email"> | null>(null);
+  const [user, setUser] = useState<AccountIdentity | null>(null);
   const [status, setStatus] = useState<SyncStatus>(isSupabaseConfigured ? "signed-out" : "disabled");
   const [error, setError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
@@ -57,16 +57,16 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     void supabase.auth.getSession().then(({ data }) => {
       if (cancelled) return;
-      const sessionUser = data.session?.user ?? null;
-      setUser(sessionUser ? { id: sessionUser.id, email: sessionUser.email } : null);
-      setStatus(sessionUser ? "idle" : "signed-out");
+      const identity = getAccountIdentity(data.session?.user ?? null);
+      setUser(identity);
+      setStatus(identity ? "idle" : "signed-out");
     });
 
     const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
-      const sessionUser = session?.user ?? null;
-      setUser(sessionUser ? { id: sessionUser.id, email: sessionUser.email } : null);
+      const identity = getAccountIdentity(session?.user ?? null);
+      setUser(identity);
       setStatus((previous) => {
-        if (sessionUser) return previous === "syncing" ? previous : "idle";
+        if (identity) return previous === "syncing" ? previous : "idle";
         return "signed-out";
       });
       setError(null);

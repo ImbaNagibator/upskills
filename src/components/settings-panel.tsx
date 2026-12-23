@@ -23,6 +23,7 @@ import {
   Upload,
 } from "lucide-react";
 import { PageHeader, formatDateTimeRu, pluralRu } from "@/components/bits";
+import { AccountAvatar } from "@/components/account-badge";
 import { ThemeSegmented } from "@/components/theme-toggle";
 import { useSync, type SyncStatus } from "@/components/sync-provider";
 import {
@@ -501,7 +502,7 @@ function SyncSection() {
   };
 
   return (
-    <section className="card-flat p-5 sm:p-6">
+    <section id="sync" className="card-flat scroll-mt-24 p-5 sm:p-6">
       <div className="mb-4 flex flex-wrap items-center gap-2.5">
         <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-surface-2 text-fg">
           {configured ? <Cloud size={17} /> : <CloudOff size={17} />}
@@ -549,11 +550,17 @@ function SyncSection() {
       ) : user ? (
         <div>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3.5">
-            <div>
-              <p className="text-sm font-semibold">Вы вошли как {user.email ?? "пользователь GitHub"}</p>
-              <p className="mt-0.5 text-xs text-muted">
-                Последняя синхронизация: {lastSyncedAt ? formatDateTimeRu(lastSyncedAt) : "ещё не было"}
-              </p>
+            <div className="flex min-w-0 items-center gap-3">
+              <AccountAvatar identity={user} size={40} />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">Вы вошли как {user.displayName}</p>
+                <p className="mt-0.5 truncate text-xs text-muted">
+                  {user.providerLabel}
+                  {user.email && user.email !== user.displayName ? ` · ${user.email}` : ""}
+                  {" · "}
+                  Последняя синхронизация: {lastSyncedAt ? formatDateTimeRu(lastSyncedAt) : "ещё не было"}
+                </p>
+              </div>
             </div>
             <div className="flex flex-wrap gap-2">
               <button
