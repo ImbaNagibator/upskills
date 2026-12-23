@@ -98,7 +98,9 @@ export function LevelBadge({ level }: { level: QuestionLevel }) {
     <span
       className={clsx(
         "inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-wide",
-        level === "senior" ? "bg-ink text-ink-fg" : "border border-line bg-surface-2 text-muted",
+        level === "junior" && "border border-good/35 bg-good-soft text-good",
+        level === "senior" && "bg-ink text-ink-fg",
+        level === "middle" && "border border-line bg-surface-2 text-muted",
       )}
     >
       {level}

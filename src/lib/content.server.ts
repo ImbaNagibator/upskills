@@ -14,6 +14,8 @@ import {
   type VocabEntry,
 } from "./content-schema";
 import type { DiagnosticQuestion } from "./content-schema";
+import { CURATED_TOPICS, type TopicDef } from "./taxonomy";
+import type { TrackId } from "./tracks";
 import type { QuestionMeta } from "./types";
 import { TRACKS } from "./tracks";
 
@@ -31,13 +33,24 @@ let diagnosticCache: DiagnosticQuestion[] | null = null;
 let vocabularyCache: VocabEntry[] | null = null;
 let phrasesCache: PhraseEntry[] | null = null;
 
+function walkJsonFiles(dir: string, prefix = ""): string[] {
+  if (!fs.existsSync(dir)) return [];
+  const files: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      files.push(...walkJsonFiles(path.join(dir, entry.name), relative));
+    } else if (entry.isFile() && entry.name.endsWith(".json")) {
+      files.push(relative);
+    }
+  }
+  return files;
+}
+
 export function getAllQuestions(): Question[] {
   if (questionsCache) return questionsCache;
   const dir = path.join(CONTENT_DIR, "questions");
-  const files = fs
-    .readdirSync(dir)
-    .filter((file) => file.endsWith(".json"))
-    .sort((a, b) => a.localeCompare(b));
+  const files = walkJsonFiles(dir);
 
   const trackOrder = new Map(TRACKS.map((track) => [track.id, track.order]));
   const collected: Question[] = [];
@@ -67,6 +80,8 @@ export function toQuestionMeta(question: Question): QuestionMeta {
     id: question.id,
     track: question.track,
     topic: question.topic,
+    section: question.section,
+    topics: question.topics,
     level: question.level,
     type: question.type,
     mustKnow: question.mustKnow,
@@ -129,6 +144,42 @@ export function getPhrases(): PhraseEntry[] {
   return phrasesCache;
 }
 
+export type CuratedTopicWithData = TopicDef & {
+  questionIds: string[];
+  trackIds: TrackId[];
+  gradeCounts: Record<"junior" | "middle" | "senior", number>;
+};
+
+export function getTopicsWithData(): CuratedTopicWithData[] {
+  const questions = getAllQuestions();
+  return CURATED_TOPICS.map((topic) => {
+    const matching = questions.filter((question) => question.topics.includes(topic.id));
+    const gradeCounts = { junior: 0, middle: 0, senior: 0 };
+    for (const question of matching) gradeCounts[question.level] += 1;
+    return {
+      ...topic,
+      questionIds: matching.map((question) => question.id),
+      trackIds: [...new Set(matching.map((question) => question.track))],
+      gradeCounts,
+    };
+  }).sort((a, b) => a.order - b.order);
+}
+
+export function getTopicWithQuestions(topicId: string): {
+  topic: CuratedTopicWithData;
+  questions: QuestionMeta[];
+} | undefined {
+  const topic = getTopicsWithData().find((item) => item.id === topicId);
+  if (!topic) return undefined;
+  const ids = new Set(topic.questionIds);
+  return {
+    topic,
+    questions: getAllQuestions()
+      .filter((question) => ids.has(question.id))
+      .map(toQuestionMeta),
+  };
+}
+
 export function getContentStats() {
   const questions = getAllQuestions();
   const byTrack = TRACKS.map((track) => ({
@@ -142,6 +193,7 @@ export function getContentStats() {
     vocabulary: getVocabulary().length,
     phrases: getPhrases().length,
     diagnostic: getDiagnosticQuestions().length,
+    topics: CURATED_TOPICS.length,
     byTrack,
   };
 }

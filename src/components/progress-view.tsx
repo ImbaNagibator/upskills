@@ -466,8 +466,9 @@ export function ProgressView({ questions, tasksTotal }: ProgressViewProps) {
 
             {!latestAssessment ? (
               <div className="rounded-xl border border-dashed border-line-strong px-5 py-7 text-sm leading-relaxed text-muted">
-                Стартовая диагностика ещё не пройдена. Это 26 вопросов с вариантами ответа по всем трекам и English:
-                она покажет, какие темы можно считать сильными, а где начинать с основ. Занимает 10–15 минут.
+                Стартовая диагностика ещё не пройдена. Это 39 вопросов с вариантами ответа: Junior, Middle и Senior
+                по всем трекам и English — можно выбрать один грейд или любую комбинацию. Диагностика покажет,
+                какие темы можно считать сильными, а где начинать с основ, и займёт 5–15 минут.
                 <div className="mt-4">
                   <Link href="/assessment/" className="btn btn-primary btn-sm">
                     Начать диагностику <ArrowRight size={14} />

@@ -18,10 +18,12 @@ import {
   Timer,
   XCircle,
 } from "lucide-react";
+import { GradeFilter } from "@/components/grade-filter";
 import { LevelBadge, PageHeader, ProgressBar, TrackBadge, TrackDot } from "@/components/bits";
 import { QuizOptions } from "@/components/quiz-options";
 import type { DiagnosticQuestion } from "@/lib/content-schema";
 import { getDb, saveAssessment, type AssessmentRecord } from "@/lib/db";
+import { ALL_GRADES, matchesGrades, type Grade } from "@/lib/grades";
 import { getTrack } from "@/lib/tracks";
 import type { TrackId } from "@/lib/tracks";
 
@@ -33,6 +35,8 @@ type Phase = "landing" | "session" | "result";
 
 export function Assessment({ questions }: AssessmentProps) {
   const [phase, setPhase] = useState<Phase>("landing");
+  const [selectedGrades, setSelectedGrades] = useState<Grade[]>([...ALL_GRADES]);
+  const [sessionQuestions, setSessionQuestions] = useState<DiagnosticQuestion[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [checked, setChecked] = useState(false);
@@ -52,7 +56,21 @@ export function Assessment({ questions }: AssessmentProps) {
     window.scrollTo({ top: 0, behavior: "auto" });
   }, [phase]);
 
+  const gradeCounts = useMemo(() => {
+    const counts: Record<Grade, number> = { junior: 0, middle: 0, senior: 0 };
+    for (const question of questions) counts[question.level] += 1;
+    return counts;
+  }, [questions]);
+
+  const availableQuestions = useMemo(
+    () => questions.filter((question) => matchesGrades(question.level, selectedGrades)),
+    [questions, selectedGrades],
+  );
+
   const start = () => {
+    const list = questions.filter((question) => matchesGrades(question.level, selectedGrades));
+    if (list.length === 0) return;
+    setSessionQuestions(list);
     setAnswers([]);
     setCurrentIndex(0);
     setSelected(null);
@@ -63,7 +81,7 @@ export function Assessment({ questions }: AssessmentProps) {
     setPhase("session");
   };
 
-  const current = questions[currentIndex];
+  const current = sessionQuestions[currentIndex];
 
   const next = async () => {
     if (!current || !checked) return;
@@ -76,7 +94,7 @@ export function Assessment({ questions }: AssessmentProps) {
     const nextAnswers = [...answers, answer];
     setAnswers(nextAnswers);
 
-    if (currentIndex + 1 < questions.length) {
+    if (currentIndex + 1 < sessionQuestions.length) {
       setCurrentIndex((index) => index + 1);
       setSelected(null);
       setChecked(false);
@@ -136,10 +154,10 @@ export function Assessment({ questions }: AssessmentProps) {
             <div className="relative">
               <div className="flex flex-wrap gap-2">
                 <span className="chip !border-accent/25 !bg-accent-soft !font-semibold !text-fg">
-                  <Target size={13} className="text-accent" /> {questions.length} вопросов
+                  <Target size={13} className="text-accent" /> {availableQuestions.length} вопросов
                 </span>
                 <span className="chip">
-                  <Timer size={13} /> 10–15 минут
+                  <Timer size={13} /> 5–15 минут
                 </span>
                 <span className="chip">13 треков + English</span>
               </div>
@@ -149,9 +167,10 @@ export function Assessment({ questions }: AssessmentProps) {
                   : "Сначала — карта пробелов, потом — план"}
               </h2>
               <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-muted">
-                По два вопроса на трек: один уровня Middle, один — Senior. Выберите вариант и нажмите
-                «Проверить ответ» — только тогда вы увидите правильный вариант и короткое объяснение. В конце —
-                результаты по темам и рекомендации, с каких треков начать.
+                В базе по одному вопросу каждого грейда на трек: Junior, Middle и Senior. Выберите, какие грейды
+                проверять — например, только Junior, если начинаете с нуля, или Middle + Senior для перехода на
+                сеньора. После выбора варианта нажмите «Проверить ответ» — только тогда вы увидите правильный
+                вариант и короткое объяснение. В конце — результаты по темам и рекомендации, с каких треков начать.
               </p>
 
               <ul className="mt-5 space-y-2.5 text-sm">
@@ -167,8 +186,29 @@ export function Assessment({ questions }: AssessmentProps) {
                 ))}
               </ul>
 
+              <div className="mt-5 rounded-xl border border-line bg-surface-2/45 p-4">
+                <p className="kicker mb-2">Какие грейды проверяем</p>
+                <GradeFilter
+                  value={selectedGrades}
+                  onChange={setSelectedGrades}
+                  counts={gradeCounts}
+                  showPresets
+                />
+                <p className="mt-2.5 text-xs leading-relaxed text-muted">
+                  В диагностику войдёт{" "}
+                  <b className="text-fg">{availableQuestions.length}</b>{" "}
+                  {availableQuestions.length === 1 ? "вопрос" : availableQuestions.length < 5 ? "вопроса" : "вопросов"}
+                  . Чем меньше грейдов выбрано, тем короче диагностика.
+                </p>
+              </div>
+
               <div className="mt-6 flex flex-wrap items-center gap-3">
-                <button type="button" className="btn btn-primary btn-lg" onClick={start}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg"
+                  onClick={start}
+                  disabled={availableQuestions.length === 0}
+                >
                   {latest ? "Пройти диагностику заново" : "Начать диагностику"}
                   <ArrowRight size={17} />
                 </button>
@@ -221,8 +261,8 @@ export function Assessment({ questions }: AssessmentProps) {
     const isChecked = checked;
     const isUnknown = checked && unknown;
     const isCorrect = checked && selected !== null && selected === current.correctOption;
-    const isLast = currentIndex + 1 >= questions.length;
-    const progressPct = ((currentIndex + (isChecked ? 1 : 0)) / questions.length) * 100;
+    const isLast = currentIndex + 1 >= sessionQuestions.length;
+    const progressPct = ((currentIndex + (isChecked ? 1 : 0)) / sessionQuestions.length) * 100;
 
     return (
       <div className="mx-auto max-w-3xl">
@@ -241,7 +281,7 @@ export function Assessment({ questions }: AssessmentProps) {
           <div className="flex flex-1 items-center gap-3 sm:max-w-md">
             <ProgressBar value={progressPct} className="flex-1" />
             <span className="shrink-0 font-mono text-xs text-muted">
-              {currentIndex + 1} / {questions.length}
+              {currentIndex + 1} / {sessionQuestions.length}
             </span>
           </div>
         </div>

@@ -25,6 +25,8 @@
   "id": "js-event-loop-microtasks",
   "track": "javascript",
   "topic": "Event loop",
+  "section": "js-event-loop",
+  "topics": ["javascript-core", "async-event-loop"],
   "level": "senior",
   "type": "theory",
   "mustKnow": true,
@@ -74,7 +76,9 @@
 - `followUps` — 1–3 пары вопрос-ответ, минимум 1.
 - `tags` — 2–5 тегов.
 - `sources` — 1–3 ссылки, минимум 1, только официальные/авторитетные.
-- `level`: `middle` или `senior`; в каждом треке примерно 35–45% `middle`, остальное `senior` (для `behavioral` и `english` можно 50/50 и больше `middle`).
+- `level`: `junior`, `middle` или `senior`; junior — базовые определения и простые примеры, middle — уверенное применение и типичные ловушки, senior — внутренности, trade-offs и архитектурные последствия.
+- `section`: подтема внутри трека из `TRACK_SECTIONS` (`src/lib/taxonomy.ts`), например `js-event-loop`.
+- `topics`: 1–3 сквозные темы из `CURATED_TOPICS` (`src/lib/taxonomy.ts`). Удобная функция `topicsForQuestion(track, section)` подсказывает темы по умолчанию; можно добавить ещё одну уместную тему.
 - `mustKnow`: `true` примерно у 40–55% вопросов трека.
 - Разнообразие: не делайте 10 вопросов про одно и то же. Вопросы должны покрывать весь заявленный трек.
 - Не дублируйте вопросы между треками. Смежную тему раскрывайте под своим углом (React — про рендер и хуки, Next.js — про фреймворк, Node.js — про серверный рантайм).
@@ -149,7 +153,7 @@ JSON-массив из 40 записей:
 
 ## Стартовая диагностика (`content/diagnostic.json`)
 
-JSON-массив из 26 вопросов: по 2 вопроса на каждый трек, КРОМЕ `behavioral` (13 треков × 2): `javascript`, `typescript`, `browser`, `react`, `nextjs`, `tailwind`, `nodejs`, `backend`, `databases`, `architecture`, `system-design`, `engineering`, `english`.
+JSON-массив из 39 вопросов: по 3 вопроса на каждый трек, КРОМЕ `behavioral` (13 треков × 3): `javascript`, `typescript`, `browser`, `react`, `nextjs`, `tailwind`, `nodejs`, `backend`, `databases`, `architecture`, `system-design`, `engineering`, `english`. На каждый трек — один вопрос уровня `junior`, один `middle` и один `senior`.
 
 ```json
 {
@@ -166,7 +170,7 @@ JSON-массив из 26 вопросов: по 2 вопроса на кажд�
 }
 ```
 
-Требования: одна правильная опция, 3–5 правдоподобных вариантов (без «все перечисленное» и шуток), `explanation` 1–3 предложения. Вопросы — базовый срез для определения пробелов, не самые хитрые: один уровня `middle`, один `senior` на трек. Покрывай разные темы трека, а не два вопроса об одном. Без `behavioral`. ID: `diag-<track>-1` и `diag-<track>-2` (например, `diag-nextjs-1`, `diag-system-design-2`).
+Требования: одна правильная опция, 3–5 правдоподобных вариантов (без «все перечисленное» и шуток), `explanation` 1–3 предложения. Вопросы — базовый срез для определения пробелов: на каждый трек один `junior`, один `middle` и один `senior`, покрывающие разные темы трека. Без `behavioral`. ID: `diag-<track>-junior`, `diag-<track>-1` (middle) и `diag-<track>-2` (senior).
 
 ## Паттерны (`content/patterns.json`)
 

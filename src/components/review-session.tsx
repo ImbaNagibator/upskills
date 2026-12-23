@@ -18,13 +18,16 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { LevelBadge, PageHeader, ProgressBar, TrackBadge, TypeBadge } from "@/components/bits";
+import { LevelBadge, PageHeader, ProgressBar, TrackBadge, TypeBadge, pluralRu } from "@/components/bits";
+import { GradeFilter } from "@/components/grade-filter";
 import { Markdown } from "@/components/markdown";
 import { ImportantButton } from "@/components/important-button";
 import { QuizOptions } from "@/components/quiz-options";
 import type { Question } from "@/lib/content-schema";
 import { DEFAULT_SETTINGS, getDb, reviewQuestion } from "@/lib/db";
 import { withBase } from "@/lib/base-path";
+import { matchesGrades, parseGradesParam, type Grade } from "@/lib/grades";
+import { CURATED_TOPICS, TRACK_SECTIONS, getTopicDef, isValidTopic } from "@/lib/taxonomy";
 import { TRACKS, type TrackId } from "@/lib/tracks";
 import type { AnswerResult } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
@@ -104,6 +107,9 @@ export function ReviewSession() {
   const searchParams = useSearchParams();
   const modeParam = searchParams.get("mode");
   const trackParam = searchParams.get("track");
+  const sectionParam = searchParams.get("section");
+  const topicParam = searchParams.get("topic");
+  const levelsParam = searchParams.get("levels");
   const limitParam = Number(searchParams.get("limit") ?? "");
   const initialMode: Mode | null = modeParam === "due" || modeParam === "new" ? modeParam : null;
   const initialTrack: "all" | TrackId = TRACKS.some((track) => track.id === trackParam)
@@ -114,6 +120,17 @@ export function ReviewSession() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("setup");
   const [track, setTrack] = useState<"all" | TrackId>(initialTrack);
+  const [section, setSection] = useState<string>(() =>
+    initialTrack !== "all" &&
+    sectionParam &&
+    TRACK_SECTIONS[initialTrack].some((item) => item.id === sectionParam)
+      ? sectionParam
+      : "all",
+  );
+  const [topic, setTopic] = useState<string>(() =>
+    topicParam && isValidTopic(topicParam) ? topicParam : "all",
+  );
+  const [grades, setGrades] = useState<Grade[]>(() => parseGradesParam(levelsParam));
   const [notice, setNotice] = useState<string | null>(null);
   const [queue, setQueue] = useState<Question[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -169,21 +186,43 @@ export function ReviewSession() {
     [progress],
   );
 
+  const matchesActiveFilters = useCallback(
+    (question: Question): boolean => {
+      if (track !== "all" && question.track !== track) return false;
+      if (section !== "all" && question.section !== section) return false;
+      if (topic !== "all" && !question.topics.includes(topic)) return false;
+      if (!matchesGrades(question.level, grades)) return false;
+      return true;
+    },
+    [track, section, topic, grades],
+  );
+
   const available = useMemo(() => {
     if (!questions || !now) return { due: [] as Question[], fresh: [] as Question[] };
-    const trackList = (list: Question[]) =>
-      track === "all" ? list : list.filter((question) => question.track === track);
     const due = (progress ?? [])
       .filter((item) => item.dueAt <= now)
       .sort((a, b) => a.dueAt - b.dueAt)
       .map((item) => questions.find((question) => question.id === item.id))
-      .filter((question): question is Question => Boolean(question));
-    const unseen = questions.filter((question) => !progressMap.has(question.id));
+      .filter((question): question is Question => Boolean(question && matchesActiveFilters(question)));
+    const unseen = questions.filter(
+      (question) => !progressMap.has(question.id) && matchesActiveFilters(question),
+    );
     return {
-      due: trackList(due),
-      fresh: track === "all" ? interleaveByTrack(unseen) : trackList(unseen),
+      due,
+      fresh: track === "all" ? interleaveByTrack(unseen) : unseen,
     };
-  }, [questions, progress, progressMap, track, now]);
+  }, [questions, progress, progressMap, now, matchesActiveFilters, track]);
+
+  const gradeCounts = useMemo(() => {
+    const counts: Record<Grade, number> = { junior: 0, middle: 0, senior: 0 };
+    for (const question of questions ?? []) {
+      if (track !== "all" && question.track !== track) continue;
+      if (section !== "all" && question.section !== section) continue;
+      if (topic !== "all" && !question.topics.includes(topic)) continue;
+      counts[question.level] += 1;
+    }
+    return counts;
+  }, [questions, track, section, topic]);
 
   const dailyGoal = settings?.dailyGoal ?? DEFAULT_SETTINGS.dailyGoal;
   const newGoal = settings?.newGoal ?? DEFAULT_SETTINGS.newGoal;
@@ -214,16 +253,16 @@ export function ReviewSession() {
           : mode === "due"
             ? dailyGoal
             : newGoal;
-      const trackList = (list: Question[]) =>
-        track === "all" ? list : list.filter((question) => question.track === track);
       if (mode === "due") {
-        return trackList(available.due).slice(0, limit);
+        return available.due.slice(0, limit);
       }
-      const unseen = questions.filter((question) => !progressMap.has(question.id));
-      const ordered = track === "all" ? interleaveByTrack(unseen) : trackList(unseen);
+      const unseen = questions.filter(
+        (question) => !progressMap.has(question.id) && matchesActiveFilters(question),
+      );
+      const ordered = track === "all" ? interleaveByTrack(unseen) : unseen;
       return ordered.slice(0, limit);
     },
-    [questions, progressMap, track, available.due, dailyGoal, newGoal],
+    [questions, progressMap, available.due, dailyGoal, newGoal, track, matchesActiveFilters],
   );
 
   // Автостарт при переходе по ссылке с параметром mode.
@@ -379,26 +418,77 @@ export function ReviewSession() {
         )}
 
         <div className="card p-5 sm:p-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="kicker mb-1">Что повторяем</p>
-              <h2 className="display text-2xl font-bold">Выберите фокус сессии</h2>
+          <div>
+            <p className="kicker mb-1">Что повторяем</p>
+            <h2 className="display text-2xl font-bold">Выберите фокус сессии</h2>
+          </div>
+
+          <div className="mt-4 space-y-3 rounded-xl border border-line bg-surface-2/40 p-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-muted">
+                Трек
+                <select
+                  value={track}
+                  onChange={(event) => {
+                    setTrack(event.target.value as "all" | TrackId);
+                    setSection("all");
+                  }}
+                  className="input !h-9 w-full !py-1.5 !pr-8 !text-xs font-semibold"
+                >
+                  <option value="all">Все треки</option>
+                  {TRACKS.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.navTitle}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-muted">
+                Подтема
+                <select
+                  value={section}
+                  disabled={track === "all"}
+                  onChange={(event) => setSection(event.target.value)}
+                  className="input !h-9 w-full !py-1.5 !pr-8 !text-xs font-semibold disabled:opacity-55"
+                >
+                  <option value="all">{track === "all" ? "Сначала выберите трек" : "Все подтемы"}</option>
+                  {track !== "all" &&
+                    TRACK_SECTIONS[track].map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.title}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-muted">
+                Сквозная тема
+                <select
+                  value={topic}
+                  onChange={(event) => setTopic(event.target.value)}
+                  className="input !h-9 w-full !py-1.5 !pr-8 !text-xs font-semibold"
+                >
+                  <option value="all">Все темы</option>
+                  {CURATED_TOPICS.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
-            <label className="flex items-center gap-2 text-xs font-semibold text-muted">
-              Трек
-              <select
-                value={track}
-                onChange={(event) => setTrack(event.target.value as "all" | TrackId)}
-                className="input !h-9 !w-auto !py-1.5 !pr-8 !text-xs font-semibold"
-              >
-                <option value="all">Все треки</option>
-                {TRACKS.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.navTitle}
-                  </option>
-                ))}
-              </select>
-            </label>
+
+            <GradeFilter value={grades} onChange={setGrades} counts={gradeCounts} showPresets />
+
+            <p className="text-xs leading-relaxed text-muted">
+              {topic !== "all"
+                ? `Тема: ${getTopicDef(topic)?.title ?? topic}. `
+                : ""}
+              Можно комбинировать трек, подтему, сквозную тему и любые грейды. Сейчас в выборке{" "}
+              <b className="text-fg">{available.due.length + available.fresh.length}</b>{" "}
+              {pluralRu(available.due.length + available.fresh.length, ["вопрос", "вопроса", "вопросов"])}: к
+              повторению <b className="text-fg">{available.due.length}</b>, новых{" "}
+              <b className="text-fg">{available.fresh.length}</b>.
+            </p>
           </div>
 
           <div className="mt-5 grid gap-3 sm:grid-cols-2">

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidSection, isValidTopic } from "./taxonomy";
 import { TRACK_IDS, TRACKS, type TrackId } from "./tracks";
 
 const urlSchema = z.string().url();
@@ -18,7 +19,11 @@ export const questionSchema = z
     id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "id must be kebab-case"),
     track: z.enum(TRACK_IDS as [string, ...string[]]),
     topic: z.string().min(2),
-    level: z.enum(["middle", "senior"]),
+    /** Подтема внутри трека (см. TRACK_SECTIONS в taxonomy.ts). */
+    section: z.string().min(2),
+    /** Сквозные кураторские темы (см. CURATED_TOPICS в taxonomy.ts). */
+    topics: z.array(z.string().min(2)).min(1),
+    level: z.enum(["junior", "middle", "senior"]),
     type: z.enum(["theory", "output", "quiz", "design", "behavioral", "english"]),
     mustKnow: z.boolean(),
     question: z.string().min(8),
@@ -42,6 +47,22 @@ export const questionSchema = z
         path: ["id"],
         message: `id must start with "${track.prefix}" for track "${track.id}"`,
       });
+    }
+    if (track && !isValidSection(track.id, value.section)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["section"],
+        message: `unknown section "${value.section}" for track "${track.id}"`,
+      });
+    }
+    for (const topic of value.topics) {
+      if (!isValidTopic(topic)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["topics"],
+          message: `unknown topic "${topic}"`,
+        });
+      }
     }
     if (value.options && value.options.length > 0) {
       if (value.correctOption === undefined) {
@@ -193,7 +214,7 @@ export const diagnosticQuestionSchema = z
     id: z.string().regex(/^diag-[a-z0-9-]+$/),
     track: z.enum(TRACK_IDS as [string, ...string[]]),
     topic: z.string().min(2),
-    level: z.enum(["middle", "senior"]),
+    level: z.enum(["junior", "middle", "senior"]),
     question: z.string().min(8),
     code: z.string().optional(),
     options: z.array(z.string().min(1)).min(2).max(6),

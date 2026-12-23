@@ -24,8 +24,10 @@ import {
 } from "lucide-react";
 import { PageHeader, formatDateTimeRu, pluralRu } from "@/components/bits";
 import { AccountAvatar } from "@/components/account-badge";
+import { GradeFilter } from "@/components/grade-filter";
 import { ThemeSegmented } from "@/components/theme-toggle";
 import { useSync, type SyncStatus } from "@/components/sync-provider";
+import { ALL_GRADES, normalizeGrades, type Grade } from "@/lib/grades";
 import {
   DEFAULT_SETTINGS,
   clearLocalData,
@@ -66,13 +68,17 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
         const value = rows.find((row) => row.key === key)?.value;
         return typeof value === "number" ? value : fallback;
       };
+      const rawGrades = rows.find((row) => row.key === "studyGrades")?.value;
+      const parsedGrades = Array.isArray(rawGrades) ? normalizeGrades(rawGrades) : [];
+      const studyGrades: Grade[] = parsedGrades.length > 0 ? parsedGrades : [...ALL_GRADES];
       return {
         dailyGoal: read("dailyGoal", DEFAULT_SETTINGS.dailyGoal),
         newGoal: read("newGoal", DEFAULT_SETTINGS.newGoal),
+        studyGrades,
       };
     },
     [],
-    { dailyGoal: DEFAULT_SETTINGS.dailyGoal, newGoal: DEFAULT_SETTINGS.newGoal },
+    { dailyGoal: DEFAULT_SETTINGS.dailyGoal, newGoal: DEFAULT_SETTINGS.newGoal, studyGrades: [...ALL_GRADES] as Grade[] },
   );
 
   const [dataMessage, setDataMessage] = useState<StatusMessage>(null);
@@ -203,14 +209,14 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
       <div className="grid grid-cols-1 gap-4">
         {/* Goals + theme */}
         <section className="grid gap-4 md:grid-cols-2">
-          <div className="card-flat p-5 sm:p-6">
+          <div id="study" className="card-flat min-w-0 scroll-mt-24 p-5 sm:p-6">
             <div className="mb-4 flex items-center gap-2.5">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-soft text-accent">
                 <Target size={17} />
               </span>
               <div>
                 <p className="kicker">Учёба</p>
-                <h2 className="display text-xl font-bold">Дневная цель</h2>
+                <h2 className="display text-xl font-bold">Цель и грейды</h2>
               </div>
             </div>
 
@@ -234,12 +240,26 @@ export function SettingsPanel({ tracks, trackCounts }: SettingsPanelProps) {
                 canPlus={goals.newGoal < 20}
               />
             </div>
+
+            <div className="mt-5 border-t border-line pt-4">
+              <p className="text-sm font-semibold">Какие грейды учить</p>
+              <p className="mb-3 mt-0.5 text-[11px] leading-relaxed text-muted">
+                Влияет на дневной план и подбор вопросов на главной. Например, «Начинаю с нуля» оставит только
+                Junior, «Джуниор → мидл» — Junior и Middle. Любую комбинацию можно собрать вручную.
+              </p>
+              <GradeFilter
+                value={goals.studyGrades}
+                onChange={(next) => void setSettingValue("studyGrades", next)}
+                showPresets
+              />
+            </div>
+
             <p className="mt-4 text-xs leading-relaxed text-faint">
               Цель — ориентир, а не дедлайн. Лучше 15 минут каждый день, чем три часа раз в неделю.
             </p>
           </div>
 
-          <div className="card-flat p-5 sm:p-6">
+          <div className="card-flat min-w-0 p-5 sm:p-6">
             <div className="mb-4 flex items-center gap-2.5">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-surface-2 text-fg">
                 <Palette size={17} />

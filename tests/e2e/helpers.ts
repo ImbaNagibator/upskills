@@ -48,10 +48,15 @@ export async function replaceEditorContent(page: Page, code: string): Promise<vo
   await page.waitForTimeout(150);
 }
 
-export async function completeDiagnostic(page: Page): Promise<void> {
-  const start = page.getByRole("button", { name: /Начать диагностику|Пройти диагностику заново/ });
-  await start.click();
-  for (let index = 0; index < 26; index += 1) {
+export async function completeDiagnostic(
+  page: Page,
+  options: { preset?: string; count?: number } = {},
+): Promise<number> {
+  const preset = options.preset ?? "Начинаю с нуля";
+  const count = options.count ?? 13;
+  await page.getByRole("button", { name: preset, exact: true }).click();
+  await page.getByRole("button", { name: /Начать диагностику|Пройти диагностику заново/ }).click();
+  for (let index = 0; index < count; index += 1) {
     const option = page.locator("article button[data-state]").first();
     await option.waitFor({ state: "visible" });
     await option.click();
@@ -60,11 +65,12 @@ export async function completeDiagnostic(page: Page): Promise<void> {
     await expect(check).toBeEnabled();
     await check.click();
     const next =
-      index < 25
+      index < count - 1
         ? page.getByRole("button", { name: /Следующий вопрос/ })
         : page.getByRole("button", { name: /Показать результат/ });
     await expect(next).toBeEnabled();
     await next.click();
   }
   await expect(page.getByText("Диагностика завершена").first()).toBeVisible({ timeout: 15_000 });
+  return count;
 }

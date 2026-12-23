@@ -38,11 +38,20 @@ function formatIssues(file: string, error: { issues: Array<{ path: PropertyKey[]
   });
 }
 
+function walkJsonFiles(dir: string, prefix = ""): string[] {
+  if (!fs.existsSync(dir)) return [];
+  const files: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) files.push(...walkJsonFiles(path.join(dir, entry.name), relative));
+    else if (entry.isFile() && entry.name.endsWith(".json")) files.push(relative);
+  }
+  return files;
+}
+
 export function collectQuestions(): Collected<Question> {
   const dir = path.join(CONTENT_DIR, "questions");
-  const files = fs.existsSync(dir)
-    ? fs.readdirSync(dir).filter((file) => file.endsWith(".json")).sort()
-    : [];
+  const files = walkJsonFiles(dir);
   const items: Question[] = [];
   const issues: string[] = [];
   const byFile = new Map<string, Question[]>();

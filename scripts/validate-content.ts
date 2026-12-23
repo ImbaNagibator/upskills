@@ -7,6 +7,7 @@ import {
   collectVocabulary,
 } from "./content-io";
 import { TRACKS } from "../src/lib/tracks";
+import { CURATED_TOPICS } from "../src/lib/taxonomy";
 
 function main() {
   const issues: string[] = [];
@@ -45,13 +46,17 @@ function main() {
     `\nИтого: вопросов ${questions.items.length}, задач ${tasks.items.length}, паттернов ${patterns.items.length}, диагностика ${diagnostic.items.length}, слов ${vocabulary.items.length}, фраз ${phrases.items.length}`,
   );
 
-  // Диагностика: по 2 вопроса на каждый трек, кроме behavioral.
+  // Диагностика: по 3 вопроса на каждый трек, кроме behavioral: junior, middle, senior.
   const diagCounts = new Map<string, number>();
+  const diagLevels = new Map<string, Set<string>>();
   for (const item of diagnostic.items) {
     diagCounts.set(item.track, (diagCounts.get(item.track) ?? 0) + 1);
+    const levels = diagLevels.get(item.track) ?? new Set<string>();
+    levels.add(item.level);
+    diagLevels.set(item.track, levels);
   }
-  if (diagnostic.items.length !== 26) {
-    issues.push(`Диагностика: вопросов ${diagnostic.items.length}, ожидается 26`);
+  if (diagnostic.items.length !== 39) {
+    issues.push(`Диагностика: вопросов ${diagnostic.items.length}, ожидается 39`);
   }
   for (const track of TRACKS) {
     if (track.id === "behavioral") {
@@ -61,9 +66,32 @@ function main() {
       continue;
     }
     const actual = diagCounts.get(track.id) ?? 0;
-    if (actual !== 2) {
-      issues.push(`Диагностика: трек ${track.id} — ${actual} вопрос(ов), ожидается 2`);
+    if (actual !== 3) {
+      issues.push(`Диагностика: трек ${track.id} — ${actual} вопрос(ов), ожидается 3`);
+      continue;
     }
+    const levels = diagLevels.get(track.id) ?? new Set<string>();
+    for (const level of ["junior", "middle", "senior"]) {
+      if (!levels.has(level)) {
+        issues.push(`Диагностика: трек ${track.id} — нет вопроса уровня ${level}`);
+      }
+    }
+  }
+
+  // Сквозные темы и грейды.
+  for (const topic of CURATED_TOPICS) {
+    const count = questions.items.filter((question) => question.topics.includes(topic.id)).length;
+    if (count === 0) issues.push(`Тема ${topic.id}: нет ни одного вопроса`);
+  }
+  console.log("\nВопросы по грейдам:");
+  for (const track of TRACKS) {
+    const counts = { junior: 0, middle: 0, senior: 0 };
+    for (const question of questions.items) {
+      if (question.track === track.id) counts[question.level] += 1;
+    }
+    console.log(
+      `  ${track.id.padEnd(14)} J ${String(counts.junior).padStart(3)} · M ${String(counts.middle).padStart(3)} · S ${String(counts.senior).padStart(3)}`,
+    );
   }
 
   // Задачи.
