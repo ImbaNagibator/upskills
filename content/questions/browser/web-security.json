@@ -53,7 +53,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/message_event"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will the console output after the four messages, and why is checking `origin` with `endsWith` unreliable?",
+      "shortAnswer": "`endsWith('example.com')` lets through `https://evil-example.com` and `http://app.example.com`: the suffix matches, but the origin is different. The console prints `ok a`, `ok b`, `ok c`, and the message from `https://example.com.evil.net` is rejected.",
+      "answer": "### Why the check is leaky\n`event.origin` is a string of the form `scheme://host[:port]`, and it must be compared in full, not by suffix:\n\n- `https://evil-example.com` ends with `example.com` → passes;\n- `http://app.example.com` also passes: the scheme differs, so the origin differs;\n- `https://example.com.evil.net` is rejected.\n\nA suffix comparison ignores domain boundaries and the scheme, so the console prints `ok a`, `ok b`, `ok c`.\n\n### The right way\n```js\nwindow.addEventListener('message', (event) => {\n  if (event.origin !== 'https://app.example.com') return;\n  if (event.source !== iframe.contentWindow) return;\n  handle(event.data); // data is still untrusted\n});\n```\n\nWhen sending, specify an exact `targetOrigin` instead of `'*'`: otherwise a message containing a token goes to any document that embeds your iframe. Checking `event.source` ties down the sender, but it doesn't replace the origin check.",
+      "pitfalls": [
+        "Checking origin with `endsWith` or `includes`: that lets `evil-example.com` and other protocols through.",
+        "Sending a message with `targetOrigin` set to `'*'` when it contains a token or personal data.",
+        "Treating `event.source` as a substitute for the `event.origin` check: the source still has to be verified."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `postMessage('*')` dangerous when sending a token?",
+          "a": "Any window or iframe that opened the sender — including a foreign origin — will receive the message; `targetOrigin` must be the recipient's exact origin."
+        },
+        {
+          "q": "Should you validate `event.data` if the origin check passed?",
+          "a": "Yes: a trusted domain can also be compromised or pass along user-controlled data; validate message data like any external input."
+        }
+      ],
+      "topic": "postMessage and origin checking",
+      "tags": [
+        "postmessage",
+        "iframe",
+        "security",
+        "output"
+      ],
+      "options": [
+        "ok a, ok b, ok c",
+        "ok a",
+        "ok a, ok b",
+        "ok a, ok b, ok c, ok d"
+      ]
+    }
   },
   {
     "id": "web-iframe-sandbox",
@@ -100,7 +133,33 @@
         "url": "https://html.spec.whatwg.org/multipage/iframe-embed-object.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What does the `sandbox` attribute on an iframe restrict, and why is enabling both `allow-scripts` and `allow-same-origin` dangerous?",
+      "shortAnswer": "`sandbox` puts the embedded document into a restricted mode: without explicit permissions, scripts, forms, popups, top navigation, and same-origin access are blocked. Combining `allow-scripts` and `allow-same-origin` lets a same-origin document remove the `sandbox` attribute from its own iframe and escape isolation.",
+      "answer": "### What `sandbox` does\nWithout a value (`sandbox=\"\"`), the document gets a unique opaque origin and cannot run scripts, submit forms, open popups, change `top.location`, use plugins, or download files. Capabilities are granted back with specific flags:\n\n| Flag | What it allows |\n|---|---|\n| `allow-scripts` | JavaScript execution |\n| `allow-same-origin` | keeping the original origin |\n| `allow-forms` | form submission |\n| `allow-popups` | `window.open` and new windows |\n| `allow-top-navigation-by-user-activation` | top-level navigation after a user click |\n\n```html\n<iframe src=\"https://widget.example\"\n  sandbox=\"allow-scripts allow-forms\"\n  referrerpolicy=\"no-referrer\"></iframe>\n```\n\n### The trap\nIf the content and the parent share an origin and both `allow-scripts` and `allow-same-origin` are enabled, a script inside can access the parent DOM, find its own iframe, and call `removeAttribute('sandbox')` — and the restrictions disappear. For third-party content, grant the minimum set of flags and communicate via `postMessage` with origin checks.",
+      "pitfalls": [
+        "Thinking `sandbox` only blocks scripts: without flags it also blocks forms, popups, plugins, and navigation.",
+        "Setting `allow-scripts allow-same-origin` on same-origin content and assuming isolation still holds.",
+        "Forgetting `allow-forms` or `allow-popups` and wondering why a legitimate widget stopped working."
+      ],
+      "followUps": [
+        {
+          "q": "Can the iframe remove its own `sandbox` from the inside?",
+          "a": "Yes, if the content is same-origin with the parent and both `allow-scripts` and `allow-same-origin` are enabled: the script finds its iframe in the parent document and removes the attribute."
+        },
+        {
+          "q": "What origin does a script see in a sandbox without `allow-same-origin`?",
+          "a": "A unique opaque origin: the parent's `localStorage` and cookies are inaccessible, and in `postMessage` such a document reports its origin as `'null'`."
+        }
+      ],
+      "topic": "iframe sandbox",
+      "tags": [
+        "iframe",
+        "sandbox",
+        "security"
+      ]
+    }
   },
   {
     "id": "web-window-opener-tabnabbing",
@@ -148,7 +207,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/opener"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is reverse tabnabbing, and how do `rel=\"noopener\"` and `noreferrer` protect links and `window.open`?",
+      "shortAnswer": "A page opened via `target=\"_blank\"` or `window.open` gets a `window.opener` reference and can navigate the original tab to a phishing site. `rel=\"noopener\"` nulls `opener`, `noreferrer` also hides the Referer, and with `window.open` you pass the `noopener` flag in the window features.",
+      "answer": "### The attack\nA link `<a href=\"https://partner.example\" target=\"_blank\">` without `rel` opens a tab whose `window.opener` points to your window. The partner's script, or code injected via XSS, can run `window.opener.location = 'https://phish.example'`: the user returns to the tab and sees a fake login page. That's reverse tabnabbing.\n\n### Protection\n```html\n<a href=\"https://partner.example\" target=\"_blank\" rel=\"noopener noreferrer\">Open</a>\n```\n\n- `noopener` — the new tab gets `window.opener === null` and can't control the original tab.\n- `noreferrer` — additionally omits the `Referer` header and implies `noopener`.\n- For `window.open`, pass the feature: `window.open(url, '_blank', 'noopener,noreferrer')`, or set `win.opener = null` after opening.\n\nModern browsers often apply `noopener` to `target=\"_blank\"` automatically, but old embedded webviews and `window.open` remain risky, and an explicit `rel` costs nothing. If a link points to your own domain and you need `opener`, don't give foreign code access to it and check message origins. For full window isolation, use the COOP header.",
+      "pitfalls": [
+        "Leaving `window.open(url)` without `noopener` and giving the new tab access to `window.opener`.",
+        "Thinking `noopener` hides the Referer: that requires `noreferrer`.",
+        "Relying only on modern browsers' automatic `noopener` in old webviews and with `window.open`."
+      ],
+      "followUps": [
+        {
+          "q": "How does `noreferrer` differ from `noopener`?",
+          "a": "Both remove access to `window.opener`, but `noreferrer` also omits the `Referer` header for the new document."
+        },
+        {
+          "q": "How do you open a new window from JS without handing it the original tab?",
+          "a": "`window.open(url, '_blank', 'noopener,noreferrer')`, or set `win.opener = null` right after opening."
+        }
+      ],
+      "topic": "window.opener and tabnabbing",
+      "tags": [
+        "security",
+        "links",
+        "opener",
+        "tabnabbing"
+      ]
+    }
   },
   {
     "id": "web-subresource-integrity",
@@ -196,7 +282,34 @@
         "url": "https://www.w3.org/TR/SRI/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does Subresource Integrity protect against a compromised CDN, and why does a cross-domain script need `crossorigin`?",
+      "shortAnswer": "The `integrity` attribute holds a cryptographic hash of the file (`sha256`/`sha384`/`sha512`), and the browser executes the resource only if the hash matches. A cross-origin resource also needs `crossorigin` so the file is fetched in CORS mode and not confused with an opaque response.",
+      "answer": "### How it works\nThe hash is computed at build time and placed in `integrity`; the browser verifies it after download and blocks the script or stylesheet on a mismatch. If the CDN is compromised and serves different JS, the code won't execute.\n\n```html\n<script\n  src=\"https://cdn.example.com/react.production.min.js\"\n  integrity=\"sha384-oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC\"\n  crossorigin=\"anonymous\"></script>\n```\n\n### Nuances\n- `crossorigin=\"anonymous\"` is required for foreign domains: SRI requires a CORS-checked response, otherwise the load fails; the CDN itself must send `Access-Control-Allow-Origin`.\n- If cookies are needed when loading, use `crossorigin=\"use-credentials\"` and an exact origin in ACAO.\n- SHA-256/384/512 are supported, and multiple hashes can be listed separated by spaces.\n- SRI does not protect HTML, inline scripts, or content inserted into the DOM via `innerHTML`; for dynamic requests, verify in `fetch(url, { integrity })`.\n- The hash pins the version: after updating the library you must recompute it, or the new file will be blocked.",
+      "pitfalls": [
+        "Putting `integrity` on a cross-origin script without `crossorigin` — the browser blocks the load.",
+        "Treating SRI as XSS protection: it verifies the integrity of a specific file, not that its content is trusted.",
+        "Forgetting to update the hash when upgrading a library — the new file gets rejected."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if the CDN serves a tampered file?",
+          "a": "The browser blocks execution or application of the resource and reports an integrity error; code from the tampered file never runs."
+        },
+        {
+          "q": "Can SRI be used with dynamic `import()`?",
+          "a": "`import()` has no `integrity` attribute; for a verified load use `fetch(url, { integrity })` and import the fetched module afterwards, and the CDN must send CORS headers."
+        }
+      ],
+      "topic": "Subresource Integrity",
+      "tags": [
+        "sri",
+        "security",
+        "cdn",
+        "integrity"
+      ]
+    }
   },
   {
     "id": "web-cross-origin-isolation",
@@ -244,7 +357,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Opener-Policy"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why are COOP, COEP, and CORP needed? How do you enable cross-origin isolation, and what breaks when you do?",
+      "shortAnswer": "COOP isolates the browsing context and severs ties with windows that opened it, while COEP requires every cross-origin subresource to allow embedding via CORP or CORS. Together they enable `crossOriginIsolated`, unlocking `SharedArrayBuffer` and precise timers, but without CORP headers third-party images and iframes stop loading.",
+      "answer": "### Why\nSpectre showed that CPU attacks can read memory from adjacent origins in the same process. Cross-origin isolation guarantees the document has no cross-origin data that could be observed through timers and shared memory.\n\n### Headers\n```http\nCross-Origin-Opener-Policy: same-origin\nCross-Origin-Embedder-Policy: require-corp\n```\n\n- **COOP: same-origin** — the window loses references to openers and popups from other origins; communication remains via `postMessage`.\n- **COEP: require-corp** — every cross-origin subresource (image, script, iframe) must arrive with `Cross-Origin-Resource-Policy: cross-origin` or CORS headers, otherwise loading is blocked. The `credentialless` mode allows requests without credentials, but support isn't universal.\n- **CORP** on the resource side decides who may embed it: `same-origin`, `same-site`, or `cross-origin`.\n\nWhen both headers are applied, `self.crossOriginIsolated === true` and `SharedArrayBuffer`, high-resolution `performance.now()`, and `measureUserAgentSpecificMemory()` become available. The cost: third-party widgets without the right headers break, so configure CORP/CORS for each resource or proxy it through your own origin.",
+      "pitfalls": [
+        "Thinking COOP or COEP alone is enough: `crossOriginIsolated` requires both headers.",
+        "Forgetting CORP/CORS on third-party resources: with `COEP: require-corp`, images and iframes without the headers stop loading.",
+        "Treating cross-origin isolation as XSS protection: it isolates processes and memory but doesn't replace escaping and CSP."
+      ],
+      "followUps": [
+        {
+          "q": "What breaks after enabling `COEP: require-corp`?",
+          "a": "Cross-origin images, fonts, iframes, and scripts without CORP or CORS headers; configure the headers for them or proxy them through your own origin."
+        },
+        {
+          "q": "What is `Cross-Origin-Resource-Policy` for?",
+          "a": "It allows or forbids embedding a resource in other origins (`same-origin`, `same-site`, `cross-origin`); without it, COEP blocks the resource."
+        }
+      ],
+      "topic": "COOP, COEP, and CORP",
+      "tags": [
+        "coop",
+        "coep",
+        "security",
+        "isolation"
+      ]
+    }
   },
   {
     "id": "web-trusted-types",
@@ -292,7 +432,34 @@
         "url": "https://www.w3.org/TR/trusted-types/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do Trusted Types protect against DOM-based XSS, and what does the CSP directive `require-trusted-types-for 'script'` enforce?",
+      "shortAnswer": "Trusted Types turn dangerous DOM sinks (`innerHTML`, `script.src`, `eval`) into typed values: plain strings are no longer accepted and an object from a policy is required. A policy sanitizes markup, and the CSP directive enforces the check across the document and lets you collect violations in reports.",
+      "answer": "### The problem\nDOM XSS happens when a string from `location`, `postMessage`, or storage reaches a sink: `el.innerHTML = data`, `script.src = data`, `eval(data)`, `setTimeout(data, 0)`. Regular CSP cannot tell a trusted string from user input.\n\n### How Trusted Types work\nWith the `require-trusted-types-for 'script'` directive, the browser rejects strings at these sinks and requires `TrustedHTML`, `TrustedScript`, or `TrustedScriptURL`:\n\n```js\n// CSP: require-trusted-types-for 'script'; trusted-types app\nconst policy = trustedTypes.createPolicy('app', {\n  createHTML: (input) => DOMPurify.sanitize(input),\n  createScriptURL: (url) =>\n    new URL(url, location.origin).origin === location.origin ? url : '',\n});\n\nel.innerHTML = policy.createHTML(userHtml);\nscript.src = policy.createScriptURL(userSrc);\n```\n\n### In practice\n- Create the sanitizing policy once; `createHTML: (s) => s` is not acceptable.\n- The `trusted-types` CSP directive restricts allowed policy names; the `default` policy is a dangerous legacy escape hatch and is better left disallowed.\n- Violations arrive via `securitypolicyviolation` and CSP reports — roll out gradually with `Content-Security-Policy-Report-Only`.\n- Support isn't universal across browsers, so Trusted Types are an extra layer on top of escaping and sanitization, not a replacement.",
+      "pitfalls": [
+        "Allowing the `default` policy or `createHTML: (s) => s` — that brings XSS back and defeats the protection.",
+        "Treating Trusted Types as a replacement for a sanitizer: the policy must sanitize HTML, not trust the string.",
+        "Forgetting `trusted-types` in CSP: without restricting policy names, any script can create its own policy."
+      ],
+      "followUps": [
+        {
+          "q": "What happens with `el.innerHTML = '<b>x</b>'` when `require-trusted-types-for 'script'` is enabled?",
+          "a": "The browser throws a `TypeError`: the sink expects `TrustedHTML` but received a string; the violation is reported in the CSP report."
+        },
+        {
+          "q": "How do you roll out Trusted Types gradually?",
+          "a": "First enable `Content-Security-Policy-Report-Only`, collect violation reports, migrate dangerous sinks to a sanitizing policy, and only then turn on enforcement."
+        }
+      ],
+      "topic": "Trusted Types and DOM XSS",
+      "tags": [
+        "trusted-types",
+        "xss",
+        "csp",
+        "security"
+      ]
+    }
   },
   {
     "id": "web-dom-clobbering",
@@ -336,6 +503,33 @@
         "url": "https://cheatsheetseries.owasp.org/cheatsheets/DOM_Clobbering_Prevention_Cheat_Sheet.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is DOM clobbering, and how can it bypass security checks or turn a sanitizer into XSS?",
+      "shortAnswer": "DOM clobbering overrides expected global names and properties with HTML elements carrying `id`/`name`: `window.config` or `form.action` starts pointing to an element. Scripts that trust those values can pass the wrong check or end up with an XSS gadget.",
+      "answer": "### The mechanism\nThe browser creates global properties for elements with `id` and for some `name` attributes. If user HTML with sanitizer-allowed `id`/`name` claims such a name, the script receives an unexpected object:\n\n```html\n<img id=\"config\" src=\"x\">\n<form id=\"auth\">\n  <input name=\"action\" value=\"https://evil.example\">\n</form>\n```\n\n```js\nif (window.config) init(window.config); // HTMLImageElement instead of settings\nsubmit(auth.action); // input, not a URL string\n```\n\nNamed form elements can shadow the form's properties, and `window` and `document` can hand back nodes where values were expected.\n\n### Protection\n- Don't trust global variables: use `const`/`let` in modules, `document.getElementById`, and `instanceof` checks.\n- In the sanitizer, strip or rename `id`/`name` (for example, the `SANITIZE_NAMED_PROPS` option in DOMPurify).\n- Validate values as data: treat URLs with `new URL()` and an allowlist, not as an object with fields.\n- Layer Trusted Types and CSP on top, and write tests with clobbering markup.",
+      "pitfalls": [
+        "Checking `if (window.config)` and assuming it's a settings object: it could be `<img id='config'>`.",
+        "Allowing arbitrary `id`/`name` in the sanitizer: they become a clobbering vector.",
+        "Using `form.action` or `document.forms.x` as a trusted URL without validation."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `let config` in a module less vulnerable than `window.config`?",
+          "a": "Module and local bindings aren't created from DOM elements, so `<img id='config'>` can't shadow such a variable."
+        },
+        {
+          "q": "How does DOMPurify help against clobbering?",
+          "a": "The `SANITIZE_NAMED_PROPS` option renames or removes `name` and `id` on user markup, preventing it from claiming global names."
+        }
+      ],
+      "topic": "DOM clobbering",
+      "tags": [
+        "dom-clobbering",
+        "xss",
+        "security",
+        "dom"
+      ]
+    }
   }
 ]

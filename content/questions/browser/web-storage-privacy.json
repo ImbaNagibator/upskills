@@ -44,7 +44,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you read and write cookies from JavaScript? Why does `document.cookie` not behave like a normal string property?",
+      "shortAnswer": "`document.cookie` returns a string of all accessible cookies separated by `; `, while assigning to it adds or updates a single cookie without replacing the others. Only cookies without `HttpOnly` can be read; writing requires `name=value` plus attributes such as `Path`, `SameSite`, and `Secure`.",
+      "answer": "```js\ndocument.cookie = 'theme=dark; Path=/; SameSite=Lax';\ndocument.cookie = 'lang=ru; Path=/; Max-Age=2592000';\n\nconsole.log(document.cookie); // \"theme=dark; lang=ru\"\n```\n\n### Why it is not an ordinary property\n\nReading returns a concatenation of `key=value` pairs for the current origin and path; attributes (`Path`, `Domain`, `Expires`, `HttpOnly`) are not included in the read string. Assignment does not overwrite the whole string but sets or updates one cookie with the given name. To delete a cookie, set `Max-Age=0` or a past `Expires` with the same name and path.\n\nThe value must be encoded, otherwise `;`, `=`, and spaces break the parser:\n\n```js\nconst value = encodeURIComponent('a;b=c');\ndocument.cookie = `prefs=${value}; Path=/; Secure; SameSite=Lax`;\n```\n\n### Limitations\n\n- `HttpOnly` cookies are not visible in `document.cookie` — this is protection against XSS.\n- Cookies with `Path=/app` are not included in `document.cookie` on `/`.\n- `Secure` cookies work in an HTTPS context; over plain HTTP the browser will not store them.\n- Cookies are sent automatically with every request, so large data does not belong there — use Web Storage or IndexedDB for that.",
+      "pitfalls": [
+        "Expecting a `document.cookie` write to wipe the other cookies.",
+        "Trying to read an `HttpOnly` cookie or a cookie with a different `Path` from JavaScript.",
+        "Not encoding the value and breaking the string with a semicolon."
+      ],
+      "followUps": [
+        {
+          "q": "How do you delete a cookie from JavaScript?",
+          "a": "Write a cookie with the same name and path but `Max-Age=0` or an expired `Expires`; if `Path`/`Domain` do not match, a different cookie is deleted."
+        },
+        {
+          "q": "Why are attributes not visible when reading `document.cookie`?",
+          "a": "The browser returns only name=value pairs; expiry, path, domain, and flags remain metadata in the cookie store."
+        }
+      ],
+      "topic": "document.cookie: reading and writing",
+      "tags": [
+        "cookies",
+        "javascript",
+        "document-cookie",
+        "storage"
+      ]
+    }
   },
   {
     "id": "web-localstorage-string-coercion",
@@ -99,7 +126,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will the console output?",
+      "shortAnswer": "`localStorage` stores only strings: the number `1` becomes `'1'`, so `typeof count` is `string` and `'1' + 1` yields `'11'`. JSON is stored as a string and parsed back, while `getItem` returns `null` for a missing key.",
+      "answer": "### Step by step\n\n1. `setItem('count', 1)` coerces the value to the string `'1'` — Web Storage stores only strings.\n2. `getItem('count')` returns `'1'`; `typeof count === 'string'`, and `count + 1` is the concatenation `'11'`, not `2`.\n3. An object is stored with `JSON.stringify`, otherwise it becomes the string `'[object Object]'`; when reading, it is parsed with `JSON.parse`.\n4. A missing key returns `null`, not `undefined`.\n\n```js\nconst n = Number(localStorage.getItem('count') ?? 0);\nlocalStorage.setItem('count', String(n + 1));\n```\n\n### Other things to remember\n\n`localStorage` is synchronous and blocks the main thread on large amounts of data. `clear()` wipes the entire origin's storage, not just your keys. A missing key does not throw — it returns `null`. Keys, like values, are always strings. In private windows and when the quota is exceeded, access may throw `QuotaExceededError`, so writes should be wrapped in `try/catch`.",
+      "options": [
+        "string 11\nAda\nnull",
+        "number 2\nAda\nnull",
+        "string 11\nAda\nundefined",
+        "number 2\n[object Object]\nnull"
+      ],
+      "pitfalls": [
+        "Expecting a number to come back as a number: explicit `Number()` is required.",
+        "Forgetting `JSON.stringify` for objects and getting `[object Object]`.",
+        "Confusing `null` from `getItem` with `undefined` and crashing on `JSON.parse(null)`."
+      ],
+      "followUps": [
+        {
+          "q": "What does `JSON.parse(null)` return?",
+          "a": "`null` — it is valid JSON, so no exception is thrown; but accessing a property on it throws a `TypeError`."
+        },
+        {
+          "q": "Why can `localStorage` throw on write?",
+          "a": "When the quota is exceeded, in private mode, or when storage is disabled — it throws `QuotaExceededError` or `SecurityError`."
+        }
+      ],
+      "topic": "localStorage and type coercion",
+      "tags": [
+        "localstorage",
+        "storage",
+        "output",
+        "javascript"
+      ]
+    }
   },
   {
     "id": "web-storage-event-tabs",
@@ -153,7 +213,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Tab A wrote a value to `localStorage`. When does the `storage` event fire?",
+      "shortAnswer": "The `storage` event fires in other tabs and windows of the same origin and does not fire in the context that changed storage. The event carries `key`, `oldValue`, `newValue`, and `storageArea`.",
+      "answer": "`storage` is a mechanism for synchronizing tabs of the same origin. When tab A calls `localStorage.setItem('theme', 'dark')`, tab B receives the event, but tab A does not (otherwise it would be easy to get a loop and extra work).\n\n```js\nwindow.addEventListener('storage', (event) => {\n  if (event.key === 'theme' && event.storageArea === localStorage) {\n    applyTheme(event.newValue ?? 'light');\n  }\n});\n```\n\nEvent fields:\n\n- `key` — the changed key (`null` on `clear()`);\n- `oldValue` and `newValue` — the old and new values (`null` if the key did not exist or was removed);\n- `storageArea` — `localStorage` or `sessionStorage`;\n- `url` — the document that made the change.\n\nFor `sessionStorage` there is no event in another tab because the storage is bound to the tab; the tab that made the change does not receive the event either. For more complex scenarios there are `BroadcastChannel` and Web Locks, but `storage` is enough for syncing a theme or settings. Keep in mind that tabs can be in bfcache or asleep, so re-read the current state on `visibilitychange`.",
+      "options": [
+        "In other tabs of the same origin, but not in the tab that made the change",
+        "In all tabs of the same origin, including the one that made the change",
+        "Only in the tab that made the change",
+        "Only after the page is reloaded"
+      ],
+      "pitfalls": [
+        "Expecting `storage` in the same tab that wrote the value.",
+        "Assuming `storage` works for `sessionStorage` across different tabs.",
+        "Not checking `event.key`: on `clear()` it is `key === null`."
+      ],
+      "followUps": [
+        {
+          "q": "Why can't you pass an object in the `storage` event?",
+          "a": "The event carries the string `oldValue` and `newValue` from Web Storage; an object must be serialized with `JSON.stringify`."
+        },
+        {
+          "q": "When is `BroadcastChannel` more convenient than the `storage` event?",
+          "a": "When you need arbitrary messages, binary data, and explicit channels between tabs or workers, not just a notification that a string in storage changed."
+        }
+      ],
+      "topic": "The storage event between tabs",
+      "tags": [
+        "storage",
+        "localstorage",
+        "events",
+        "tabs"
+      ]
+    }
   },
   {
     "id": "web-cookie-jar-limits",
@@ -200,7 +293,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc6265.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What limits does the browser impose on cookie storage, and why are dozens of cookies on every request a problem? How is it solved?",
+      "shortAnswer": "A single cookie is usually limited to about 4 KB, and browsers impose a limit of a few dozen or hundred cookies per domain, evicting old ones. Every cookie is sent automatically with each matching request, bloating headers; large data belongs in IndexedDB, while cookies are kept for an identifier and settings.",
+      "answer": "### Browser limits\n\n- A single cookie is about 4 KB including its name and attributes.\n- There is a per-domain cookie count limit (in Chrome, around 180 per domain; other browsers differ).\n- When the limit is exceeded, the browser evicts the oldest cookies — an application can suddenly lose a session or settings.\n- `Path` and `Domain` determine which cookies are sent with a request; a cookie with a different path is not visible on the current page.\n\n### Cost on every request\n\nCookies are sent automatically with all matching requests to the domain, including images, scripts, XHR, and API subdomain requests when `Domain` is broad. Thirty 1 KB cookies means 30 KB of headers on every request, which hurts latency and proxy header limits (usually 8–16 KB for the whole request).\n\n```js\n// bad: serialize the whole profile into a cookie\ndocument.cookie = `profile=${encodeURIComponent(JSON.stringify(bigProfile))}; Path=/`;\n\n// better: keep only a session id in the cookie, data goes to IndexedDB\nawait db.put('profiles', bigProfile);\n```\n\n### Practice\n\nA single short `HttpOnly; Secure; SameSite=Lax` cookie is enough for a session. If there are many cookies, check the `Cookie` header size in DevTools → Network and merge similar values. Do not store longer-lived tokens in cookies than necessary: the header is visible to server logs and intermediate proxies.",
+      "pitfalls": [
+        "Putting a whole JSON profile in a cookie and bloating headers on every request.",
+        "Setting `Domain=.example.com` unnecessarily: cookies will be sent to every subdomain.",
+        "Forgetting about cookie eviction and sudden session loss for users."
+      ],
+      "followUps": [
+        {
+          "q": "Why might a 5 KB cookie not be stored?",
+          "a": "The browser rejects a cookie that exceeds its size limit (usually around 4 KB) without an explicit error to JavaScript."
+        },
+        {
+          "q": "Does HTTP/2 help with large cookies?",
+          "a": "Header compression reduces transmission, but it does not remove size limits, cookie eviction, or processing overhead."
+        }
+      ],
+      "topic": "Cookie limits and performance",
+      "tags": [
+        "cookies",
+        "performance",
+        "limits",
+        "storage"
+      ]
+    }
   },
   {
     "id": "web-indexeddb-transactions",
@@ -247,7 +367,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do transactions and versioning work in IndexedDB? Why can a transaction close before an asynchronous operation completes?",
+      "shortAnswer": "IndexedDB uses versioned databases and object stores; changes run in transactions with `readonly` or `readwrite` mode. A transaction auto-commits when its request queue becomes empty, so `await`ing an unrelated `fetch` or timer inside it leads to `TransactionInactiveError`.",
+      "answer": "### Schema and versions\n\n`indexedDB.open(name, version)` triggers `onupgradeneeded`: this is where object stores and indexes are created.\n\n```js\nconst request = indexedDB.open('app', 2);\nrequest.onupgradeneeded = () => {\n  const db = request.result;\n  if (!db.objectStoreNames.contains('notes')) {\n    const store = db.createObjectStore('notes', { keyPath: 'id' });\n  }\n};\n```\n\nThe version is incremented on every schema change, and an old connection is closed on `onversionchange`.\n\n### Transactions\n\n```js\nconst tx = db.transaction('notes', 'readwrite');\nconst store = tx.objectStore('notes');\nstore.put({ id: 1, text: 'hi', updatedAt: Date.now() });\n\ntx.oncomplete = () => console.log('done');\ntx.onerror = () => console.error(tx.error);\n```\n\nA transaction stays alive while requests are queued. If you do `await fetch(...)` or `await new Promise(r => setTimeout(r, 0))` inside `tx`, the event loop empties, the transaction closes, and the next `store.put` fails with `TransactionInactiveError`. Therefore:\n\n- Fetch data over the network first, then open the transaction.\n- Build promises over requests using `onsuccess`/`onerror` rather than awaiting unrelated operations.\n\n### Errors and performance\n\nA request error aborts the whole transaction unless `event.preventDefault()` is called in `onerror`. For bulk writes, use a single `readwrite` loop, and indexes speed up reads.",
+      "pitfalls": [
+        "Doing `await fetch()` inside an open IndexedDB transaction and getting `TransactionInactiveError`.",
+        "Changing the schema without bumping the version or handling `onupgradeneeded`.",
+        "Opening a separate transaction for each write in a loop and losing performance."
+      ],
+      "followUps": [
+        {
+          "q": "What is `TransactionInactiveError`?",
+          "a": "It occurs when a request is attempted in a transaction that has already finished or is in an unsuitable state — often because of an `await` outside the request queue."
+        },
+        {
+          "q": "How do you wrap an IndexedDB request in a promise?",
+          "a": "Create a `new Promise` that calls `resolve(request.result)` in `onsuccess` and `reject(request.error)` in `onerror`; to wait for the transaction, listen to `tx.oncomplete`."
+        }
+      ],
+      "topic": "IndexedDB: transactions and versions",
+      "tags": [
+        "indexeddb",
+        "storage",
+        "transactions",
+        "async"
+      ]
+    }
   },
   {
     "id": "web-storage-multi-tab-sync",
@@ -294,7 +441,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you synchronize state across multiple tabs of an application: `storage`, `BroadcastChannel`, or Web Locks? Where do races occur?",
+      "shortAnswer": "The `storage` event suits simple `localStorage` changes, `BroadcastChannel` handles messages and state synchronization, and Web Locks serialize critical operations across tabs. Every mechanism is asynchronous, so you need data versioning and a freshness check before writing.",
+      "answer": "### Three tools\n\n- **`storage` event** — fires in other tabs when `localStorage` changes; it carries only strings and easily creates loops.\n- **`BroadcastChannel`** — a named channel between tabs and workers of the same origin; it does not store state.\n- **Web Locks API** — an exclusive lock across tabs via `navigator.locks.request(name, cb)`: useful when only one tab should refresh a token or cache.\n\n```js\nconst channel = new BroadcastChannel('cart');\nchannel.onmessage = (event) => {\n  if (event.data.type === 'updated') renderCart(event.data.cart);\n};\n\nawait navigator.locks.request('cart-write', async () => {\n  const cart = await readCart();\n  await writeCart({ ...cart, items: [...cart.items, newItem] });\n  channel.postMessage({ type: 'updated', cart });\n});\n```\n\n### Where races occur\n\nThe classic bug is read-modify-write without a lock: two tabs read the cart, both add an item, and the last write overwrites the first. `BroadcastChannel` delivers messages asynchronously and does not guarantee ordering between senders, and a tab can be frozen or closed at any moment. So store data with a version and `updatedAt`, apply merges, and wrap critical changes in a Web Lock or perform them on the server. Re-read state after `pageshow` from bfcache and on `visibilitychange`.",
+      "pitfalls": [
+        "Doing read-modify-write in `localStorage` without a lock and losing changes from another tab.",
+        "Expecting `BroadcastChannel` to keep messages for a closed or sleeping tab: it does not buffer them.",
+        "Refreshing an auth token simultaneously in several tabs."
+      ],
+      "followUps": [
+        {
+          "q": "How does `BroadcastChannel` differ from `postMessage`?",
+          "a": "`BroadcastChannel` broadcasts to all contexts of the same origin using that channel name, while `postMessage` requires a reference to a specific window or worker and works across origins with `event.origin` validation."
+        },
+        {
+          "q": "What happens to a Web Locks lock if the tab closes?",
+          "a": "The browser releases the lock automatically when the context terminates or crashes."
+        }
+      ],
+      "topic": "Multi-tab synchronization",
+      "tags": [
+        "storage",
+        "broadcastchannel",
+        "web-locks",
+        "concurrency"
+      ]
+    }
   },
   {
     "id": "web-privacy-gpc-dnt",
@@ -341,7 +515,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-GPC"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does `Sec-GPC` differ from the old `DNT`, and how should a web application handle an opt-out signal for the sale or sharing of data?",
+      "shortAnswer": "`DNT: 1` was a voluntary signal that almost nobody honored, whereas `Sec-GPC: 1` (Global Privacy Control) is sent by browsers as a legally meaningful opt-out of the sale and sharing of personal data in some jurisdictions. The application should read it on the server and in JavaScript and disable the corresponding data transfers.",
+      "answer": "### What GPC is\n\nGlobal Privacy Control is a mechanism through which a user tells websites not to sell or share their data with third parties. The browser sends the header:\n\n```http\nSec-GPC: 1\n```\n\nand exposes the JavaScript property `navigator.globalPrivacyControl === true`. Unlike `DNT: 1` (Do Not Track), which remained a voluntary recommendation with no enforcement, GPC is backed by legislation in several US states (for example CCPA/CPRA) as a valid opt-out request. So the signal must be honored, not merely logged.\n\n### How to handle it\n\n```js\nconst gpcEnabled = navigator.globalPrivacyControl === true;\nif (gpcEnabled) {\n  analytics.optOut();\n  ads.disablePersonalization();\n}\n```\n\nChecking `Sec-GPC: 1` on the server is more reliable: client-side JavaScript may not run. When the signal is present, disable the sale and sharing of data, personalized advertising, and optional trackers; strictly necessary cookies and fraud prevention can remain, documented in the privacy policy.\n\n### Nuances\n\n- GPC does not replace a consent banner: obligations depend on jurisdiction and data type.\n- You cannot override the signal with a pop-up or assume that cookie consent cancels the opt-out from data sale.\n- Store the opt-out flag in account settings so server-side integrations do not rely on the header alone.",
+      "pitfalls": [
+        "Treating `DNT` as mandatory: it is a voluntary, largely unsupported signal.",
+        "Reading GPC only in client-side JavaScript and not checking the header on the server.",
+        "Disabling only advertising cookies while continuing to sell data through server-side integrations."
+      ],
+      "followUps": [
+        {
+          "q": "How does `Sec-GPC: 1` differ from `DNT: 1`?",
+          "a": "GPC is recognized as a legally significant signal in several jurisdictions and is supported by browsers and extensions, while DNT remained an optional recommendation with no enforcement mechanism."
+        },
+        {
+          "q": "Where else does this signal appear besides the HTTP header?",
+          "a": "In the `navigator.globalPrivacyControl` property and in browser or extension settings; the server should still check the header as the primary source."
+        }
+      ],
+      "topic": "Global Privacy Control and Do Not Track",
+      "tags": [
+        "privacy",
+        "gpc",
+        "dnt",
+        "consent"
+      ]
+    }
   },
   {
     "id": "web-storage-persist-eviction",
@@ -388,7 +589,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/StorageManager"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does the browser manage storage quota and when does it evict data? How does `navigator.storage.persist()` help, and why can offline data still disappear?",
+      "shortAnswer": "An origin gets a shared quota across `localStorage`, IndexedDB, Cache API, and other storage; under storage pressure the browser may evict best-effort data using heuristics such as LRU. `persist()` moves the origin to persistent mode and lowers the eviction risk, but the user and browser can still clear data, and private modes and Safari restrict storage.",
+      "answer": "### Quota\n\nUsage is counted per **origin** and summed across all storage: IndexedDB, Cache API, localStorage. Browsers grant a share of free disk space rather than a fixed 5 MB. Estimate:\n\n```js\nconst { usage, quota } = await navigator.storage.estimate();\nconsole.log(`using ${(usage / 1e6).toFixed(1)} MB of ${(quota / 1e6).toFixed(0)} MB`);\n\nif (await navigator.storage.persisted()) {\n  console.log('storage is persistent');\n} else {\n  console.log('persist:', await navigator.storage.persist());\n}\n```\n\n`persist()` is a request, not a guarantee: the browser decides, often based on user engagement (bookmark, installed PWA).\n\n### Eviction\n\nBest-effort storage can be cleared under storage pressure by default: the browser picks origins with an algorithm close to LRU. Persistent storage is not evicted automatically under disk pressure, but:\n\n- the user can clear site data manually or in incognito mode;\n- Safari with ITP clears script-writable storage after 7 days without site interaction;\n- clearing cookies often clears associated storage; in a private window everything is removed on close.\n\n### What to do\n\nKeep critical data in IndexedDB, request `persist()` deliberately, handle `QuotaExceededError`, and always sync it to the server. Version asset caches and clean up old Cache storage.",
+      "pitfalls": [
+        "Treating `persist()` as an absolute guarantee of data retention.",
+        "Storing the only copy of user data in IndexedDB without synchronization.",
+        "Forgetting that quota is shared per origin and Cache API competes with IndexedDB."
+      ],
+      "followUps": [
+        {
+          "q": "What does `navigator.storage.estimate()` return?",
+          "a": "A promise with approximate `usage` and `quota` in bytes; the values are estimates and may not account for all data."
+        },
+        {
+          "q": "Why can Safari delete IndexedDB after a few days?",
+          "a": "ITP limits the lifetime of script-writable storage for sites without active interaction; installed PWAs have exceptions."
+        }
+      ],
+      "topic": "Quota, eviction, and persist",
+      "tags": [
+        "storage",
+        "quota",
+        "eviction",
+        "indexeddb"
+      ]
+    }
   },
   {
     "id": "web-privacy-fingerprinting",
@@ -435,7 +663,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/Privacy"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is browser fingerprinting, and why does blocking third-party cookies not solve it? Which techniques are used, and how do browsers and applications counter it?",
+      "shortAnswer": "Fingerprinting collects stable device and browser characteristics — canvas/WebGL, fonts, screen, audio, timezone, core count — and builds an identifier without cookies. It works in a first-party context, so blocking third-party cookies is not enough; defenses rely on API randomization and normalization, entropy reduction, partitioning, and restricting tracking scripts.",
+      "answer": "### What is collected\n\n| Signal | Source |\n| --- | --- |\n| Canvas and WebGL | render hash affected by GPU, drivers, and fonts |\n| Fonts | set of installed fonts and `measureText` |\n| Screen and media | resolution, `devicePixelRatio`, `colorDepth`, audio context |\n| Environment | timezone, language, `hardwareConcurrency`, `platform`, `userAgentData` |\n\nThe combination of traits is often unique to a device, and its stability over time makes it a cookie-like identifier that is hard to reset. The identifier can also be kept on the server — based on the set of traits.\n\n### Why blocking cookies does not help\n\nFingerprinting scripts run as first-party JavaScript on the page and read public APIs; SOP and third-party cookie blocking do not stop them. Browsers fight back differently:\n\n- Safari and Firefox randomize or normalize individual APIs (canvas noise, font limits, metric rounding, `resistFingerprinting` in Firefox).\n- Chrome reduces source entropy (restricting `userAgent`, Client Hints, `hardwareConcurrency`) and develops partitioning.\n- Extensions and Tor Browser minimize the fingerprint, but do not eliminate uniqueness completely.\n\n### What an application should do\n\nDo not collect fingerprints unnecessarily or without a legal basis: for fraud prevention, rely on server-side risk scoring, respect GPC/DNT, and audit third-party tags.",
+      "pitfalls": [
+        "Assuming third-party cookie blocking stops fingerprinting.",
+        "Using a hidden canvas hash for fraud prevention without a legal basis and transparency.",
+        "Thinking API randomization makes a fingerprint fully unique or zero: the combination of traits remains."
+      ],
+      "followUps": [
+        {
+          "q": "Why is the IP address considered part of the fingerprint?",
+          "a": "It is stable for a home network and links requests even without cookies; NAT and mobile networks blur it somewhat but do not eliminate the signal."
+        },
+        {
+          "q": "How does fingerprinting harm users?",
+          "a": "It is hard to reset and detect: private mode and clearing cookies do not always help, and tracking happens without explicit consent."
+        }
+      ],
+      "topic": "Browser fingerprinting",
+      "tags": [
+        "privacy",
+        "fingerprinting",
+        "tracking",
+        "browser"
+      ]
+    }
   },
   {
     "id": "web-privacy-referrer-policy",
@@ -482,6 +737,33 @@
         "url": "https://www.w3.org/TR/referrer-policy/"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does the browser choose `Referer` on navigation and resource requests? Which `Referrer-Policy` values are safe, and what breaks with `no-referrer`?",
+      "shortAnswer": "By default the browser applies `strict-origin-when-cross-origin`: the full URL is sent only to the same origin, only the origin on HTTPS-to-HTTPS cross-site navigation, and nothing on a downgrade to HTTP. `no-referrer` and `same-origin` protect sensitive paths and query strings but deprive analytics and external services of the referrer.",
+      "answer": "### How Referer is formed\n\nThe `Referer` header tells the server which page a request came from. The browser derives it from the policy and the request type: document navigation, resource subresource loads (`<img>`, `<script>`, `fetch`), or the element's `referrerpolicy`.\n\nThe default is `strict-origin-when-cross-origin`:\n\n- same-origin → full URL with path and query;\n- cross-origin, HTTPS→HTTPS → origin only (`https://site.example/`);\n- HTTPS→HTTP (downgrade) → the header is not sent.\n\n### Leakage risk\n\nIf a password reset token, email, or order id ends up in the URL (`/reset?token=...`), it leaks in `Referer` to third-party domains — analytics, CDNs, ads — and lands in logs. So tokens in query strings are bad practice, and sensitive pages set:\n\n```http\nReferrer-Policy: no-referrer\n```\n\nSofter options: `same-origin` sends the full URL only within the origin, `strict-origin` only the origin, `unsafe-url` always sends the full URL (dangerous). The policy can be set by header, `<meta name=\"referrer\">`, or the `referrerpolicy` attribute; the element attribute takes precedence.\n\n### Trade-offs\n\n`no-referrer` and `same-origin` break navigation attribution, referral analytics, and partner checks. `unsafe-url` sends the full URL even over HTTP — use it deliberately. For external links, `rel=\"noopener noreferrer\"` helps.",
+      "pitfalls": [
+        "Putting password reset tokens in the query string and assuming Referer will not leak them.",
+        "Setting `unsafe-url` for analytics and leaking paths to third-party domains.",
+        "Forgetting that `no-referrer` breaks referral analytics and partner checks."
+      ],
+      "followUps": [
+        {
+          "q": "How does `no-referrer` differ from `same-origin`?",
+          "a": "`no-referrer` sends no header at all, while `same-origin` sends the full URL only for requests to the same origin."
+        },
+        {
+          "q": "Can the policy be overridden for a single link?",
+          "a": "Yes, with the `referrerpolicy` attribute on `<a>` or `<img>`; it applies to that request and overrides the document policy."
+        }
+      ],
+      "topic": "Referrer-Policy and URL leakage",
+      "tags": [
+        "privacy",
+        "referrer-policy",
+        "headers",
+        "security"
+      ]
+    }
   }
 ]

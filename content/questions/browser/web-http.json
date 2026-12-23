@@ -43,7 +43,33 @@
         "url": "https://www.rfc-editor.org/rfc/rfc9110.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What parts does an HTTP request and an HTTP response consist of? Where are the method, path, headers, and body carried?",
+      "shortAnswer": "An HTTP request consists of a start line (method, path, version), headers, an empty line, and an optional body. A response has a similar shape: a status line with a code and reason phrase, headers, and a body carrying the data.",
+      "answer": "### Request\n\n```http\nPOST /api/orders?draft=1 HTTP/1.1\nHost: shop.example.com\nContent-Type: application/json\nContent-Length: 27\n\n{\"productId\":\"book\",\"qty\":1}\n```\n\n- Start line: the `POST` method, the path with query parameters, and the protocol version.\n- Headers are `Name: value` pairs; `Host` is mandatory in HTTP/1.1.\n- An empty line separates the headers from the body.\n- Not every method has a body: usually `POST`/`PUT`/`PATCH` do, while `GET`/`HEAD` do not.\n\n### Response\n\n```http\nHTTP/1.1 201 Created\nContent-Type: application/json\n\n{\"id\":42}\n```\n\nThe status line contains the version, status code, and reason phrase. Headers describe the body (`Content-Type`, `Content-Length`, caching rules), and the body carries the payload. A response to `HEAD` has headers but no body.\n\nIn HTTP/2 and HTTP/3, the start line becomes pseudo-headers `:method`, `:path`, and `:status`, but the meaning of the parts stays the same: metadata is separated from the body.",
+      "pitfalls": [
+        "Saying that a body is always present, and confusing `Content-Length` with the size of the headers.",
+        "Forgetting the mandatory `Host` header in HTTP/1.1, and confusing the query string with the request body."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `Content-Length` important for `POST`?",
+          "a": "It tells the server how many bytes to read from the body; without it, and without chunked encoding, the server cannot tell where the request ends."
+        },
+        {
+          "q": "Can `GET` have a body?",
+          "a": "The specification does not forbid it, but its semantics are undefined and many servers and proxies ignore the body, so parameters are passed in the query string or in a `POST`."
+        }
+      ],
+      "topic": "Structure of an HTTP request and response",
+      "tags": [
+        "http",
+        "request",
+        "response",
+        "headers"
+      ]
+    }
   },
   {
     "id": "web-http-accept-content-type",
@@ -97,7 +123,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Accept"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A client sends JSON in the body of a `POST`. Which set of headers is correct, and what do they mean?",
+      "shortAnswer": "`Content-Type: application/json` describes the format of the request body, while `Accept: application/json` tells the server the desired response format. They point in different directions, and both are appropriate in a request.",
+      "answer": "`Content-Type` describes **the representation in the message body itself** (of a request or a response), while `Accept` describes **which representation types the client is willing to accept in the response**. They point in different directions.\n\n```http\nPOST /api/orders HTTP/1.1\nHost: shop.example.com\nContent-Type: application/json\nAccept: application/json\n\n{\"productId\":\"book\",\"qty\":1}\n```\n\nThe server may respond with `415 Unsupported Media Type` if it cannot parse the supplied `Content-Type`, and `406 Not Acceptable` if it cannot produce any type listed in `Accept`. Without `Content-Type`, the body format has to be guessed; browser `fetch` with a string body sets `text/plain;charset=UTF-8` by itself, which is usually wrong for JSON.\n\n`Accept` allows multiple types with weights: `Accept: application/json, text/plain;q=0.9, */*;q=0.1`. The pair `Content-Encoding` (how the body is encoded) and `Accept-Encoding` (what the client can decode) follows a similar principle. For `multipart/form-data`, the browser sets the header with the boundary itself; there is no need to duplicate it manually.",
+      "options": [
+        "Content-Type: application/json — the request body format; Accept: application/json — the desired response format",
+        "Content-Type: application/json — the response format; Accept: application/json — the request body format",
+        "Accept alone is enough: the server determines Content-Type from the URL extension",
+        "Both headers apply only to the server response and are not sent in requests"
+      ],
+      "pitfalls": [
+        "Swapping `Content-Type` and `Accept`.",
+        "Manually writing `Content-Type: multipart/form-data` without a boundary when sending `FormData`.",
+        "Omitting `Content-Type` for JSON and getting `text/plain` from `fetch`."
+      ],
+      "followUps": [
+        {
+          "q": "How does `415` differ from `406`?",
+          "a": "`415` means the server does not support the format of the request body; `406` means it cannot match the response format to the client's `Accept` header."
+        },
+        {
+          "q": "What does `q=0.9` mean in `Accept`?",
+          "a": "It is the relative weight of the type: the higher the value between 0 and 1, the stronger the client's preference."
+        }
+      ],
+      "topic": "Accept and Content-Type headers",
+      "tags": [
+        "http",
+        "headers",
+        "content-type",
+        "accept"
+      ]
+    }
   },
   {
     "id": "web-http-keep-alive",
@@ -144,7 +203,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc9112.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is keep-alive, and what do the `Connection` and `Keep-Alive` headers control? Why do browsers reuse connections?",
+      "shortAnswer": "Keep-alive lets multiple HTTP requests travel over one TCP connection; in HTTP/1.1 it is enabled by default, and `Connection: close` asks to close the connection after the response. It saves DNS, TCP, and TLS handshakes, but idle connections hold resources.",
+      "answer": "### How it works\n\nIn HTTP/1.0 the connection was closed after each response. In HTTP/1.1 a persistent connection is enabled by default: TCP stays open, and the next request to the same origin goes out without a new handshake.\n\n```http\nGET /index.html HTTP/1.1\nHost: example.com\nConnection: keep-alive\n\nHTTP/1.1 200 OK\nConnection: keep-alive\nKeep-Alive: timeout=5, max=100\n```\n\n- `Connection` controls hop-by-hop options: `keep-alive`, `close`, `upgrade`.\n- `Keep-Alive` with `timeout` and `max` reports how many seconds of idle time and how many requests are allowed. The server or proxy sets these values, and browser JavaScript cannot rely on them.\n- In HTTP/2 and HTTP/3 the `Connection` and `Keep-Alive` headers are forbidden: the connection is always persistent and streams are multiplexed.\n\n### Trade-offs\n\nReuse saves RTTs on DNS, TCP, and TLS, as well as the congestion window warm-up. The downside is \"stuck\" connections on proxies and load balancers, a browser limit of roughly six connections per origin in HTTP/1.1, and the risk of hitting a socket the server is already closing. Proxy timeouts must be aligned with keep-alive, otherwise a request goes out on a closed connection and has to be retried.",
+      "pitfalls": [
+        "Assuming `Connection` and `Keep-Alive` work in HTTP/2: they are forbidden there.",
+        "Thinking that `Keep-Alive` parameters can be reliably configured from browser JavaScript via `fetch`.",
+        "Forgetting to align idle connection timeouts on the proxy and the server."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `Connection: close` useful when debugging?",
+          "a": "It forces the connection to close after the response, so each request is easier to see separately in a proxy and the effects of reuse are ruled out."
+        },
+        {
+          "q": "Who usually controls the lifetime of an idle connection?",
+          "a": "The server, reverse proxy, or load balancer; their timeout should be longer than the interval between client requests."
+        }
+      ],
+      "topic": "Persistent connections and Keep-Alive",
+      "tags": [
+        "http",
+        "keep-alive",
+        "connection",
+        "tcp"
+      ]
+    }
   },
   {
     "id": "web-http-compression-chunked",
@@ -191,7 +277,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Transfer-Encoding"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does `Content-Encoding` differ from `Transfer-Encoding`? How does `chunked` work, and why are `Accept-Encoding` and `Vary` needed?",
+      "shortAnswer": "`Content-Encoding` describes compression of the representation itself (gzip, br), while `Transfer-Encoding: chunked` is a way to send the body in chunks without a known `Content-Length`. The client advertises supported algorithms in `Accept-Encoding`, and the server adds `Vary: Accept-Encoding` so caches do not mix versions.",
+      "answer": "### Two different layers\n\n- `Content-Encoding: br` means the representation is compressed with Brotli; it is a property of the resource itself, respected by caches and applied before the client decompresses it.\n- `Transfer-Encoding: chunked` is framing at the connection level: the body is sent as a series of chunks of `size in hex`, data, and ends with a zero-length chunk. It is needed when the response length is unknown in advance (streaming, on-the-fly generation).\n\n```http\nGET /app.js HTTP/1.1\nAccept-Encoding: br, gzip;q=0.9\n\nHTTP/1.1 200 OK\nContent-Encoding: br\nVary: Accept-Encoding\nTransfer-Encoding: chunked\n```\n\nIf the response differs by `Accept-Encoding`, `Vary` is mandatory: otherwise a CDN serves the gzip version to a client that asked only for br, or vice versa. Compress text resources (HTML, CSS, JS, JSON), but not already compressed images and video: that only burns CPU with no gain. Brotli is usually more efficient than gzip on static assets and is supported by modern browsers.\n\n### Pitfalls\n\nDo not use `Content-Length` and `Transfer-Encoding` in the same message: that is a classic cause of parsing errors and request smuggling on proxies. In HTTP/2 chunked is unnecessary because frames define stream boundaries themselves. For small dynamic responses, compression can increase CPU cost and TTFB, so enable it based on content size and type.",
+      "pitfalls": [
+        "Confusing `Content-Encoding` with `Transfer-Encoding` and thinking chunked is compression.",
+        "Forgetting `Vary: Accept-Encoding` and getting a version from the CDN in an unsupported format.",
+        "Compressing already compressed JPEG/WebP/MP4 files and wasting CPU."
+      ],
+      "followUps": [
+        {
+          "q": "Why is chunked useful for streaming?",
+          "a": "The server sends the first chunk without waiting for the whole response to be generated, so the browser can start processing earlier."
+        },
+        {
+          "q": "What happens if the client does not support br?",
+          "a": "It does not list br in `Accept-Encoding`, and a server with a correct `Vary` serves gzip or an uncompressed response."
+        }
+      ],
+      "topic": "Compression and chunked transfer encoding",
+      "tags": [
+        "http",
+        "compression",
+        "chunked",
+        "vary"
+      ]
+    }
   },
   {
     "id": "web-http-redirects",
@@ -245,7 +358,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/307"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A client sent `POST /orders` and received `302` with `Location: /orders/42`. What happens to the method and body on the redirect, and which status code preserves `POST`?",
+      "shortAnswer": "`302` makes the browser follow the redirect to `/orders/42` with a `GET` and no body. To preserve the `POST` method and body, use `307 Temporary Redirect` (or `308 Permanent Redirect` if the redirect is permanent and cacheable).",
+      "answer": "Redirect codes differ not only in caching but also in what happens to the method:\n\n- `301 Moved Permanently` and `302 Found` historically allow the client to change `POST` to `GET` on redirect; browsers do exactly that.\n- `303 See Other` explicitly requires following `Location` with `GET` — useful after a form `POST` (the PRG pattern) so reloading the page does not resubmit.\n- `307 Temporary Redirect` and `308 Permanent Redirect` must preserve the method and body. `308` is additionally permanent and cacheable.\n\n```js\nconst res = await fetch('/api/orders', {\n  method: 'POST',\n  body: JSON.stringify(order),\n  headers: { 'Content-Type': 'application/json' },\n  redirect: 'follow', // 'manual' returns an opaque-redirect, 'error' rejects\n});\n```\n\nWith `redirect: 'follow'`, the browser follows the chain itself, and `res.url` and `res.redirected` show the final result. With `redirect: 'manual'` in a browser the response is an `opaqueredirect` without `Location`, so API clients often disable redirects and handle them explicitly. Chains are length-limited (browsers usually allow around 20 hops), and a cycle `A → B → A` results in a network error. `Location` may be relative — it is resolved against the request URL. For APIs, do not return `302` to an HTML login page: `fetch` receives HTML with `200`, and JSON parsing fails with a confusing error.",
+      "options": [
+        "302 turns the request into a GET without a body; to preserve the POST method and body, use 307 (or 308)",
+        "302 preserves POST and the body; to turn the request into GET, use 307",
+        "All 3xx codes preserve the original method and body; only caching differs",
+        "302 is forbidden for POST, so the browser shows an error and does not follow the redirect"
+      ],
+      "pitfalls": [
+        "Expecting 302 to preserve POST: the browser makes a GET and loses the body.",
+        "Thinking 307 and 308 differ in method handling: the difference is permanent caching.",
+        "Returning 302 to a login page for an API and getting HTML instead of JSON."
+      ],
+      "followUps": [
+        {
+          "q": "Why is the PRG pattern needed?",
+          "a": "After a POST, the server responds with 303 to a GET result page; refreshing the browser repeats the GET rather than the form submission."
+        },
+        {
+          "q": "Why does `redirect: 'manual'` not expose `Location`?",
+          "a": "In a browser, manual redirects return an opaque-redirect response for security; `Location` is available only on the server or without redirect handling."
+        }
+      ],
+      "topic": "3xx redirects",
+      "tags": [
+        "http",
+        "redirects",
+        "status-codes",
+        "fetch"
+      ]
+    }
   },
   {
     "id": "web-http-range-requests",
@@ -292,7 +438,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc9110.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does a browser stream video and resume a download from the middle of a file? What are `Range`, `206`, and `Accept-Ranges`?",
+      "shortAnswer": "The client requests `Range: bytes=start-end`, and a supporting server responds with `206 Partial Content`, `Content-Range`, and the requested slice. `Accept-Ranges: bytes` says ranges are supported; if the server does not support them, it returns `200` with the whole file.",
+      "answer": "### How it works\n\nA server can advertise `Accept-Ranges: bytes`, and the client can ask for part of the representation:\n\n```http\nGET /video.mp4 HTTP/1.1\nRange: bytes=1048576-2097151\n\nHTTP/1.1 206 Partial Content\nContent-Range: bytes 1048576-2097151/10485760\nContent-Length: 1048576\n```\n\nThe file is 10 MB, the second chunk is returned, and the bounds are inclusive; `Content-Range` shows the range and the full size. If the range is outside the file, the correct response is `416 Range Not Satisfiable` with `Content-Range: bytes */10485760`. If the server does not support ranges, it may return `200 OK` with the entire file — the client must handle both cases.\n\n### Where it is used\n\n- **Video and audio**: seeking and adaptive players request the bytes they need.\n- **Resumable downloads**: after an interruption, the client continues from the last received byte; the `If-Range` header with an `ETag` or `Last-Modified` prevents mixing versions of a changed file.\n- **PDF viewers**: load pages on demand.\n\n### Nuances\n\nRanges work for static assets and objects in S3/CDN; the CDN must be able to cache or proxy `206`. For compressed responses, ranges may be computed against the final representation rather than the original file. Multiple ranges are returned as `multipart/byteranges`, but requesting one range is often simpler. Do not treat `206` as guaranteed: always branch on `res.status`.",
+      "pitfalls": [
+        "Expecting 206 for every Range request: the server is free to return 200 with the whole resource.",
+        "Forgetting `416` when the range is outside the file and `If-Range` when resuming a changed file.",
+        "Assuming Range always works over a compressed representation the same way it does over the original file."
+      ],
+      "followUps": [
+        {
+          "q": "What does `If-Range` do?",
+          "a": "It requests the range only if the validator (`ETag` or date) matches; otherwise the server returns `200` with the current file in full."
+        },
+        {
+          "q": "Why are range requests important for video?",
+          "a": "They allow seeking and starting playback before the whole file is downloaded, saving traffic and time to first frame."
+        }
+      ],
+      "topic": "Range requests and partial content",
+      "tags": [
+        "http",
+        "range",
+        "streaming",
+        "video"
+      ]
+    }
   },
   {
     "id": "web-http-early-hints",
@@ -339,7 +512,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/103"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What is `103 Early Hints`, and how does it speed up loading? Why should you not enable it without considering caches and proxies?",
+      "shortAnswer": "It is an interim informational response before the final status: the server sends `Link` headers with `preload` or `preconnect` early, and the browser starts fetching critical resources while the application is still generating HTML. The gain is noticeable at high TTFB, but it requires consistency with the HTML and care around caches and proxies.",
+      "answer": "### Mechanics\n\nNormally the browser discovers CSS and fonts only from the HTML, i.e. after TTFB and the start of parsing. `103 Early Hints` is an informational response that arrives before the final headers and body:\n\n```http\nHTTP/1.1 103 Early Hints\nLink: </app.css>; rel=preload; as=style\nLink: </hero.avif>; rel=preload; as=image\n\nHTTP/1.1 200 OK\nContent-Type: text/html\n```\n\nWhile the server waits for the database or renders the page, the browser already opens the connection and fetches resources. In HTTP/2 and HTTP/3 the hints travel on the same streams as the final response; in HTTP/1.1, on the same connection.\n\n### Where the gain is\n\n- High TTFB: SSR, function cold start, slow backend.\n- Critical resources with known URLs: CSS, font, hero image, key script.\n- `Link: <https://cdn.example.com>; rel=preconnect` for a third-party domain.\n\n### Risks and limitations\n\nHints must match the actual HTML: if `preload` points to a different URL or the resource is not used, the browser wastes bandwidth and shows a warning in DevTools. Never send personal data or nonce-dependent links through a shared cache. Not every CDN, proxy, and server runtime passes `103` through correctly, and frameworks often need an explicit API for an early response. Measure LCP before and after: with a fast TTFB the gain may be within noise.",
+      "pitfalls": [
+        "Thinking `103` replaces the final response: a `200` or `302` still follows.",
+        "Sending URLs in hints that do not match the final HTML, causing double loads.",
+        "Enabling `103` for personalized pages without accounting for `Vary` and shared caches."
+      ],
+      "followUps": [
+        {
+          "q": "How is `103 Early Hints` better than `<link rel=preload>` in HTML?",
+          "a": "The hint arrives before the HTML body, so the browser starts loading earlier, especially when TTFB is high and HTML generation is slow."
+        },
+        {
+          "q": "Can `103` be sent multiple times?",
+          "a": "Yes, the specification allows several informational responses; the browser merges the hints before the final response, but there is no reason to overuse it."
+        }
+      ],
+      "topic": "103 Early Hints and early hints",
+      "tags": [
+        "http",
+        "early-hints",
+        "performance",
+        "preload"
+      ]
+    }
   },
   {
     "id": "web-http-vary-cache-keys",
@@ -386,7 +586,34 @@
         "url": "https://www.rfc-editor.org/rfc/rfc9111.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does `Vary` affect the cache key? Which mistakes with it lead to data leaks or cache misses in a CDN?",
+      "shortAnswer": "`Vary` adds the values of the listed request headers to the cache key: responses for different `Accept-Encoding`, `Origin`, or `Accept-Language` are stored separately. A missing `Vary: Origin` leaks someone else's CORS header, while `Vary: Cookie` or `Vary: User-Agent` practically destroys cacheability.",
+      "answer": "### How it works\n\nThe cache key is the method and URL plus the values of the request headers listed in the **response's** `Vary`. If the server chooses a language or a CORS header based on the request but does not specify `Vary`, the cache or CDN serves the first stored variant to everyone.\n\n```http\nHTTP/1.1 200 OK\nCache-Control: public, max-age=60\nVary: Accept-Encoding, Origin\nAccess-Control-Allow-Origin: https://app.example.com\n```\n\nHere the response for `https://app.example.com` will not be served to `https://evil.example`. At the same time, `Vary: Origin` multiplies the number of cache variants in proportion to the number of allowed origins.\n\n### Common mistakes\n\n- **Dynamic `Access-Control-Allow-Origin` without `Vary: Origin`** — classic cache poisoning: the CDN caches someone else's origin and serves it to everyone.\n- **`Vary: Cookie`** — almost every user gets a unique key and the cache stops working; for personalization, use `Cache-Control: private` or fragment caching.\n- **`Vary: User-Agent`** — thousands of variants and a low hit rate; for device adaptation, prefer Client Hints with deliberate `Vary`.\n- **`Vary: *`** means the response must not be reused from cache.\n\n`Vary` also affects the browser cache: a request with a different `Origin` or `Accept-Language` bypasses the stored copy. Check this on the CDN using `Age` and `X-Cache` with different `Origin` values.",
+      "pitfalls": [
+        "Forgetting `Vary: Origin` with a dynamic CORS header and caching the response for a foreign origin.",
+        "Setting `Vary: Cookie` on public pages and wondering why cache hit rate is zero.",
+        "Thinking `Vary` affects only the CDN: the browser cache also splits variants."
+      ],
+      "followUps": [
+        {
+          "q": "How does `Vary: Accept-Encoding` differ from `Content-Encoding`?",
+          "a": "`Content-Encoding` tells how the current body is compressed, while `Vary` tells the cache that the response depends on the `Accept-Encoding` request header."
+        },
+        {
+          "q": "How can personalized pages be cached without `Vary: Cookie`?",
+          "a": "Use `Cache-Control: private, no-cache` for HTML, or cache the shared shell and CDN fragments and load personal data with a separate request."
+        }
+      ],
+      "topic": "Vary and cache keys",
+      "tags": [
+        "http",
+        "caching",
+        "vary",
+        "cdn"
+      ]
+    }
   },
   {
     "id": "web-http-forwarded-proxies",
@@ -433,6 +660,33 @@
         "url": "https://www.rfc-editor.org/rfc/rfc7239.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Behind a proxy or CDN, how do you determine the client's real IP and protocol? Why should you not blindly trust `X-Forwarded-For`, `Forwarded`, and `X-Forwarded-Proto`?",
+      "shortAnswer": "Proxies add `Forwarded` or `X-Forwarded-For`/`X-Forwarded-Proto`/`X-Forwarded-Host` to the request. A client can forge these headers, so the application must trust them only from known trusted proxies, strip incoming values at the outer edge, and derive the IP while accounting for the number of trusted hops.",
+      "answer": "### Why it is needed\n\nBetween the browser and the application there are usually a CDN, a load balancer, and a reverse proxy. To the application, `req.socket.remoteAddress` is the proxy's IP, and the scheme is `http`, even though the client connected over HTTPS. Proxies report the original data:\n\n```http\nForwarded: for=203.0.113.7;proto=https;host=app.example.com\nX-Forwarded-For: 203.0.113.7, 198.51.100.2\nX-Forwarded-Proto: https\n```\n\n`Forwarded` is standardized in RFC 7239 and has stricter syntax; `X-Forwarded-*` is more widespread but not standardized.\n\n### Why you cannot trust them blindly\n\nA client can send `X-Forwarded-For: 127.0.0.1` or `X-Forwarded-Proto: https` itself, spoofing the IP used for rate limiting, auditing, and allowlists, and influencing links and redirects. The right approach:\n\n- The outer edge (CDN/WAF) **overwrites** incoming `Forwarded`/`X-Forwarded-*` with its own values.\n- The application trusts the headers only if the TCP connection came from a known trusted proxy IP.\n- The real IP is derived from right to left, accounting for the number of your own trusted hops.\n- The scheme comes from a trusted `Forwarded: proto`/`X-Forwarded-Proto`, not from an arbitrary value.\n\n### More nuances\n\n`Connection`, `Keep-Alive`, `Transfer-Encoding`, and `Upgrade` are hop-by-hop headers: a proxy processes them and does not forward them as-is. In Node.js, enable `trust proxy` only for a known number of hops.",
+      "pitfalls": [
+        "Taking the first IP from `X-Forwarded-For`: the client supplies it.",
+        "Trusting `X-Forwarded-Proto` without checking the connection source.",
+        "Forwarding hop-by-hop headers through a proxy without processing them."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `Forwarded` safer than `X-Forwarded-For`?",
+          "a": "It is standardized and can carry `for`, `proto`, and `host` at once, but it can still be trusted only from a known proxy: a client can send it too."
+        },
+        {
+          "q": "What are hop-by-hop headers?",
+          "a": "Headers that apply only to one connection between adjacent nodes; a proxy must process them and not forward them as-is."
+        }
+      ],
+      "topic": "Proxy headers and trusting boundaries",
+      "tags": [
+        "http",
+        "proxy",
+        "forwarded",
+        "security"
+      ]
+    }
   }
 ]

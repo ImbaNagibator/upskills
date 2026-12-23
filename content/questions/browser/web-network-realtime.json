@@ -52,7 +52,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Response/ok"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What will the console output if the server responds to the request with status `500` and body `{\"error\":\"db\"}`?",
+      "shortAnswer": "`fetch` rejects only on a network error or abort, while HTTP `4xx` and `5xx` statuses are treated as successfully received responses. So the console prints `false 500`, then `db`, and the `catch` block does not run.",
+      "answer": "### Why this happens\n\n`fetch` resolves as soon as it receives an HTTP response: even `404` or `500` is a valid response. Error status must be checked manually via `res.ok` (true for `200–299`) or the `res.status` range:\n\n```js\nconst res = await fetch('/api/orders', { method: 'POST', body: '{}' });\nif (!res.ok) {\n  const problem = await res.json().catch(() => null);\n  throw new Error(`HTTP ${res.status}: ${problem?.error ?? 'unknown'}`);\n}\n```\n\nIn the example, `res.ok === false`, `res.status === 500`, the body is read as JSON and prints `db`. No exception is thrown, so `catch` does not run. `catch` would run on a network failure, CORS block, DNS error, or `AbortError`, and also if the body were not valid JSON and `res.json()` threw `SyntaxError`.\n\n### Important\n\n- The response body can be read only once; `res.json()` consumes the stream.\n- Network errors surface as `TypeError: Failed to fetch` with no status details.\n- For timeouts and aborts use `AbortSignal.timeout(ms)` or `AbortController`.\n- Remember `204 No Content`: there is no body, and `res.json()` will fail.",
+      "pitfalls": [
+        "Expecting `fetch` to reject on 404 or 500 and never checking `res.ok`.",
+        "Reading the body twice and getting `TypeError: body used already`.",
+        "Calling `res.json()` on `204 No Content`."
+      ],
+      "followUps": [
+        {
+          "q": "When does `fetch` actually reject?",
+          "a": "On a network error, CORS violation, abort via signal, or redirect error — but not on an HTTP 4xx or 5xx status."
+        },
+        {
+          "q": "How do you get the error details from a failed status?",
+          "a": "Check `res.ok`, then read the body once (`res.json()` or `res.text()`) and throw your own error with the status code and details."
+        }
+      ],
+      "topic": "fetch and HTTP errors",
+      "tags": [
+        "fetch",
+        "http",
+        "output",
+        "errors"
+      ],
+      "options": [
+        "false 500\ndb",
+        "true 500\ndb",
+        "caught Error",
+        "false 500\ncaught SyntaxError"
+      ]
+    }
   },
   {
     "id": "web-fetch-body-once",
@@ -99,7 +132,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "Why do `res.json()` followed by `res.text()` fail on the same response? How can you read a response body twice?",
+      "shortAnswer": "A `Response` body is a one-shot `ReadableStream`: after the first read `bodyUsed` becomes `true`, and another call to `json()` or `text()` rejects with `TypeError`. To read it twice, clone the response up front with `res.clone()`, or read the body once and reuse the result.",
+      "answer": "```js\nconst res = await fetch('/api/user');\nconst copy = res.clone();       // clone before reading\n\nconst data = await res.json();  // reads the original\nconst raw = await copy.text();  // the copy is still available\nconsole.log(res.bodyUsed, copy.bodyUsed); // true, true\n```\n\n### Why only once\n\n`Response.body` is a stream of bytes (`ReadableStream`) that is consumed as you read it: `json()`, `text()`, `blob()`, and `arrayBuffer()` read it to the end. A second call sees `bodyUsed === true` and throws `TypeError: Body has already been consumed`. This is intentional: the body can be huge or arrive over the network as a stream, so it cannot be re-read indefinitely.\n\n### Practical options\n\n- **`res.clone()`** before any read — when the body is needed in two places, for example to log the raw response and parse it as JSON. Cloning buffers the stream and uses memory, so don't clone large responses unnecessarily.\n- **Read once and keep the result**: `const text = await res.text();`, then `JSON.parse(text)` if you need both the raw text and the object.\n- **For streaming processing**, don't call `json()` or `text()`; work with `res.body.getReader()` instead, and no second read is needed.\n- Check `res.bodyUsed` before reading if an intermediate layer may have already consumed the response.",
+      "pitfalls": [
+        "Calling `res.json()` and `res.text()` in sequence without `clone()`.",
+        "Cloning the response after reading it — it's too late, the stream has been consumed.",
+        "Cloning giant responses for no reason and doubling memory usage."
+      ],
+      "followUps": [
+        {
+          "q": "What happens if you call `res.clone()` after `await res.text()`?",
+          "a": "Cloning throws a `TypeError` because the body has already been used; you must clone before the first read."
+        },
+        {
+          "q": "What's the difference between `res.text()` and `res.json()`?",
+          "a": "`text()` returns the raw string without parsing, while `json()` reads the text and calls `JSON.parse`, rejecting the promise on invalid JSON."
+        }
+      ],
+      "topic": "fetch response body and clone",
+      "tags": [
+        "fetch",
+        "response",
+        "streams",
+        "javascript"
+      ]
+    }
   },
   {
     "id": "web-navigator-online-quiz",
@@ -153,7 +213,40 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Window/offline_event"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "What does `navigator.onLine === true` guarantee in a browser?",
+      "shortAnswer": "Almost nothing: `navigator.onLine` reflects the browser's rough estimate of whether there is a network connection. It can be `true` behind a captive portal, with broken DNS, or when the server is unreachable, so real availability must be checked with a request.",
+      "answer": "### What onLine actually means\n\nThe specification deliberately leaves the definition loose: the browser reports whether it has a network interface or connection, not whether the internet is reachable. In practice:\n\n- On a local network without internet access, `onLine` can still be `true`.\n- Behind a captive portal (café Wi-Fi with a login form) the interface is connected, but requests to your API fail.\n- With the interface disconnected the value is usually `false`, but partial network failures leave it `true`.\n\n### Events\n\nThe browser fires `online` and `offline` on `window`:\n\n```js\nwindow.addEventListener('offline', () => showBanner('No network'));\nwindow.addEventListener('online', () => revalidate());\n```\n\nThe events are heuristic too: `online` firing does not mean the server is back. So after `online`, make a real request (a health check or a retried `fetch` with a timeout) and only remove the banner based on its result.\n\n### How to check reliably\n\n- Keep an availability flag based on actual `fetch` results: a successful response or a network `TypeError`.\n- Use `AbortSignal.timeout()` for quick checks.\n- Do not gate critical actions on `onLine` alone; queue requests and retry with backoff.\n- The Network Information API (`navigator.connection`) helps estimate network quality, but its support is limited and it does not replace a server check.",
+      "pitfalls": [
+        "Treating `navigator.onLine === true` as a guarantee of internet access.",
+        "Trusting the `online` event without re-checking with a request.",
+        "Building critical logic on `navigator.connection` without a fallback: the API is not supported everywhere."
+      ],
+      "followUps": [
+        {
+          "q": "Why can `online` fire while the server is still unreachable?",
+          "a": "The event means the device gained a network connection, not that a specific server is available; verify with a real request."
+        },
+        {
+          "q": "How do you tell the user the network is down without false positives?",
+          "a": "Rely on errors from real requests and a health check with a timeout; use the `offline` event only as an early hint."
+        }
+      ],
+      "topic": "navigator.onLine and offline events",
+      "tags": [
+        "network",
+        "navigator-online",
+        "events",
+        "quiz"
+      ],
+      "options": [
+        "Almost nothing: the browser thinks a network interface is connected, but the internet or the server may still be unreachable",
+        "The application server is guaranteed to be reachable",
+        "Any `fetch` will succeed",
+        "The device is connected over Wi-Fi specifically, not Ethernet"
+      ]
+    }
   },
   {
     "id": "web-formdata-upload",
@@ -200,7 +293,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest_API/Using_FormData_Objects"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you send a file and form fields with `fetch`? Why shouldn't you set `Content-Type: multipart/form-data` manually, and how do you show upload progress?",
+      "shortAnswer": "Build `FormData`, append files from `input.files`, and pass it to `fetch` as `body`; the browser sets `Content-Type: multipart/form-data` with a unique boundary itself. Setting `Content-Type` manually without the boundary breaks parsing, and upload progress requires `XMLHttpRequest` (`upload.onprogress`).",
+      "answer": "### FormData and fetch\n\n```js\nconst form = new FormData();\nform.append('title', 'Report');\nform.append('file', fileInput.files[0]); // File or Blob\nform.append('tags', 'a');\nform.append('tags', 'b');\n\nconst res = await fetch('/api/upload', { method: 'POST', body: form });\n```\n\n`FormData` encodes fields and files as `multipart/form-data`. The browser adds a header like:\n\n```http\nContent-Type: multipart/form-data; boundary=----WebKitFormBoundaryX7\n```\n\nIf you set `Content-Type` manually, the boundary won't match the delimiters in the body, and the server can't parse the request (usually `400` or `422`). So leave that header alone; you can still add `Authorization`. Set `Content-Type` manually only for non-`FormData` bodies, such as a JSON string.\n\n### Files and limitations\n\n- Multiple files: `<input type=\"file\" multiple>` and a loop over `files`.\n- `FormData` accepts `Blob`/`File` and strings; serialize nested objects into a JSON field.\n- For large files, upload directly to object storage using a signed URL.\n- `fetch` gives no upload progress events; use `XMLHttpRequest` for that:\n\n```js\nconst xhr = new XMLHttpRequest();\nxhr.open('POST', '/api/upload');\nxhr.upload.onprogress = (e) => {\n  if (e.lengthComputable) setProgress(Math.round((e.loaded / e.total) * 100));\n};\nxhr.onload = () => console.log(xhr.status);\nxhr.send(form);\n```",
+      "pitfalls": [
+        "Setting `Content-Type: multipart/form-data` manually and losing the boundary.",
+        "Expecting `fetch` to fire an `upload.onprogress` event: it doesn't.",
+        "Uploading large files through your own API instead of a signed URL to storage."
+      ],
+      "followUps": [
+        {
+          "q": "Why does the boundary need to be unique?",
+          "a": "It separates the parts of the multipart body; the browser generates a string that should not appear in any field content, otherwise parsing breaks."
+        },
+        {
+          "q": "How do you send JSON instead of FormData?",
+          "a": "Serialize the object with `JSON.stringify` and explicitly set `Content-Type: application/json`."
+        }
+      ],
+      "topic": "FormData and file uploads",
+      "tags": [
+        "fetch",
+        "formdata",
+        "upload",
+        "multipart"
+      ]
+    }
   },
   {
     "id": "web-fetch-streaming-response",
@@ -247,7 +367,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Streams_API"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you read a streaming `fetch` response chunk by chunk without waiting for the whole body? Where is this useful, and how do you avoid blocking the UI?",
+      "shortAnswer": "Call `res.body.getReader()`, read `Uint8Array` chunks in a loop, and decode them with `TextDecoder` or `TextDecoderStream`, processing each chunk as it arrives. This is useful for streaming text, logs, and LLM responses; cancel with `reader.cancel()` or an `AbortController`, and parse lines with a buffer for split boundaries.",
+      "answer": "### Reading in chunks\n\n```js\nconst res = await fetch('/api/stream');\nconst reader = res.body.getReader();\nconst decoder = new TextDecoder();\nlet buffer = '';\n\nwhile (true) {\n  const { value, done } = await reader.read();\n  if (done) break;\n  buffer += decoder.decode(value, { stream: true });\n\n  const lines = buffer.split('\\n');\n  buffer = lines.pop() ?? ''; // keep the incomplete line for the next chunk\n  for (const line of lines) {\n    if (line.trim()) handleEvent(JSON.parse(line));\n  }\n}\n```\n\n`value` is a `Uint8Array` of arbitrary size: a single line or JSON object can arrive split across several chunks, so you need a buffer and `{ stream: true }` on the decoder (it handles multi-byte UTF-8 characters split across chunk boundaries). After `done`, call `decoder.decode()` with no arguments to flush any remainder.\n\n### Where it helps\n\n- **Streaming text from an LLM**: show the response as it is generated instead of waiting for the full answer.\n- **NDJSON streams**: the server sends events as lines with `Content-Type: application/x-ndjson`.\n\n### Cancellation and backpressure\n\n`fetch` with a `signal` from an `AbortController` aborts the read as well; you can also call `reader.cancel()`. The `await reader.read()` loop provides natural backpressure: the browser doesn't buffer the whole body indefinitely. Move heavy parsing to a Web Worker and batch UI updates via `requestAnimationFrame`.",
+      "pitfalls": [
+        "Assuming each chunk is a complete line or a complete JSON value.",
+        "Decoding without `{ stream: true }` and getting broken UTF-8 characters at chunk boundaries.",
+        "Updating the DOM for every tiny chunk and hurting INP."
+      ],
+      "followUps": [
+        {
+          "q": "How is `TextDecoderStream` more convenient than a manual loop?",
+          "a": "It wraps a `ReadableStream<Uint8Array>` into a stream of strings and handles multi-byte characters at chunk boundaries: `for await (const text of res.body.pipeThrough(new TextDecoderStream()))`."
+        },
+        {
+          "q": "How do you cancel a streaming read?",
+          "a": "Pass an `AbortSignal` to `fetch` or call `reader.cancel()`; reading stops and the connection is torn down."
+        }
+      ],
+      "topic": "Streaming response reading",
+      "tags": [
+        "fetch",
+        "streams",
+        "readablestream",
+        "async"
+      ]
+    }
   },
   {
     "id": "web-websocket-reconnect",
@@ -294,7 +441,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/CloseEvent"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you build reliable WebSocket reconnection: do you need backoff, a heartbeat, and a message queue? What should happen to messages sent while disconnected?",
+      "shortAnswer": "A connection can drop at any time, so the client listens for `open` and `close`, reconnects with exponential delay and jitter, sends a heartbeat, and resets the connection on timeout. Messages sent while `CONNECTING` or `CLOSING` are buffered in a queue or rejected; after reconnecting, resynchronize state and tag requests with IDs.",
+      "answer": "### Why `onclose → new WebSocket` isn't enough\n\nThe network, laptop sleep, or a proxy timeout closes the socket, and instant reconnects create a request storm. You need a strategy:\n\n- Exponential backoff with jitter: 1s → 2s → 4s… and reset after `open`.\n- Close codes: `1000`/`1001` are normal, `1006` is abnormal (retry), `4xxx` is an application or auth error (retrying is pointless).\n\n### Heartbeat\n\nProxies and NATs can silently kill idle connections while the browser still thinks the socket is open. The client sends a ping every 25–30 seconds and reconnects when no response arrives.\n\n```js\nlet attempt = 0;\nfunction connect() {\n  const ws = new WebSocket(url);\n  ws.onopen = () => { attempt = 0; flushQueue(ws); startHeartbeat(ws); };\n  ws.onclose = (e) => {\n    stopHeartbeat();\n    if (e.code === 1000 || e.code === 1001) return;\n    const delay = Math.min(30_000, 1000 * 2 ** attempt++) * (0.5 + Math.random());\n    setTimeout(connect, delay);\n  };\n  ws.onmessage = (e) => handle(JSON.parse(e.data));\n}\n```\n\n### Queue and idempotency\n\nWhile `CONNECTING`/`CLOSING`, `ws.send()` does not guarantee delivery, so messages go into a queue until the connection recovers. But the server may have received a message before the drop without acknowledging it: for important actions use `clientMessageId`, acknowledgements, and deduplication, and request a snapshot after reconnecting.",
+      "pitfalls": [
+        "Reconnecting in an infinite loop with no delay or jitter.",
+        "Assuming `ws.send()` in `CONNECTING` queues the message automatically.",
+        "Relying only on `onclose`: a silent proxy drop may never fire it without a heartbeat."
+      ],
+      "followUps": [
+        {
+          "q": "Why is jitter needed in backoff?",
+          "a": "It spreads out reconnects from many clients after a large server failure, preventing a synchronized thundering herd."
+        },
+        {
+          "q": "Why does code 1006 require a reconnect but 1008 doesn't?",
+          "a": "`1006` is an abnormal close with no Close frame (network failure) and is fixed by retrying; `1008 Policy Violation` means the server deliberately rejected the client, so retrying unchanged won't help."
+        }
+      ],
+      "topic": "WebSocket lifecycle and reconnection",
+      "tags": [
+        "websocket",
+        "realtime",
+        "reconnect",
+        "reliability"
+      ]
+    }
   },
   {
     "id": "web-sendbeacon-keepalive",
@@ -341,7 +515,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/Request/keepalive"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How do you reliably send analytics or a log when a tab closes? Compare `navigator.sendBeacon` and `fetch(..., { keepalive: true })`.",
+      "shortAnswer": "Both let a request outlive page unload: `sendBeacon` sends a POST with a body (Blob, FormData, or string) and doesn't expose a response, while `fetch` with `keepalive: true` supports methods and headers and returns a promise. The body limit is about 64 KB for in-flight keepalive requests, and you should send on `visibilitychange` or `pagehide`, not `unload`.",
+      "answer": "### The problem\n\nWhen the user leaves the page, `fetch` and XHR requests are aborted. `unload` is unreliable and breaks bfcache; listen to `visibilitychange` (transition to `hidden`) and `pagehide`.\n\n### sendBeacon\n\n```js\nwindow.addEventListener('pagehide', () => {\n  const payload = new Blob([JSON.stringify({ event: 'leave', ts: Date.now() })], {\n    type: 'application/json',\n  });\n  navigator.sendBeacon('/api/analytics', payload);\n});\n```\n\n- Always `POST`; returns `true` if the request was merely queued.\n- Body: `Blob`, `FormData`, `URLSearchParams`, or a string, usually up to ~64 KB.\n- Gives no access to the response and doesn't support custom headers; cookies are sent as usual.\n- A cross-origin `Blob` with `application/json` may trigger a preflight that won't finish in time; send to your own origin or use `URLSearchParams`.\n\n### fetch with keepalive\n\n```js\nfetch('/api/log', {\n  method: 'POST',\n  headers: { 'Content-Type': 'application/json' },\n  body: JSON.stringify({ event: 'leave' }),\n  keepalive: true,\n});\n```\n\n- Supports headers (`Content-Type`, `Authorization`) and returns a promise.\n- The total body limit for in-flight keepalive requests is about 64 KB; above that, `fetch` rejects.\n\n### In practice\n\nDon't rely on `pagehide` for critical operations: use it for best-effort telemetry, and persist important data locally until it's confirmed.",
+      "pitfalls": [
+        "Expecting `sendBeacon` to return a server response or guarantee delivery.",
+        "Sending more than ~64 KB of keepalive body and getting the request rejected.",
+        "Hooking sends onto `unload` instead of `visibilitychange` and `pagehide`."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `visibilitychange` preferable to `unload`?",
+          "a": "It fires both when switching tabs and when leaving, doesn't block bfcache, and works in mobile browsers where `unload` is unreliable."
+        },
+        {
+          "q": "What should you do if the keepalive limit is exceeded?",
+          "a": "Reduce the payload, send events earlier or in batches, and persist critical data locally to send on the next visit."
+        }
+      ],
+      "topic": "sendBeacon and fetch keepalive",
+      "tags": [
+        "fetch",
+        "sendbeacon",
+        "keepalive",
+        "analytics"
+      ]
+    }
   },
   {
     "id": "web-webrtc-architecture",
@@ -388,7 +589,34 @@
         "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Connectivity"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How is a WebRTC connection established between two browsers? Why are signaling, SDP, and ICE/STUN/TURN needed, and when can't you do without TURN?",
+      "shortAnswer": "WebRTC does not define a signaling protocol: browsers exchange SDP (media and data parameters) and ICE candidates (addresses and protocols) over your own channel — WebSocket or HTTP. ICE checks candidate pairs, STUN discovers the public address, and TURN relays traffic when a direct P2P connection is impossible; the media stream itself is protected by DTLS/SRTP.",
+      "answer": "### Signaling\n\nBrowsers don't find each other on their own: you need a signaling channel (WebSocket, HTTP long-polling) where the parties exchange:\n\n- **SDP offer/answer** — media sections, codecs, DTLS parameters, and data channels; created via `createOffer()`/`createAnswer()` and applied with `set*Description()`.\n- **ICE candidates** — addresses and ports from `onicecandidate`; send them to the other side and add them with `addIceCandidate()`.\n\nSignaling is the application's responsibility.\n\n### ICE, STUN, TURN\n\n```js\nconst pc = new RTCPeerConnection({\n  iceServers: [\n    { urls: 'stun:stun.example.com:3478' },\n    { urls: 'turn:turn.example.com:3478', username: 'u', credential: 'p' },\n  ],\n});\nconst dc = pc.createDataChannel('chat');\n```\n\n- **STUN** discovers the public address behind NAT, and **ICE** gathers candidates (host, srflx, relay), checks pair connectivity, and picks a route, preferring a direct connection.\n- **TURN** relays traffic through a server when a direct path is impossible (symmetric NAT, firewall). It's a reliable but expensive fallback: deploy TURN in multiple regions and plan capacity.\n\n### Media and data\n\nMedia tracks (`addTrack`) go over SRTP, and `RTCDataChannel` runs over SCTP on top of DTLS (reliable or unreliable delivery). Group calls use an SFU (forwarding) or MCU (mixing): a P2P mesh hits upload limits. iOS/Safari impose autoplay restrictions.",
+      "pitfalls": [
+        "Thinking WebRTC exchanges SDP and ICE on its own without a signaling server.",
+        "Relying on STUN only and not planning a TURN fallback: some users won't connect.",
+        "Treating TURN as free: relaying traffic is expensive."
+      ],
+      "followUps": [
+        {
+          "q": "Why is TURN needed if STUN exists?",
+          "a": "STUN only discovers the external address; with symmetric NAT or blocked UDP a direct path can't be established, so traffic has to be relayed through TURN."
+        },
+        {
+          "q": "How does an SFU differ from a mesh topology?",
+          "a": "In a mesh every participant sends their stream to everyone else (N² connections and high upload load), while an SFU receives streams and forwards them to participants, scaling group calls."
+        }
+      ],
+      "topic": "WebRTC: signaling, ICE, and data channels",
+      "tags": [
+        "webrtc",
+        "realtime",
+        "ice",
+        "p2p"
+      ]
+    }
   },
   {
     "id": "web-realtime-state-resync",
@@ -435,7 +663,34 @@
         "url": "https://html.spec.whatwg.org/multipage/server-sent-events.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "A client lost its realtime connection for 30 seconds and missed some events. How do you restore state without duplicates or lost updates?",
+      "shortAnswer": "After reconnecting, the client sends its last known cursor or sequence, and the server replays missed events or returns a full snapshot with a new cursor. Events are idempotent by `eventId`, applied in version order, and a stale cursor or gap in the journal is handled by resetting to a snapshot.",
+      "answer": "### The problem\n\nConnections drop: mobile networks, proxies, laptop sleep. While disconnected, the server may have changed state, so simply reconnecting leaves gaps, duplicates, or a stale UI.\n\n### Recovery pattern\n\n1. **Cursor**: events have a monotonic `sequence`/`eventId` (in SSE — `id:`); the client remembers the last one.\n2. **Reconnect with the cursor**: `Last-Event-ID` or `since=seq` in the query or first message.\n3. **Resume or snapshot**: the server replays events after the cursor; if the journal has been truncated, it sends a `reset` with a snapshot and cursor.\n4. **Idempotency**: already-seen `eventId`s are ignored and stale versions are dropped.\n\n```js\nsocket.on('connect', () => socket.emit('subscribe', { roomId, sinceSeq: lastSeq }));\nsocket.on('events', (batch) => {\n  for (const ev of batch.sort((a, b) => a.seq - b.seq)) {\n    if (ev.seq <= lastSeq || seen.has(ev.eventId)) continue;\n    apply(ev); lastSeq = ev.seq; seen.add(ev.eventId);\n  }\n});\nsocket.on('reset', (s) => { replaceState(s.state); lastSeq = s.seq; });\n```\n\n### Trade-offs\n\nThe server-side journal means storage and retention costs: a short one forces snapshots more often, a long one grows memory. Large rooms use deltas with checkpoints. The cursor belongs to the history, not to a message number in the new socket. Verify authorization when subscribing with `since`.",
+      "pitfalls": [
+        "After reconnecting, redrawing the UI from only new events and losing the missed ones.",
+        "Not deduplicating events, so operations are applied twice.",
+        "Forgetting to re-check permissions when resuming a subscription from a cursor."
+      ],
+      "followUps": [
+        {
+          "q": "Why do you need a full snapshot if there is an event journal?",
+          "a": "The journal isn't kept forever and can be truncated; a snapshot provides the current state and a new cursor when a client has fallen behind retention."
+        },
+        {
+          "q": "How do you avoid duplicates with at-least-once delivery?",
+          "a": "Give every event a unique `eventId`, keep recently processed IDs or a cursor, and never re-apply events you've already seen."
+        }
+      ],
+      "topic": "State resynchronization after disconnect",
+      "tags": [
+        "realtime",
+        "websocket",
+        "sse",
+        "resync"
+      ]
+    }
   },
   {
     "id": "web-web-push-api",
@@ -482,6 +737,33 @@
         "url": "https://www.rfc-editor.org/rfc/rfc8030.html"
       }
     ],
-    "verifiedAt": "2026-12"
+    "verifiedAt": "2026-12",
+    "en": {
+      "question": "How does Web Push work in a browser: subscription, VAPID, payload encryption, and delivery through a Service Worker? What are the limitations of push on iOS/Safari, and how does it differ from WebSocket?",
+      "shortAnswer": "The page asks for permission, subscribes via `PushManager.subscribe()` with a VAPID key, and sends the endpoint to the server; the server sends an encrypted payload to the browser's push service, and the Service Worker wakes on a `push` event to show a notification. Push works without an open page but requires HTTPS and permission, and on iOS it's only available to home-screen PWAs.",
+      "answer": "### Delivery chain\n\n1. On a user action, the page requests permission and registers a Service Worker.\n2. In the Service Worker, call `registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKey })`; the browser returns a subscription with an `endpoint` and the `p256dh` and `auth` keys.\n3. The server stores the subscription, encrypts the payload (RFC 8291), and POSTs it to the `endpoint` with a VAPID signature (RFC 8292).\n4. The push service delivers the message to the browser; the Service Worker wakes on `push` and shows a notification.\n\n```js\n// sw.js\nself.addEventListener('push', (event) => {\n  const data = event.data ? event.data.json() : {};\n  event.waitUntil(\n    self.registration.showNotification(data.title ?? 'Message', {\n      body: data.body,\n      data: { url: data.url },\n    })\n  );\n});\n```\n\n`userVisibleOnly: true` is required in Chromium: every push must result in a visible notification. A payload is only a few KB, so send a signal and minimal data and fetch the rest with a request.\n\n### Limitations\n\n- Push is delivery through the browser's infrastructure: cheaper for your server than holding sockets, but not guaranteed and asynchronous.\n- On iOS, push works only for PWAs added to the home screen.\n- HTTPS is required; delete subscriptions when the push service responds with `404`/`410`.\n- Push is unsuitable for realtime conversation — stick with WebSocket and SSE.",
+      "pitfalls": [
+        "Expecting guaranteed, instant delivery from Web Push, like from WebSocket.",
+        "Requesting permission immediately on page load without explanation and getting blocked.",
+        "Not deleting subscriptions that the push service returned 404 or 410 for."
+      ],
+      "followUps": [
+        {
+          "q": "What is VAPID for?",
+          "a": "It signs the request to the push service with the application key, so the service accepts sends only from the key's owner and associates them with the correct application."
+        },
+        {
+          "q": "Why is the push payload encrypted if HTTPS is already used?",
+          "a": "The browser's push service is an intermediary; encrypting with the subscription keys prevents it from reading the notification content."
+        }
+      ],
+      "topic": "Web Push and Service Worker",
+      "tags": [
+        "push",
+        "service-worker",
+        "notifications",
+        "realtime"
+      ]
+    }
   }
 ]

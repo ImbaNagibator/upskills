@@ -43,7 +43,33 @@
     "section": "web-rendering",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "What happens from entering a URL to the first pixel? Describe the critical rendering path and the main ways to shorten it.",
+      "shortAnswer": "The browser resolves DNS, establishes a connection and receives the HTML, then builds the DOM and CSSOM, forms the render tree, runs layout, and moves on to paint and composite. You shorten the path with early resource discovery, critical CSS, defer/async for JS, and fewer blocking requests.",
+      "answer": "### Navigation\n1. DNS lookup → TCP connection → TLS handshake (for HTTPS) → HTTP request for the document.\n2. While the HTML is parsed, the preload scanner discovers resources in the markup in parallel.\n3. The DOM is built from the HTML; `<link rel='stylesheet'>` blocks rendering (but not parsing), while a `<script>` without `defer`/`async` halts parsing as well.\n\n### Building the frame\n- DOM + CSSOM → render tree (visible nodes only).\n- Layout: sizes and positions are computed.\n- Paint: drawing commands are generated.\n- Composite: layers are assembled by the GPU into the final frame.\n\n### How to shorten it\n- Inline critical CSS and load the rest without blocking.\n- Load JS with `defer` (order preserved), `async` (independent scripts), or as a module.\n- `preload` the LCP image and critical font, `preconnect` to the API/CDN.\n- Reduce TTFB and HTML size, and remove unnecessary blocking requests.\n\n```html\n<link rel='preload' as='image' href='/hero.avif' fetchpriority='high'>\n<style>/* critical CSS */</style>\n<script src='/app.js' defer></script>\n```",
+      "pitfalls": [
+        "Claiming that the CSSOM blocks HTML parsing: it blocks rendering, not the parser.",
+        "Saying the browser only learns about resources after the DOM is built and forgetting the preload scanner.",
+        "Assuming `defer` and `async` preserve script execution order in the same way."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a `defer` script still delay `DOMContentLoaded`?",
+          "a": "`DOMContentLoaded` waits for all deferred scripts to execute, so a heavy `defer` bundle delays that event."
+        },
+        {
+          "q": "When does `preload` do more harm than good?",
+          "a": "When it downloads an unused or low-priority resource and steals bandwidth from a genuinely critical one."
+        }
+      ],
+      "topic": "Critical rendering path",
+      "tags": [
+        "rendering",
+        "critical-path",
+        "performance"
+      ]
+    }
   },
   {
     "id": "web-reflow-vs-repaint",
@@ -90,7 +116,34 @@
     "section": "web-rendering",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "How does reflow (layout) differ from repaint, and which changes require only repainting? What is layout thrashing?",
+      "shortAnswer": "Reflow recalculates element geometry and position; repaint redraws pixels without changing geometry. Layout thrashing is alternating style writes with layout reads, which forces the browser to synchronously recalculate layout on every iteration.",
+      "answer": "### Reflow (layout)\nNeeded when geometry or layout changes: `width`, `height`, `margin`, `padding`, `border`, `font-size`, `display`, `position`, adding/removing nodes. It also covers reads of `offsetWidth`, `offsetHeight`, `getBoundingClientRect()` after a style change. A recalculation can affect siblings and the entire document.\n\n### Repaint\nOnly appearance changes: `color`, `background`, `box-shadow`, `visibility`, `outline`. No layout is needed, but pixels are redrawn.\n\n### Composite\n`transform` and `opacity` on a promoted layer are often handled by the compositor without layout or paint, which is why animations use them.\n\n### Layout thrashing\nReading a layout property right after writing a style forces the browser to recalculate layout synchronously. In a loop this produces quadratic work:\n\n```js\n// bad: write → read on every iteration\nfor (const el of items) {\n  el.style.width = el.offsetWidth + 10 + 'px';\n}\n\n// better: all reads first, then all writes\nconst widths = items.map((el) => el.offsetWidth);\nitems.forEach((el, i) => { el.style.width = widths[i] + 10 + 'px'; });\n```\n\nBatching via `requestAnimationFrame`, caching measurements, and `content-visibility: auto` for long lists all help.",
+      "pitfalls": [
+        "Toggling `display` instead of `visibility` when you only need to hide rendering: `display: none` triggers reflow, while `visibility: hidden` only triggers repaint.",
+        "Calling `getBoundingClientRect()` in a loop after style changes and wondering about the lag.",
+        "Thinking that changing `left` and `transform` are equally cheap for the browser."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `transform: translateX()` cheaper than changing `left`?",
+          "a": "`left` changes layout and requires reflow, while `transform` is usually executed by the compositor on a GPU layer."
+        },
+        {
+          "q": "Can changing `visibility` cause layout?",
+          "a": "Usually not: the element keeps its place in layout, so it is a repaint, not a reflow."
+        }
+      ],
+      "topic": "Reflow and repaint",
+      "tags": [
+        "rendering",
+        "reflow",
+        "repaint",
+        "layout-thrashing"
+      ]
+    }
   },
   {
     "id": "web-containing-block-layers",
@@ -141,7 +194,34 @@
     "section": "web-rendering",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "How are the containing block, stacking context and compositing layers determined? How do they relate to `position`, `z-index` and `transform`?",
+      "shortAnswer": "The containing block defines the coordinate system for positioned elements, a stacking context defines a local paint order within which `z-index` works, and a compositing layer is a separate GPU texture. `transform`, `opacity`, `filter`, `isolation` and `will-change` can create both a stacking context and a layer.",
+      "answer": "### Containing block\n- For `static`/`relative` — the nearest block container.\n- For `absolute` — the nearest ancestor with `position` other than `static`, or with `transform`, `filter`, `perspective`, `contain`, or `will-change` of those properties.\n- For `fixed` — the viewport, unless an ancestor has `transform`/`filter`/`perspective`/`contain`, in which case that ancestor is used.\n\n```css\n.parent { transform: translateX(0); } /* new containing block and stacking context */\n.parent .fixed { position: fixed; inset: 0; } /* now anchored to .parent, not the viewport */\n```\n\n### Stacking context\nCreated by: the root, `position` other than `static` with `z-index` other than `auto`, `fixed`/`sticky`, flex/grid children with `z-index` other than `auto`, `opacity < 1`, `transform`, `filter`, `isolation: isolate`, `mix-blend-mode`, `contain: layout|paint`. `z-index` is compared only within a single stacking context: a parent with `z-index: 1` will not let a child with `z-index: 9999` cover an element with `z-index: 2` at a higher level.\n\n### Compositing layers\nThe browser can promote an element to its own texture, so `transform`/`opacity` animations run on the compositor thread without the main thread. Promotion is triggered by `will-change: transform`, `translateZ(0)`, `position: fixed`, video, 3D transforms. You should not create too many layers: each consumes GPU memory and degrades compositing.",
+      "pitfalls": [
+        "Thinking `z-index` works across stacking contexts and compares all elements globally.",
+        "Forgetting that `transform` on a parent changes the containing block for `position: fixed` and breaks \"fixed to the window\".",
+        "Handing out `will-change: transform` indiscriminately and ending up with dozens of layers and wasted memory."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `opacity: 0.99` create a stacking context, but `opacity: 1` does not?",
+          "a": "By specification any value below 1 isolates the element into its own stacking context; 1 is the default and creates none."
+        },
+        {
+          "q": "How do you check which elements ended up in separate layers?",
+          "a": "In DevTools: the Layers panel (Chrome) or the compositing 3D view in browser tools."
+        }
+      ],
+      "topic": "Containing block, stacking context and layers",
+      "tags": [
+        "css",
+        "stacking-context",
+        "compositing",
+        "containing-block"
+      ]
+    }
   },
   {
     "id": "web-event-propagation",
@@ -199,7 +279,39 @@
     "section": "web-events-dom",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "What will the console print when the `#child` button is clicked?",
+      "shortAnswer": "The event travels down from the root in the capture phase, then fires on the target and bubbles back up. `preventDefault()` only cancels the default action, so the output is: parent capture → child bubble → parent bubble.",
+      "answer": "An event goes through three phases: capture (from `window` to the target), target, and bubble (from the target upward). Passing `true` as the third argument to `addEventListener` registers a capture-phase handler, so the parent's handler runs before the button's handler.\n\nOrder in the example:\n1. `parent capture` — capture down from the parent to the target.\n2. `child bubble` — the handler on the button itself.\n3. `parent bubble` — bubbling back up to the parent.\n\n`e.preventDefault()` does not stop propagation: it only cancels the browser's default action (form submission for a button in a form, navigation for a link). To stop propagation you need `e.stopPropagation()`, and to block the remaining handlers on the same element as well — `e.stopImmediatePropagation()`.\n\n`event.target` (the actual source) and `event.currentTarget` (the element the handler is attached to) differ; in delegation, `event.target.closest('...')` is convenient. Not all events bubble: `focus`, `blur`, `mouseenter`, `load` do not, so for them use `focusin`/`focusout` or the capture phase.",
+      "pitfalls": [
+        "Thinking `preventDefault()` stops event propagation.",
+        "Forgetting that a parent's capture handler runs before the target's handler.",
+        "Confusing `event.target` and `event.currentTarget` in delegation."
+      ],
+      "followUps": [
+        {
+          "q": "How does `stopPropagation()` differ from `stopImmediatePropagation()`?",
+          "a": "The first prevents further travel along the path; the second also prevents the remaining handlers on the same element from running."
+        },
+        {
+          "q": "Why don't `focus` and `blur` bubble?",
+          "a": "By specification they do not bubble; for delegation use `focusin`/`focusout` or the capture phase."
+        }
+      ],
+      "topic": "Event bubbling and capturing",
+      "tags": [
+        "events",
+        "dom",
+        "propagation"
+      ],
+      "options": [
+        "parent capture → child bubble → parent bubble",
+        "child bubble → parent bubble → parent capture",
+        "parent capture → parent bubble (preventDefault stops bubbling)",
+        "parent bubble → parent capture → child bubble"
+      ]
+    }
   },
   {
     "id": "web-event-delegation-custom-event",
@@ -246,7 +358,34 @@
     "section": "web-events-dom",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "What is event delegation? How do you use `CustomEvent`, and when does delegation fail?",
+      "shortAnswer": "Delegation puts a single handler on a container instead of one per descendant: the event bubbles up and the target element is found via `closest()`. `CustomEvent` lets you dispatch your own event with `detail` and the `bubbles`, `composed`, `cancelable` options.",
+      "answer": "### Delegation\nThe handler is attached to a common container and catches descendant events through bubbling. This saves memory, works for dynamically added elements, and simplifies cleanup.\n\n```js\nlist.addEventListener('click', (e) => {\n  const btn = e.target.closest('[data-action]');\n  if (!btn || !list.contains(btn)) return;\n  handle(btn.dataset.action, btn);\n});\n```\n\nLimitations: it does not work for non-bubbling events (`focus`, `blur`, `mouseenter`, `load`); it breaks if a descendant calls `stopPropagation()`; in Shadow DOM `event.target` is retargeted to the host, so `composedPath()` is needed. Also check that the element found by `closest` is actually inside the container.\n\n### CustomEvent\nLets you dispatch custom events with arbitrary data:\n\n```js\nconst event = new CustomEvent('cart:add', {\n  detail: { productId: 42, qty: 1 },\n  bubbles: true,      // reaches the container\n  composed: true,     // escapes Shadow DOM\n  cancelable: true,   // can be canceled via preventDefault()\n});\nel.dispatchEvent(event);\n```\n\n`dispatchEvent` is synchronous: handlers run immediately, and it returns `false` if the event was canceled. `detail` is available as `event.detail`; for worker communication the data is still cloned.",
+      "pitfalls": [
+        "Using `e.target` without checking: a button may contain a `<span>` or an icon.",
+        "Expecting a non-bubbling event (`focus`, `mouseenter`, `load`) to reach the container.",
+        "Forgetting `composed: true` when a custom event must leave Shadow DOM."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `stopPropagation()` on a nested element break delegation?",
+          "a": "The event never reaches the container, so its handler sees nothing."
+        },
+        {
+          "q": "What does `dispatchEvent()` return?",
+          "a": "`false` if the event was canceled via `preventDefault()`, otherwise `true`; the call is synchronous."
+        }
+      ],
+      "topic": "Event delegation and CustomEvent",
+      "tags": [
+        "events",
+        "delegation",
+        "custom-event",
+        "dom"
+      ]
+    }
   },
   {
     "id": "web-event-default-action",
@@ -301,7 +440,40 @@
     "section": "web-events-dom",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "The user clicks the link. What will the console print, will the second handler run, and will navigation happen?",
+      "shortAnswer": "The handler cancels navigation with `preventDefault()` and stops bubbling to `document`, but the second handler on the link itself still runs. Output: `handler`, then `second listener`; there is no navigation.",
+      "answer": "`stopPropagation()` stops the event from reaching other nodes, but does not stop the remaining handlers on the same element — that requires `stopImmediatePropagation()`. `preventDefault()` cancels the default action (following `href`) without affecting the event phases.\n\nWhat happens step by step:\n1. The link's first handler fires → `handler`.\n2. The second handler on the same link → `second listener`.\n3. The event does not bubble to `document`, so `document` does not appear in the console.\n4. Navigation does not happen: the event has `defaultPrevented === true`.\n\n```js\nlink.addEventListener('click', (e) => {\n  e.preventDefault();      // cancels navigation\n  e.stopPropagation();     // blocks bubbling, but not this same element\n});\n```\n\nTo also cancel other handlers on the link, use `e.stopImmediatePropagation()`. Cancel the default action deliberately: for example, `preventDefault()` on `submit` disables native form validation if the handler does not check `form.checkValidity()`.",
+      "pitfalls": [
+        "Thinking `stopPropagation()` cancels link navigation.",
+        "Assuming that after `stopPropagation()` other handlers on the same element will not run.",
+        "Forgetting that `preventDefault()` does not affect the order in which handlers are called."
+      ],
+      "followUps": [
+        {
+          "q": "When is `preventDefault()` inside a `click` handler ignored?",
+          "a": "When the listener was registered with `{ passive: true }` or the event is not cancelable."
+        },
+        {
+          "q": "What happens if the handler throws before `preventDefault()`?",
+          "a": "The default action is not canceled, but the remaining event listeners still run."
+        }
+      ],
+      "topic": "preventDefault and bubbling",
+      "tags": [
+        "events",
+        "prevent-default",
+        "stop-propagation",
+        "dom"
+      ],
+      "options": [
+        "handler, second listener; no navigation, document does not fire",
+        "handler, document; no navigation, the second handler on the link is not called",
+        "handler; no navigation, second listener is not called, document does not fire",
+        "handler, second listener, document; no navigation"
+      ]
+    }
   },
   {
     "id": "web-passive-listeners",
@@ -348,7 +520,34 @@
     "section": "web-events-dom",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "Why is `{ passive: true }` needed for `touchstart` and `wheel`, and what trade-offs does it introduce?",
+      "shortAnswer": "A passive listener tells the browser it will not call `preventDefault()`, so scrolling starts immediately without waiting for JS to run — this removes delays and jank on mobile. In return, you cannot cancel the gesture inside such a handler.",
+      "answer": "### The problem\nWhen a listener is attached to `touchstart`/`touchmove`/`wheel`, the browser must wait for it to finish before starting to scroll: the handler might call `preventDefault()` and block scrolling. If the handler is heavy, scrolling \"sticks\" and drops frames.\n\n### The solution\n`{ passive: true }` is a contract: the handler will not call `preventDefault()`. The browser starts scrolling right away while the listener only observes.\n\n```js\nwindow.addEventListener('wheel', () => {\n  // analytics/observation only, no preventDefault()\n}, { passive: true });\n```\n\nCalling `preventDefault()` inside a passive listener is ignored and logs a warning to the console. For `touchstart`/`touchmove` on `window`, `document` and `body`, browsers often enable passive by default, but setting it explicitly is safer.\n\n### The trade-off\nFor a custom gesture (swipe menu, drag, custom scroll) you need a non-passive listener, and then native scrolling has to be blocked via `touch-action: none` in CSS or `overscroll-behavior`. When `preventDefault()` is not needed, always choose passive; it is a cheap responsiveness (INP) optimization.",
+      "pitfalls": [
+        "Setting `{ passive: true }` and trying to cancel the gesture via `preventDefault()` — the call is silently ignored.",
+        "Making every listener passive in a row, including those that genuinely need to cancel scrolling or pinch-zoom.",
+        "Expecting passive to speed up arbitrary JS: it only affects waiting for scrolling and gesture handling."
+      ],
+      "followUps": [
+        {
+          "q": "Why can a `wheel` listener on `document` hurt INP?",
+          "a": "While the browser waits for it to finish before scrolling, the next frame is delayed; a passive listener removes that wait."
+        },
+        {
+          "q": "Where else is passive important?",
+          "a": "In `touchmove` for infinite scrolling and in third-party widgets that attach their own scroll handlers."
+        }
+      ],
+      "topic": "Passive listeners",
+      "tags": [
+        "events",
+        "passive",
+        "scrolling",
+        "performance"
+      ]
+    }
   },
   {
     "id": "web-dom-observers",
@@ -399,7 +598,34 @@
     "section": "web-events-dom",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "MutationObserver, IntersectionObserver and ResizeObserver: how do they differ and when should you use each?",
+      "shortAnswer": "MutationObserver asynchronously reports DOM tree changes, IntersectionObserver reports intersection with the viewport or another element, and ResizeObserver reports element size changes. All three deliver in batches and eliminate polling and synchronous layout reads.",
+      "answer": "### MutationObserver\nWatches DOM changes: `childList`, `subtree`, `attributes`, `attributeFilter`, `characterData`. It replaced the obsolete DOM mutation events. The callback is invoked asynchronously (as a microtask) with a list of mutations. Used for editors, widgets, and synchronizing with third-party libraries. Be careful not to mutate the DOM endlessly inside your own callback, and disconnect the observer with `disconnect()`.\n\n### IntersectionObserver\nReports when an element enters the viewport or intersects a given `root`, taking `rootMargin` and `threshold` into account. Used for lazy-loading images, infinite scroll, ad impressions, and reveal animations. Unlike `scroll` listeners, it does not trigger layout on every frame.\n\n```js\nconst io = new IntersectionObserver((entries) => {\n  for (const entry of entries) {\n    if (!entry.isIntersecting) continue;\n    loadImage(entry.target);\n    io.unobserve(entry.target);\n  }\n}, { rootMargin: '200px' });\n```\n\n### ResizeObserver\nReacts to size changes of a specific element, not the window. The callback receives `contentRect` and `borderBoxSize`. Needed for responsive components, canvas, and virtual lists. Do not synchronously change sizes in the callback in a way that triggers another resize in a loop, or the browser will report `ResizeObserver loop completed with undelivered notifications`. For window size, still use `window.resize` or media queries.",
+      "pitfalls": [
+        "Using a `scroll` listener and `getBoundingClientRect()` for lazy loading instead of IntersectionObserver.",
+        "Endlessly mutating the DOM inside MutationObserver or changing sizes inside ResizeObserver.",
+        "Thinking IntersectionObserver measures visibility including occlusion by other elements: it computes geometric intersection."
+      ],
+      "followUps": [
+        {
+          "q": "When is IntersectionObserver unsuitable for \"real\" visibility?",
+          "a": "It knows nothing about an element being covered by other content or `opacity: 0`; that requires extra checks or `elementFromPoint`."
+        },
+        {
+          "q": "Why doesn't a MutationObserver callback cause layout thrashing?",
+          "a": "It runs asynchronously after microtasks are delivered, not synchronously at mutation time, and does not require an immediate geometry read."
+        }
+      ],
+      "topic": "Mutation, Intersection and Resize Observer",
+      "tags": [
+        "dom",
+        "observers",
+        "intersection-observer",
+        "resize-observer"
+      ]
+    }
   },
   {
     "id": "web-http-methods-idempotency",
@@ -453,7 +679,40 @@
     "section": "web-http",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "Which statements about HTTP method safety and idempotency are true?",
+      "shortAnswer": "Safe methods do not change state (GET, HEAD, OPTIONS, TRACE), and idempotent methods produce the same effect when repeated (GET, HEAD, PUT, DELETE, OPTIONS, TRACE). POST is not idempotent, and PATCH is not guaranteed to be idempotent.",
+      "answer": "RFC 9110 distinguishes two properties of methods:\n- **Safe** methods do not change state on the server: `GET`, `HEAD`, `OPTIONS`, `TRACE`.\n- **Idempotent** methods produce the same effect on server state when the same request is repeated as with a single request: `GET`, `HEAD`, `PUT`, `DELETE`, `OPTIONS`, `TRACE`. Responses may still differ: a second `DELETE` returns `404`.\n- `POST` is neither safe nor idempotent: two `POST /orders` requests create two orders.\n- `PATCH` does not guarantee idempotency: it depends on the operations (`JSON Patch` appending to an array — not idempotent; `JSON Merge Patch` is usually idempotent).\n\nIdempotency matters for retries: `GET`/`PUT`/`DELETE` can be retried after a network timeout, while `POST` can only be retried with an idempotency key (`Idempotency-Key`) on the API side.\n\n```http\nPUT /users/42     # create or replace a user with a known id\nPOST /users       # create a new user; the server assigns the id\nDELETE /users/42  # repeating does not create a new effect\n```\n\nSafety does not mean \"no side effects at all\": `GET` may write logs or counters, but it must not change business state.",
+      "pitfalls": [
+        "Thinking idempotency guarantees an identical response rather than the same effect on state.",
+        "Retrying POST on a timeout without an idempotency key and creating duplicate orders.",
+        "Confusing safe methods with idempotent ones: PUT and DELETE are idempotent but not safe."
+      ],
+      "followUps": [
+        {
+          "q": "Why is PUT considered idempotent even though it replaces a resource?",
+          "a": "Repeating the replacement at the same URI leaves the resource in the same state; the final effect matters, not the number of requests."
+        },
+        {
+          "q": "How do you make POST safe to retry?",
+          "a": "Accept an `Idempotency-Key` from the client and store the result of the first request, returning it on a repeat."
+        }
+      ],
+      "topic": "HTTP methods and idempotency",
+      "tags": [
+        "http",
+        "methods",
+        "idempotency",
+        "rest"
+      ],
+      "options": [
+        "GET and HEAD are safe; PUT and DELETE are idempotent but not safe; POST is not idempotent",
+        "All methods except POST are both safe and idempotent",
+        "PUT is not idempotent because it replaces the entire resource",
+        "Idempotency means a repeated request returns the same status and response bytes"
+      ]
+    }
   },
   {
     "id": "web-http-status-codes",
@@ -507,7 +766,40 @@
     "section": "web-http",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "The server returned `429 Too Many Requests` with the header `Retry-After: 120`. Which client behavior is correct?",
+      "shortAnswer": "`429` means the request limit was exceeded, and `Retry-After: 120` asks not to retry earlier than 120 seconds from now. The client should defer the retry and add backoff with jitter instead of hammering the server in a loop.",
+      "answer": "Codes are grouped into classes: `2xx` — success, `3xx` — redirection, `4xx` — client error, `5xx` — server error. `429 Too Many Requests` means the client exceeded a rate limit; `Retry-After` specifies how many seconds to wait (or until what date) before retrying. Ignoring the header worsens the overload and can lead to a block.\n\nNearby codes worth remembering:\n- `401 Unauthorized` — not authenticated; `403 Forbidden` — authenticated but not allowed.\n- `404 Not Found` — the resource does not exist (or its existence is hidden); `409 Conflict` — state conflict; `412 Precondition Failed` — `If-Match` condition failed; `422 Unprocessable Content` — request semantics are invalid.\n- `304 Not Modified` — not an error, but a successful cache revalidation without a body.\n- `502 Bad Gateway` and `504 Gateway Timeout` — gateway problems; `503 Service Unavailable` may also carry `Retry-After`.\n\n```js\n// Simplified 429 handling\nif (res.status === 429) {\n  const wait = Number(res.headers.get('Retry-After')) || 30;\n  await sleep(wait * 1000);\n  return retry(request);\n}\n```\n\nRetrying only makes sense for idempotent requests or requests with an idempotency key; for `4xx` other than `408` and `429`, a retry is usually pointless.",
+      "pitfalls": [
+        "Retrying every 4xx with backoff: many of them will not be fixed by a retry.",
+        "Ignoring `Retry-After` and making the server overload worse.",
+        "Treating 304 as an error: it is a successful cache use without a response body."
+      ],
+      "followUps": [
+        {
+          "q": "How does 429 differ from 503?",
+          "a": "429 means a specific client exceeded the request limit; 503 means the service or part of it is temporarily unavailable."
+        },
+        {
+          "q": "Why are 401 and 403 often confused?",
+          "a": "401 requires authentication (a valid token/sign-in), while 403 denies access to an already authenticated user."
+        }
+      ],
+      "topic": "HTTP status codes and Retry-After",
+      "tags": [
+        "http",
+        "status-codes",
+        "retry",
+        "rate-limiting"
+      ],
+      "options": [
+        "Defer the retry for at least 120 seconds and add backoff with jitter",
+        "Retry the request immediately in a loop until a 200 arrives",
+        "Never retry: 429 is a request body validation error",
+        "Retry the request as GET, because 429 is a cache problem"
+      ]
+    }
   },
   {
     "id": "web-http-versions",
@@ -558,7 +850,34 @@
     "section": "web-http",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "How do HTTP/2 and HTTP/3 differ from HTTP/1.1, and which blocking problems remain?",
+      "shortAnswer": "HTTP/1.1 handles requests one at a time and opens several TCP connections per origin; HTTP/2 multiplexes streams over one TCP connection and compresses headers, but keeps TCP head-of-line blocking. HTTP/3 runs over QUIC/UDP and removes mutual stream blocking.",
+      "answer": "### HTTP/1.1\n- One connection handles one request at a time; `keep-alive` reuses TCP, but sequentially. Browsers barely use pipelining.\n- The browser opens several TCP connections per origin (usually around six), and requests queue up.\n- Application-level head-of-line blocking: a slow response delays the ones behind it.\n\n### HTTP/2\n- Binary framing and multiplexing: many streams over one TCP connection, with parallel requests and responses.\n- HPACK compresses headers; streams have weights/priorities (browser priority handling has changed over time). Server push should not be planned as a standard optimization.\n- A lost TCP packet blocks delivery of all streams — transport-level HOL blocking remains.\n- Headers `Connection`, `Keep-Alive`, `Transfer-Encoding` are forbidden in HTTP/2 as hop-by-hop headers.\n\n### HTTP/3\n- Runs over QUIC (UDP): each stream is independent, so a lost packet in one does not stall the others.\n- TLS 1.3 is built into QUIC, connection setup is faster, 0-RTT and connection migration on network changes are available.\n- Method, status, and most header semantics are the same.\n\n```text\nHTTP/1.1: TCP [req1][resp1][req2][resp2]\nHTTP/2:   TCP [stream1][stream3][stream2]  ← a lost packet stalls all streams\nHTTP/3:   QUIC/UDP {stream1}{stream3}{stream2} ← streams are independent\n```\n\nIn practice HTTP/2 is enabled via TLS and ALPN, and HTTP/3 on a CDN/server with QUIC support; base the decision on real metrics, and remember the difference is especially noticeable on weak networks.",
+      "pitfalls": [
+        "Claiming HTTP/2 removes all blocking: losing a TCP packet stalls every stream.",
+        "Thinking HTTP/3 runs over TCP.",
+        "Planning optimization around HTTP/2 Server Push: browsers effectively do not use it."
+      ],
+      "followUps": [
+        {
+          "q": "Why does HTTP/2 usually require HTTPS in browsers?",
+          "a": "Browsers implement HTTP/2 only over TLS and negotiate it via ALPN; h2c (without TLS) is not used on the web."
+        },
+        {
+          "q": "What is TCP-level head-of-line blocking?",
+          "a": "If a segment is lost, TCP does not deliver subsequent segments to the application until order is restored, so all streams in an HTTP/2 connection stall."
+        }
+      ],
+      "topic": "HTTP/1.1, HTTP/2 and HTTP/3",
+      "tags": [
+        "http",
+        "http2",
+        "http3",
+        "quic"
+      ]
+    }
   },
   {
     "id": "web-https-tls",
@@ -605,7 +924,34 @@
     "section": "web-http",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "How does a browser establish an HTTPS connection, and what exactly does it verify in the server certificate?",
+      "shortAnswer": "After the TCP connection (or QUIC for HTTP/3), a TLS handshake occurs: the parties agree on the version and cipher suites, the server presents a certificate chain, and the client verifies the signature, validity period, hostname, and chain to a trusted root. Session keys are then derived and all HTTP traffic is encrypted.",
+      "answer": "### Handshake\n1. TCP connection (in HTTP/3 — QUIC over UDP).\n2. `ClientHello`: TLS version, cipher suites, SNI with the hostname, ALPN (for example, `h2`).\n3. `ServerHello`, the certificate and intermediate chain. In TLS 1.3 the server immediately sends `EncryptedExtensions`, `Certificate`, `CertificateVerify`, `Finished`; ECDHE key exchange and the handshake fit into 1 RTT.\n4. The client verifies the certificate, the parties derive session keys, and traffic is encrypted from then on.\n\n### What the browser verifies\n- The signature chain up to a trusted root certificate from the OS/browser store.\n- The certificate validity period.\n- Hostname match against SAN (CN as the primary source is obsolete).\n- Key usage and the validity of the server's signature.\n- Revocation via OCSP/CRL; in practice checking is often \"soft\" so that OCSP unavailability does not break the site.\n\n```bash\nopenssl s_client -connect example.com:443 -servername example.com\n```\n\nHSTS forces the browser to access the domain over HTTPS only, and mixed content (HTTP resources on an HTTPS page) is blocked. TLS protects the channel from eavesdropping and tampering, but does not protect against XSS, CSRF, or application vulnerabilities. APIs sometimes use mTLS — mutual client certificate verification — but it is not used in a typical browser scenario.",
+      "pitfalls": [
+        "Saying TLS only checks \"that a certificate is present\" and forgetting chain, expiry, and hostname verification.",
+        "Thinking HTTPS protects against XSS or CSRF: it protects transport, not application logic.",
+        "Claiming OCSP verification always blocks the connection on error: browsers often use soft-fail."
+      ],
+      "followUps": [
+        {
+          "q": "What is SNI and why is it needed?",
+          "a": "SNI sends the requested hostname in ClientHello so the server can select the right certificate when many sites share one IP."
+        },
+        {
+          "q": "Why is TLS 1.3 faster than TLS 1.2?",
+          "a": "TLS 1.3 completes the handshake in 1 RTT instead of 2, and session resumption supports 0-RTT."
+        }
+      ],
+      "topic": "HTTPS and TLS",
+      "tags": [
+        "https",
+        "tls",
+        "certificates",
+        "security"
+      ]
+    }
   },
   {
     "id": "web-http-caching",
@@ -656,7 +1002,34 @@
     "section": "web-http",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "How do `Cache-Control`, `ETag` and conditional requests work? How do `no-cache` and `no-store`, `max-age` and `s-maxage` differ?",
+      "shortAnswer": "`Cache-Control: max-age` sets how long a response stays fresh without contacting the server; `no-cache` requires revalidation, `no-store` forbids storage. Once the response is stale, the browser sends `If-None-Match` with the `ETag` and, on a match, receives `304 Not Modified` without a body.",
+      "answer": "### Freshness\n`Cache-Control: max-age=3600` means the response is fresh for 3600 seconds and the browser does not go to the server. `s-maxage` applies only to shared caches (CDN), `public` allows shared caching, `private` allows only the user's browser cache. `no-store` forbids storing the response; `no-cache` allows storing it but requires revalidation before use.\n\n```http\nCache-Control: public, max-age=3600, s-maxage=86400, stale-while-revalidate=60\nETag: \"v42\"\n```\n\n### Revalidation\nWhen the freshness lifetime expires or `no-cache` is set, the browser sends a conditional request with `If-None-Match` (the `ETag` value) or `If-Modified-Since` (from `Last-Modified`). If the resource has not changed, the server replies `304 Not Modified` without a body and refreshes the freshness lifetime; otherwise it sends `200` with the new body.\n\n```http\nGET /app.js\nIf-None-Match: \"v42\"\n\nHTTP/1.1 304 Not Modified\nETag: \"v42\"\n```\n\n### In practice\n- Hashed assets (`app.8f3c.js`) — `max-age=31536000, immutable`: their content never changes at that URL.\n- HTML — `no-cache` + `ETag` so users quickly get a new version.\n- Responses with `Authorization` and personal data are not put in a shared cache; add `Vary: Origin` or `Vary: Accept-Encoding`, otherwise the CDN will serve the wrong variant.\n- `stale-while-revalidate` serves the stale response while refreshing the cache in the background; `must-revalidate` forbids using a stale response.",
+      "pitfalls": [
+        "Thinking `no-cache` forbids storage: it is `no-store` that does.",
+        "Confusing `max-age` for the browser with `s-maxage` for the CDN.",
+        "Setting `immutable` on files without a hash in the name, or forgetting `Vary` when personalizing."
+      ],
+      "followUps": [
+        {
+          "q": "How does a strong ETag differ from a weak one?",
+          "a": "A strong ETag (`\"abc\"`) means a byte-for-byte match of the representation, a weak one (`W/\"abc\"`) means semantic equivalence; `If-None-Match` conditional requests work with both."
+        },
+        {
+          "q": "Why is 304 cheaper than 200?",
+          "a": "A response without a body saves traffic and time, and the browser uses its stored copy."
+        }
+      ],
+      "topic": "HTTP caching and conditional requests",
+      "tags": [
+        "http",
+        "caching",
+        "etag",
+        "cache-control"
+      ]
+    }
   },
   {
     "id": "web-cookies-attributes",
@@ -710,7 +1083,40 @@
     "section": "web-storage-privacy",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "You need a session cookie `sid` that is inaccessible to JS, sent only over HTTPS, and only on the `/app` path. Which `Set-Cookie` header is correct?",
+      "shortAnswer": "You need `HttpOnly` (blocks `document.cookie` access), `Secure` (HTTPS only), `Path=/app`, and `SameSite=Lax` or `Strict`; without `Max-Age`/`Expires` the cookie is a session cookie. The correct option is `Path=/app; HttpOnly; Secure; SameSite=Lax`.",
+      "answer": "`Set-Cookie` attributes:\n- `HttpOnly` — the cookie cannot be read via `document.cookie`, but is still sent in requests.\n- `Secure` — sent only over HTTPS (except localhost in modern browsers).\n- `Path=/app` — limits the path along which the cookie is sent; this is not a security boundary.\n- `SameSite=Lax|Strict|None` — controls sending on cross-site requests; `None` requires `Secure`.\n- `Domain` — widens the cookie to a domain and its subdomains; without it the cookie is host-only. `Domain=/app` is invalid, that is not a path.\n- `Max-Age`/`Expires` — lifetime; without them the cookie lives until the browser closes.\n\n```http\nSet-Cookie: sid=abc; Path=/app; HttpOnly; Secure; SameSite=Lax\n```\n\nAlso: a single cookie is about 4 KB, so large tokens do not belong in it; the `__Host-` (requires `Secure`, `Path=/`, no `Domain`) and `__Secure-` prefixes protect against subdomain overwrites. Cookies are sent automatically, so state-changing requests need CSRF protection.",
+      "pitfalls": [
+        "Treating `Path` as protection against reading or sending to other paths: it is only a scope.",
+        "Confusing `Domain` and `Path`, or putting a path in `Domain`.",
+        "Setting `SameSite=None` without `Secure` — the browser rejects the cookie."
+      ],
+      "followUps": [
+        {
+          "q": "Why doesn't `SameSite=Lax` protect against CSRF on GET navigations?",
+          "a": "On top-level navigation via a link, Lax cookies are sent, so state-changing operations must be POST and carry a token or Origin check."
+        },
+        {
+          "q": "What is the `__Host-` prefix for?",
+          "a": "It requires `Secure`, `Path=/`, and forbids `Domain`, binding the cookie to the exact host and protecting against subdomain overwrites."
+        }
+      ],
+      "topic": "Cookie attributes",
+      "tags": [
+        "cookies",
+        "http",
+        "security",
+        "samesite"
+      ],
+      "options": [
+        "Set-Cookie: sid=abc; Path=/app; HttpOnly; Secure; SameSite=Lax",
+        "Set-Cookie: sid=abc; Domain=/app; HttpOnly; Secure; SameSite=None",
+        "Set-Cookie: sid=abc; Path=/app; Secure; SameSite=None",
+        "Set-Cookie: sid=abc; Path=/app; HttpOnly; Secure; Max-Age=0; SameSite=Strict"
+      ]
+    }
   },
   {
     "id": "web-third-party-cookies",
@@ -761,7 +1167,34 @@
     "section": "web-storage-privacy",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "What are third-party cookies, why can't you rely on them in 2026, and what are the alternatives?",
+      "shortAnswer": "These are cookies set by a domain other than the site in the address bar — for example, inside an iframe or a request to a tracker. Browsers restrict them: Safari and Firefox block them by default, others require `SameSite=None; Secure` and partition storage, so identity is built on first-party cookies, server-side tokens, and APIs with user consent.",
+      "answer": "### Why it's a problem\nA third-party cookie is set by a domain different from the top-level site. Historically trackers, ads, and widgets (chats, payment buttons) relied on them, but they also allow linking user behavior across sites.\n\n### What changed\n- Safari (ITP) and Firefox (Total Cookie Protection) have long blocked third-party cookies by default and partition storage by top-level site.\n- Chrome did not remove all third-party cookies for all users at once, but restricts them through settings and develops Privacy Sandbox; timelines and the scope of restrictions have changed repeatedly, so you cannot rely on third-party cookie availability in production.\n- Sending a cookie in a cross-site context requires `SameSite=None; Secure`, but even that does not guarantee delivery: the browser may block the cookie by setting or partitioning.\n\n### Alternatives\n- **First-party cookies** on your own domain: the main path for sessions.\n- **Partitioned cookies (CHIPS)**: the `Partitioned` attribute creates a separate cookie jar per top-level site, so an iframe widget works but cannot see the same identifier across sites.\n- **Storage Access API** (`requestStorageAccess`) for embedded sign-in scenarios where blocking breaks functionality.\n- **OAuth redirect** to the provider's domain, server-side integrations, `postMessage` between first-party windows.\n- **Privacy Sandbox APIs** (Topics, Protected Audience, Attribution Reporting) are evolving, but their support and availability vary; do not rely on them as the only mechanism.\n\n`localStorage`, `IndexedDB`, and the Cache API in third-party iframes are also partitioned by top-level site, so \"moving from cookies to localStorage\" does not solve the privacy problem.",
+      "pitfalls": [
+        "Thinking `SameSite=None; Secure` guarantees third-party cookie delivery in all browsers.",
+        "Assuming that moving an identifier to localStorage or IndexedDB bypasses third-party storage blocking.",
+        "Citing exact Chrome third-party cookie phase-out dates: plans changed repeatedly, so frame it in terms of current restrictions."
+      ],
+      "followUps": [
+        {
+          "q": "What does the `Partitioned` attribute do?",
+          "a": "It binds the cookie to the pair \"top-level site + iframe domain\", creating a separate storage jar for each site."
+        },
+        {
+          "q": "Why do third-party cookies break sign-in in an iframe widget?",
+          "a": "When blocked or partitioned, requests from the iframe arrive without the needed cookie and the widget does not recognize the user; the Storage Access API exists for this."
+        }
+      ],
+      "topic": "Third-party cookies and privacy",
+      "tags": [
+        "cookies",
+        "privacy",
+        "third-party",
+        "chips"
+      ]
+    }
   },
   {
     "id": "web-storage-comparison",
@@ -813,7 +1246,35 @@
     "section": "web-storage-privacy",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "Compare localStorage, sessionStorage, cookies and IndexedDB: capacity, synchronicity, lifetime and scope. Where should sensitive tokens be stored, and what is the Storage API?",
+      "shortAnswer": "localStorage is synchronous, stores strings, is shared across tabs, and persists until cleared; sessionStorage is scoped to a tab; cookies are about 4 KB and sent with every request; IndexedDB is an asynchronous database with much larger capacity. Tokens and PII are better kept in HttpOnly Secure cookies or in memory, not in localStorage.",
+      "answer": "### Comparison\n- **localStorage** — synchronous, strings only, roughly 5–10 MB per origin (browser-dependent), shared across all tabs, survives reload and browser restart. Blocks the main thread on large volumes.\n- **sessionStorage** — the same synchronous API, but separate per tab and cleared when the tab closes (reload preserves it).\n- **cookies** — about 4 KB per cookie, sent to the server automatically, can be `HttpOnly` and `SameSite`, live according to `Max-Age`/`Expires`.\n- **IndexedDB** — an asynchronous transactional object database that stores structures via structured clone, with indexes and queries; capacity is bounded by the origin's overall quota (usually a share of free disk space).\n\n```js\nconst estimate = await navigator.storage.estimate();\nconsole.log(estimate.usage, estimate.quota); // how much is used and how much is available\nawait navigator.storage.persist();            // request protection from eviction\n```\n\n### Storage API and eviction\n`navigator.storage.estimate()` reports estimated usage and quota, `persist()` asks to make storage persistent. Without it the browser can evict data (especially IndexedDB/Cache) when space runs low; `localStorage` is cleared less often but is not a reliable archive either. For large binary data and offline caches, use the Cache API and IndexedDB.\n\n### Tokens and PII\nA JWT in `localStorage` is accessible to any XSS. More practical: access token in memory, refresh token in an `HttpOnly; Secure; SameSite` cookie with CSRF protection; passport data and KYC scans should not be stored in the browser at all.",
+      "pitfalls": [
+        "Storing access/refresh tokens in localStorage and assuming that is safe.",
+        "Assuming localStorage is guaranteed to persist forever: the user or the browser may clear it.",
+        "Using localStorage for large JSON and causing main-thread freezes from synchronous parsing."
+      ],
+      "followUps": [
+        {
+          "q": "Why isn't sessionStorage shared between tabs?",
+          "a": "It is bound to a specific tab/top-level browsing context; a new tab gets an empty storage."
+        },
+        {
+          "q": "When is IndexedDB more appropriate than localStorage?",
+          "a": "For large structured data, index-based queries, offline queues, and transactions, where the synchronous API and string size limits do not fit."
+        }
+      ],
+      "topic": "localStorage, sessionStorage, IndexedDB and quotas",
+      "tags": [
+        "storage",
+        "localstorage",
+        "indexeddb",
+        "cookies",
+        "quota"
+      ]
+    }
   },
   {
     "id": "web-cors-preflight",
@@ -861,7 +1322,34 @@
     "topics": [
       "browser-network-security",
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "question": "How does a simple CORS request differ from a preflight? What do the browser and server check, and why doesn't `Access-Control-Allow-Origin: *` always work?",
+      "shortAnswer": "A simple request (GET/HEAD/POST with safelisted headers and a form Content-Type) goes out immediately, and the response is readable only with an allowing `Access-Control-Allow-Origin`. A preflight is a preliminary `OPTIONS` with `Access-Control-Request-Method/Headers` that the browser sends before a \"non-simple\" request and blocks it if the server did not allow the method, headers, or credentials.",
+      "answer": "### Simple request\nIt goes out without a preliminary `OPTIONS` if all of the following hold:\n- the method is `GET`, `HEAD`, or `POST`;\n- only safelisted headers are used (`Accept`, `Accept-Language`, `Content-Language`, `Range`, and a few others);\n- `Content-Type` is only `application/x-www-form-urlencoded`, `multipart/form-data`, or `text/plain`.\n\nThe response becomes available to the script only with a matching `Access-Control-Allow-Origin`; \"simple\" does not mean \"no CORS\".\n\n### Preflight\nFor `PUT`/`PATCH`/`DELETE`, `Content-Type: application/json`, or custom headers (`Authorization`, `X-Request-Id`), the browser first sends `OPTIONS`:\n\n```http\nOPTIONS /api/orders HTTP/1.1\nOrigin: https://app.example.com\nAccess-Control-Request-Method: PUT\nAccess-Control-Request-Headers: content-type, authorization\n```\n\nOnly after a successful response does the actual request go out. The server replies `200`/`204` with `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, `Access-Control-Allow-Credentials: true` (if credentials are needed), and `Access-Control-Max-Age` to cache the preflight. Redirects are not followed in a preflight.\n\n### Limitations\n- With `credentials: 'include'` you cannot use `ACAO: *` and `ACAH: *` for `Authorization`: you need an exact origin and `Access-Control-Allow-Credentials: true`.\n- `credentials: 'include'` by itself does not trigger a preflight if the method and headers are simple.\n- `mode: 'no-cors'` does not let you read the response: you get an opaque response; ORB (Opaque Response Blocking) additionally blocks reading of many cross-origin responses.\n- The server must validate `Origin` against an allowlist rather than reflecting any value; when personalizing, add `Vary: Origin`.\n- A CORS error in the console hides the real status: a `401` or `500` without CORS headers looks the same as a policy block, even though the request may have reached the server.",
+      "pitfalls": [
+        "Thinking `mode: 'no-cors'` lets you read a cross-origin response.",
+        "Returning `Access-Control-Allow-Origin: *` together with `credentials: 'include'`.",
+        "Assuming preflight protects the server from CSRF: it only asks the browser for permission and can be bypassed by a plain form."
+      ],
+      "followUps": [
+        {
+          "q": "Why does `Content-Type: application/json` trigger a preflight, while a regular form does not?",
+          "a": "Forms with `application/x-www-form-urlencoded` and `multipart/form-data` have historically been allowed as simple, while JSON is not on the safelist."
+        },
+        {
+          "q": "What happens if the preflight returns a 302 to a login page?",
+          "a": "The browser does not follow redirects in a preflight and treats the check as failed; the actual request is not sent."
+        }
+      ],
+      "topic": "CORS: simple requests and preflight",
+      "tags": [
+        "cors",
+        "http",
+        "preflight",
+        "browser-security"
+      ]
+    }
   },
   {
     "id": "web-cors-credentials",
@@ -917,7 +1405,40 @@
     "topics": [
       "browser-network-security",
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "question": "What happens when the request runs, and why?",
+      "shortAnswer": "Because of `X-Request-Id`, the browser sends a preflight, but the actual response with `credentials: 'include'` will be blocked: with credentials you cannot use `Access-Control-Allow-Origin: *`. The `fetch` promise rejects with a `TypeError`, even though the request may have reached the server.",
+      "answer": "With `credentials: 'include'` the browser sends cookies and requires the server to allow the specific origin and confirm credentials. The Fetch rules for credentialed CORS forbid the `*` wildcard in `Access-Control-Allow-Origin`; `Access-Control-Allow-Credentials: true` does not lift that restriction, it only permits credentials when the origin is exact.\n\nStep by step:\n1. The custom header `X-Request-Id` makes the request \"non-simple\", so a preflight `OPTIONS` is sent first (the preflight itself goes without cookies).\n2. If the preflight passes, the actual `GET` is sent.\n3. The browser checks the response: `ACAO: *` with credentials → the CORS check fails and the response is hidden from JS.\n4. `fetch` rejects with `TypeError: Failed to fetch`, and the console shows a CORS error. On the server, the request may meanwhile have succeeded.\n\nHow to fix it on the server:\n\n```http\nAccess-Control-Allow-Origin: https://app.example.com\nAccess-Control-Allow-Credentials: true\nVary: Origin\n```\n\nTake the origin from an allowlist rather than reflecting an arbitrary value. Also note: `app.example.com` and `api.example.com` are the same site (`example.com`), so `SameSite=Lax/Strict` cookies will be sent here; a truly cross-site request would need `SameSite=None; Secure`.",
+      "pitfalls": [
+        "Thinking `Access-Control-Allow-Credentials: true` makes `Access-Control-Allow-Origin: *` valid.",
+        "Assuming a CORS error means the request never reached the server: a side effect may already have happened.",
+        "Forgetting `Vary: Origin` when choosing the allowed origin dynamically — a CDN may cache someone else's header."
+      ],
+      "followUps": [
+        {
+          "q": "Why could the preflight pass while the actual request was blocked?",
+          "a": "The preflight is sent without credentials, so a wildcard is allowed for it; the restriction applies at the CORS check of the actual response."
+        },
+        {
+          "q": "What does `fetch` return on a CORS error, and can you learn the status?",
+          "a": "The promise rejects with a `TypeError`, and the status and response body remain inaccessible; diagnose via the console and server logs."
+        }
+      ],
+      "topic": "CORS with credentials",
+      "tags": [
+        "cors",
+        "fetch",
+        "credentials",
+        "output"
+      ],
+      "options": [
+        "fetch rejects with TypeError: with credentials, ACAO: * is forbidden; an exact origin and Vary: Origin are required",
+        "The request succeeds and returns res.status: Access-Control-Allow-Credentials: true allows the wildcard together with cookies",
+        "The browser does not even send the preflight: credentials cannot be combined with custom headers",
+        "The request returns 200, but the browser strips cookies from the response and hides only the headers"
+      ]
+    }
   },
   {
     "id": "web-csp-clickjacking",
@@ -969,7 +1490,34 @@
     "topics": [
       "browser-network-security",
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "question": "How does Content Security Policy protect against XSS and clickjacking? Which directives and practices are essential?",
+      "shortAnswer": "CSP defines an allowlist of sources for scripts, styles, images, and frames; `script-src` with a nonce or hash and `strict-dynamic` blocks injections, while `frame-ancestors 'none'` forbids embedding the page in an iframe. CSP is defence in depth: it complements escaping, it does not replace it.",
+      "answer": "### Against XSS\nThe policy restricts where code and resources can be loaded from. Key directives:\n- `default-src 'self'` — the fallback for the rest;\n- `script-src 'nonce-<random>' 'strict-dynamic'` — only scripts with a one-time nonce and dependencies they load can execute; `unsafe-inline` and domain allowlists stop being reliable protection;\n- `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`, `form-action 'self'` close plugins, `<base>` hijacking, and form submission;\n- `connect-src`, `img-src`, `style-src` limit data exfiltration channels.\n\n```http\nContent-Security-Policy: default-src 'self'; script-src 'nonce-r4nd0m' 'strict-dynamic'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'\n```\n\nThe nonce must be unique per response; a page carrying it must not be cached in a shared cache. For gradual rollout use `Content-Security-Policy-Report-Only` and violation reports. CSP does not help if user data ends up in an allowed script or in `innerHTML` outside the intended context.\n\n### Against clickjacking\nAn attacker overlays a transparent iframe of another site under a button and tricks the user into clicking. Protection: `frame-ancestors 'none'` or `'self'` (who may embed our page); `X-Frame-Options: DENY|SAMEORIGIN` is an older but useful fallback. `frame-src`, conversely, restricts which iframes we may load. JavaScript \"frame busting\" is unreliable: it can be bypassed with `sandbox` and modern techniques, so you cannot rely on it.",
+      "pitfalls": [
+        "Thinking CSP replaces escaping: XSS in an allowed script or via `innerHTML` is still possible.",
+        "Treating `X-Frame-Options` as the primary mechanism: `frame-ancestors` is newer and supports a source list.",
+        "Leaving `unsafe-inline` in `script-src` or reusing one nonce across all responses."
+      ],
+      "followUps": [
+        {
+          "q": "How does `frame-ancestors` differ from `frame-src`?",
+          "a": "`frame-ancestors` restricts who may embed our page, while `frame-src` restricts which iframes our page may load."
+        },
+        {
+          "q": "What is `strict-dynamic`?",
+          "a": "A mode in which trust is inherited by scripts loaded by a trusted script with a nonce/hash; this lets you drop domain allowlists."
+        }
+      ],
+      "topic": "CSP and clickjacking",
+      "tags": [
+        "csp",
+        "clickjacking",
+        "security-headers",
+        "xss"
+      ]
+    }
   },
   {
     "id": "web-xss",
@@ -1017,7 +1565,34 @@
     "topics": [
       "browser-network-security",
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "question": "Which types of XSS exist, why does protection depend on context, and how do you build defence in depth?",
+      "shortAnswer": "Reflected XSS arrives in the response to a specific request, stored XSS is saved on the server and served to others, and DOM-based XSS arises from unsafe client-side JS. Protection is contextual output encoding, HTML sanitization, avoiding dangerous sinks, and CSP with a nonce; there is no universal filter.",
+      "answer": "### Types\n- **Reflected** — the payload from the request (a parameter, the path) is returned in HTML without escaping. Example: a search page printing \"You searched for: …\".\n- **Stored** — the payload is saved in a database (a comment, a profile) and fires for everyone who opens the page.\n- **DOM-based** — the vulnerability is entirely on the client: data from `location`, `postMessage`, `localStorage` reaches a dangerous sink (`innerHTML`, `eval`, `setTimeout` with a string, `script.src`).\n\n### Context decides\nThe same value is dangerous in different ways in HTML text, an attribute, a URL, a JS string, and CSS. Escape on output, for the specific context:\n\n```js\n// bad: HTML interpretation of a user string\nel.innerHTML = params.get('name');\n\n// good: text without markup interpretation\nel.textContent = params.get('name');\n```\n\nIf limited HTML is needed (for example, formatted comments), sanitize it with a sanitizer (DOMPurify) using a tag and attribute allowlist. Validate links by scheme (`http:`, `https:`, `mailto:`), otherwise `<a href='javascript:...'>` brings XSS back. In React escaping is on by default, but `dangerouslySetInnerHTML` requires a sanitizer.\n\n### Defence in depth\n- CSP with a nonce/`strict-dynamic` limits the impact of an injection.\n- `HttpOnly` cookies prevent stealing the session via `document.cookie`, but XSS can still act on the user's behalf.\n- Trusted Types, in browsers that support it, forbids passing strings to dangerous DOM sinks.\n- Server-side validation is also needed but does not replace output encoding. Separately check URL redirects, email templates, and API responses that are later inserted into the DOM.",
+      "pitfalls": [
+        "Escaping data on input instead of contextually on output: the same text is stored differently.",
+        "Treating `HttpOnly` cookies as complete protection against XSS.",
+        "Inserting a user URL into `href` or `src` without validating the scheme."
+      ],
+      "followUps": [
+        {
+          "q": "How does DOM-based XSS differ from reflected?",
+          "a": "In DOM-based XSS the payload does not have to appear in the server HTML: a client script reads a source such as `location.hash` and writes it into a dangerous sink."
+        },
+        {
+          "q": "Does React protect against XSS?",
+          "a": "Yes, for ordinary expressions in JSX it escapes values, but `dangerouslySetInnerHTML`, user-provided `href`, and server-side HTML generation need separate protection."
+        }
+      ],
+      "topic": "XSS: types and protection",
+      "tags": [
+        "xss",
+        "security",
+        "dom",
+        "csp"
+      ]
+    }
   },
   {
     "id": "web-csrf",
@@ -1065,7 +1640,34 @@
     "topics": [
       "browser-network-security",
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "question": "How does CSRF work, and is `SameSite=Lax` enough for protection?",
+      "shortAnswer": "CSRF makes the victim's browser automatically send an authenticated request to another site using the victim's cookies. `SameSite=Lax` reduces the risk but cookies are still sent on top-level GET navigations, so state-changing operations need POST/PUT, a CSRF token or an Origin/Referer check, and ideally a combination of measures.",
+      "answer": "### The attack\nAn attacker's site makes the browser send a request to the target domain. The browser automatically attaches the victim's cookies, so the server sees a legitimate session. Example: a hidden form that auto-submits to `/transfer`.\n\nSame-origin policy does not help: it forbids reading the response, not sending the request. CORS is not protection either: a plain HTML form does not require CORS.\n\n### Protection\n- **SameSite** cookies: `Strict` does not send the cookie on navigations from other sites; `Lax` (often the default) sends it on top-level GET navigation but not on POST/iframe/XHR. It is a good barrier but not complete: GET must never change state, and `SameSite=None` for cross-site scenarios brings the risk back.\n- **CSRF token**: a random token bound to the session, in a hidden form field or a header. The server compares it with the expected value; SPAs use double-submit cookies or a synchronizer token.\n- **`Origin`/`Referer` check** on state-changing requests: reject a missing or foreign origin.\n- **Custom header + CORS**: a request with `X-CSRF-Token` from JS triggers a preflight, so the server controls which origins are allowed.\n- Never change state via `GET`; use `POST`/`PUT`/`DELETE`.\n- Re-authenticate for sensitive operations, and use separate tokens for changing a password or email.\n\n```http\nPOST /api/transfer\nCookie: sid=...\nX-CSRF-Token: 7f3c...\nOrigin: https://app.example.com\n```\n\nImportant: XSS bypasses CSRF tokens (the attacker runs code on the same origin), while an API using `Authorization: Bearer` is not vulnerable to classic CSRF because the browser does not attach such a token automatically.",
+      "pitfalls": [
+        "Treating CORS as CSRF protection: it does not stop the browser from sending the request, it only prevents reading the response.",
+        "Checking only `Origin` without a CSRF token while also allowing `SameSite=None`.",
+        "Using GET to change state: SameSite=Lax lets such a request through when the user clicks a link."
+      ],
+      "followUps": [
+        {
+          "q": "Why does a JWT in the `Authorization` header reduce CSRF risk?",
+          "a": "The browser does not attach such a header automatically to requests from another site; an attacker would have to read the token, which is already an XSS problem."
+        },
+        {
+          "q": "How does double-submit cookie differ from a synchronizer token?",
+          "a": "With double-submit the random value is stored in both a cookie and the body/header and compared on the server; a synchronizer stores the token in the server-side session and verifies it matches."
+        }
+      ],
+      "topic": "CSRF and protection",
+      "tags": [
+        "csrf",
+        "cookies",
+        "samesite",
+        "security"
+      ]
+    }
   },
   {
     "id": "web-same-origin-policy",
@@ -1113,7 +1715,34 @@
     "topics": [
       "browser-network-security",
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "question": "What is the same-origin policy? What does it forbid, and which cross-origin actions are still allowed?",
+      "shortAnswer": "An origin is the scheme, host, and port; SOP prevents a script from one origin from reading another origin's DOM, fetch/XHR responses, and storage. Embedding images, scripts, styles, and iframes, submitting forms, and following links are allowed, but with limited access to their content.",
+      "answer": "### Origin\nScheme, host, and port must match: `https://example.com`, `http://example.com`, `https://example.com:8443`, and `https://api.example.com` are different origins. `document.domain` for relaxing the policy is deprecated and not recommended; sandboxed iframes and `data:`/`blob:` URLs may get an opaque origin.\n\n### What is forbidden\n- Reading another window's/iframe's DOM (`contentDocument`), except for a limited set of properties such as `location` (and only partially) and `postMessage`.\n- Reading `fetch`/XHR responses without CORS; the request itself may still go out.\n- Accessing another origin's `localStorage`, `sessionStorage`, IndexedDB, and Cache API.\n- Reading/modifying shared data through `window.opener`; external links use `rel='noopener'`.\n\n```js\n// https://app.example.com\nfetch('https://api.example.com/data')\n  .then((r) => r.json())\n  .catch(() => console.log('response unavailable without CORS'));\n```\n\n### What is allowed\n- Embedding `<img>`, `<script>`, `<link rel='stylesheet'>`, `<video>`, `<iframe>` (with reading restrictions and `X-Frame-Options`/`frame-ancestors`).\n- Submitting HTML forms and performing top-level navigation to another origin.\n- Communicating via `postMessage`, always validating `event.origin` and `event.source`.\n- Loading CORS resources when the server explicitly allows the origin.\n- Cookies are not bound to SOP directly: they are sent according to `Domain`/`Path`/`SameSite` rules; that is exactly why CSRF is possible.\n\nORB (Opaque Response Blocking) is an additional mechanism: it prevents a script from reading the body of a cross-origin response obtained in `no-cors` mode if it does not look like an allowed type such as an image or video.",
+      "pitfalls": [
+        "Thinking different subdomains are the same origin: `a.example.com` and `b.example.com` differ.",
+        "Thinking SOP blocks sending a request: without CORS the request goes out, only reading the response is blocked.",
+        "Using `postMessage` without validating `event.origin`."
+      ],
+      "followUps": [
+        {
+          "q": "Why don't cookies follow the same-origin policy?",
+          "a": "Cookies are scoped by domain and path rather than by scheme/port origin, and the browser adds them to requests automatically; isolation relies on SameSite and partitioning."
+        },
+        {
+          "q": "Can you read `iframe.contentWindow.location.href` from another origin?",
+          "a": "No, access to location is limited; you can only set `location.href` to navigate, not read the foreign address."
+        }
+      ],
+      "topic": "Same-origin policy",
+      "tags": [
+        "security",
+        "same-origin-policy",
+        "cors",
+        "browser"
+      ]
+    }
   },
   {
     "id": "web-fetch-abortcontroller",
@@ -1164,7 +1793,34 @@
     "section": "web-network-realtime",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "How do you cancel a `fetch`, and what are the pitfalls of `AbortController`?",
+      "shortAnswer": "Create an `AbortController`, pass its `signal` to `fetch`, and call `controller.abort()` to cancel: the promise rejects with `AbortError`, and the download and body reading stop. Distinguish cancellation from a network error, and clear timers on component unmount.",
+      "answer": "```js\nconst controller = new AbortController();\nconst timer = setTimeout(() => controller.abort(), 5000);\n\ntry {\n  const res = await fetch('/api/search', { signal: controller.signal });\n  const data = await res.json();\n} catch (err) {\n  if (err.name === 'AbortError') return; // cancelled by the user or the timeout\n  throw err;\n} finally {\n  clearTimeout(timer);\n}\n```\n\n### Details\n- `controller.abort(reason)` sets `signal.aborted` to `true`; `fetch` rejects with `AbortError` (or with the provided reason).\n- One `AbortController` can be used for multiple requests — all of them are cancelled.\n- `AbortSignal.timeout(ms)` creates a timeout signal, and `AbortSignal.any([signalA, signalB])` combines several signals (supported in modern browsers).\n- Cancellation also applies to streaming reads via `res.body.getReader()`: the read is aborted.\n- `abort()` does not cancel work already performed by the server; it only stops waiting and transfer on the client. Changing server state requires a separate request or idempotency.\n\n### Where it usually breaks\nIn React effects, people forget to return a cleanup that calls `controller.abort()`: when quickly switching between pages or search queries, stale responses arrive and cause races. Also, an already aborted signal must not be reused. A timeout cancellation should be distinguished from a user cancellation so the same message is not shown for both.",
+      "pitfalls": [
+        "Catching every error as a network error and not distinguishing `AbortError` from a real failure.",
+        "Forgetting `clearTimeout` after a successful request and triggering an unnecessary cancellation later.",
+        "Thinking `abort()` stops the request execution on the server."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `AbortSignal.timeout()` more convenient than `setTimeout` + `controller.abort()`?",
+          "a": "It needs no manual timer and is available immediately as a ready-made signal; when it fires, `fetch` rejects with `TimeoutError`."
+        },
+        {
+          "q": "What happens to the promise if you pass an already aborted signal?",
+          "a": "`fetch` rejects immediately without sending the request."
+        }
+      ],
+      "topic": "fetch and AbortController",
+      "tags": [
+        "fetch",
+        "abortcontroller",
+        "async",
+        "http"
+      ]
+    }
   },
   {
     "id": "web-websocket-sse",
@@ -1211,7 +1867,34 @@
     "section": "web-network-realtime",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "WebSocket or Server-Sent Events: which should you choose for chat, notifications, and streaming? What are the limitations of each?",
+      "shortAnswer": "WebSocket provides a bidirectional full-duplex channel over a single TCP connection and suits chat and games. SSE is a unidirectional text stream server→client over plain HTTP with auto-reconnect and `Last-Event-ID`; for notifications and tokens it is often simpler, while interactive apps need WebSocket.",
+      "answer": "### WebSocket\n- Handshake: HTTP `GET` with `Upgrade: websocket` → `101 Switching Protocols`, then frames over a single TCP connection (`wss://` for HTTPS).\n- Bidirectional, text and binary data, low per-message overhead.\n- No CORS preflight is performed for WebSocket, so the server must validate the `Origin` header during the handshake itself.\n- Authentication: a cookie at handshake or a token in the first message/subprotocol; a token in the query string leaks into logs.\n- You need your own reconnect, heartbeat/ping, and disconnect handling; proxies and timeouts can drop long-lived connections.\n\n```js\nconst ws = new WebSocket('wss://example.com/chat');\nws.onmessage = (e) => console.log(e.data);\n```\n\n### Server-Sent Events\n- A regular HTTP response with `Content-Type: text/event-stream`, events in `data:`, `event:`, `id:`, `retry:` format.\n- Server→client only, UTF-8 text; binary data is base64-encoded.\n- `EventSource` reconnects automatically and sends `Last-Event-ID` if the server set `id`; cookies and standard authentication work as usual.\n- In HTTP/1.1 each SSE connection consumes one of the ~6 connections per origin; HTTP/2 multiplexing removes that limit. `EventSource` supports only GET and no custom headers — for POST streams use `fetch` + `ReadableStream`.\n\n```js\nconst es = new EventSource('/api/events');\nes.onmessage = (e) => console.log(JSON.parse(e.data));\n```\n\n### Choosing\nChat, collaborative editing, games, market quotes with subscriptions → WebSocket. Notifications, operation progress, event feeds, streaming an LLM response → SSE if a one-way channel is enough. In both cases plan a fallback (polling) and reconnection.",
+      "pitfalls": [
+        "Thinking WebSocket is protected by CORS: the handshake does not go through a preflight, so the server must validate Origin.",
+        "Forgetting reconnection and heartbeat for WebSocket.",
+        "Using SSE for frequent bidirectional exchanges or expecting a binary stream without base64."
+      ],
+      "followUps": [
+        {
+          "q": "Why is SSE convenient behind proxies and CDNs?",
+          "a": "It is a regular HTTP response with a streaming body, so it passes through standard infrastructure and supports browser-side auto-reconnect."
+        },
+        {
+          "q": "How do you tell SSE from long polling?",
+          "a": "SSE keeps one connection open and receives many events in a row, while long polling completes the request after one event and opens the next one."
+        }
+      ],
+      "topic": "WebSocket and Server-Sent Events",
+      "tags": [
+        "websocket",
+        "sse",
+        "realtime",
+        "http"
+      ]
+    }
   },
   {
     "id": "web-web-workers",
@@ -1258,7 +1941,34 @@
     "section": "web-network-realtime",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "What can and cannot be done in a Web Worker, and how do you pass data without extra copying?",
+      "shortAnswer": "A worker runs on a separate thread without access to the DOM and `window`, but with `fetch`, IndexedDB, WebSocket, and `postMessage`. Data is structured-cloned by default; `ArrayBuffer`, `MessagePort`, and `OffscreenCanvas` can be transferred via a transfer list without copying, while `SharedArrayBuffer` requires a cross-origin isolated context.",
+      "answer": "### What it is\nA Web Worker is a separate thread with its own global object `self` that does not block the UI. Variants include dedicated (single owner), shared (multiple tabs), and service workers (network/offline, a separate topic). A worker is created from the same origin: `new Worker('/worker.js', { type: 'module' })`.\n\n### Can and cannot\n- **Cannot:** touch the DOM, `window`, `document`, `localStorage` (synchronous storage is unavailable), `alert`.\n- **Can:** `fetch`, `XMLHttpRequest`, `WebSocket`, IndexedDB, Cache API, `crypto.subtle`, `setTimeout`, `OffscreenCanvas`, `importScripts` (in a classic worker) or ES imports in a module worker.\n\n### Exchanging data\n`postMessage` performs a structured clone by default: functions and DOM nodes cannot be cloned, and large buffers are copied. A transfer list transfers ownership without copying, after which the original `ArrayBuffer` is detached:\n\n```js\n// main.js\nconst worker = new Worker('/worker.js', { type: 'module' });\nconst buffer = new ArrayBuffer(1024 * 1024);\nworker.postMessage({ buffer }, [buffer]);\nconsole.log(buffer.byteLength); // 0 — the buffer was transferred\n\n// worker.js\nself.onmessage = (e) => {\n  const { buffer } = e.data;\n  // process and send it back\n  self.postMessage({ result: buffer }, [buffer]);\n};\n```\n\n`SharedArrayBuffer` allows sharing memory without copying but requires cross-origin isolation: the headers `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Synchronization uses `Atomics`.\n\n### When to use\nHeavy computations: parsing large files, encryption, image processing, data virtualization, WASM. For small tasks a worker is not worth it because of startup and serialization costs. Do not forget `worker.terminate()` and handling `worker.onerror`.",
+      "pitfalls": [
+        "Trying to access the DOM or `localStorage` from a worker.",
+        "Passing a large `ArrayBuffer` without a transfer list and copying it on every message.",
+        "Expecting `SharedArrayBuffer` to be available without COOP/COEP headers."
+      ],
+      "followUps": [
+        {
+          "q": "How does a module worker differ from a classic one?",
+          "a": "A module worker supports `import`/`export` and runs in strict mode; a classic worker uses `importScripts()`."
+        },
+        {
+          "q": "Can you draw from a worker?",
+          "a": "Yes, via `OffscreenCanvas` transferred from the main thread: the worker gets a context and draws without blocking the UI."
+        }
+      ],
+      "topic": "Web Workers",
+      "tags": [
+        "workers",
+        "javascript",
+        "performance",
+        "threads"
+      ]
+    }
   },
   {
     "id": "web-service-worker-cache",
@@ -1305,7 +2015,34 @@
     "section": "web-network-realtime",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "Describe the Service Worker lifecycle and caching strategies. Why may a user see an old version after a deploy?",
+      "shortAnswer": "A Service Worker goes through install (`install`), activation (`activate`), and intercepts `fetch` within its scope; during install the shell is usually cached via the Cache API. A new version waits until tabs running the old worker close, so without cache versioning and careful `skipWaiting()` users can keep receiving old assets for a long time.",
+      "answer": "### Lifecycle\n1. `navigator.serviceWorker.register('/sw.js', { scope: '/' })` — HTTPS or localhost only.\n2. `install`: an event in which resources are preloaded into a named cache via `event.waitUntil()`. If the promise rejects, installation does not complete.\n3. `activate`: old caches are deleted, and `clients.claim()` is called if needed.\n4. `fetch`: intercepts requests within scope; `event.respondWith()` returns a response from cache or network.\n\n```js\nself.addEventListener('install', (event) => {\n  event.waitUntil(\n    caches.open('v2').then((cache) => cache.addAll(['/', '/app.js', '/app.css']))\n  );\n});\n\nself.addEventListener('activate', (event) => {\n  event.waitUntil(\n    caches.keys().then((keys) =>\n      Promise.all(keys.filter((k) => k !== 'v2').map((k) => caches.delete(k)))\n    )\n  );\n});\n\nself.addEventListener('fetch', (event) => {\n  if (event.request.method !== 'GET') return;\n  event.respondWith(\n    caches.match(event.request).then((cached) => cached || fetch(event.request))\n  );\n});\n```\n\n### Strategies\n- **Cache-first** — for hashed static assets; fast, but requires changing the cache name on deploy.\n- **Network-first** — for HTML and APIs where freshness matters; fall back to cache on network errors.\n- **Stale-while-revalidate** — serve the cache and refresh in parallel.\n- **Network-only** — for payments, authorization, and requests with personal data; never cache `POST` or responses with `Authorization`.\n\n### Why the old version \"sticks\"\nA new SW installs in the background but activates only when no tabs with the old worker remain. Calling `self.skipWaiting()` and `clients.claim()` immediately can leave a page with a mix of old HTML and new assets. That is why caches are versioned and `skipWaiting()` is used deliberately (often after user notification or when all tabs close). The worker has no DOM and can be stopped by the browser at any time, so state is kept in IndexedDB/Cache.",
+      "pitfalls": [
+        "Caching all responses indiscriminately, including authorization and personal data.",
+        "Using a single cache name with no version and never deleting old entries.",
+        "Calling `skipWaiting()` without an update strategy and getting incompatible HTML and JS on the same page."
+      ],
+      "followUps": [
+        {
+          "q": "How does the Cache API differ from the browser HTTP cache?",
+          "a": "The Cache API is a programmatic request-response store accessible to a Service Worker; the HTTP cache is controlled by `Cache-Control` headers and works transparently for fetch."
+        },
+        {
+          "q": "Why shouldn't a Service Worker store tokens?",
+          "a": "It intercepts requests and is accessible from JS context, so sensitive data belongs in HttpOnly cookies and should not be cached."
+        }
+      ],
+      "topic": "Service Worker and Cache API",
+      "tags": [
+        "service-worker",
+        "cache-api",
+        "pwa",
+        "offline"
+      ]
+    }
   },
   {
     "id": "web-core-web-vitals",
@@ -1358,7 +2095,35 @@
     "topics": [
       "browser-network-security",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "Which metrics are part of Core Web Vitals in 2026, and how do you improve LCP, INP, and CLS?",
+      "shortAnswer": "In 2026 they are LCP (main content loading speed), INP (responsiveness to interactions, which replaced FID), and CLS (visual stability). Good values at the 75th percentile: LCP ≤ 2.5 s, INP ≤ 200 ms, CLS ≤ 0.1.",
+      "answer": "### LCP — Largest Contentful Paint\nMeasures loading speed: when the largest element in the viewport is rendered (usually a hero image, heading, or video). Targets: ≤ 2.5 s good, > 4 s poor. Components: TTFB, resource load delay, render delay. Improvements: CDN and a fast server, `preload`/`fetchpriority='high'` for the LCP image, AVIF/WebP, critical CSS, fonts with `font-display`, no lazy-loading on the hero image.\n\n### INP — Interaction to Next Paint\nReplaced FID (delay before processing starts) and measures the full latency from an interaction to the next paint: input delay + processing time + presentation delay. Good ≤ 200 ms, poor > 500 ms. Causes: long tasks on the main thread, heavy handlers, synchronous layout, unnecessary repaints. Improvements: break work into chunks, yield the thread (`scheduler.yield()`/`setTimeout`), move computations to Web Workers, reduce hydration, keep third-party scripts from blocking rendering.\n\n### CLS — Cumulative Layout Shift\nSums unexpected layout shifts (ignoring shifts shortly after user input). Good ≤ 0.1, poor > 0.25. Causes: images without dimensions, web fonts, late-injected ads/banners, `top/left` animations. Improvements: `width`/`height` or `aspect-ratio` for media, reserving space, `font-size-adjust`/matched fallback metrics, `transform` for animations.\n\n```js\nimport { onLCP, onINP, onCLS } from 'web-vitals';\nonLCP(console.log);\nonINP(console.log);\nonCLS(console.log);\n```\n\nNote: metrics are evaluated on field data at the 75th percentile (CrUX/RUM), while Lighthouse is only a lab estimate. INP is measured on real interactions, so a page without interactivity may have no INP.",
+      "pitfalls": [
+        "Calling FID the current responsiveness metric: INP replaced it.",
+        "Thinking CLS is only about \"jumping\" images and ignoring fonts and late-injected blocks.",
+        "Relying on Lighthouse alone and not collecting field data at the 75th percentile."
+      ],
+      "followUps": [
+        {
+          "q": "Why is INP harder to optimize than FID?",
+          "a": "FID measured only the delay before the first event, while INP accounts for all processing and presentation delay across all interactions, including heavy handlers."
+        },
+        {
+          "q": "How do you reduce CLS from web fonts?",
+          "a": "Use `font-display: optional`/`swap`, match fallback fonts with `size-adjust` and `ascent-override`, preload the critical font, and avoid metric changes after it loads."
+        }
+      ],
+      "topic": "Core Web Vitals",
+      "tags": [
+        "performance",
+        "core-web-vitals",
+        "lcp",
+        "inp",
+        "cls"
+      ]
+    }
   },
   {
     "id": "web-resource-loading",
@@ -1410,7 +2175,34 @@
     "topics": [
       "browser-network-security",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How do you speed up image and font loading? How do `preload`, `prefetch`, `preconnect`, and `dns-prefetch` differ?",
+      "shortAnswer": "Serve images in AVIF/WebP via `srcset`/`sizes`, set dimensions, and do not lazy-load the LCP element; for fonts use WOFF2, subsetting, `font-display`, and preload only critical ones. `preload` raises the priority of a resource for the current page, `prefetch` prepares the next navigation, and `preconnect` plus `dns-prefetch` open connections early.",
+      "answer": "### Images\n- Modern AVIF/WebP formats via `<picture>` or `srcset`; a CDN serves the right size for the device and DPR.\n- Set `width`/`height` or `aspect-ratio` to avoid CLS.\n- `loading='lazy'` only for images below the fold; never lazy-load the LCP image, give it `fetchpriority='high'` and `decoding='async'`.\n- Multiple sizes in `srcset` + `sizes` save bandwidth on mobile.\n\n### Fonts\n- WOFF2 format, subset by alphabet, prefer a variable font when possible.\n- `font-display: swap` (fast text with a swap) or `optional` (no shift, but the font may not be applied).\n- Preload the critical font with `crossorigin` — without it the request will not match the actual one.\n- Match fallback metrics (`size-adjust`, `ascent-override`) to reduce CLS.\n\n### Resource hints\n- `preconnect` — DNS + TCP + TLS to a domain in advance (CDN, API, fonts). Keep 2–4 of the most important ones.\n- `dns-prefetch` — DNS only, a cheap hint/fallback.\n- `preload` — high priority for a resource on the current page that the browser would otherwise discover late (a font, hero image, key script).\n- `prefetch` — low-priority fetch for a future navigation; the browser may skip it when saving data.\n- `modulepreload` — fetch and parse an ES module ahead of time.\n\n```html\n<link rel='preconnect' href='https://cdn.example.com' crossorigin>\n<link rel='preload' as='image' href='/hero.avif' fetchpriority='high'>\n<link rel='preload' as='font' href='/fonts/inter.woff2' type='font/woff2' crossorigin>\n<img src='/hero.avif' width='1200' height='630' alt='' fetchpriority='high'>\n<img src='/below.avif' loading='lazy' width='800' height='450' alt=''>\n```\n\nDo not preload everything: unnecessary preloads compete with genuinely critical resources and can worsen LCP.",
+      "pitfalls": [
+        "Setting `loading='lazy'` on the LCP image and worsening LCP.",
+        "Preloading a font without `crossorigin` — the browser downloads it twice.",
+        "Spreading `preconnect` across dozens of domains and wasting time on useless connections."
+      ],
+      "followUps": [
+        {
+          "q": "When does `prefetch` actually help?",
+          "a": "When the user's next step is predictable (for example, a product page after a catalog or the next wizard step) and the resource does not compete with critical ones for the current page."
+        },
+        {
+          "q": "Why is `preconnect` more important for a third-party CDN than for your own origin?",
+          "a": "A connection to your own origin is already established when the document loads, while a new domain requires DNS resolution and TCP/TLS."
+        }
+      ],
+      "topic": "Images, fonts and resource hints",
+      "tags": [
+        "performance",
+        "images",
+        "fonts",
+        "resource-hints"
+      ]
+    }
   },
   {
     "id": "web-accessibility",
@@ -1458,7 +2250,34 @@
     "topics": [
       "browser-network-security",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "How do you make an interface accessible: semantics, ARIA, keyboard, and screen readers? When does ARIA only make things worse?",
+      "shortAnswer": "Start with native semantic elements and proper names, then add ARIA only where needed; the interface must be fully keyboard-operable, have visible focus, sufficient contrast, and states that screen readers understand. ARIA adds no behavior and, when misused, degrades accessibility.",
+      "answer": "### Semantics first\nNative elements already carry a role, state, and keyboard behavior: `<button>` instead of `<div onclick>`, `<a href>` for navigation, `<label for>` for fields, `<nav>`, `<main>`, `<h1>–<h6>` in hierarchy, `<table>` for tabular data, `<dialog>` for modals. Give images a meaningful `alt` (decorative ones get `alt=''`).\n\n### ARIA\nUse it when there is no native element: `role='tablist'`, `aria-expanded`, `aria-controls`, `aria-describedby`, `aria-current`, live regions (`aria-live='polite'`) for notifications. The first rule of ARIA is not to use ARIA if HTML is enough. ARIA does not add clickability, focus, or key handling: you must implement those yourself. Mistakes such as `role='button'` on a `div` without `tabindex='0'` and Enter/Space handling make the element inaccessible.\n\n### Keyboard and focus\n- All interactive elements are reachable via Tab in a logical order.\n- Visible focus: never remove `outline` without a replacement, use `:focus-visible`.\n- In a modal, focus moves inside, does not escape (focus trap), and returns to the trigger on close.\n- A \"Skip to content\" link helps bypass navigation.\n- Avoid `tabindex` greater than 0 and `aria-hidden='true'` on focusable elements.\n\n### Perception and testing\nText contrast at least 4.5:1 (large text 3:1), never convey state by color alone, support zoom and `prefers-reduced-motion`. Form errors are associated with fields via `aria-describedby` and `aria-invalid`. Test with a keyboard, a screen reader (VoiceOver/NVDA), automated audits (axe/Lighthouse), and manually against WCAG.",
+      "pitfalls": [
+        "Slapping `role='button'` and `tabindex` onto a `div` and forgetting keyboard handling and focus.",
+        "Hiding focus with `outline: none` without a visible alternative.",
+        "Thinking an automated audit covers accessibility: it catches only some issues, the rest needs manual testing."
+      ],
+      "followUps": [
+        {
+          "q": "What is an element's accessible name?",
+          "a": "The text a screen reader announces for the element: `label`, `aria-label`, `aria-labelledby`, the button's content, or `alt`; it must describe the purpose."
+        },
+        {
+          "q": "Why is `aria-hidden='true'` on a focusable element a bug?",
+          "a": "The element remains focusable but is hidden from the screen reader; the user lands in a \"void\"."
+        }
+      ],
+      "topic": "Interface accessibility",
+      "tags": [
+        "accessibility",
+        "aria",
+        "keyboard",
+        "wcag"
+      ]
+    }
   },
   {
     "id": "web-bfcache",
@@ -1506,7 +2325,34 @@
     "topics": [
       "browser-network-security",
       "observability-performance"
-    ]
+    ],
+    "en": {
+      "question": "What is bfcache, how should a page behave when restored from it, and what can disable it?",
+      "shortAnswer": "bfcache is a browser cache that keeps the whole page together with its JS heap and DOM when you leave it, so the Back button restores it instantly. On restore, the usual `load` does not fire; instead `pageshow` fires with `event.persisted === true`, so close resources on `pagehide` and restore them on `pageshow`.",
+      "answer": "### How it works\nWhen navigating to another page, the browser may freeze the document in memory instead of destroying it, along with the DOM, JS state, timers, and executed scripts. Going Back/Forward becomes almost instant: no reload, parsing, or hydration. bfcache is supported by major browsers but limited by device memory and heuristics.\n\n### Events\nLeaving the page fires `pagehide`, and returning fires `pageshow`, where `event.persisted === true` for a bfcache restore. Avoid `unload` and `beforeunload`: `unload` can prevent bfcache, and `beforeunload` also excludes the page from the cache in some browsers.\n\n```js\nwindow.addEventListener('pagehide', () => {\n  socket?.close();\n  stopPolling();\n});\n\nwindow.addEventListener('pageshow', (event) => {\n  if (event.persisted) {\n    reconnectSocket();\n    refreshUser();\n  }\n});\n```\n\n### What to keep in mind\n- Close WebSocket/SSE connections and long timers on `pagehide`, otherwise after restore you may see stale data or run into connection issues.\n- Re-check authorization and the cart on `pageshow`: the user may have signed out or changed data in another tab.\n- `Cache-Control: no-store` and open locks/transactions can prevent bfcache; do not set `no-store` on all HTML unless needed.\n- Chrome DevTools has a bfcache check for the page; test the \"leave and come back\" scenario.\n\nFor analytics, remember that `pageshow` may fire again and that a bfcache page load time does not reflect real network time.",
+      "pitfalls": [
+        "Initializing everything only on `DOMContentLoaded`/`load`: these events do not fire again on a bfcache restore.",
+        "Leaving WebSockets and timers open when leaving the page.",
+        "Hiding critical content behind `Cache-Control: no-store` and accidentally breaking bfcache."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `unload` considered harmful?",
+          "a": "It does not fire on bfcache restores and can prevent the browser from caching the page; use `pagehide` and `visibilitychange` instead."
+        },
+        {
+          "q": "How do you emulate a bfcache restore when testing?",
+          "a": "In Chrome DevTools, the Application → Back-forward Cache panel has a Test back-forward cache button; you can also navigate away and return with Back."
+        }
+      ],
+      "topic": "bfcache",
+      "tags": [
+        "bfcache",
+        "navigation",
+        "performance",
+        "pageshow"
+      ]
+    }
   },
   {
     "id": "web-security-headers",
@@ -1565,7 +2411,40 @@
     "topics": [
       "browser-network-security",
       "backend-api-security"
-    ]
+    ],
+    "en": {
+      "question": "Which set of headers best addresses MIME sniffing, forced HTTPS, and embedding the site in third-party iframes?",
+      "shortAnswer": "You need `X-Content-Type-Options: nosniff`, `Strict-Transport-Security: max-age=...; includeSubDomains`, and `Content-Security-Policy: frame-ancestors 'none'` (or `X-Frame-Options: DENY` as a fallback). The other options either do not solve these problems or weaken protection.",
+      "answer": "### Header breakdown\n- `X-Content-Type-Options: nosniff` forbids the browser from guessing the MIME type: CSS/JS will not execute if the server sent the wrong `Content-Type`.\n- `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload` forces the browser to access the domain over HTTPS only. The header only takes effect after the site has been visited over HTTPS at least once; `preload` is a separate submission to browser preload lists and should be enabled deliberately.\n- `Content-Security-Policy: frame-ancestors 'none'` (or `'self'`) forbids embedding the page in third-party iframes and protects against clickjacking; `X-Frame-Options: DENY` is an older duplicate.\n\n```http\nX-Content-Type-Options: nosniff\nStrict-Transport-Security: max-age=31536000; includeSubDomains\nContent-Security-Policy: frame-ancestors 'none'\n```\n\n### Other useful headers\n- `Referrer-Policy: strict-origin-when-cross-origin` (or `no-referrer` for sensitive pages).\n- `Permissions-Policy` to disable unneeded APIs (camera, geolocation).\n- `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` for cross-origin isolation.\n- `X-XSS-Protection` is obsolete; modern browsers recommend against using it (value `0`).\n- `Access-Control-Allow-Origin: *` is a CORS setting, not universal protection; private APIs need an origin allowlist.\n\nThe `Content-Type` header itself does not prevent sniffing, and `Cache-Control: no-cache` has nothing to do with security.",
+      "pitfalls": [
+        "Thinking HSTS applies right away to a site that has never been visited over HTTPS.",
+        "Replacing `frame-ancestors` with `X-Frame-Options` alone, even though CSP is more flexible.",
+        "Leaving `X-XSS-Protection` enabled or setting `Content-Security-Policy: script-src *` and calling it XSS protection."
+      ],
+      "followUps": [
+        {
+          "q": "Why is HSTS needed if the site is already configured for HTTPS?",
+          "a": "It prevents the browser from making the first request over HTTP, where interception and SSL stripping are possible, and removes the HTTP-to-HTTPS redirect hop."
+        },
+        {
+          "q": "What does `Referrer-Policy: no-referrer` do?",
+          "a": "It prevents sending the `Referer` header on navigations and resource loads, so URLs with tokens and personal data do not leak."
+        }
+      ],
+      "topic": "Security headers",
+      "tags": [
+        "security-headers",
+        "hsts",
+        "csp",
+        "clickjacking"
+      ],
+      "options": [
+        "X-Content-Type-Options: nosniff; Strict-Transport-Security: max-age=31536000; includeSubDomains; Content-Security-Policy: frame-ancestors 'none'",
+        "Content-Type: text/html; Accept: */*; Cache-Control: no-cache",
+        "X-Powered-By: app; Server: nginx; Access-Control-Allow-Origin: *",
+        "Set-Cookie: Secure; Referrer-Policy: no-referrer; Content-Security-Policy: script-src *"
+      ]
+    }
   },
   {
     "id": "web-privacy-kyc",
@@ -1612,6 +2491,33 @@
     "section": "web-storage-privacy",
     "topics": [
       "browser-network-security"
-    ]
+    ],
+    "en": {
+      "question": "How do you handle KYC data (passport, selfie, address) safely on the frontend, and what must you avoid?",
+      "shortAnswer": "Collect only the necessary minimum, send it over HTTPS to a secure server, and never store documents, credentials, or tokens in localStorage, caches, URLs, or logs. Remove or isolate third-party scripts and analytics on those pages, and restrict access with a strict CSP and a server-side retention policy.",
+      "answer": "### Threat model\nThe browser is an untrusted environment: any XSS, injected script, extension, or third-party analytics can read anything accessible to JS. Passport, selfie, and address data are PII whose leak leads to fraud and regulatory consequences (GDPR, 152-FZ, PCI DSS for cards).\n\n### What to do\n- **Minimization:** do not request or display unnecessary data; mask the document number in the UI; do not log PII to the console, analytics, or error trackers.\n- **Transport and cache:** HTTPS + HSTS only; on KYC pages `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and no caching in a Service Worker.\n- **Storage:** do not put documents or sessions in `localStorage`/`sessionStorage`/IndexedDB; keep tokens in `HttpOnly; Secure; SameSite` cookies with a short lifetime or in memory; upload scans directly to the server over HTTPS (preferably via short-lived signed URLs) and do not keep them in blob URLs longer than needed.\n- **Isolation:** strict CSP with a nonce and `frame-ancestors`, SRI for scripts, minimal third-party tags; integrate a KYC vendor via an isolated iframe or an SDK with tokenization rather than copying its scripts into your app.\n- **MFA and re-authentication** before viewing/changing sensitive data, short sessions, server-side access audit.\n- **File uploads:** validate type and size on the server, run antivirus, encrypt at rest, use a separate storage bucket without public access.\n- **Consent and retention:** explicit consent to processing, a retention period and deletion policy; request camera and geolocation only at the moment of action.\n\n### What not to do\nRely on `autocomplete='off'`, screenshot blocking, JS obfuscation, or DevTools detectors as protection; send documents in query parameters or messengers; store scans in a public CDN; write PII into URLs and `console.log`. You cannot fully prevent screenshots from a web page — that is handled organizationally and at the OS level.",
+      "pitfalls": [
+        "Storing the session or document scans in localStorage/IndexedDB for convenience.",
+        "Including third-party analytics and chats on the KYC page without isolation and CSP.",
+        "Thinking that blocking right-click and screenshots protects the data."
+      ],
+      "followUps": [
+        {
+          "q": "Why is `Cache-Control: no-store` important for KYC pages?",
+          "a": "It prevents the browser and intermediate caches from storing a response with personal data, reducing the risk of access from a shared device or a proxy cache."
+        },
+        {
+          "q": "What is the safer way to integrate an external KYC provider?",
+          "a": "Via its iframe or a redirect to its domain with tokenization and minimal PII transfer; your CSP then restricts `frame-src` to the provider's domain."
+        }
+      ],
+      "topic": "Privacy and KYC in the browser",
+      "tags": [
+        "privacy",
+        "kyc",
+        "pii",
+        "security"
+      ]
+    }
   }
 ]

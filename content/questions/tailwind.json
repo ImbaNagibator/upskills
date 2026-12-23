@@ -43,7 +43,33 @@
     "section": "css-tailwind-core",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "How does Tailwind CSS work, and why has the utility-first approach become popular in large products?",
+      "shortAnswer": "Tailwind is not a runtime library but a build-time CSS generator: it scans your code, finds the classes actually used, and emits only the rules it needs. Utility-first moves styles into the markup and limits them to a fixed set of tokens, while reuse is handled by components rather than separate CSS classes.",
+      "answer": "### How Tailwind works\nTailwind is a build-time CSS generator. The `@import \"tailwindcss\";` directive pulls in the theme, preflight, and utilities; the Oxide engine scans the source files and compiles only the rules for the classes it actually finds into a single CSS file. There is no runtime in the browser: `class` is just a string and the styles are static.\n\n### Why it is convenient\n- Styling decisions live next to the markup: you don't have to invent names or hunt for where a class is defined.\n- The scale is constrained by theme tokens (`p-4`, `gap-2`, `text-sm`), so the UI stays visually consistent.\n- Unused styles never reach the bundle, and project growth doesn't bloat the CSS with new component classes.\n- States and responsiveness are local: `hover:`, `focus-visible:`, `md:`, `dark:`.\n\n### The cost of the approach\nLong `className` strings and duplicated combinations. Teams solve this not with `@apply` but with components (React) exposing props and variant APIs, `clsx`/`tailwind-merge`/CVA. For one-off cases, `@utility` and `@layer components` remain.\n\n```html\n<button class=\"inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2\">\n  Save\n</button>\n```\n\nIn an interview it is important to show not that \"Tailwind is convenient\" but an understanding of the model: static generation from the classes used, plus the cost in markup and token discipline.",
+      "pitfalls": [
+        "Calling Tailwind a runtime library or CSS-in-JS: it computes nothing in the browser.",
+        "Failing to mention the cost of the approach: long class strings and the need for component abstraction.",
+        "Assuming utilities are generated dynamically for arbitrary values coming from code."
+      ],
+      "followUps": [
+        {
+          "q": "How is Tailwind different from CSS-in-JS such as styled-components?",
+          "a": "CSS-in-JS creates styles at runtime (or at compile time) and is tied to the JS bundle, whereas Tailwind produces a static CSS file built from the classes found in source, with no runtime and no CLS from injecting styles."
+        },
+        {
+          "q": "Why do large teams move away from @apply?",
+          "a": "It brings component classes back and detaches styles from the markup, while still not handling variants and props; it is harder to reuse and harder to tree-shake from the bundle."
+        }
+      ],
+      "topic": "Utility-first approach",
+      "tags": [
+        "utility-first",
+        "tailwind",
+        "architecture"
+      ]
+    }
   },
   {
     "id": "css-tailwind-source-scanning",
@@ -86,7 +112,34 @@
     "section": "css-tailwind-core",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "How does Tailwind v4 find the classes it uses, and why is there no purge config anymore?",
+      "shortAnswer": "Tailwind v4 walks the project files itself, honoring `.gitignore` and excluding `node_modules`, and extracts whole candidate class names from them. A separate `content`/purge config is no longer needed: the rule set is determined by what actually appears in the sources, and explicit exclusions or additions are configured with `@source` directives.",
+      "answer": "### Automatic detection\nIn Tailwind v4 you don't need to list paths in `content`: the engine walks the project from the CSS entry point, honors `.gitignore`, ignores `node_modules` and binary files, and looks for potential class names in files as text tokens. That's why a separate purge config is unnecessary — \"purging\" is effectively built into scanning.\n\n### Controlling the scope\n```css\n@import \"tailwindcss\";\n\n/* add a source outside auto-detection */\n@source \"../node_modules/@acme/ui/dist\";\n\n/* exclude a directory */\n@source not \"../src/legacy\";\n\n/* explicitly add classes that would otherwise be missed */\n@source inline(\"bg-red-500 bg-green-500 text-red-700\");\n```\nThe base path for `@source` is resolved relative to the CSS file. Auto-detection can be narrowed or disabled: `@import \"tailwindcss\" source(\"../src\");` or `source(none)`.\n\n### Where it breaks\nThe scanner doesn't evaluate JS: `bg-${color}-100` is just fragments, not a class. So dynamic classes are stored whole (`danger: \"bg-red-100 text-red-700\"`), listed via `@source inline(...)`, or passed through a CSS variable. The absence of a `content` config doesn't mean Tailwind \"guesses\" — it finds static names more reliably, but it doesn't execute your code.",
+      "pitfalls": [
+        "Assuming v4 scans node_modules the same way as your own sources: packages there must be added via @source.",
+        "Building class names by concatenation and wondering why the styles are missing.",
+        "Thinking the purge config was merely renamed: in v4 auto-detection works without a list of paths."
+      ],
+      "followUps": [
+        {
+          "q": "How do you add classes that are generated on the server and never appear in the code?",
+          "a": "List them via `@source inline(\"...\")` or use CSS variables/arbitrary values so the class is static and the value comes from outside."
+        },
+        {
+          "q": "Why is Tailwind v4 faster on large projects?",
+          "a": "The core was rewritten in Rust (Oxide), and scanning and generation are incremental; on top of that, there is no JS config with plugins to load and parse on every run."
+        }
+      ],
+      "topic": "Source scanning",
+      "tags": [
+        "scanning",
+        "source",
+        "performance",
+        "tailwind-v4"
+      ]
+    }
   },
   {
     "id": "css-tailwind-theme-tokens",
@@ -133,7 +186,34 @@
     "section": "css-tailwind-core",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "How do you define design tokens in Tailwind CSS 4 without tailwind.config.js?",
+      "shortAnswer": "Configuration is now CSS-first: `@import \"tailwindcss\";` plus a `@theme` block directly in CSS. Variables with reserved prefixes (`--color-*`, `--font-*`, `--breakpoint-*`, `--spacing-*`) are emitted into `:root` and generate the matching utilities and variants.",
+      "answer": "### `@theme` instead of a JS config\nIn v4 configuration lives in CSS. Variables in `@theme` with reserved prefixes create both CSS variables and utilities with variants:\n\n```css\n@import \"tailwindcss\";\n\n@theme {\n  --color-brand-500: oklch(0.68 0.16 245);\n  --font-display: \"Inter\", sans-serif;\n  --breakpoint-3xl: 120rem;\n  --radius-card: 0.75rem;\n  --animate-fade-in: fade-in 0.2s ease-out;\n\n  @keyframes fade-in {\n    from { opacity: 0; }\n    to { opacity: 1; }\n  }\n}\n```\nThis gives you `bg-brand-500`, `text-brand-500`, `font-display`, `3xl:block`, `rounded-card`, `animate-fade-in`, and in your own CSS you can reference `var(--color-brand-500)`.\n\n### Namespaces and overrides\nThe variable name determines the family: `--color-*`, `--font-*`, `--text-*`, `--spacing-*`, `--radius-*`, `--shadow-*`, `--breakpoint-*`, `--container-*`, and so on. Defaults you don't need are removed with `initial`:\n\n```css\n@theme {\n  --color-*: initial; /* clear the entire palette */\n  --color-brand-500: #2563eb;\n}\n```\n\n### `inline`, `static`, legacy\n`@theme inline` inlines the value directly into the utility — useful when a token points to a variable that changes in `:root`/`.dark` (a common pattern in the shadcn/ui approach). `@theme static` forces all theme variables to be emitted even if unused (handy for inline styles and canvas). The old `tailwind.config.js` can still be loaded via `@config` during migration, but new projects don't need it.",
+      "pitfalls": [
+        "Putting @theme before @import \"tailwindcss\" or in a separate file that is never imported — the variables won't work.",
+        "Forgetting about @theme inline when a token references a variable that is overridden in :root.",
+        "Trying to configure the theme in tailwind.config.js out of v3 habit."
+      ],
+      "followUps": [
+        {
+          "q": "Why is @theme inline needed?",
+          "a": "It inlines the value into the utility instead of referencing a generated variable, so the utility reads the variable at the point of use and reacts properly to overrides in .dark or another scope."
+        },
+        {
+          "q": "How do you completely disable Tailwind's default palette?",
+          "a": "Inside `@theme`, set `--color-*: initial;` and define only your own colors."
+        }
+      ],
+      "topic": "CSS-first configuration",
+      "tags": [
+        "theme",
+        "css-first",
+        "design-tokens",
+        "tailwind-v4"
+      ]
+    }
   },
   {
     "id": "css-tailwind-custom-utility-variant",
@@ -180,7 +260,34 @@
     "section": "css-tailwind-core",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "How do you add a custom utility and a custom variant in Tailwind v4 without a JS plugin?",
+      "shortAnswer": "With the `@utility` and `@custom-variant` directives directly in CSS. `@utility` registers a utility (including functional ones via `--value()`) that works with variants and lives in the utilities layer, while `@custom-variant` defines a new variant with a selector or an at-rule containing `@slot`.",
+      "answer": "### `@utility`\nIn v4 custom utilities are declared with a CSS directive rather than a JS plugin. They land in the utilities layer, work with variants (`hover:`, `md:`), and support `@apply`:\n\n```css\n@import \"tailwindcss\";\n\n@utility scrollbar-hidden {\n  scrollbar-width: none;\n  &::-webkit-scrollbar { display: none; }\n}\n\n/* functional utility: tab-4, tab-8, ... */\n@utility tab-* {\n  tab-size: --value(integer);\n}\n```\n`--value(...)` substitutes the class argument (`integer`, `number`, `[length]`, etc.), and `--modifier(...)` handles the modifier after `/`. A finished utility immediately gets variants: `hover:tab-4`.\n\n### `@custom-variant`\nA new variant is described with a selector or a combination with a media query:\n\n```css\n@custom-variant theme-midnight (&:where([data-theme=\"midnight\"] *));\n\n@custom-variant any-hover {\n  @media (any-hover: hover) {\n    &:hover { @slot; }\n  }\n}\n```\nUsage: `theme-midnight:bg-black`, `any-hover:underline`. `@slot` marks where the utility's styles are inserted inside a compound variant.\n\n### Boundaries\n`@utility` is for atomic properties (one or two declarations), not for a \"component with 20 rules\": use `@layer components` or a React component for that. In your own CSS you can also apply a variant manually: `@variant dark { color: white; }`. JS plugins (`@plugin`) remain for legacy cases, but these two directives are enough for most projects.",
+      "pitfalls": [
+        "Trying to implement a complex component with a dozen rules in @utility — that's what @layer components or a React component is for.",
+        "Forgetting that a parameterized @utility needs --value(), otherwise a class with a number won't be generated.",
+        "Writing a selector in @custom-variant without & and getting an unexpected scope."
+      ],
+      "followUps": [
+        {
+          "q": "How does @utility differ from a class in @layer components?",
+          "a": "@utility behaves like a real utility: it is sorted with utilities, supports variants and @apply; @layer components is an ordinary component class that utilities can override."
+        },
+        {
+          "q": "Why wrap a variant selector in :where()?",
+          "a": "To avoid raising specificity: a selector inside :where() has zero weight, so utility ordering stays predictable."
+        }
+      ],
+      "topic": "Custom utilities and variants",
+      "tags": [
+        "custom-utility",
+        "custom-variant",
+        "directives",
+        "tailwind-v4"
+      ]
+    }
   },
   {
     "id": "css-tailwind-cascade-layers",
@@ -231,7 +338,34 @@
     "section": "css-cascade-layers",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "How does Tailwind v4 use native `@layer`, and why does that matter for compatibility with legacy CSS?",
+      "shortAnswer": "Tailwind distributes its styles across native cascade layers in the order `theme, base, components, utilities`. Any unlayered CSS beats layered normal declarations, so old global classes can unexpectedly override utilities; the tools for controlling this are moving rules into a layer, the `!` modifier, and `:where()`.",
+      "answer": "### Layer order\n`@import \"tailwindcss\"` declares native cascade layers in the order `theme, base, components, utilities`: the theme and preflight (`base`) come before components, and utilities come last, overriding components at equal specificity. Put your own CSS in the appropriate layer:\n\n```css\n@import \"tailwindcss\";\n\n@layer base {\n  h1 { font-size: 1.875rem; font-weight: 700; }\n}\n\n@layer components {\n  .btn { border-radius: 0.5rem; padding: 0.5rem 1rem; }\n}\n```\n\n### The main compatibility trap\nUnlayered styles (plain CSS without `@layer`) beat any layer in the cascade. If the project still has an old `global.css` with `.btn { … }` outside a layer, it overrides both `@layer components` and `bg-blue-500` from `utilities` — no matter how late the utility appears. The fix is moving the legacy CSS into a layer, ditching global classes, or using a targeted `!`.\n\n### `!important` and specificity\nIn v4 the important modifier is a suffix: `bg-blue-500!` (not `!bg-blue-500` as in v3). It adds `!important` and beats unlayered normal rules. Within layers, utilities have single-class specificity, and variants like `dark:`/`hover:` are wrapped in `:where()` so they don't increase it.\n\n### Browsers\nLayers, `@property`, `color-mix()`, and nesting are foundational to v4, so only modern browsers are supported (Safari 16.4+, Chrome 111+, Firefox 128+). Older browsers need a separate fallback build or v3.",
+      "pitfalls": [
+        "Leaving old global classes outside @layer and then fighting them with !important.",
+        "Writing !bg-red-500 out of v3 habit — in v4 it's a suffix: bg-red-500!.",
+        "Thinking :where() in variants doesn't affect specificity: it does — it zeroes it."
+      ],
+      "followUps": [
+        {
+          "q": "How do you make a utility override an unlayered legacy CSS class?",
+          "a": "Add `!` at the end of the class (`bg-blue-500!`), or move the legacy rule into `@layer components`/`base` so it yields to utilities."
+        },
+        {
+          "q": "Why doesn't preflight break styles of third-party widgets?",
+          "a": "It lives in the `base` layer and has low specificity, so any layered components and utilities override it; the exception is unlayered CSS, which overrides preflight itself."
+        }
+      ],
+      "topic": "Cascade layers and specificity",
+      "tags": [
+        "cascade-layers",
+        "specificity",
+        "important",
+        "compatibility"
+      ]
+    }
   },
   {
     "id": "css-tailwind-arbitrary-values",
@@ -277,7 +411,33 @@
     "section": "css-tailwind-core",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "When should you use arbitrary values and arbitrary variants in Tailwind, and what are their pitfalls?",
+      "shortAnswer": "When a value isn't in the design tokens: `bg-[#316ff6]`, `grid-cols-[1fr_2fr]`, `bg-(--brand)`, and for a non-standard selector an arbitrary variant like `[&>li]:mt-2` or `data-[state=open]:block`. It's a targeted escape hatch; using it everywhere breaks token consistency.",
+      "answer": "### Arbitrary values\nWhen a value isn't in the tokens, put it in square brackets. Spaces are replaced with `_`, and in v4 a CSS variable uses the short syntax `bg-(--brand)`:\n\n```html\n<div class=\"grid grid-cols-[1fr_2fr] gap-(--gap) bg-[#316ff6] p-[clamp(1rem,3vw,2rem)]\">\n  <div class=\"[mask-type:luminance] [--offset:56px]\">…</div>\n</div>\n```\n`bg-[var(--brand)]` also works, but `bg-(--brand)` is shorter. Square brackets can also set arbitrary properties — `[mask-type:luminance]`.\n\n### Arbitrary variants\nFor selectors that aren't among the built-in variants, use `[&...]`, where `&` is the element itself:\n\n```html\n<ul class=\"[&>li]:border-b [&>li:last-child]:border-0\">\n  <li>…</li>\n</ul>\n\n<div class=\"[&:has(img)]:grid-cols-2 data-[state=open]:block\">…</div>\n```\nYou can also target whole at-rules: `[@supports(display:grid)]:grid`, `[@media(any-hover:hover)]:underline`. With `group`/`peer` it combines as `group-data-[state=open]:block`.\n\n### When it's a bad idea\nEvery `[#316ff6]` or `[17px]` bypasses the design system. If a value repeats, promote it to a token in `@theme` or a `@utility` instead of scattering it across markup. Long selector variants are brittle: when the DOM structure changes they silently stop matching, so prefer `data-*`/`aria-*` variants for state.",
+      "pitfalls": [
+        "Forgetting to replace spaces with underscores in values like calc or grid-template-columns.",
+        "Using arbitrary values as a substitute for a design system, spawning random hex codes and pixel values.",
+        "Writing [&div] instead of [&>div] or [&_div] and getting a selector that is too broad."
+      ],
+      "followUps": [
+        {
+          "q": "How do you write a CSS variable in an arbitrary value in v4?",
+          "a": "With the bracket shorthand `bg-(--brand)` or explicitly `bg-[var(--brand)]`; the shorthand works for most utilities."
+        },
+        {
+          "q": "Why can [&>li] be dangerous in a reusable component?",
+          "a": "It depends on a specific DOM structure: wrap the li or change the tag and the styles stop applying, and the compiler won't notice."
+        }
+      ],
+      "topic": "Arbitrary values and variants",
+      "tags": [
+        "arbitrary-values",
+        "arbitrary-variants",
+        "variants"
+      ]
+    }
   },
   {
     "id": "css-tailwind-quiz-peer-group",
@@ -328,7 +488,40 @@
     "section": "css-layout",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "What is required for the `peer-checked:` variant to work in this code?",
+      "shortAnswer": "`peer` marks the element that carries the state, and `peer-*` applies only to elements that come after it at the same DOM level. In the example the `span` comes after the `input`, so when the checkbox is checked the text turns green; if you reorder them or wrap the `span`, the variant stops working.",
+      "answer": "### How `peer` works\n`peer-checked:text-green-600` compiles to a selector like `:is(:where(.peer):checked ~ *)` for the element carrying the variant class. The `~` combinator selects following siblings, which means:\n\n- `input.peer` must come before `span` in the DOM and at the same level;\n- you can't style the `input` itself via `peer-*` — use `checked:` for it;\n- wrapping the `span` (for example in an extra `div`) breaks the sibling relationship.\n\nIf you need to react to a state on an ancestor or wrapper, use `group` or `has-[:checked]`.\n\n### `group`\n`group` goes on the parent, while `group-*` goes on descendants:\n\n```html\n<div class=\"group\">\n  <span class=\"text-gray-500 group-hover:text-red-500\">…</span>\n</div>\n```\n\nIn v4 both mechanisms support named groups and peers so they don't clash when nested: `group/card` + `group-hover/card:shadow-lg`, `peer/email` + `peer-checked/email:block`. Selectors are wrapped in `:where()`, so they don't raise specificity.",
+      "pitfalls": [
+        "Placing the target before the peer and expecting peer-checked to work.",
+        "Trying to apply peer-checked to the input itself instead of checked:.",
+        "Forgetting named group/peer when groups are nested."
+      ],
+      "followUps": [
+        {
+          "q": "How does peer differ from group?",
+          "a": "group is an ancestor whose state descendants react to; peer is a source element whose state following siblings react to."
+        },
+        {
+          "q": "How do you style the parent based on a checked checkbox?",
+          "a": "With `has-[:checked]:` on the parent, for example `<label class=\"has-[:checked]:bg-green-50\">` (the has variant arrived in v4)."
+        }
+      ],
+      "topic": "Groups and peer",
+      "tags": [
+        "peer",
+        "group",
+        "variants",
+        "quiz"
+      ],
+      "options": [
+        "The element with the `peer` class must be an ancestor of the element with `peer-checked:`",
+        "The element with the `peer` class must come before the target element in the DOM — the variant applies to following siblings via `~`",
+        "It is enough for both elements to be inside the same `<label>` — DOM order doesn't matter",
+        "`peer-*` only works with `<input type=\"checkbox\">`; for `<select>` you need `group`"
+      ]
+    }
   },
   {
     "id": "css-tailwind-quiz-responsive",
@@ -379,7 +572,40 @@
     "section": "css-responsive",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "What background will the element have when the window width is 768px and the base font size is 16px?",
+      "shortAnswer": "Blue. Both `sm:` (40rem = 640px) and `md:` (48rem = 768px) match, but the `md:` rule comes later in the generated CSS and overrides `sm:`. `max-md:` is a strict `width < 48rem`, so at 768px it no longer applies.",
+      "answer": "### Mobile-first\nTailwind breakpoints are `min-width` media queries sorted ascending: `sm:` 40rem, `md:` 48rem, `lg:` 64rem, `xl:` 80rem, `2xl:` 96rem. Unprefixed classes apply at all widths, while a prefix adds its style from a threshold up. At 768px both `sm:` and `md:` match; `md:` wins because its media query comes later.\n\n`max-*` is the mirror image with a strict comparison: `max-md:` compiles to `@media (width < 48rem)`. Ranges are written as a chain: `md:max-lg:` covers 48rem up to 64rem. Arbitrary thresholds: `min-[475px]:`, `max-[600px]:`.\n\n### Where breakpoints live\nThey are defined as tokens in `@theme`, which is why they are expressed in `rem`:\n\n```css\n@theme {\n  --breakpoint-3xl: 120rem;\n}\n```\n\n```html\n<div class=\"p-4 md:p-8 3xl:max-w-7xl\">…</div>\n```\n\n`rem` in media queries is based on the browser's initial font size, so zoom and user text-size settings affect breakpoints correctly. Don't forget `<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">`.\n\n### A typical mistake\nDesigning desktop-first and writing `sm:` as \"for small screens\". In Tailwind it's the other way around: base styles are mobile, and `sm:`/`md:` progressively enhance them.",
+      "pitfalls": [
+        "Treating max-md as inclusive: max-* thresholds are strict, so 768px is not included.",
+        "Putting mobile styles in sm: instead of the base styles, confusing mobile-first with desktop-first.",
+        "Expecting rem in breakpoints to depend on the html font-size: in media queries it's the initial font size."
+      ],
+      "followUps": [
+        {
+          "q": "How do you style only tablets between md and lg?",
+          "a": "Chain the variants as `md:max-lg:...` — it compiles into a ranged media query."
+        },
+        {
+          "q": "Why are breakpoints in v4 defined in rem rather than px?",
+          "a": "So they scale with the user's font size and zoom, preserving accessibility."
+        }
+      ],
+      "topic": "Responsive and mobile-first",
+      "tags": [
+        "responsive",
+        "breakpoints",
+        "mobile-first",
+        "quiz"
+      ],
+      "options": [
+        "Gray (`bg-gray-100`)",
+        "Green (`sm:bg-green-500`)",
+        "Blue (`md:bg-blue-500`)",
+        "Red (`max-md:bg-red-500`)"
+      ]
+    }
   },
   {
     "id": "css-tailwind-container-queries",
@@ -425,7 +651,33 @@
     "section": "css-responsive",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "How do container queries in Tailwind differ from responsive variants, and how do you enable them?",
+      "shortAnswer": "Responsive variants (`sm:`, `md:`) look at the viewport width, while container variants (`@sm:`, `@md:`, `@max-md:`) look at the width of the nearest container marked with `@container`. This lets a component adapt to its parent rather than to the screen.",
+      "answer": "### How to enable it\nThe `@container` class sets `container-type: inline-size` on the element — it becomes a container for its descendants. Variants with `@` check the width of the nearest such container instead of the viewport:\n\n```html\n<section class=\"@container\">\n  <article class=\"flex flex-col gap-3 @md:flex-row @md:items-center\">\n    <img class=\"w-full @md:w-48\" src=\"…\" alt=\"\" />\n    <div>…</div>\n  </article>\n</section>\n```\nHere `@md:` corresponds to `@container (width >= 28rem)` — it uses its own `--container-*` scale (xs — 20rem, sm — 24rem, md — 28rem, lg — 32rem, ...), which is not the same as the screen `sm:`/`md:` breakpoints. There is `@max-md:` for \"less than\", ranges `@md:@max-xl:`, and arbitrary values `@min-[475px]:`.\n\n### Named containers\nWhen there are several containers, name them with a slash:\n\n```html\n<aside class=\"@container/sidebar\">\n  <nav class=\"hidden @md/sidebar:block\">…</nav>\n</aside>\n```\n\n### Pitfalls\n- An `@md:` variant on the container itself won't work: container queries style descendants only. For the block itself, use an outer container or a media variant.\n- `inline-size` containment doesn't affect height, but the container no longer sizes to its content horizontally — set its width explicitly.\n- Container units (`cqw`, `cqi`, `cqmin`) are available in arbitrary values: `text-[clamp(1rem,4cqi,1.5rem)]`.\n- Nested containers capture unnamed queries: name them if there is an inner `@container`.",
+      "pitfalls": [
+        "Trying to apply @md: to the element that has @container — a container cannot query itself.",
+        "Confusing the @-variant scale (--container-*) with the screen breakpoints sm/md.",
+        "Forgetting about inline-size containment and wondering why the container collapsed or stopped growing with its content."
+      ],
+      "followUps": [
+        {
+          "q": "When is a container query better than a media query?",
+          "a": "When a component is reused in places of different widths (sidebar, modal, main column): a media query only knows about the screen, while a container query knows about the available space."
+        },
+        {
+          "q": "How does @md/sidebar: work?",
+          "a": "It looks for the nearest ancestor with `@container/sidebar` and applies the style when that specific container's width is at least the md threshold."
+        }
+      ],
+      "topic": "Container queries",
+      "tags": [
+        "container-queries",
+        "responsive",
+        "css"
+      ]
+    }
   },
   {
     "id": "css-tailwind-dark-mode",
@@ -472,7 +724,34 @@
     "section": "css-visual-effects",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "How do you implement dark theme switching in Tailwind v4 and avoid a theme flash during SSR?",
+      "shortAnswer": "By default `dark:` uses `prefers-color-scheme: dark`. For manual switching, declare a custom variant `@custom-variant dark (&:where(.dark, .dark *));` and put the `dark` class on `<html>`. To avoid a flash during SSR, set the class with a blocking inline script in `<head>` before the first paint.",
+      "answer": "### System theme by default\nWithout configuration `dark:` compiles to `@media (prefers-color-scheme: dark)`. It works without JS, but the user can't switch the theme manually.\n\n### Manual switching\nDeclare a custom variant and control the class (or attribute) on `<html>`:\n\n```css\n@import \"tailwindcss\";\n@custom-variant dark (&:where(.dark, .dark *));\n```\n\n```html\n<html class=\"dark\" style=\"color-scheme: dark\">\n  <body class=\"bg-white text-gray-900 dark:bg-gray-950 dark:text-gray-50\">…</body>\n</html>\n```\n`color-scheme` is needed so native controls, scrollbars, and inputs turn dark too. `:where()` keeps specificity at zero, so the variant doesn't conflict with utility order. An attribute-based alternative: `@custom-variant dark (&:where([data-theme=\"dark\"], [data-theme=\"dark\"] *));`.\n\n### SSR and theme flash\nThe server doesn't know the theme from `localStorage`, so set the class with a blocking inline script in `<head>` before the first paint:\n\n```html\n<script>\n  const saved = localStorage.getItem(\"theme\");\n  const dark = saved ? saved === \"dark\" : matchMedia(\"(prefers-color-scheme: dark)\").matches;\n  document.documentElement.classList.toggle(\"dark\", dark);\n</script>\n```\nAdd `suppressHydrationWarning` to `<html>`, otherwise React may warn about a class mismatch that the script changed before hydration. If the theme comes from the server (a cookie), you can render the class directly in the markup. In plain CSS the variant is applied via `@variant dark { … }`; for new projects, also look at native `light-dark()` with `color-scheme`.",
+      "pitfalls": [
+        "Forgetting the blocking script and getting a flash of the light theme on a dark page.",
+        "Not setting color-scheme: only the classes turn dark, while native controls and the scrollbar stay light.",
+        "Reading localStorage during render and getting a hydration mismatch — apply the theme before hydration, not in render."
+      ],
+      "followUps": [
+        {
+          "q": "Why use :where(.dark, .dark *) in the custom variant?",
+          "a": "It covers both the html element with the dark class and all its descendants without adding specificity — utilities stay governed by order rather than selector weight."
+        },
+        {
+          "q": "How do you do a dark theme without JS but with manual choice?",
+          "a": "With `light-dark()` and `color-scheme` on `:root`/the element, or with CSS variables switched by `[data-theme]`, but someone still has to set that choice."
+        }
+      ],
+      "topic": "Dark mode",
+      "tags": [
+        "dark-mode",
+        "ssr",
+        "custom-variant",
+        "hydration"
+      ]
+    }
   },
   {
     "id": "css-tailwind-quiz-state-variants",
@@ -523,7 +802,40 @@
     "section": "css-modern-selectors",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "Which of the classes on the button will apply if the container is open?",
+      "shortAnswer": "Both. `aria-expanded:font-semibold` is a built-in aria variant that checks `aria-expanded=\"true\"` on the button itself; `group-data-[state=open]:rotate-90` looks at the `data-state` attribute of the ancestor with the `group` class.",
+      "answer": "### Built-in variants\nTailwind can read state from attributes without custom CSS:\n- `data-[state=open]:block` — an arbitrary data attribute value; for boolean attributes the short form `data-open:` also works;\n- `aria-expanded:font-semibold` — one of the built-in boolean aria variants (`aria-busy`, `aria-checked`, `aria-disabled`, `aria-expanded`, `aria-hidden`, `aria-pressed`, `aria-readonly`, `aria-required`, `aria-selected`); for others use `aria-[invalid=true]:`;\n- `group-*` and `peer-*` combine with any of them: `group-data-[state=open]:rotate-90`, `peer-aria-expanded:block`.\n\n### Why it matters\nState is often already expressed in accessible markup (`aria-expanded`, `aria-invalid`, `data-state`), so there's no need to duplicate it in a separate class: styles and accessibility stay in sync.\n\n### Other useful variants\n`supports-[display:grid]:grid` checks property support, `not-last:border-b-0` negates a variant, `has-[img]:grid-cols-2` matches a descendant, `nth-[2n+1]:bg-gray-50` targets position, `motion-safe:`/`motion-reduce:` respect animation settings. All of them can also be used in `@custom-variant` if the built-in semantics aren't enough.",
+      "pitfalls": [
+        "Thinking aria-expanded only checks for attribute presence rather than the true/false value.",
+        "Forgetting that group-data-* looks at an ancestor with the group class, not at any parent data attribute.",
+        "Writing custom CSS for states that data-/aria- variants already cover."
+      ],
+      "followUps": [
+        {
+          "q": "How would a variant for aria-invalid look if it weren't among the built-ins?",
+          "a": "As an arbitrary value: `aria-[invalid=true]:text-red-600` or `aria-[invalid]:text-red-600`."
+        },
+        {
+          "q": "What does supports-[display:grid]:grid do?",
+          "a": "It wraps the utility in `@supports (display: grid)`, so the style applies only in browsers that support the property."
+        }
+      ],
+      "topic": "Data/aria state variants",
+      "tags": [
+        "data-variants",
+        "aria-variants",
+        "group",
+        "quiz"
+      ],
+      "options": [
+        "Only `aria-expanded:font-semibold`",
+        "Only `group-data-[state=open]:rotate-90`",
+        "Both: `aria-expanded:` looks at the button's own attribute, while `group-data-[state=open]:` looks at `data-state` on the parent with the `group` class",
+        "Neither: `data-[...]` requires a named group, and `aria-expanded` is not among the built-in aria variants"
+      ]
+    }
   },
   {
     "id": "css-tailwind-apply-architecture",
@@ -570,7 +882,34 @@
     "section": "css-cascade-layers",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "When is `@apply` justified, and when is it better to move styles into a component?",
+      "shortAnswer": "`@apply` inlines utilities into a CSS class and is useful in small doses — for base element styles, third-party or email templates, and legacy CSS. In a component-based app it's harmful: styles get detached from markup, duplication grows, and variants and props end up being handled in React via a component, `clsx`, CVA, and `tailwind-merge` anyway.",
+      "answer": "### What `@apply` does\nThe directive inlines existing utilities into your CSS class. In isolated CSS files (CSS Modules, `<style>` in SFCs) Tailwind v4 doesn't see the theme context, so you need `@reference`:\n\n```css\n@reference \"../../app.css\";\n\n.card {\n  @apply rounded-xl bg-white p-4 shadow-sm;\n}\n```\n\n### When it's justified\n- Base element styles in `@layer base` (headings, `a`, `body`) when you don't want to write the properties by hand.\n- CSS-only environments: emails, third-party widgets, pages without a component framework.\n- A single legacy class that can't be rewritten as a component.\n\n### Why it hurts in components\n- Styles get detached from markup: it's unclear where the look comes from, and it's easy to drift out of sync with neighboring components.\n- A CSS file with `@apply` ships in the bundle in full even if the class is no longer used anywhere — unlike utilities, which are generated on use.\n- It doesn't work as an API: variants, sizes, and conditional states still have to be passed through props.\n- Specificity and the cascade become a manual problem again.\n\n### The component alternative\nKeep styles in the component, resolve class conflicts when props are merged with `tailwind-merge` + `clsx`, and describe variants with CVA:\n\n```tsx\nconst button = cva(\"inline-flex items-center rounded-lg font-medium\", {\n  variants: {\n    intent: {\n      primary: \"bg-brand-600 text-white hover:bg-brand-700\",\n      ghost: \"bg-transparent hover:bg-gray-100\",\n    },\n    size: { sm: \"h-8 px-3 text-sm\", md: \"h-10 px-4\" },\n  },\n  defaultVariants: { intent: \"primary\", size: \"md\" },\n});\n```\nFor a repeated atomic property prefer `@utility`; for a CSS-only library, `@layer components`.",
+      "pitfalls": [
+        "Creating an @apply class for every button and ending up with a second CSS system inside Tailwind.",
+        "Forgetting @reference in CSS Modules or Vue/Svelte files — the theme and utilities won't resolve.",
+        "Not using tailwind-merge and ending up with conflicting classes like px-4 and px-2 at the same time."
+      ],
+      "followUps": [
+        {
+          "q": "Why do you need tailwind-merge if you already have clsx?",
+          "a": "`clsx` only joins classes conditionally, while `tailwind-merge` resolves conflicts, keeping the last class for the same CSS property (`px-4` + `px-2` → `px-2`)."
+        },
+        {
+          "q": "Why is @utility better than @apply for your own utility?",
+          "a": "`@utility` is a real utility: it is generated on use, works with variants, and doesn't drag along an always-included CSS class."
+        }
+      ],
+      "topic": "@apply and component architecture",
+      "tags": [
+        "apply",
+        "architecture",
+        "cva",
+        "tailwind-merge"
+      ]
+    }
   },
   {
     "id": "css-tailwind-output-dynamic-class",
@@ -621,7 +960,40 @@
     "section": "css-tailwind-architecture",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "Which classes will end up in the final CSS for this component?",
+      "shortAnswer": "None. Tailwind scans source files as text at build time and extracts whole class names; the template string `bg-${color}-100` contains only fragments, so no utilities are generated. Tailwind generates nothing in the browser, and the badge renders unstyled.",
+      "answer": "### Why\nGeneration happens at build time: the scanner (Oxide) reads source files as text and treats a whole class name as a candidate. The code contains the strings `bg-`, `-100`, `text-`, and `-700`, but not `bg-red-100` or `text-green-700`, so the corresponding rules won't be in the CSS. Tailwind has no runtime at all — the fourth option is wrong.\n\n### How to fix it\n1. Keep full class names in the object — the scanner can see them:\n\n```tsx\nconst tone = {\n  danger: \"bg-red-100 text-red-700\",\n  success: \"bg-green-100 text-green-700\",\n} as const;\n\n<span className={tone[kind]}>{kind}</span>\n```\n\n2. If values come from an API, pass them through CSS variables:\n\n```tsx\n<span className=\"bg-(--tone-bg) text-(--tone-fg)\" style={{ \"--tone-bg\": bg, \"--tone-fg\": fg }}>\n```\n\n3. For a finite set you can't refactor, add a safelist via `@source inline(\"bg-red-100 bg-green-100 text-red-700 text-green-700\");`.\n\n### What matters in the interview\nShow that \"dynamic classes\" are not a Tailwind bug but an attempt to compute class names at runtime. And that `safelist`/`@source inline` is a last resort, not a way to build color schemes.",
+      "pitfalls": [
+        "Believing Tailwind will execute the JS template and generate a class for a specific value.",
+        "Trying to solve it by adding a class to an allowlist instead of mapping full names or using CSS variables.",
+        "Forgetting that the problem occurs both on the server and on the client — the styles are simply not in the CSS."
+      ],
+      "followUps": [
+        {
+          "q": "How do you document classes that are only used outside JSX?",
+          "a": "With `@source inline(...)` in CSS or by keeping full names in places the scanner is guaranteed to walk; not with \"safelist\" comments in a config that no longer exists."
+        },
+        {
+          "q": "Why are CSS variables better than a safelist for API data?",
+          "a": "They work for arbitrary colors without being limited to a set of classes and don't bloat the CSS; Tailwind only generates `bg-(--tone-bg)`."
+        }
+      ],
+      "topic": "Dynamic classes",
+      "tags": [
+        "dynamic-classes",
+        "scanning",
+        "output",
+        "css-variables"
+      ],
+      "options": [
+        "Both sets: `bg-red-100`, `bg-green-100`, `text-red-700`, `text-green-700` — Tailwind inspects the `tone` object",
+        "None of these classes: the scanner only sees whole static tokens, and `bg-`, `-100`, and `${color}` are not complete class names",
+        "It will be `bg-red-100 text-red-700` because that is the default value",
+        "The classes will appear in the CSS after the first render with `kind=\"danger\"` because Tailwind generates them at runtime"
+      ]
+    }
   },
   {
     "id": "css-tailwind-rsc-ssr",
@@ -668,7 +1040,34 @@
     "section": "css-tailwind-architecture",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "How does Tailwind work with React Server Components and SSR: are there any hydration risks?",
+      "shortAnswer": "Tailwind is static CSS generated at build time, so it works the same in RSC and SSR: `className` is just a string that ends up in the HTML or the RSC stream, with no style runtime or client JS. Tailwind classes themselves don't cause hydration errors; the only risk comes from class names or inline styles that differ between server and client.",
+      "answer": "### Styles as a static asset\nTailwind compiles to a plain CSS file at build time. `className` is a string serialized into HTML during SSR and into the RSC payload; no style runtime or client JS is required. That's why Tailwind works the same in Server and Client Components, and a server component doesn't pull in a client bundle just for classes.\n\n```tsx\n// app/layout.tsx\nimport \"./globals.css\";\n\nexport default function RootLayout({ children }: { children: React.ReactNode }) {\n  return (\n    <html lang=\"ru\">\n      <body className=\"bg-gray-50 text-gray-900 antialiased\">{children}</body>\n    </html>\n  );\n}\n```\n\n### Where hydration risks come from\nTailwind itself doesn't create them — only a mismatch in computed `className`/`style` between server and client:\n- don't derive classes from `window`, `localStorage`, `Date.now()`, or `Math.random()` on the first render;\n- apply a theme from `localStorage` via a class before hydration and with `suppressHydrationWarning`;\n- pass dynamic values through CSS variables in `style` rather than concatenating class names.\n\n```tsx\n<div\n  className=\"h-2 w-(--progress) rounded bg-brand-500 transition-[width]\"\n  style={{ \"--progress\": `${percent}%` } as React.CSSProperties}\n/>\n```\n\n### Versions and browsers\nv4 requires a modern browser baseline (Safari 16.4+, Chrome 111+, Firefox 128+) because of cascade layers, `@property`, and `color-mix()`. This doesn't affect SSR, but check your supported browser matrix. In Next.js, load fonts via `next/font` and expose the variable in `@theme` as `--font-sans`.",
+      "pitfalls": [
+        "Looking for a Tailwind \"SSR provider\" or server components setting — the styles are static anyway.",
+        "Blaming Tailwind for hydration errors caused by classes and not checking for non-deterministic rendering.",
+        "Forgetting that v4 doesn't support older browsers and not checking the compatibility matrix."
+      ],
+      "followUps": [
+        {
+          "q": "Do you need to make a component a Client Component to use dark: or hover:?",
+          "a": "No: those variants compile to plain CSS selectors and media queries, so they work in Server Components without JS. Client JS is only needed for the theme-switching logic."
+        },
+        {
+          "q": "How do you pass a color from data into a server component without breaking scanning?",
+          "a": "Set a CSS variable via `style` and use a static class like `bg-(--tone)` or `text-(--tone)`; the class name stays whole and the scanner finds it."
+        }
+      ],
+      "topic": "Tailwind with RSC/SSR",
+      "tags": [
+        "rsc",
+        "ssr",
+        "hydration",
+        "nextjs"
+      ]
+    }
   },
   {
     "id": "css-tailwind-output-cascade",
@@ -723,7 +1122,40 @@
     "section": "css-cascade-layers",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "What background color will the `.card` element have, and why?",
+      "shortAnswer": "Red. The `components` and `utilities` layers are ordered, and `bg-blue-500` would override `.card` from `components`, but the second `.card` rule is declared outside `@layer`. Unlayered normal declarations beat all layered ones in the cascade, regardless of specificity or order.",
+      "answer": "### How the cascade decides\n1. `@import \"tailwindcss\"` sets the layer order: `theme, base, components, utilities`. Within layers, a later layer wins at equal specificity, so `bg-blue-500` beats `.card` from `components`.\n2. But unlayered normal declarations rank above all layers in the cascade. The second rule `.card { background: red; }` sits outside `@layer`, so it overrides both the layered `.card` and the `bg-blue-500` utility, even though both have the same specificity (0,1,0).\n\nThe result is a red background.\n\n### What was intended\nMost likely the author wanted utilities to be able to override the component. Then `.card` should live in a layer:\n\n```css\n@layer components {\n  .card { background: white; }\n}\n```\n\nWith `class=\"card bg-blue-500\"`, blue then wins because `utilities` comes after `components`. If you need to keep `.card` unlayered but give the utility priority, v4 uses the `!` suffix: `bg-blue-500!` adds `!important` and beats unlayered normal rules.\n\n### Why this is asked\nThe question checks that you understand native cascade layers, not just \"utilities always win\". Unlayered legacy CSS is the most common reason \"Tailwind doesn't work\" in an existing project.",
+      "pitfalls": [
+        "Thinking the last layer, utilities, beats absolutely any CSS.",
+        "Forgetting that !important in a utility (bg-blue-500!) beats an unlayered normal style.",
+        "Leaving global classes outside @layer and then trying to fix it with specificity."
+      ],
+      "followUps": [
+        {
+          "q": "What changes if .card is moved inside @layer components?",
+          "a": "Then the background becomes blue: the utility from the later utilities layer overrides the component class at equal specificity."
+        },
+        {
+          "q": "Does bg-blue-500! beat an unlayered .card { background: red; }?",
+          "a": "Yes, `!important` from the utility beats a normal unlayered declaration; in v4 it is written as a suffix, not a prefix."
+        }
+      ],
+      "topic": "Cascade and layers",
+      "tags": [
+        "cascade-layers",
+        "specificity",
+        "output",
+        "important"
+      ],
+      "options": [
+        "White: the components layer overrides utilities",
+        "Blue: utilities are the last layer and override everything",
+        "Red: the unlayered rule beats any layer, including utilities",
+        "The color won't apply: a rule outside @layer is ignored"
+      ]
+    }
   },
   {
     "id": "css-modern-layout-fluid",
@@ -775,7 +1207,35 @@
     "section": "css-layout",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "When should you choose Grid vs Flexbox, and how do you build fluid typography without media queries?",
+      "shortAnswer": "Grid is for two-dimensional layout where both rows and columns matter; Flexbox is for one-dimensional flow where content often determines size. Fluid typography uses `clamp(min, preferred, max)` with `vw` or container units, and logical properties (`margin-inline`, `padding-block`) decouple styles from writing direction.",
+      "answer": "### Grid or Flex\nFlexbox is one-dimensional: it distributes items along a row or column, and sizes often depend on content (navigation, toolbar, \"icon + text\"). Grid is two-dimensional: it controls rows and columns at once, making it the choice for page grids, dashboards, and \"header/sidebar/content\" layouts. In practice they're combined: Grid defines the large areas, Flex lays out content inside them.\n\n```css\n.cards {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));\n  gap: 1rem;\n}\n```\n`auto-fit` + `minmax(min(100%, 18rem), 1fr)` gives a responsive grid with no media queries: `min(100%, …)` prevents overflow on narrow screens.\n\n### Logical properties and `aspect-ratio`\nInstead of `margin-left/right` and `width`, use `margin-inline`, `padding-block`, `inset-inline-start`, `inline-size` — they adapt to writing direction (LTR/RTL). In Tailwind that's `ms-*`, `me-*`, `ps-*`, `pe-*`, `start-*`, `end-*`, `size-*`. `aspect-ratio: 16 / 9` (or `aspect-video`) fixes proportions without padding-top hacks, and `object-fit: cover` crops images.\n\n### Fluid typography\n`clamp(min, preferred, max)` bounds a value and scales it smoothly in between. For text: `clamp(1.25rem, 1rem + 1.5vw, 2rem)` (in Tailwind — `text-[clamp(1.25rem,1rem+1.5vw,2rem)]`). Inside a container, container units (`cqi`) are better than `vw`, otherwise the size doesn't react to the component's width. `clamp()` doesn't excuse you from accessibility: at 200% zoom and larger text, the extremes must still be readable.",
+      "pitfalls": [
+        "Using Grid for a simple row of items where Flexbox is enough.",
+        "Writing minmax(18rem, 1fr) without min(100%, …) and getting horizontal scroll on narrow screens.",
+        "Setting widths and offsets via left/right and margin-left in an RTL project."
+      ],
+      "followUps": [
+        {
+          "q": "What is subgrid and when do you need it?",
+          "a": "It's `grid-template-rows/columns: subgrid`, which lets a nested grid use the parent's tracks — handy for aligning cards with different content heights."
+        },
+        {
+          "q": "Why is cqi better than vw for fluid typography inside a card?",
+          "a": "`cqi` is a percentage of the nearest container's inline-size, so text scales with the card's width rather than the viewport and the component stays reusable."
+        }
+      ],
+      "topic": "Modern CSS: layout and typography",
+      "tags": [
+        "grid",
+        "flexbox",
+        "clamp",
+        "logical-properties",
+        "aspect-ratio"
+      ]
+    }
   },
   {
     "id": "css-modern-has-property-motion",
@@ -831,7 +1291,39 @@
     "section": "css-modern-selectors",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "Which modern CSS features are worth using in 2026 alongside Tailwind, and what should you watch for with animations and accessibility?",
+      "shortAnswer": "`:has()` enables selectors based on a descendant's state, native nesting removes the need for preprocessors, `@property` makes custom properties typed and animatable, and `@starting-style` and View Transitions simplify entrances and transitions. For accessibility, `:focus-visible`, `sr-only`, contrast, and `prefers-reduced-motion` matter, and animations should be a progressive enhancement.",
+      "answer": "### Selectors and nesting\n`:has()` styles a parent or preceding element based on a descendant's or sibling's state: `.field:has(input:invalid) .hint { color: crimson; }`. Native CSS nesting removes the need for Sass for nested rules and media queries inside a block:\n\n```css\n.card {\n  & > h2 { margin-block-end: 0.5rem; }\n  &:has(img) { grid-template-columns: 240px 1fr; }\n  @media (width < 40rem) { padding: 1rem; }\n}\n```\n\n### `@property` and animations\n`@property` declares a custom property's type, initial value, and inheritance; after that it can be animated and interpolated (angles, colors, gradients):\n\n```css\n@property --angle {\n  syntax: \"<angle>\";\n  inherits: false;\n  initial-value: 0deg;\n}\n.ring {\n  background: conic-gradient(from var(--angle), transparent, oklch(0.7 0.2 250));\n  transition: --angle 0.6s;\n}\n```\n`@starting-style` sets the starting values for a transition when an element appears (for example, `[open]` on a `<dialog>` or a popover):\n\n```css\n.dialog[open] { opacity: 1; transition: opacity 0.2s, transform 0.2s; }\n@starting-style { .dialog[open] { opacity: 0; transform: scale(0.98); } }\n```\nThe View Transitions API animates transitions between states and pages: `view-transition-name` on an element, `document.startViewTransition(() => update())` in an SPA, and `@view-transition { navigation: auto; }` for cross-document transitions. All of this is progressive enhancement: without support the user simply gets an instant state change.\n\n### Accessibility and motion\n- `:focus-visible` shows focus during keyboard navigation; don't remove `outline` without a visible replacement (`focus-visible:outline-2 focus-visible:outline-offset-2`).\n- `sr-only` hides a label visually while keeping it for screen readers; icon-only buttons need `aria-label`.\n- WCAG AA contrast: at least 4.5:1 for normal text and 3:1 for large text; don't convey meaning by color alone.\n- Respect `prefers-reduced-motion`: `motion-safe:animate-*` / `motion-reduce:animate-none`, `motion-reduce:transition-none`, or a global rule:\n\n```css\n@media (prefers-reduced-motion: reduce) {\n  *, ::before, ::after {\n    animation-duration: 0.01ms !important;\n    transition-duration: 0.01ms !important;\n  }\n}\n```",
+      "pitfalls": [
+        "Removing outline: none without a focus-visible replacement and breaking keyboard navigation.",
+        "Animating everything indiscriminately without prefers-reduced-motion — for some users this triggers vestibular disorders.",
+        "Thinking @starting-style replaces JS animations: it only handles transitions from the initial state on render or display changes."
+      ],
+      "followUps": [
+        {
+          "q": "How is :has() fundamentally different from :is() and :where()?",
+          "a": "`:is()`/`:where()` only group selectors for the element itself, while `:has()` is a relational selector that checks for a descendant or sibling and lets you style the ancestor."
+        },
+        {
+          "q": "Why use @property if custom properties already work?",
+          "a": "Without a type the browser can't interpolate the value in a transition/@keyframes. `@property` declares the syntax and initial value, so `--angle` or a color can be animated smoothly."
+        },
+        {
+          "q": "How does Tailwind help with reduced motion and accessibility?",
+          "a": "The `motion-safe:`/`motion-reduce:`, `focus-visible:`, `sr-only`/`not-sr-only`, `aria-*`, and `forced-colors:` variants let you express this directly in markup without inventing separate classes."
+        }
+      ],
+      "topic": "Modern CSS: :has, @property, animations and accessibility",
+      "tags": [
+        "has",
+        "property",
+        "starting-style",
+        "view-transitions",
+        "accessibility"
+      ]
+    }
   },
   {
     "id": "css-modern-quiz-color",
@@ -886,6 +1378,39 @@
     "section": "css-visual-effects",
     "topics": [
       "css-tailwind"
-    ]
+    ],
+    "en": {
+      "question": "Which statement about this CSS is true?",
+      "shortAnswer": "The background is a mix of 80% `--brand` and 20% white in perceptually uniform `oklch`, i.e. a lighter shade of the brand color. `oklch(0.62 0.19 250)` sets lightness 0.62, chroma 0.19, and hue 250°, not alpha.",
+      "answer": "### How to read `oklch()`\n`oklch(L C H)` is lightness (0–1 or a percentage), chroma (saturation, 0 being gray), and a hue angle. `oklch(0.62 0.19 250)` is a saturated blue-cyan of medium lightness; `oklch(0.98 0 0)` is almost white because chroma is zero and hue doesn't matter. The space is perceptually uniform: the same change in L is perceived roughly equally by the eye, unlike HSL. Colors can go beyond sRGB into the P3 gamut, and browsers without support simply ignore the declaration — for critical places you can provide a fallback before it.\n\n### How `color-mix()` works\n`color-mix(in oklch, A 80%, B 20%)` mixes colors in the specified space; percentages are normalized, and if the second is omitted it's inferred to make 100%. In the example that's 80% brand + 20% white: lightness increases, saturation decreases.\n\n```css\n.badge {\n  background: color-mix(in oklab, var(--color-brand-500) 15%, transparent);\n}\n```\n\n### Where Tailwind comes in\nThe v4 palette is defined in `oklch`, and opacity modifiers like `bg-black/50` compile through `color-mix(in oklab, …)`. That's why v4 requires a modern browser baseline; in return, mixing is more predictable than in sRGB.",
+      "pitfalls": [
+        "Confusing L in oklch with alpha: opacity is set by a separate alpha channel or a slash.",
+        "Thinking color-mix() is a preprocessor feature — it's a native CSS function supported by modern browsers.",
+        "Mixing colors in sRGB and expecting the same result as in oklch/oklab: transitions and intermediate shades will differ."
+      ],
+      "followUps": [
+        {
+          "q": "Why did Tailwind v4 switch its palette to oklch?",
+          "a": "It gives perceptually uniform shades, livelier saturated colors, a wide P3 gamut, and predictable darkening/lightening."
+        },
+        {
+          "q": "How does oklab differ from oklch?",
+          "a": "They're the same perceptual model in different coordinates: oklab uses Cartesian a/b axes, oklch uses polar chroma/hue; mixing is usually easier in oklab, defining shades is easier in oklch."
+        }
+      ],
+      "topic": "Modern colors: oklch and color-mix",
+      "tags": [
+        "oklch",
+        "color-mix",
+        "colors",
+        "quiz"
+      ],
+      "options": [
+        "`color-mix()` mixes 80% of `--brand` with 20% white in the `oklch` space, so the background comes out lighter than the original brand color",
+        "`color-mix()` only works with hex colors, so the rule is invalid",
+        "`oklch(0.62 0.19 250)` is an RGB color with 0.62 alpha",
+        "`color-mix()` requires a preprocessor like Sass and isn't supported by browsers"
+      ]
+    }
   }
 ]
