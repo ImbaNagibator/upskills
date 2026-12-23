@@ -12,6 +12,13 @@ export type ProgressRecord = SrsState & {
 export type BookmarkRecord = {
   id: string;
   bookmarked: 0 | 1;
+  /**
+   * Личная отметка «Важное / трудно понял». Хранится в той же таблице, что и закладки,
+   * чтобы использовать существующую синхронизацию без изменения схемы Supabase.
+   * Для вопросов id совпадает с id вопроса, для остальных сущностей — `task:<slug>`,
+   * `vocab:<id>`, `phrase:<id>`, `pattern:<id>`.
+   */
+  important?: 0 | 1;
   updatedAt: number;
 };
 
@@ -245,7 +252,32 @@ export async function toggleBookmark(id: string): Promise<boolean> {
   const db = getDb();
   const existing = await db.bookmarks.get(id);
   const next = existing?.bookmarked === 1 ? 0 : 1;
-  await db.bookmarks.put({ id, bookmarked: next, updatedAt: nextTimestamp() });
+  await db.bookmarks.put({
+    ...existing,
+    id,
+    bookmarked: next,
+    important: existing?.important ?? 0,
+    updatedAt: nextTimestamp(),
+  });
+  notifyLocalChange();
+  return next === 1;
+}
+
+/**
+ * Переключает личную отметку «Важное / трудно понял», не затрагивая закладку.
+ * Ключ: id вопроса, либо `task:<slug>`, `vocab:<id>`, `phrase:<id>`, `pattern:<id>`.
+ */
+export async function toggleImportant(key: string): Promise<boolean> {
+  const db = getDb();
+  const existing = await db.bookmarks.get(key);
+  const next = existing?.important === 1 ? 0 : 1;
+  await db.bookmarks.put({
+    ...existing,
+    id: key,
+    bookmarked: existing?.bookmarked ?? 0,
+    important: next,
+    updatedAt: nextTimestamp(),
+  });
   notifyLocalChange();
   return next === 1;
 }
